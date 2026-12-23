@@ -1,0 +1,157 @@
+/// The left sidebar: the installed shells and the saved SSH sessions, one click each. A session
+/// also has a button that browses its files.
+namespace amsterm
+
+priv const BT_SIDEBAR_W_PT: f32 = 210.0
+priv const BT_SIDE_ROW_PT: f32 = 26.0
+
+priv fn bt_agent_label(mode: u8) -> str {
+    if mode == 2u8 {
+        "Agent access: full"
+    } else if mode == 1u8 {
+        "Agent access: read only"
+    } else {
+        "Agent access: off"
+    }
+}
+
+priv enum BtSideRow {
+    Heading(str),
+    /// A command of the app.
+    Tool(str, BtMsg),
+    /// A launch target: its index in the shell list.
+    Shell(u64, str),
+    /// An SSH session: its shell index and its index for browsing files.
+    Session(u64, u64, str),
+}
+
+/// Rows for the palette titles of the launch targets (`New Tab: X` or `SSH: X`). The SSH ones
+/// come in the same order as the sessions whose files can be browsed. `folders` has the folder of
+/// each SSH one: those without come first, then each folder under its name.
+priv fn bt_side_rows(titles: [str], folders: [str]) -> Vec<BtSideRow> {
+    let out = Vec.new<BtSideRow>()
+    // First, so the features that otherwise live only in the palette can be seen.
+    out.push(.Heading("TOOLS"))
+    out.push(.Tool("Home", BtMsg.SideHome))
+    out.push(.Tool("Edit a file...", BtMsg.SideEdit))
+    out.push(.Tool("Manage sessions", BtMsg.SideManage))
+    out.push(.Tool("All commands  (Ctrl+Shift+P)", BtMsg.OpenPalette))
+    out.push(.Tool("Agent access", BtMsg.SideAgent))
+    let local_header: bool = false
+    for i in 0u64..titles.len() {
+        if titles[i].starts_with("New Tab: ") {
+            if !local_header {
+                out.push(.Heading("LOCAL"))
+                local_header = true
+            }
+            out.push(.Shell(i, titles[i][9u64..titles[i].len()].clone()))
+        }
+    }
+    // Loose sessions under SESSIONS, then one group per folder in order of first appearance.
+    let groups: Vec<str> = [""]
+    for folder in folders {
+        let known: bool = false
+        for group in groups {
+            if group == folder {
+                known = true
+            }
+        }
+        if !known {
+            groups.push(folder.clone())
+        }
+    }
+    let titled: bool = false
+    for group in groups {
+        let named: bool = false
+        let seen: u64 = 0u64
+        for i in 0u64..titles.len() {
+            if !titles[i].starts_with("SSH: ") {
+                continue
+            }
+            let folder: str = if seen < folders.len() { folders[seen].clone() } else { "" }
+            if folder == group {
+                if !titled {
+                    out.push(.Heading("SESSIONS"))
+                    titled = true
+                }
+                if !named && !group.is_empty() {
+                    out.push(.Heading("\u{25B8} ${group}"))
+                    named = true
+                }
+                out.push(.Session(i, seen, titles[i][5u64..titles[i].len()].clone()))
+            }
+            seen += 1u64
+        }
+    }
+    out
+}
+
+priv fn bt_sidebar_width(m: BtWinModel) -> f32 {
+    if m.sidebar_open && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_SIDEBAR_W_PT } else { 0.0 }
+}
+
+/// Scrolls the sidebar by one row, staying within the list.
+priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
+    let rows: u64 = bt_side_rows(m.side_titles.view_of(), m.side_folders.view_of()).len()
+    if down {
+        if m.side_scroll + 1u64 < rows {
+            m.side_scroll += 1u64
+        }
+    } else if m.side_scroll > 0u64 {
+        m.side_scroll -= 1u64
+    }
+    m.dirty = true
+}
+
+priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
+    let width: f32 = bt_sidebar_width(m)
+    let panel_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_fg(pal, 0.012)),
+        pad: ui.Insets.xy(8.0, 8.0),
+        clip_children: true,
+    })
+    let head_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.45)),
+        font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),
+        pad: ui.Insets.xy(6.0, 0.0),
+        text_trim: .Cap,
+    })
+    let row_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(ch_fg(pal, 0.09)),
+        pressed_bg: .Some(ch_fg(pal, 0.14)),
+        color: .Some(ch_fg(pal, 0.82)),
+        hover_color: .Some(ch_fg(pal, 0.98)),
+        radius: 6.0,
+        pad: ui.Insets.xy(6.0, 0.0),
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+        text_trim: .Cap,
+    })
+    let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 12.0)
+    let rows: Vec<BtSideRow> = bt_side_rows(m.side_titles.view_of(), m.side_folders.view_of())
+    let fits: u64 = (std.f32.max(0.0, height - 16.0) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
+    v.col("bt_sidebar", ui.Box { style: panel_st, w: .Fixed { pt: width }, h: .Fill, gap: 2.0 }) { mut v =>
+        for n in m.side_scroll..rows.len() {
+            if n - m.side_scroll >= fits {
+                break
+            }
+            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, gap: 2.0, align: .Center }) { mut v =>
+                match rows[n] {
+                    .Heading(title) => v.text("head", title, head_st),
+                    .Tool(label, message) => {
+                        let text: str = if message == BtMsg.SideAgent { bt_agent_label(m.agent_mode) } else { label.clone() }
+                        v.button_box("tool", text, .Fill, .Fill, row_st, message)
+                    }
+                    .Shell(shell, label) => {
+                        v.button_box("open", ch_truncate_utf8(label, 26u64), .Fill, .Fill, row_st, BtMsg.SideShell(shell))
+                    }
+                    .Session(shell, files, label) => {
+                        v.button_box("open", ch_truncate_utf8(label, 22u64), .Fill, .Fill, row_st, BtMsg.SideShell(shell))
+                        v.button_box("files", "\u{2261}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.SideFiles(files))
+                        v.describe(0u8, "Browse files")
+                    }
+                }
+            }
+        }
+    }
+}

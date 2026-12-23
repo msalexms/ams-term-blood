@@ -1,0 +1,570 @@
+/// Access for AI agents: the `agent` library served from the app's own loop. Off unless the user
+/// turns it on, loopback only, and every request needs the token written to `runtime.json`.
+namespace amsterm
+
+priv const BT_AGENT_PORT: u16 = 47821
+/// Output kept per terminal for `/output`.
+priv const BT_AGENT_HISTORY_BYTES: u64 = 1048576u64
+/// How long the loop may sleep while agents can call, so they are answered promptly.
+priv const BT_AGENT_WAIT_MS: u64 = 50u64
+
+/// A command an agent waits for: the terminal it runs in and how much of its output was fed.
+priv struct BtAgentExec {
+    conn: u64,
+    mux_id: u64,
+    seq: u64,
+    run: agent.Exec,
+    done: bool,
+}
+
+priv struct BtAgentWait {
+    conn: u64,
+    mux_id: u64,
+    seq: u64,
+    watch: agent.Wait,
+    done: bool,
+}
+
+/// The saved choice; anything unexpected means off.
+priv fn bt_agent_parse(text: str) -> u8 {
+    let value: str = text.trim().clone()
+    if value == "full" { 2u8 } else if value == "read-only" { 1u8 } else { 0u8 }
+}
+
+priv fn bt_agent_name(mode: u8) -> str {
+    if mode == 2u8 { "full" } else if mode == 1u8 { "read-only" } else { "off" }
+}
+
+/// Where the choice and `runtime.json` live; `""` without `APPDATA`.
+priv fn bt_agent_dir() -> str needs { std.sys.Env } {
+    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
+    if appdata.is_empty() { "" } else { "${appdata}\\ams-term-blood" }
+}
+
+priv fn bt_agent_load() -> u8 needs { std.sys.Env, std.sys.Fs } {
+    let dir: str = bt_agent_dir()
+    if dir.is_empty() {
+        return 0u8
+    }
+    try { bt_agent_parse(std.sys.Fs.read_text("${dir}\\agent-mode")?) } catch { _ => 0u8 }
+}
+
+priv fn bt_agent_token() -> Option<str> needs { std.sys.Random } {
+    try {
+        let raw: Vec<u8> = std.sys.Random.bytes(24u64)?
+        let digits: str = "0123456789abcdef"
+        let out = std.bytes.Bytes.new()
+        for b in raw {
+            let high: u64 = (b >> 4u8).to_u64()
+            let low: u64 = (b & 15u8).to_u64()
+            out.push_str(digits[high..high + 1u64])
+            out.push_str(digits[low..low + 1u64])
+        }
+        .Some(std.text.from_utf8_lossy(out.view_of()))
+    } catch {
+        _ => .None,
+    }
+}
+
+priv fn bt_agent_stop(mut app: BtApp) needs { std.sys.Net, std.sys.Fs, std.sys.Env } {
+    while !app.agent_servers.is_empty() {
+        try { agent.Server.close(app.agent_servers.pop()?) } catch { _ => {} }
+    }
+    app.agent_token = ""
+    app.agent_execs = []
+    app.agent_waits = []
+    let dir: str = bt_agent_dir()
+    if !dir.is_empty() {
+        try { std.sys.Fs.remove("${dir}\\runtime.json")? } catch { _ => {} }
+    }
+}
+
+priv fn bt_agent_config(app: BtApp, port: u16) -> agent.Config {
+    agent.Config {
+        token: .Some(app.agent_token.clone()),
+        version: "0.1.0",
+        port,
+        limits: agent.Limits {},
+    }
+}
+
+/// The name of the program `shell` starts, or of the default shell.
+priv fn bt_program_name(shells: [winshells.Shell], shell: Option<u64>) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path: str = match shell {
+        .Some(idx) => if idx < shells.len() { shells[idx].program.clone() } else { dm_pick_local_shell(true) },
+        .None => dm_pick_local_shell(true),
+    }
+    bt_program_stem(path)
+}
+
+priv fn bt_program_stem(path: str) -> str {
+    let cut: u64 = 0u64
+    for i in 0u64..path.len() {
+        if path.byte(i) == '\\' || path.byte(i) == '/' {
+            cut = i + 1u64
+        }
+    }
+    let tail: str = path[cut..path.len()].clone()
+    let name: str = tail.ascii_lower_str().clone()
+    if name.ends_with(".exe") { name[0u64..name.len() - 4u64].clone() } else { name }
+}
+
+/// What an agent is told it is typing into, so it writes commands that shell understands.
+priv fn bt_agent_shell(program: str) -> agent.Shell {
+    if program == "cmd" {
+        .Cmd
+    } else if program == "bash" || program == "sh" || program == "zsh" {
+        .Bash
+    } else if program == "wsl" {
+        .Wsl { distro: "" }
+    } else if program == "ssh" {
+        .PosixSsh
+    } else if program == "pwsh" {
+        .Pwsh
+    } else {
+        .PowerShell
+    }
+}
+
+/// Listens and publishes where, or returns why it can't.
+priv fn bt_agent_start(mut app: BtApp) -> str needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    let dir: str = bt_agent_dir()
+    let .Some(token) = bt_agent_token() else { return "No random source for the agent token" }
+    if dir.is_empty() {
+        return "APPDATA is not set"
+    }
+    try {
+        let server: agent.Server = agent.Server.open(BT_AGENT_PORT)?
+        app.agent_token = token
+        let config: agent.Config = bt_agent_config(app, agent.Server.port(server))
+        app.agent_servers.push(move server)
+        std.sys.Fs.make_dir_all(dir)?
+        let started: str = std.time.format_rfc3339(std.sys.Clock.wall())
+        let runtime: str = agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)
+        std.sys.Fs.write("${dir}\\runtime.json", std.bytes.of_str(runtime))?
+        ""
+    } catch {
+        _ => "Agent access could not start",
+    }
+}
+
+/// Applies the chosen mode and remembers it.
+priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    app.agent_mode = mode
+    if mode == 0u8 {
+        bt_agent_stop(mut app)
+    } else if app.agent_servers.is_empty() {
+        if !bt_agent_start(mut app).is_empty() {
+            app.agent_mode = 0u8
+            bt_agent_stop(mut app)
+        }
+    }
+    let dir: str = bt_agent_dir()
+    if !dir.is_empty() {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write("${dir}\\agent-mode", std.bytes.of_str(bt_agent_name(app.agent_mode)))?
+        } catch { _ => {} }
+    }
+    for i in 0u64..app.wins.len() {
+        app.wins[i].model.agent_mode = app.agent_mode
+        app.wins[i].model.dirty = true
+    }
+}
+
+priv fn bt_agent_session(app: BtApp, w: u64, p: u64) -> agent.Session {
+    let cwd: str = app.wins[w].model.panes[p].cwd.clone()
+    let program: str = app.wins[w].model.panes[p].program.clone()
+    agent.Session {
+        id: "t${app.wins[w].model.panes[p].mux_id}",
+        title: app.wins[w].model.panes[p].title.clone(),
+        kind: .Local { shell: bt_agent_shell(program), command: program.clone(), cwd: if cwd.is_empty() { .None } else { .Some(move cwd) } },
+        shell_type: bt_agent_shell(program),
+        status: if app.wins[w].model.panes[p].running { .Connected } else { .Exited { code: .None } },
+        cols: app.wins[w].model.panes[p].state.term.cols().to_u16(),
+        rows: app.wins[w].model.panes[p].state.term.rows().to_u16(),
+        output_seq: app.wins[w].model.panes[p].output.current_seq(),
+        has_sftp: false,
+        ai_active_recently: false,
+        created_at: "1970-01-01T00:00:00Z",
+    }
+}
+
+priv fn bt_agent_sessions(app: BtApp) -> Vec<agent.Session> {
+    let out = Vec.new<agent.Session>()
+    for w in 0u64..app.wins.len() {
+        for p in 0u64..app.wins[w].model.panes.len() {
+            out.push(bt_agent_session(app, w, p))
+        }
+    }
+    out
+}
+
+/// The window and pane of agent session `id`.
+priv fn bt_agent_find(app: BtApp, id: str) -> Option<(u64, u64)> {
+    for w in 0u64..app.wins.len() {
+        for p in 0u64..app.wins[w].model.panes.len() {
+            if "t${app.wins[w].model.panes[p].mux_id}" == id {
+                return .Some((w, p))
+            }
+        }
+    }
+    .None
+}
+
+priv fn bt_agent_screen(app: BtApp, w: u64, p: u64, tail: u64) -> agent.Screen {
+    let rows: u64 = app.wins[w].model.panes[p].state.term.rows()
+    let lines = Vec.new<str>()
+    for r in 0u64..rows {
+        lines.push(app.wins[w].model.panes[p].state.term.row_text(r))
+    }
+    let history: u64 = app.wins[w].model.panes[p].state.term.scrollback_len()
+    let above: u64 = if tail < history { tail } else { history }
+    let earlier = Vec.new<str>()
+    for r in history - above..history {
+        earlier.push(app.wins[w].model.panes[p].state.term.scrollback_row_text(r))
+    }
+    let cursor = app.wins[w].model.panes[p].state.term.cursor()
+    agent.Screen {
+        title: app.wins[w].model.panes[p].title.clone(),
+        cols: app.wins[w].model.panes[p].state.term.cols(),
+        rows,
+        display_offset: app.wins[w].model.panes[p].state.term.viewport_offset(),
+        alt_screen: app.wins[w].model.panes[p].state.term.is_alt_screen(),
+        cursor_col: cursor.col,
+        cursor_row: cursor.row,
+        lines: move lines,
+        scrollback_tail: if tail == 0u64 { .None } else { .Some(move earlier) },
+    }
+}
+
+priv fn bt_agent_output(app: BtApp, w: u64, p: u64, since: u64, max_bytes: u64, strip: bool) -> agent.Output {
+    let slice: termstream.OutputSlice = app.wins[w].model.panes[p].output.read_since(since, max_bytes, strip)
+    agent.Output {
+        from_seq: slice.from_seq,
+        next_seq: slice.next_seq,
+        dropped: slice.dropped,
+        truncated: slice.truncated,
+        text: slice.text.clone(),
+        raw_len: slice.raw_len,
+    }
+}
+
+/// The local shell an agent asks for by name (`cmd`, `bash`...) or id: its index in `shells`.
+priv fn bt_agent_pick_shell(shells: [winshells.Shell], wanted: str) -> Option<u64> {
+    let name: str = wanted.ascii_lower_str().clone()
+    for i in 0u64..shells.len() {
+        if shells[i].id.starts_with("ssh:") {
+            continue
+        }
+        if shells[i].id == wanted || bt_program_stem(shells[i].program) == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Whether `program` is a shell whose commands can be wrapped to learn when they end.
+priv fn bt_agent_can_exec(program: str) -> bool {
+    for shell in ["powershell", "pwsh", "cmd", "bash", "sh", "zsh", "wsl", "ssh"] {
+        if program == shell {
+            return true
+        }
+    }
+    false
+}
+
+priv fn bt_agent_open(mut app: BtApp, wanted: agent.LocalRequest, mux: view BtMux, now_ns: u64) -> agent.Response needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    // Refused rather than ignored: the agent would believe it got what it asked for.
+    if wanted.command.is_some() || !wanted.args.is_empty() {
+        return agent.open_failed("this app opens shells only: send the command with /exec or /input")
+    }
+    let shell: Option<u64> = match wanted.shell {
+        .None => .None,
+        .Some(name) => {
+            let found: Option<u64> = bt_agent_pick_shell(app.shells.view_of(), name)
+            if found.is_none() {
+                return agent.open_failed("no such shell: ${name}")
+            }
+            found
+        }
+    }
+    bt_agent_open_tab(mut app, shell, wanted.cwd, wanted.title, mux, now_ns)
+}
+
+/// Opens the saved session `saved_id` for an agent, in a tab the user sees.
+priv fn bt_agent_open_saved(mut app: BtApp, saved_id: str, name: Option<str>, mux: view BtMux, now_ns: u64) -> agent.Response needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    for i in 0u64..app.shells.len() {
+        if app.shells[i].id == "ssh:${saved_id}" {
+            return bt_agent_open_tab(mut app, .Some(i), .None, name, mux, now_ns)
+        }
+    }
+    agent.open_failed("no saved session with that id")
+}
+
+priv fn bt_agent_open_tab(mut app: BtApp, shell: Option<u64>, folder: Option<str>, name: Option<str>, mux: view BtMux, now_ns: u64) -> agent.Response needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.wins.is_empty() {
+        return agent.open_failed("no window is open")
+    }
+    let win_id: u64 = if bt_find_win_idx(app.wins.view_of(), app.focused_win_id).is_some() {
+        app.focused_win_id
+    } else {
+        app.wins[0u64].model.win_id
+    }
+    let cwd: str = match folder {
+        .Some(path) => path.clone(),
+        .None => bt_focused_cwd(app, win_id),
+    }
+    let mux_id: u64 = app.next_mux_id
+    bt_leave_home(mut app, win_id)
+    if !bt_open_tab_in(mut app, win_id, shell, cwd, mux, now_ns) {
+        return agent.open_failed("the shell did not start")
+    }
+    match bt_agent_find(app, "t${mux_id}") {
+        .Some((w, p)) => {
+            if name is .Some(title) {
+                app.wins[w].model.ws.tabs[app.wins[w].model.ws.active].title = .Some(dm_sanitize_title(title))
+            }
+            agent.session_response(bt_agent_session(app, w, p))
+        }
+        .None => agent.open_failed("the shell ended at once"),
+    }
+}
+
+/// Feeds the pending commands and waits what their terminals printed, answering the finished.
+priv fn bt_agent_progress(mut app: BtApp, now_ms: u64) needs { std.sys.Net, std.sys.Clock } {
+    for i in 0u64..app.agent_execs.len() {
+        let conn: u64 = app.agent_execs[i].conn
+        if !agent.Server.is_waiting(app.agent_servers[0u64], conn) {
+            app.agent_execs[i].done = true
+            continue
+        }
+        match bt_agent_find(app, "t${app.agent_execs[i].mux_id}") {
+            .Some((w, p)) => {
+                let fresh = app.wins[w].model.panes[p].output.bytes_since(app.agent_execs[i].seq)
+                let seq: u64 = app.wins[w].model.panes[p].output.current_seq()
+                app.agent_execs[i].seq = seq
+                if agent.Exec.feed(mut app.agent_execs[i].run, fresh.view_of(), seq, now_ms) is .Some(result) {
+                    agent.Server.reply(mut app.agent_servers[0u64], conn, agent.command_response(result))
+                    app.agent_execs[i].done = true
+                }
+            }
+            .None => {
+                let result = agent.Exec.finish(mut app.agent_execs[i].run, false, now_ms)
+                agent.Server.reply(mut app.agent_servers[0u64], conn, agent.command_response(result))
+                app.agent_execs[i].done = true
+            }
+        }
+    }
+    app.agent_execs.retain { job => !job.done }
+    for i in 0u64..app.agent_waits.len() {
+        let conn: u64 = app.agent_waits[i].conn
+        if !agent.Server.is_waiting(app.agent_servers[0u64], conn) {
+            app.agent_waits[i].done = true
+            continue
+        }
+        match bt_agent_find(app, "t${app.agent_waits[i].mux_id}") {
+            .Some((w, p)) => {
+                let fresh = app.wins[w].model.panes[p].output.bytes_since(app.agent_waits[i].seq)
+                let seq: u64 = app.wins[w].model.panes[p].output.current_seq()
+                app.agent_waits[i].seq = seq
+                if agent.Wait.feed(mut app.agent_waits[i].watch, fresh.view_of(), seq, now_ms) is .Some(result) {
+                    agent.Server.reply(mut app.agent_servers[0u64], conn, agent.wait_response(result))
+                    app.agent_waits[i].done = true
+                }
+            }
+            .None => {
+                let result = agent.Wait.finish(mut app.agent_waits[i].watch)
+                agent.Server.reply(mut app.agent_servers[0u64], conn, agent.wait_response(result))
+                app.agent_waits[i].done = true
+            }
+        }
+    }
+    app.agent_waits.retain { job => !job.done }
+}
+
+/// Answers the requests waiting this turn of the loop.
+priv fn bt_agent_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.agent_servers.is_empty() {
+        return
+    }
+    let mode: agent.Mode = if app.agent_mode == 2u8 { .FullAccess } else if app.agent_mode == 1u8 { .ReadOnly } else { .Paused }
+    let config: agent.Config = bt_agent_config(app, agent.Server.port(app.agent_servers[0u64]))
+    let waiting: Vec<agent.Pending> = agent.Server.poll(mut app.agent_servers[0u64], config, mode)
+    let now_ns: u64 = std.sys.Clock.now()
+    let now_ms: u64 = now_ns / 1000000u64
+    for request in waiting {
+        bt_agent_log(mut app, bt_agent_note(request.action), now_ns)
+        // Answered in a later turn, by `bt_agent_progress`.
+        match request.action {
+            .Exec { id, command, timeout_ms, max_bytes } => {
+                if bt_agent_find(app, id) is .Some((w, p)) && bt_agent_can_exec(app.wins[w].model.panes[p].program) {
+                    if bt_agent_token() is .Some(token) {
+                        let mux_id: u64 = app.wins[w].model.panes[p].mux_id
+                        let seq: u64 = app.wins[w].model.panes[p].output.current_seq()
+                        let shell: agent.Shell = bt_agent_shell(app.wins[w].model.panes[p].program)
+                        let run: agent.Exec = agent.Exec.new(shell, command, token[0u64..12u64].clone(), timeout_ms, max_bytes, seq, now_ms)
+                        let bytes = std.bytes.Bytes.new()
+                        bytes.push_str(agent.Exec.input(run))
+                        bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
+                        app.agent_execs.push(BtAgentExec { conn: request.conn, mux_id, seq, run: move run, done: false })
+                        continue
+                    }
+                }
+            }
+            .Wait { id, spec } => {
+                if bt_agent_find(app, id) is .Some((w, p)) {
+                    let watch: agent.Wait = agent.Wait.new(spec, app.wins[w].model.panes[p].output.current_seq(), now_ms)
+                    let seq: u64 = agent.Wait.seq(watch)
+                    app.agent_waits.push(BtAgentWait { conn: request.conn, mux_id: app.wins[w].model.panes[p].mux_id, seq, watch: move watch, done: false })
+                    continue
+                }
+            }
+            _ => {}
+        }
+        let reply: agent.Response = match request.action {
+            .Health => agent.health_response(config, mode, bt_agent_sessions(app).len()),
+            .ListSessions => {
+                let list: Vec<agent.Session> = bt_agent_sessions(app)
+                agent.sessions_response(list.view_of())
+            }
+            .ReadScreen { id, tail } => match bt_agent_find(app, id) {
+                .Some((w, p)) => agent.screen_response(bt_agent_screen(app, w, p, tail)),
+                .None => agent.session_not_found(id),
+            },
+            .ReadOutput { id, since, max_bytes, strip } => match bt_agent_find(app, id) {
+                .Some((w, p)) => agent.output_response(bt_agent_output(app, w, p, since, max_bytes, strip)),
+                .None => agent.session_not_found(id),
+            },
+            .SendInput { id, input } => match bt_agent_find(app, id) {
+                .Some((w, p)) => {
+                    let bytes = std.bytes.Bytes.new()
+                    bytes.push_str(input)
+                    bt_send_pty_bytes(mut app, app.wins[w].model.panes[p].mux_id, move bytes, mux)
+                    agent.input_response(id)
+                }
+                .None => agent.session_not_found(id),
+            },
+            .OpenLocal { request: wanted } => bt_agent_open(mut app, wanted, mux, now_ns),
+            .OpenSaved { saved_id, title } => bt_agent_open_saved(mut app, saved_id, title, mux, now_ns),
+            .CloseSession { id } => match bt_agent_find(app, id) {
+                .Some((w, p)) => {
+                    let win_id: u64 = app.wins[w].model.win_id
+                    let pane_id: PaneId = app.wins[w].model.panes[p].id
+                    bt_close_pane_force(mut app, win_id, pane_id, mux, now_ns)
+                    agent.closed_response(id)
+                }
+                .None => agent.session_not_found(id),
+            },
+            // Here only when they could not be started above.
+            .Exec { id, .. } => if bt_agent_find(app, id).is_some() {
+                agent.exec_failed("this terminal does not run a shell")
+            } else {
+                agent.session_not_found(id)
+            },
+            .Wait { id, .. } => agent.session_not_found(id),
+        }
+        agent.Server.reply(mut app.agent_servers[0u64], request.conn, reply)
+    }
+    bt_agent_progress(mut app, now_ms)
+}
+
+/// Calls kept for the AI Hub.
+priv const BT_AGENT_LOG: u64 = 50u64
+
+priv struct BtAgentCall {
+    at_ns: u64,
+    what: str,
+}
+
+/// What an agent asked for. Typed text is not kept: it could be a password.
+priv fn bt_agent_note(action: agent.Action) -> str {
+    match action {
+        .Health => "health",
+        .ListSessions => "list terminals",
+        .ReadScreen { id, .. } => "read screen ${id}",
+        .ReadOutput { id, .. } => "read output ${id}",
+        .SendInput { id, input } => "type ${input.len()} bytes in ${id}",
+        .Exec { id, command, .. } => "run in ${id}: ${command.replace("\n", " ")}",
+        .Wait { id, .. } => "wait for ${id}",
+        .OpenLocal { .. } => "open a terminal",
+        .OpenSaved { saved_id, .. } => "open saved session ${saved_id}",
+        .CloseSession { id } => "close ${id}",
+    }
+}
+
+priv fn bt_agent_log(mut app: BtApp, what: str, now_ns: u64) {
+    app.agent_calls.push(BtAgentCall { at_ns: now_ns, what: what.clone() })
+    if app.agent_calls.len() > BT_AGENT_LOG {
+        try { let _ = app.agent_calls.remove(0u64)? } catch { _ => {} }
+    }
+}
+
+priv fn bt_agent_ago(then_ns: u64, now_ns: u64) -> str {
+    let s: u64 = if now_ns > then_ns { (now_ns - then_ns) / 1000000000u64 } else { 0u64 }
+    if s < 60u64 { "${s}s" } else if s < 3600u64 { "${s / 60u64}m" } else { "${s / 3600u64}h" }
+}
+
+/// The AI Hub in the palette: what agents may do, the settings each assistant needs, and what
+/// they did. Row 0 is the header.
+priv fn bt_hub_rows(mode: u8, port: u16) -> Vec<str> {
+    let status: str = if mode == 0u8 { "Agents: off" } else { "Agents: ${bt_agent_name(mode)}, 127.0.0.1:${port}" }
+    let out: Vec<str> = [move status]
+    let names: [str; 3] = ["No access", "Let agents read terminals", "Let agents read, type and run"]
+    for i in 0u64..3u64 {
+        out.push(if mode.to_u64() == i { "\u{2713} ${names[i]}" } else { "${names[i]}" })
+    }
+    out.push("Copy setup for Claude Code")
+    out.push("Copy setup for OpenCode")
+    out.push("Copy setup for Cursor")
+    out.push("Copy the access token")
+    out.push("Recent activity")
+    out
+}
+
+priv fn bt_hub_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
+    let port: u16 = if app.agent_servers.is_empty() { 0u16 } else { agent.Server.port(app.agent_servers[0u64]) }
+    bt_drop_browser(mut app)
+    bt_manage_show(mut app, win_id, 8u8, bt_hub_rows(app.agent_mode, port))
+}
+
+priv fn bt_hub_copy(mut app: BtApp, win_id: u64, text: str, done: str) needs { ui.WindowHost } {
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        let _ = app.wins[wi].sh.clipboard_write(text)
+    }
+    bt_show_notice(mut app, win_id, done)
+}
+
+priv fn bt_hub_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    app.delete_step = 0u8
+    if row >= 1u64 && row <= 3u64 {
+        bt_agent_set(mut app, (row - 1u64).to_u8())
+        bt_hub_show(mut app, win_id)
+    } else if row >= 4u64 && row <= 6u64 {
+        let .Some(program) = bt_companion("ams-term-mcp.exe") else {
+            bt_show_notice(mut app, win_id, "ams-term-mcp.exe was not found next to ams-term")
+            return
+        }
+        let client: mcp.Client = if row == 4u64 { .ClaudeCode } else if row == 5u64 { .OpenCode } else { .Cursor }
+        let note: str = if app.agent_mode == 0u8 { " Agents are off now: they will only see saved sessions." } else { "" }
+        bt_hub_copy(mut app, win_id, mcp.client_config(client, "ams-term", program), "Copied. Paste it in the assistant's MCP settings.${note}")
+    } else if row == 7u64 {
+        if app.agent_token.is_empty() {
+            bt_show_notice(mut app, win_id, "There is no token while agents are off")
+        } else {
+            let token: str = app.agent_token.clone()
+            bt_hub_copy(mut app, win_id, token, "Copied the token. It changes each time access starts.")
+        }
+    } else if row == 8u64 {
+        let rows: Vec<str> = [if app.agent_calls.is_empty() { "No agent has called yet" } else { "Recent agent calls" }]
+        let now_ns: u64 = std.sys.Clock.now()
+        for i in 0u64..app.agent_calls.len() {
+            let n: u64 = app.agent_calls.len() - 1u64 - i
+            rows.push("${bt_agent_ago(app.agent_calls[n].at_ns, now_ns)}  ${app.agent_calls[n].what}")
+        }
+        app.keymap.browser_titles = move rows
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            bt_open_palette(mut app.wins[wi], app.keymap)
+        }
+    }
+}

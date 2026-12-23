@@ -1,0 +1,787 @@
+{
+ "updated": "24/12/2026 00:30",
+ "components": [
+  {
+   "name": "ams-core",
+   "desc": "Lógica pura: sesiones, ajustes, ANSI, SFTP tree",
+   "modules": [
+    {
+     "name": "ansi",
+     "lines": 146,
+     "state": "hecho",
+     "note": ""
+    },
+    {
+     "name": "backup",
+     "lines": 148,
+     "state": "hecho",
+     "note": "Librería blood-backup: copia diaria al arrancar y restaurar desde la paleta."
+    },
+    {
+     "name": "echo_filter",
+     "lines": 207,
+     "state": "hecho",
+     "note": ""
+    },
+    {
+     "name": "lib",
+     "lines": 32,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "output_ring",
+     "lines": 207,
+     "state": "hecho",
+     "note": ""
+    },
+    {
+     "name": "runtime_info",
+     "lines": 59,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "session",
+     "lines": 1719,
+     "state": "curso",
+     "note": "blood-sessions lee, añade, edita y borra sesiones; se gestionan desde la app."
+    },
+    {
+     "name": "sftp",
+     "lines": 259,
+     "state": "curso",
+     "note": "Parte en blood-sftp."
+    },
+    {
+     "name": "sftp_tree",
+     "lines": 523,
+     "state": "hecho",
+     "note": "En la librería blood-sftp."
+    },
+    {
+     "name": "snippets",
+     "lines": 399,
+     "state": "hecho",
+     "note": "Librería blood-snippets; se pegan, guardan, editan y borran desde la paleta."
+    },
+    {
+     "name": "storage",
+     "lines": 1788,
+     "state": "curso",
+     "note": "sessions.toml con copia de seguridad; importa ~/.ssh/config e importa y exporta el JSON de la versión Rust."
+    },
+    {
+     "name": "terminal",
+     "lines": 755,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "tunnel",
+     "lines": 31,
+     "state": "hecho",
+     "note": "Librería blood-tunnel."
+    },
+    {
+     "name": "update",
+     "lines": 97,
+     "state": "hecho",
+     "note": "Librería blood-update. No conectada (no hay releases)."
+    }
+   ]
+  },
+  {
+   "name": "ams-pty",
+   "desc": "Shells locales (ConPTY) y WSL",
+   "modules": [
+    {
+     "name": "lib",
+     "lines": 911,
+     "state": "curso",
+     "note": "ConPTY vía pkg/pty; librería blood-winshells y selector en la paleta."
+    },
+    {
+     "name": "wsl_files",
+     "lines": 276,
+     "state": "pend",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "name": "ams-ssh",
+   "desc": "SSH, SFTP, known_hosts, túneles",
+   "modules": [
+    {
+     "name": "auth",
+     "lines": 455,
+     "state": "curso",
+     "note": "La hace ssh.exe; sin contraseñas guardadas."
+    },
+    {
+     "name": "handler",
+     "lines": 164,
+     "state": "pend",
+     "note": "Depende de russh."
+    },
+    {
+     "name": "known_hosts",
+     "lines": 563,
+     "state": "pend",
+     "note": "Lo gestiona OpenSSH con su propio archivo."
+    },
+    {
+     "name": "lib",
+     "lines": 15,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "sftp",
+     "lines": 501,
+     "state": "hecho",
+     "note": "Librería blood-sftp y navegador en la paleta (entrar y descargar). Sube, crea carpetas, renombra y borra con confirmación."
+    },
+    {
+     "name": "transport",
+     "lines": 483,
+     "state": "hecho",
+     "note": "Se usa ssh.exe de Windows. Probado contra un servidor SSH real en local."
+    },
+    {
+     "name": "tunnel",
+     "lines": 233,
+     "state": "hecho",
+     "note": "ssh -L en su propia pestaña. Probado con tráfico real. La pestaña dice cuántas conexiones lleva. Sin contador de bytes."
+    }
+   ]
+  },
+  {
+   "name": "ams-mcp",
+   "desc": "Servidor MCP y cliente HTTP",
+   "modules": [
+    {
+     "name": "build",
+     "lines": 15,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "http_client",
+     "lines": 603,
+     "state": "hecho",
+     "note": "Cliente en blood-agent."
+    },
+    {
+     "name": "lib",
+     "lines": 5,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "main",
+     "lines": 601,
+     "state": "curso",
+     "note": "ams-term-mcp: sesiones, snippets y terminales (abrir, leer, escribir, ejecutar, esperar). También abre sesiones SSH guardadas y mueve archivos por SFTP."
+    },
+    {
+     "name": "mcp",
+     "lines": 272,
+     "state": "curso",
+     "note": "Librería blood-mcp (protocolo y herramientas)."
+    },
+    {
+     "name": "tests/integration",
+     "lines": 558,
+     "state": "pend",
+     "note": ""
+    }
+   ]
+  },
+  {
+   "name": "ams-agent",
+   "desc": "API de control para agentes",
+   "modules": [
+    {
+     "name": "lib",
+     "lines": 3561,
+     "state": "curso",
+     "note": "Librería blood-agent; en la app, listar, leer, escribir, ejecutar, esperar, abrir y cerrar."
+    }
+   ]
+  },
+  {
+   "name": "ams-app",
+   "desc": "Ventana, terminal, editor, paneles",
+   "modules": [
+    {
+     "name": "build",
+     "lines": 15,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "actions",
+     "lines": 568,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "app",
+     "lines": 10166,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "app/sftp_ops",
+     "lines": 428,
+     "state": "hecho",
+     "note": "Descargas y subidas en segundo plano, de una en una, con cancelar."
+    },
+    {
+     "name": "backdrop",
+     "lines": 169,
+     "state": "hecho",
+     "note": "Librería blood-backdrop: ocho fondos, aleatorio o propio, con editor en Ajustes."
+    },
+    {
+     "name": "columns",
+     "lines": 108,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "editor",
+     "lines": 4925,
+     "state": "curso",
+     "note": "Editor de terminal (blood-editor + blood-edit) en una pestaña. Con resaltado de sintaxis. Edita archivos del servidor y los sube al guardar. Se abre junto al terminal o en una pestaña."
+    },
+    {
+     "name": "filesearch",
+     "lines": 202,
+     "state": "hecho",
+     "note": "Librería blood-filesearch: buscar y filtrar líneas en archivos enormes desde el editor."
+    },
+    {
+     "name": "fonts",
+     "lines": 158,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "home",
+     "lines": 846,
+     "state": "curso",
+     "note": "Pantalla de inicio con buscador, shells y sesiones."
+    },
+    {
+     "name": "keymap",
+     "lines": 338,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "logtime",
+     "lines": 215,
+     "state": "hecho",
+     "note": "Librería blood-logtime; Ctrl+G en el editor va a una hora del log, también en archivos enormes."
+    },
+    {
+     "name": "main",
+     "lines": 254,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "menu",
+     "lines": 164,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "modals",
+     "lines": 5505,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "pixel_icons",
+     "lines": 1462,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "sftp_view",
+     "lines": 223,
+     "state": "hecho",
+     "note": "Panel a la derecha de los terminales. Conectar y transferir no bloquean la ventana."
+    },
+    {
+     "name": "sidebar",
+     "lines": 4379,
+     "state": "curso",
+     "note": "Barra con herramientas, shells y sesiones SSH. Con carpetas."
+    },
+    {
+     "name": "signal_icons",
+     "lines": 470,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "split_pane",
+     "lines": 414,
+     "state": "pend",
+     "note": ""
+    },
+    {
+     "name": "syntax",
+     "lines": 1852,
+     "state": "hecho",
+     "note": "Librería blood-highlight, usada por el editor. Escáneres propios, sin las gramáticas de syntect."
+    },
+    {
+     "name": "terminal_widget",
+     "lines": 3231,
+     "state": "curso",
+     "note": "Lo cubre pkg/ui/terminal. Falta paridad."
+    },
+    {
+     "name": "theme",
+     "lines": 1328,
+     "state": "hecho",
+     "note": "Los 21 temas de la versión Rust; importa el elegido allí."
+    },
+    {
+     "name": "tiling",
+     "lines": 1073,
+     "state": "hecho",
+     "note": "Dividir, redimensionar, mover paneles, sacarlos a una pestaña y juntar pestañas; también arrastrando con Ctrl+Alt."
+    },
+    {
+     "name": "watch",
+     "lines": 147,
+     "state": "hecho",
+     "note": "Librería blood-sessionwatch: avisa de comandos largos y reabre conexiones SSH cortadas."
+    },
+    {
+     "name": "welcome",
+     "lines": 286,
+     "state": "hecho",
+     "note": "Bienvenida la primera vez y nota de novedades al cambiar de versión."
+    },
+    {
+     "name": "winfx",
+     "lines": 158,
+     "state": "pend",
+     "note": ""
+    }
+   ]
+  }
+ ],
+ "checklists": [
+  {
+   "title": "Toolchain de Blood en Windows",
+   "items": [
+    {
+     "text": "Worktree y rama port/blood",
+     "done": true
+    },
+    {
+     "text": "Blood 0.0.19 en WSL (Ubuntu 24.04)",
+     "done": true
+    },
+    {
+     "text": "LLVM 23 y PowerShell 7 portables",
+     "done": true
+    },
+    {
+     "text": "IR del compilador para Windows (279 shards)",
+     "done": true
+    },
+    {
+     "text": "blood0.exe compilado y enlazado",
+     "done": true
+    },
+    {
+     "text": "blood.exe definitivo",
+     "done": true
+    },
+    {
+     "text": "std-store precompilada",
+     "done": true
+    }
+   ]
+  },
+  {
+   "title": "Primera ventana usable",
+   "items": [
+    {
+     "text": "Compilar bterm (app de ejemplo de Blood)",
+     "done": true
+    },
+    {
+     "text": "Ventana ams-term con pkg/ui",
+     "done": true
+    },
+    {
+     "text": "Terminal local PowerShell por ConPTY",
+     "done": true
+    },
+    {
+     "text": "Pestañas",
+     "done": true
+    },
+    {
+     "text": "Paneles divididos",
+     "done": true
+    },
+    {
+     "text": "Detección de shells: pwsh, cmd, Git Bash, WSL",
+     "done": true
+    },
+    {
+     "text": "Menú para elegir shell al abrir pestaña (paleta)",
+     "done": true
+    }
+   ]
+  },
+  {
+   "title": "Librerías independientes (repos locales, v0.1.0)",
+   "items": [
+    {
+     "text": "blood-sftp: cliente SFTP sobre OpenSSH",
+     "done": true
+    },
+    {
+     "text": "blood-termstream: ANSI, búfer de salida, filtro de eco",
+     "done": true
+    },
+    {
+     "text": "blood-snippets: comandos con parámetros",
+     "done": true
+    },
+    {
+     "text": "blood-logtime: buscar por hora en logs",
+     "done": true
+    },
+    {
+     "text": "blood-winshells: shells instaladas en Windows",
+     "done": true
+    },
+    {
+     "text": "blood-sessions: sesiones SSH guardadas",
+     "done": true
+    },
+    {
+     "text": "blood-mcp: servidor MCP por stdio",
+     "done": true
+    },
+    {
+     "text": "blood-editor: núcleo de editor",
+     "done": true
+    },
+    {
+     "text": "blood-settings: ajustes y temas",
+     "done": true
+    },
+    {
+     "text": "blood-update: comprobar versiones",
+     "done": true
+    },
+    {
+     "text": "blood-backup: copias diarias",
+     "done": true
+    },
+    {
+     "text": "blood-edit: editor de terminal",
+     "done": true
+    },
+    {
+     "text": "blood-highlight: resaltado de sintaxis",
+     "done": true
+    },
+    {
+     "text": "blood-agent: API local para agentes",
+     "done": true
+    },
+    {
+     "text": "blood-tunnel: túneles SSH",
+     "done": true
+    },
+    {
+     "text": "blood-sessionwatch: comandos largos y reconexión",
+     "done": true
+    },
+    {
+     "text": "blood-filesearch: buscar en archivos enormes",
+     "done": true
+    },
+    {
+     "text": "blood-backdrop: fondos de color",
+     "done": true
+    },
+    {
+     "text": "Publicadas en GitHub",
+     "done": false
+    }
+   ]
+  },
+  {
+   "title": "Cumplir cada estándar, leído de su documento",
+   "items": [
+    {
+     "text": "SFTP versión 3 (draft-ietf-secsh-filexfer-02)",
+     "done": true
+    },
+    {
+     "text": "MCP 2026-07-28 y las cuatro versiones anteriores",
+     "done": true
+    },
+    {
+     "text": "JSON-RPC 2.0",
+     "done": true
+    },
+    {
+     "text": "HTTP/1.1 (RFC 9112 y 9110)",
+     "done": true
+    },
+    {
+     "text": "Secuencias de terminal (ECMA-48 y xterm)",
+     "done": true
+    },
+    {
+     "text": "ssh_config(5), comparado con ssh -G",
+     "done": true
+    },
+    {
+     "text": "Túneles y direcciones de ssh(1)",
+     "done": true
+    },
+    {
+     "text": "Orden de versiones (SemVer 2.0)",
+     "done": true
+    },
+    {
+     "text": "Volver a probar la app completa con estas librerías",
+     "done": false
+    }
+   ]
+  },
+  {
+   "title": "Paridad con la versión Rust",
+   "items": [
+    {
+     "text": "Abrir las sesiones SSH guardadas desde la paleta",
+     "done": true
+    },
+    {
+     "text": "Snippets desde la paleta",
+     "done": true
+    },
+    {
+     "text": "Tema Mono Ice por defecto",
+     "done": true
+    },
+    {
+     "text": "Explorar y descargar archivos remotos (paleta)",
+     "done": true
+    },
+    {
+     "text": "Subir, borrar y renombrar remotos",
+     "done": true
+    },
+    {
+     "text": "Instalador por usuario (install.ps1), con prueba",
+     "done": true
+    },
+    {
+     "text": "Barra lateral básica (Ctrl+Shift+B)",
+     "done": true
+    },
+    {
+     "text": "Tests de la app: 93 de 93",
+     "done": true
+    },
+    {
+     "text": "Prueba de la ventana real: 61 comprobaciones",
+     "done": true
+    },
+    {
+     "text": "Túneles SSH",
+     "done": true
+    },
+    {
+     "text": "Editar archivos del servidor y subirlos al guardar",
+     "done": true
+    },
+    {
+     "text": "Editor junto al terminal",
+     "done": true
+    },
+    {
+     "text": "Copia diaria de la configuración",
+     "done": true
+    },
+    {
+     "text": "Reconexión SSH automática y aviso de comandos largos",
+     "done": true
+    },
+    {
+     "text": "Ir a una hora en un log",
+     "done": true
+    },
+    {
+     "text": "Seguir un log mientras crece",
+     "done": true
+    },
+    {
+     "text": "Mover paneles y juntar pestañas, también con el ratón",
+     "done": true
+    },
+    {
+     "text": "Bienvenida la primera vez",
+     "done": true
+    },
+    {
+     "text": "Archivos enormes: ver, buscar y filtrar líneas",
+     "done": true
+    },
+    {
+     "text": "Archivos remotos por MCP",
+     "done": true
+    },
+    {
+     "text": "Contraseñas guardadas",
+     "done": false
+    },
+    {
+     "text": "Pantalla Home, carpetas y acceso para agentes",
+     "done": true
+    },
+    {
+     "text": "Gestionar sesiones y elegir archivo desde la barra",
+     "done": true
+    },
+    {
+     "text": "Los 21 temas de la versión Rust",
+     "done": true
+    },
+    {
+     "text": "Borrar sesiones y guardar snippets",
+     "done": true
+    },
+    {
+     "text": "Editor de archivos en una pestaña",
+     "done": true
+    },
+    {
+     "text": "Guardar sesión SSH desde el portapapeles",
+     "done": true
+    },
+    {
+     "text": "Las seis librerías compilan desde un proyecto externo",
+     "done": true
+    },
+    {
+     "text": "Servidor MCP que maneja terminales",
+     "done": true
+    },
+    {
+     "text": "Ajustes y sesiones persistentes",
+     "done": false
+    },
+    {
+     "text": "Agentes: ejecutar, esperar, abrir y cerrar terminales",
+     "done": true
+    },
+    {
+     "text": "Editor con resaltado de sintaxis",
+     "done": true
+    },
+    {
+     "text": "Editar y borrar snippets",
+     "done": true
+    },
+    {
+     "text": "Importar ~/.ssh/config; importar y exportar sesiones",
+     "done": true
+    },
+    {
+     "text": "Transferencias sin bloquear la ventana",
+     "done": true
+    },
+    {
+     "text": "Terminal SSH, archivos, túnel, MCP y reconexión contra un servidor SSH real (local)",
+     "done": true
+    },
+    {
+     "text": "SSH con contraseña, escrita en el terminal",
+     "done": true
+    },
+    {
+     "text": "Fondos de color, con editor",
+     "done": true
+    },
+    {
+     "text": "Nota de novedades",
+     "done": true
+    },
+    {
+     "text": "Panel de archivos remoto acoplado",
+     "done": true
+    },
+    {
+     "text": "AI Hub: permisos, configuración y actividad",
+     "done": true
+    },
+    {
+     "text": "Actualizaciones automáticas",
+     "done": false
+    }
+   ]
+  }
+ ],
+ "log": [
+  "Leídas las normas de SFTP, MCP, JSON-RPC, HTTP, ssh_config y terminal; corregido lo que no se cumplía, con tests, en seis librerías.",
+  "Fondos de color (blood-backdrop), contador de túneles, conexión SFTP en segundo plano, nota de novedades y editor de fondos.",
+  "Prueba contra un servidor SSH real en local: 26 comprobaciones.",
+  "Arrastrar paneles con el ratón y pantalla de bienvenida.",
+  "Mover paneles, juntar pestañas y seguir un log mientras crece.",
+  "Archivos de más de 10 MB: abrir para leer, buscar y filtrar líneas (blood-filesearch).",
+  "Reconexión SSH, aviso de comandos largos (blood-sessionwatch) e ir a una hora en los logs.",
+  "Copia diaria de la configuración y restaurar desde la paleta.",
+  "Editor junto al terminal y archivos remotos por MCP.",
+  "Los agentes pueden abrir las sesiones SSH guardadas.",
+  "Editar archivos del servidor desde el panel, con aviso si alguien los cambió.",
+  "AI Hub y servidor MCP que maneja los terminales abiertos.",
+  "Túneles SSH en una pestaña (librería blood-tunnel).",
+  "Transferencias en segundo plano con cancelar, editar snippets, importar ~/.ssh/config e importar y exportar sesiones.",
+  "Panel de archivos acoplado y agentes con exec, wait, abrir y cerrar terminales.",
+  "Pantalla Home, carpetas en la barra y API local para agentes (librería blood-agent, apagada por defecto).",
+  "Probada la ventana real con clics y teclado; corregidos títulos de pestaña, rutas y errores cortados. test-all.ps1 lo lanza todo.",
+  "Resaltado de sintaxis en el editor (blood-highlight) y búsqueda rápida en blood-editor.",
+  "Editor de terminal (blood-edit) integrado: Edit File en la paleta.",
+  "Cuatro subagentes: blood-editor, blood-settings, blood-update y blood-backup (86 tests, revisados). Temas Rust, borrar sesiones y guardar snippets en la app.",
+  "Librería blood-mcp y servidor ams-term-mcp, probado por la entrada estándar.",
+  "Guardar sesiones desde la app; las seis librerías compilan como dependencias en un proyecto aparte.",
+  "Barra lateral con shells y sesiones SSH; la app real arranca y lanza PowerShell.",
+  "Archivos remotos: subir, nueva carpeta, renombrar y borrar. Instalador por usuario.",
+  "Archivos remotos: entrar en carpetas y descargar desde la paleta, probado contra un sftp-server real.",
+  "Tema Mono Ice por defecto y snippets en la paleta.",
+  "Los 10 fallos de configuración eran por usar /tmp en Windows: los 68 tests pasan.",
+  "Las sesiones SSH guardadas en ams-term salen en la paleta (librería blood-sessions).",
+  "Selector de shell en la paleta.",
+  "Cada módulo portado pasa a ser una librería en su propio repositorio.",
+  "Primera ventana: ams-term.exe (base bterm) con pestañas, paneles y PowerShell por defecto.",
+  "Detección de shells portada; 16 de 16 tests de core en verde.",
+  "App: 57 tests pasan y 10 de configuración fallan igual que en bterm original.",
+  "ansi, output_ring y echo_filter compilan y pasan 12 de 12 tests.",
+  "blood.exe y std-store construidos en Windows.",
+  "Creado el dashboard.",
+  "Portados a Blood ansi, output_ring y echo_filter con sus tests. Pendientes de compilar.",
+  "blood0.exe enlazado en Windows a partir de 279 objetos.",
+  "Creada la rama port/blood en un worktree aparte; el código Rust no se toca."
+ ]
+}

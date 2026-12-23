@@ -1,0 +1,123 @@
+namespace amstermmcp
+
+priv const NO_ARGS: str = "{\"type\":\"object\",\"properties\":{}}"
+
+/// The text of a file in ams-term's config folder, `.None` when it doesn't exist.
+priv fn config_text(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { mcp.ToolError } {
+    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
+    let path: str = "$appdata\\amstech\\ams-term\\config\\$name"
+    try {
+        if appdata.is_empty() || !std.sys.Fs.exists(path)? {
+            .None
+        } else {
+            .Some(std.sys.Fs.read_text(path)?)
+        }
+    } catch {
+        _ => fail mcp.ToolError { message: "$name could not be read" },
+    }
+}
+
+priv fn saved_snippets() -> Vec<snippets.Snippet> needs { std.sys.Env, std.sys.Fs } fails { mcp.ToolError } {
+    let store: snippets.Store = if config_text("snippets.toml")? is .Some(text) {
+        try { snippets.Store.from_toml(text)? } catch {
+            snippets.Invalid { message } => fail mcp.ToolError { message: message.clone() },
+        }
+    } else {
+        snippets.Store.default_seeded()
+    }
+    let snippets.Store { snippets: list } = move store
+    move list
+}
+
+priv fn saved_sessions() -> Vec<sessions.Session> needs { std.sys.Env, std.sys.Fs } fails { mcp.ToolError } {
+    let .Some(text) = config_text("sessions.toml")? else { return [] }
+    try { sessions.parse(text)? } catch {
+        sessions.Invalid { message } => fail mcp.ToolError { message: message.clone() },
+    }
+}
+
+priv fn list_sessions() -> str needs { std.sys.Env, std.sys.Fs } fails { mcp.ToolError } {
+    let out: str = ""
+    for s in saved_sessions()? {
+        let user: str = if s.username.is_empty() { "" } else { "${s.username}@" }
+        out.push("[${s.id}] ${s.name}: ${s.protocol} ${user}${s.host}:${s.port}\n")
+    }
+    if out.is_empty() { "No saved sessions." } else { out }
+}
+
+priv fn list_snippets() -> str needs { std.sys.Env, std.sys.Fs } fails { mcp.ToolError } {
+    let out: str = ""
+    for s in saved_snippets()? {
+        out.push("${s.name} [${s.category}]: ${s.command}\n")
+    }
+    if out.is_empty() { "No snippets." } else { out }
+}
+
+/// The command of the snippet named `name`, with `values` and defaults filled in.
+priv fn render_snippet(arguments: str) -> str needs { std.sys.Env, std.sys.Fs } fails { mcp.ToolError } {
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(arguments)?) } catch { _ => .None }
+    let .Some(request) = move parsed else { fail mcp.ToolError { message: "arguments are not JSON" } }
+    let name: str = match request.get_view("name") {
+        .Some(value) => value.as_str() ?? "",
+        .None => "",
+    }
+    for s in saved_snippets()? {
+        if s.name == name {
+            let values: Map<str, str> = Map.new()
+            if request.get_view("values") is .Some(given) {
+                for param in snippets.params(s.command) {
+                    if given.get_view(param.name) is .Some(value) {
+                        if value.as_str() is .Some(text) {
+                            values.insert(param.name.clone(), text)
+                        }
+                    }
+                }
+            }
+            return snippets.render(s.command, values)
+        }
+    }
+    fail mcp.ToolError { message: "no snippet named '$name'" }
+}
+
+priv layer mcp.Tools.AmsTerm(): mcp.Tools needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, sftp.WinPipeSys } {
+    fn list() -> Vec<mcp.Tool> {
+        let out: Vec<mcp.Tool> = [
+            mcp.Tool { name: "list_saved_sessions", description: "Saved SSH sessions: id, name, user, host and port", input_schema: NO_ARGS.clone() },
+            mcp.Tool { name: "list_snippets", description: "Saved command snippets", input_schema: NO_ARGS.clone() },
+            mcp.Tool {
+                name: "render_snippet",
+                description: "Fill a snippet's {{parameters}} and return the command (it is not run)",
+                input_schema: "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"values\":{\"type\":\"object\"}},\"required\":[\"name\"]}",
+            },
+        ]
+        for t in terminal_tools() {
+            out.push(t.clone())
+        }
+        for t in file_tools() {
+            out.push(t.clone())
+        }
+        out
+    }
+    fn call(name: str, arguments: str) -> str fails { mcp.ToolError } {
+        if call_terminal(name, arguments)? is .Some(answer) {
+            return answer.clone()
+        }
+        if call_file(name, arguments)? is .Some(answer) {
+            return answer.clone()
+        }
+        if name == "list_saved_sessions" {
+            list_sessions()?
+        } else if name == "list_snippets" {
+            list_snippets()?
+        } else {
+            render_snippet(arguments)?
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sftp.WinPipeSys, mcp.Tools.AmsTerm() } {
+        try { mcp.serve("ams-term", "0.0.1")? } catch { std.sys.IoError { .. } => return 1 }
+    }
+    0
+}

@@ -1,0 +1,163 @@
+/// The tools that act on the files of a saved SSH session's server. Each call makes its own
+/// connection with the user's keys, and follows the permission chosen in ams-term.
+namespace amstermmcp
+
+/// Most bytes returned as text, and moved in one call.
+priv const READ_MAX: u64 = 1048576u64
+priv const MOVE_MAX: u64 = 104857600u64
+
+priv fn file_tools() -> Vec<mcp.Tool> {
+    let id: str = prop("saved_id", "string", "Saved SSH session id, from list_saved_sessions. It must work without typing a password")
+    let path: str = prop("path", "string", "Remote path")
+    let local: str = prop("local_path", "string", "Local file path")
+    let remote: str = prop("remote_path", "string", "Remote file path")
+    let replace: str = prop("overwrite", "boolean", "Replace the file if it exists (default false)")
+    let need: str = "\"saved_id\",\"path\""
+    [
+        tool("sftp_list", "List a remote folder", "$id,$path", need),
+        tool("sftp_read", "Read a remote text file", "$id,$path,${prop("max_bytes", "integer", "Largest file to read (default 65536, at most 1048576)")}", need),
+        tool("sftp_write", "Write text to a remote file", "$id,$path,${prop("content", "string", "The whole new content")},$replace", "$need,\"content\""),
+        tool("sftp_upload", "Upload a local file (at most 100 MB)", "$id,$local,$remote,$replace", "\"saved_id\",\"local_path\",\"remote_path\""),
+        tool("sftp_download", "Download a remote file (at most 100 MB)", "$id,$remote,$local,$replace", "\"saved_id\",\"remote_path\",\"local_path\""),
+        tool("sftp_mkdir", "Create a remote folder", "$id,$path", need),
+        tool("sftp_delete", "Delete a remote file, or an empty folder with is_dir", "$id,$path,${prop("is_dir", "boolean", "Delete an empty folder instead of a file")}", need),
+    ]
+}
+
+priv fn text_of(arguments: std.json.Value, key: str) -> str fails { mcp.ToolError } {
+    let found: str = match arguments.get_view(key) {
+        .Some(value) => value.as_str() ?? "",
+        .None => "",
+    }
+    if found.is_empty() {
+        fail mcp.ToolError { message: "missing '$key'" }
+    }
+    found
+}
+
+priv fn flag_of(arguments: std.json.Value, key: str) -> bool {
+    match arguments.get_view(key) {
+        .Some(value) => match value { .Bool { value: on } => on, _ => false },
+        .None => false,
+    }
+}
+
+priv fn sftp_message(e: sftp.SftpError) -> str {
+    match e {
+        .Status { message, .. } => "server: $message",
+        .Protocol { message } => "protocol: $message",
+        .Transport { message } => "connection: $message",
+    }
+}
+
+/// Fails when `path` exists and the caller did not ask to replace it.
+priv fn keep_existing(mut c: sftp.Client, path: str, arguments: std.json.Value) needs { sftp.Stream } fails { mcp.ToolError, sftp.SftpError } {
+    if flag_of(arguments, "overwrite") {
+        return
+    }
+    let found: bool = try { let _ = c.stat(path)?; true } catch {
+        // 2: no such file.
+        sftp.SftpError.Status { code, message } => if code == 2u32 { false } else { fail sftp.SftpError.Status { code, message: message.clone() } },
+        _ => ?
+    }
+    if found {
+        fail mcp.ToolError { message: "$path exists: set 'overwrite' to replace it" }
+    }
+}
+
+/// Runs file tool `name` over an open connection.
+priv fn file_action(name: str, arguments: std.json.Value) -> str needs { sftp.Stream, std.sys.Fs } fails { mcp.ToolError, sftp.SftpError, std.sys.IoError } {
+    let c: sftp.Client = sftp.Client.connect()?
+    if name == "sftp_list" {
+        let out: str = ""
+        for entry in c.list_dir(text_of(arguments, "path")?)? {
+            let kind: str = if entry.attrs.is_dir() { "/" } else if entry.attrs.is_symlink() { "@" } else { "  ${entry.attrs.size ?? 0u64} bytes" }
+            out.push("${entry.name}$kind\n")
+        }
+        return if out.is_empty() { "Empty folder." } else { out }
+    }
+    if name == "sftp_read" {
+        let max: u64 = std.num.clamp(number(arguments, "max_bytes", 65536u64), 1u64, READ_MAX)
+        let data: Vec<u8> = c.read_file(text_of(arguments, "path")?, max)?
+        return std.text.from_utf8_lossy(data)
+    }
+    if name == "sftp_write" {
+        let path: str = text_of(arguments, "path")?
+        // Empty content is fine, but it must be there.
+        let .Some(field) = arguments.get_view("content") else { fail mcp.ToolError { message: "missing 'content'" } }
+        let .Some(content) = field.as_str() else { fail mcp.ToolError { message: "'content' is not text" } }
+        keep_existing(mut c, path, arguments)?
+        c.write_file(path, std.bytes.of_str(content))?
+        return "Wrote ${content.len()} bytes to $path"
+    }
+    if name == "sftp_upload" {
+        let path: str = text_of(arguments, "remote_path")?
+        let local: str = text_of(arguments, "local_path")?
+        if std.sys.Fs.stat(local)?.len > MOVE_MAX {
+            fail mcp.ToolError { message: "the file is larger than 100 MB" }
+        }
+        keep_existing(mut c, path, arguments)?
+        let data: Vec<u8> = std.sys.Fs.read(local)?
+        c.write_file(path, data.view_of())?
+        return "Uploaded ${data.len()} bytes to $path"
+    }
+    if name == "sftp_download" {
+        let local: str = text_of(arguments, "local_path")?
+        if !flag_of(arguments, "overwrite") && std.sys.Fs.exists(local)? {
+            fail mcp.ToolError { message: "$local exists: set 'overwrite' to replace it" }
+        }
+        let data: Vec<u8> = c.read_file(text_of(arguments, "remote_path")?, MOVE_MAX)?
+        std.sys.Fs.write(local, data)?
+        return "Downloaded ${data.len()} bytes to $local"
+    }
+    let path: str = text_of(arguments, "path")?
+    if name == "sftp_mkdir" {
+        c.make_dir(path)?
+        return "Created $path"
+    }
+    if flag_of(arguments, "is_dir") { c.remove_dir(path)? } else { c.remove_file(path)? }
+    "Deleted $path"
+}
+
+/// Fails unless the user allows `name` now, as ams-term itself says.
+priv fn check_allowed(name: str) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock } fails { mcp.ToolError } {
+    let health: str = api("GET", "/health", "", 10000u64)?
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(health)?) } catch { _ => .None }
+    let mode: str = ""
+    if parsed is .Some(value) {
+        if value.get_view("permission_mode") is .Some(field) {
+            mode = field.as_str() ?? ""
+        }
+    }
+    let reads: bool = name == "sftp_list" || name == "sftp_read"
+    if mode != "full_access" && !(reads && mode == "read_only") {
+        fail mcp.ToolError { message: "not allowed: the user can give full access in ams-term, AI Hub" }
+    }
+}
+
+/// Whether `name` is one of these tools, and its answer.
+priv fn call_file(name: str, text: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, sftp.WinPipeSys } fails { mcp.ToolError } {
+    if !name.starts_with("sftp_") {
+        return .None
+    }
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { _ => .None }
+    let .Some(arguments) = move parsed else { fail mcp.ToolError { message: "arguments are not JSON" } }
+    check_allowed(name)?
+    let wanted: str = text_of(arguments, "saved_id")?
+    for s in saved_sessions()? {
+        if s.id != wanted {
+            continue
+        }
+        let .Some(target) = sessions.target(s) else { fail mcp.ToolError { message: "this session can't be used for files" } }
+        return .Some(try {
+            let server: sftp.Process = sftp.Process.ssh_with(target.options.view_of(), target.destination)?
+            defer server.close()
+            provide { sftp.Stream.Process(server) } { file_action(name, arguments)? }
+        } catch {
+            mcp.ToolError { message } => fail mcp.ToolError { message: message.clone() },
+            std.sys.IoError { .. } => fail mcp.ToolError { message: "the local file could not be read or written" },
+            e => fail mcp.ToolError { message: sftp_message(e) },
+        })
+    }
+    fail mcp.ToolError { message: "no saved session with that id" }
+}

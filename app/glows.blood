@@ -1,0 +1,142 @@
+/// The coloured glows behind everything (the `backdrop` library), painted as a grid of triangles.
+namespace amsterm
+
+priv const BT_GLOW_COLS: u64 = 32u64
+priv const BT_GLOW_ROWS: u64 = 16u64
+/// Rows in one canvas, which holds 128 triangles.
+priv const BT_GLOW_BAND: u64 = 2u64
+/// Between two frames of a backdrop that moves: about 15 a second.
+priv const BT_GLOW_FRAME_NS: u64 = 66000000u64
+
+/// The backdrop `name` in the settings, or `.None` for a plain background.
+priv fn bt_backdrop(name: str) -> Option<backdrop.Backdrop> {
+    match backdrop.preset(name) {
+        .Some(b) => .Some(move b),
+        .None => backdrop.parse(name),
+    }
+}
+
+/// The names to choose from in Settings; one's own shows as "Custom".
+priv fn bt_backdrop_label(name: str) -> str {
+    for known in backdrop.PRESETS {
+        if known == name {
+            return "${std.text.ascii_upper_str(name[0u64..1u64].clone())}${name[1u64..name.len()]}"
+        }
+    }
+    if backdrop.parse(name).is_some() { "Custom" } else { "None" }
+}
+
+/// The one `dir` places from `name`, going around; "none" is among them.
+priv fn bt_backdrop_next(name: str, dir: i32) -> str {
+    let n: u64 = backdrop.PRESETS.len() + 1u64
+    let at: u64 = n - 1u64
+    for i in 0u64..n - 1u64 {
+        if backdrop.PRESETS[i] == name {
+            at = i
+        }
+    }
+    let to: u64 = (if dir < 0i32 { at + n - 1u64 } else { at + 1u64 }) % n
+    if to == n - 1u64 { "none" } else { backdrop.PRESETS[to].clone() }
+}
+
+/// What the editor in Settings changes of a backdrop.
+@derive(Copy, Eq, Show)
+priv enum BtGlowEdit { Count, Hue, Across, Down, Size, Motion }
+
+/// `b` with `what` one step up or down, of glow `at` when it belongs to one, as text for the
+/// settings; `.None` at the end of the range.
+priv fn bt_glow_step(name: str, at: u64, what: BtGlowEdit, dir: i32) -> Option<str> {
+    let .Some(b) = bt_backdrop(name) else { return .None }
+    let by: f32 = if dir < 0i32 { -0.05 } else { 0.05 }
+    let n: u64 = b.glows.len()
+    match what {
+        .Motion => b.motion = ch_clamp_f32(b.motion + by * 2.0, 0.0, 1.0),
+        .Count => {
+            if dir > 0i32 && n < backdrop.MAX_GLOWS {
+                // Not on top of another one.
+                let place: f32 = 0.15 + 0.17 * n.to_f32()
+                let ink: backdrop.Rgb = if n > 0u64 { b.glows[n - 1u64].color.turned(70.0) } else { backdrop.Rgb { r: 90u8, g: 110u8, b: 255u8 } }
+                b.glows.push(backdrop.Glow { color: ink, x: place, y: 1.0 - place, size: 0.45 })
+            } else if dir < 0i32 && n > 1u64 {
+                let _ = b.glows.try_remove(std.num.min(at, n - 1u64))
+            }
+        }
+        _ => {
+            if at >= n {
+                return .None
+            }
+            match what {
+                .Hue => b.glows[at].color = b.glows[at].color.turned(by * 300.0),
+                .Across => b.glows[at].x = ch_clamp_f32(b.glows[at].x + by, 0.0, 1.0),
+                .Down => b.glows[at].y = ch_clamp_f32(b.glows[at].y + by, 0.0, 1.0),
+                _ => b.glows[at].size = ch_clamp_f32(b.glows[at].size + by, 0.1, 2.0),
+            }
+        }
+    }
+    let next: str = b.text()
+    if next == name { .None } else { .Some(next) }
+}
+
+/// The editor's rows, under the backdrop's own in Settings.
+priv fn bt_draw_glow_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let .Some(b) = bt_backdrop(m.cfg.backdrop) else { return }
+    let n: u64 = b.glows.len()
+    let at: u64 = if m.glow_pick < n { m.glow_pick } else { 0u64 }
+    ch_section_label(mut v, "sec_glow", pal, "BACKDROP EDITOR")
+    v.col("grp_glow", ch_group_box(mut v, pal)) { mut v =>
+        ch_settings_stepper(mut v, "g_motion", pal, "Movement", "Drifts only while the window is in front", ch_fmt_pct(b.motion), BtMsg.GlowEdit(.Motion, -1i32), BtMsg.GlowEdit(.Motion, 1i32))
+        ch_hairline_h(mut v, "gl1", pal, 0.06)
+        ch_settings_stepper(mut v, "g_count", pal, "Glows", "Taking one away takes the chosen one", "${n}", BtMsg.GlowEdit(.Count, -1i32), BtMsg.GlowEdit(.Count, 1i32))
+        if n > 0u64 {
+            let g: backdrop.Glow = b.glows[at]
+            ch_hairline_h(mut v, "gl2", pal, 0.06)
+            ch_settings_stepper(mut v, "g_pick", pal, "Glow to Change", "", "${at + 1u64} of ${n}", BtMsg.GlowPick(-1i32), BtMsg.GlowPick(1i32))
+            ch_hairline_h(mut v, "gl3", pal, 0.06)
+            ch_settings_stepper(mut v, "g_hue", pal, "Colour", "", g.color.hex(), BtMsg.GlowEdit(.Hue, -1i32), BtMsg.GlowEdit(.Hue, 1i32))
+            ch_hairline_h(mut v, "gl4", pal, 0.06)
+            ch_settings_stepper(mut v, "g_x", pal, "Across", "", ch_fmt_pct(g.x), BtMsg.GlowEdit(.Across, -1i32), BtMsg.GlowEdit(.Across, 1i32))
+            ch_hairline_h(mut v, "gl5", pal, 0.06)
+            ch_settings_stepper(mut v, "g_y", pal, "Down", "", ch_fmt_pct(g.y), BtMsg.GlowEdit(.Down, -1i32), BtMsg.GlowEdit(.Down, 1i32))
+            ch_hairline_h(mut v, "gl6", pal, 0.06)
+            ch_settings_stepper(mut v, "g_size", pal, "Size", "", ch_fmt_pct(g.size), BtMsg.GlowEdit(.Size, -1i32), BtMsg.GlowEdit(.Size, 1i32))
+        }
+    }
+}
+
+/// Paints the backdrop over `w` x `h`. A light theme only takes a hint of the colours.
+priv fn bt_draw_backdrop(b: backdrop.Backdrop, pal: ChPalette, w: f32, h: f32, alpha: f32, mut v: ui.View<BtMsg>) {
+    // Whole hours are dropped so that the sines keep their precision.
+    let seconds: f64 = (v.now_ns / 1000000u64 % 36000000u64).to_f64() / 1000.0
+    let raw: Vec<backdrop.Rgb> = b.grid(w, h, BT_GLOW_COLS, BT_GLOW_ROWS, seconds)
+    let paper: ui.Color = ch_bg(pal, 1.0)
+    let inks: Vec<ui.Color> = Vec.with_capacity<ui.Color>(raw.len())
+    for c in raw {
+        let ink: ui.Color = ui.Color.srgb(c.r, c.g, c.b, 1.0)
+        inks.push(ui.Color.with_alpha(if pal.is_dark { ink } else { ui.Color.over_srgb(paper, ink, 0.10) }, alpha))
+    }
+    let cell_w: f32 = w / BT_GLOW_COLS.to_f32()
+    let cell_h: f32 = h / BT_GLOW_ROWS.to_f32()
+    v.col("bt_glows", ui.Box.fill()) { mut v =>
+        v.decorative()
+        for band in 0u64..BT_GLOW_ROWS / BT_GLOW_BAND {
+            v.canvas_static("glow${band}", ui.Size { w, h: cell_h * BT_GLOW_BAND.to_f32() }, { (mut c: ui.canvas.Ctx) -> () =>
+                for r in 0u64..BT_GLOW_BAND {
+                    let top: f32 = cell_h * r.to_f32()
+                    let first: u64 = (band * BT_GLOW_BAND + r) * (BT_GLOW_COLS + 1u64)
+                    for col in 0u64..BT_GLOW_COLS {
+                        let left: f32 = cell_w * col.to_f32()
+                        let (a, z): (u64, u64) = (first + col, first + col + BT_GLOW_COLS + 1u64)
+                        let tl: ui.canvas.Pt = ui.canvas.Pt.new(left, top)
+                        // Edges are smoothed, which would show as thin lines: each triangle goes
+                        // a little under the ones painted after it.
+                        c.tri(tl, ui.canvas.Pt.new(left + cell_w + 4.0, top), ui.canvas.Pt.new(left, top + cell_h + 4.0), inks[a], inks[a + 1u64], inks[z], 0u32)
+                        c.tri(
+                            ui.canvas.Pt.new(left + cell_w + 2.0, top), ui.canvas.Pt.new(left + cell_w + 2.0, top + cell_h + 2.0),
+                            ui.canvas.Pt.new(left, top + cell_h + 2.0), inks[a + 1u64], inks[z + 1u64], inks[z], 0u32,
+                        )
+                    }
+                }
+            })
+        }
+    }
+}

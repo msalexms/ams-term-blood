@@ -1,0 +1,137 @@
+/// Editing a file of the server: a copy opens in the editor, and each time it is saved it goes
+/// back. A file that changed on the server meanwhile is not overwritten without a second save.
+namespace amsterm
+
+/// Largest file edited: it is read and written while the window waits.
+priv const BT_EDIT_MAX_BYTES: u64 = 1048576u64
+/// How often the copies are looked at.
+priv const BT_EDIT_CHECK_NS: u64 = 400000000u64
+
+priv struct BtRemoteEdit {
+    remote: str
+    name: str
+    /// A folder of its own, and the copy in it.
+    folder: str
+    local: str
+    /// Time of the copy when it was last sent, and when last looked at.
+    sent_ns: i64
+    seen_ns: i64
+    /// The server's file as this copy knows it.
+    size: u64
+    modified: u32
+    /// The terminal the editor runs in; 0 until it is open.
+    mux_id: u64
+    /// The last save did not reach the server, so the copy is kept.
+    failed: bool
+}
+
+/// Copies `entries[i]` into the new folder `folder` to edit it. `""` on success.
+priv fn bt_edit_fetch(mut b: BtBrowser, i: u64, folder: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    let name: str = b.entries[i].name.clone()
+    let remote: str = b.entries[i].path.clone()
+    if !sftp.is_safe_name(name) || name.contains(":") {
+        return "Not opened: unsafe file name"
+    }
+    for edit in b.edits {
+        if edit.remote == remote {
+            return "It is already open"
+        }
+    }
+    try {
+        let proc = b.proc
+        let local: str = "${folder}\\${name}"
+        let size: u64 = 0u64
+        let modified: u32 = 0u32
+        let data: Vec<u8> = []
+        provide { sftp.Stream.Process(proc) } {
+            let info: sftp.Attrs = b.client.stat(remote)?
+            size = info.size ?? 0u64
+            modified = info.modified ?? 0u32
+            if size > BT_EDIT_MAX_BYTES {
+                return "Larger than 1 MB: download it instead"
+            }
+            data = b.client.read_file(remote, BT_EDIT_MAX_BYTES)?
+        }
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write(local, data)?
+        let now: i64 = std.sys.Fs.stat(local)?.modified.ns
+        b.edits.push(BtRemoteEdit {
+            remote, name, folder: folder.clone(), local, sent_ns: now, seen_ns: now, size, modified, mux_id: 0u64, failed: false,
+        })
+        ""
+    } catch {
+        std.sys.IoError { .. } => "Could not write the copy to edit",
+        e => bt_browser_error(e),
+    }
+}
+
+/// Sends edit `n` back. What to tell the user.
+priv fn bt_edit_send(mut b: BtBrowser, n: u64) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    let name: str = bt_short_path(b.edits[n].name, 20u64)
+    let remote: str = b.edits[n].remote.clone()
+    let local: str = b.edits[n].local.clone()
+    b.edits[n].failed = true
+    try {
+        let data: Vec<u8> = std.sys.Fs.read(local)?
+        let proc = b.proc
+        provide { sftp.Stream.Process(proc) } {
+            let now: Option<sftp.Attrs> = try { .Some(b.client.stat(remote)?) } catch {
+                // Deleted meanwhile: saving creates it again.
+                sftp.SftpError.Status { code, .. } => if code == 2u32 { .None } else { return "NOT saved: ${name} can't be read on the server" },
+                e => return "NOT saved: ${bt_browser_error(e)}",
+            }
+            if now is .Some(info) {
+                let size: u64 = info.size ?? 0u64
+                let modified: u32 = info.modified ?? 0u32
+                if size != b.edits[n].size || modified != b.edits[n].modified {
+                    b.edits[n].size = size
+                    b.edits[n].modified = modified
+                    return "NOT saved: ${name} changed on the server. Save again to overwrite"
+                }
+            }
+            b.client.write_file(remote, data.view_of())?
+            let after: sftp.Attrs = b.client.stat(remote)?
+            b.edits[n].size = after.size ?? 0u64
+            b.edits[n].modified = after.modified ?? 0u32
+            // The listing shows the new size.
+            for i in 0u64..b.entries.len() {
+                if sftp.join(b.dir, b.entries[i].name) == remote {
+                    b.entries[i].attrs.size = after.size
+                }
+            }
+        }
+        b.edits[n].failed = false
+        "Saved ${name} to the server"
+    } catch {
+        std.sys.IoError { .. } => "NOT saved: the copy of ${name} can't be read",
+        e => "NOT saved: ${bt_browser_error(e)}",
+    }
+}
+
+/// Sends the copies saved since the last look. With `now` it doesn't wait for a file to settle.
+priv fn bt_edit_sync(mut b: BtBrowser, now: bool) -> Option<str> needs { sftp.WinPipeSys, std.sys.Fs } {
+    let said: Option<str> = .None
+    for n in 0u64..b.edits.len() {
+        let at: i64 = try { std.sys.Fs.stat(b.edits[n].local)?.modified.ns } catch { _ => continue }
+        if at == b.edits[n].sent_ns {
+            continue
+        }
+        // Seen twice with the same time: the editor has finished writing.
+        if !now && at != b.edits[n].seen_ns {
+            b.edits[n].seen_ns = at
+            continue
+        }
+        b.edits[n].sent_ns = at
+        b.edits[n].seen_ns = at
+        said = .Some(bt_edit_send(mut b, n))
+    }
+    said
+}
+
+/// Forgets edit `n`, whose editor was closed, and its copy unless the last save failed.
+priv fn bt_edit_drop(mut b: BtBrowser, n: u64) needs { std.sys.Fs } {
+    if !b.edits[n].failed {
+        try { std.sys.Fs.remove_tree(b.edits[n].folder)? } catch { _ => {} }
+    }
+    try { let _ = b.edits.remove(n)? } catch { _ => {} }
+}

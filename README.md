@@ -1,0 +1,107 @@
+# ams-term en Blood
+
+Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (pre-alpha; Windows experimental).
+
+| Carpeta | Contenido |
+| --- | --- |
+| `app/` | La aplicación. Parte de `apps/bterm` de Blood (MIT, ver `app/LICENSE-blood`): no es un port del `ams-app` en Rust |
+| `mcp/` | `ams-term-mcp.exe`: servidor MCP (stdio): sesiones y snippets guardados y, si lo permites, los terminales abiertos |
+| `dashboard/` | Panel de avance (`gen.py` genera `status.json`) |
+
+La lógica portada vive en librerías independientes, cada una en su propio repositorio, por
+defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`,
+`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch` y `blood-backdrop`
+(`blood-update` aún sin usar en la app). La app usa
+`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch` y `blood-backdrop`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
+
+A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
+archivos); Ctrl+Shift+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
+Rust (`%APPDATA%\amstech\ams-term\config\sessions.toml`, que se abren con el
+`ssh.exe` de Windows. "Save SSH Session from Clipboard" añade `usuario@host:puerto` a ese archivo
+sin tocar lo que ya había (deja una copia `.bak`). También se pueden borrar sesiones (con
+confirmación) y guardar como snippet el comando del portapapeles. Mientras no tengas ajustes
+propios, se usan el tema, la fuente y la copia al seleccionar de la versión Rust. También están los snippets (`snippets.toml`, o los diez de fábrica).
+
+"Edit File (path on the clipboard)" abre ese archivo en una pestaña con `ams-term-edit.exe` (Ctrl+S
+guarda, Ctrl+Q sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). Los archivos de más de 10 MB se abren solo para leer. «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
+
+"Files: <sesión>" explora el servidor desde la paleta. Enter en una carpeta la abre; en un archivo
+ofrece editarlo, descargarlo (a Descargas), renombrarlo o borrarlo; en la primera fila, subir un archivo,
+crear una carpeta o borrar la actual. Los nombres y la ruta a subir se toman del portapapeles, y
+todo borrado pide confirmación. Los archivos se
+transfieren en segundo plano, de uno en uno y sin límite de tamaño, con el porcentaje en la cabecera del panel; en la
+primera fila se puede cancelar. La ventana sí espera mientras conecta, lista carpetas o borra. Necesita clave
+o `ssh-agent` (no pide contraseña) y que el servidor ya esté en `known_hosts`: abre antes la sesión
+SSH una vez.
+
+«Edit» abre una copia del archivo (hasta 1 MB) junto al terminal, o en una pestaña si no cabe, y la sube cada vez que guardas, mientras el panel siga
+abierto. Si alguien lo cambió en el servidor, el primer guardado avisa y el segundo lo sobrescribe. Si un guardado no
+llega, la copia se conserva en `%LOCALAPPDATA%\ams-term-blood\remote`.
+
+## Compilar
+
+Hace falta una copia de Blood 0.0.19 ya construida en `%USERPROFILE%\blood-port\blood`
+(o `BLOOD_PORT_ROOT`), con `env.ps1` junto a ella.
+
+```powershell
+.\build.ps1          # genera ams-term.exe
+.\build.ps1 -Test    # tests de la app
+```
+
+Los tests de cada librería se lanzan con `blood test` desde su carpeta.
+
+Todo de una vez (app, librerías, editor de extremo a extremo, servidor MCP, compilación y ventana real):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File test-all.ps1          # todo
+powershell -ExecutionPolicy Bypass -File test-all.ps1 -NoGui   # sin ocupar el teclado
+```
+
+`gui-test.ps1` abre la app con un perfil temporal, la maneja con el teclado y comprueba los archivos en disco. No toques el teclado mientras corre.
+
+`ssh-test/ssh-test.ps1` prueba la app contra un servidor SSH de verdad que arranca en este mismo equipo (solo loopback, claves de usar y tirar): terminal, panel de archivos con el ratón, edición remota, túnel, MCP y reconexión. Necesita Python con `asyncssh`; indícalo con `-Python`. No toca tu `~/.ssh`. `test-all.ps1` lo incluye si encuentra `asyncssh`.
+
+En la app: la barra lateral tiene «Edit a file...» (elige el archivo en la lista, o copia antes su ruta), «Manage sessions» (renombrar, cambiar dirección, favorito, borrar) y la paleta (Ctrl+Shift+P).
+
+En la paleta también están «Manage Snippets...» (renombrar, cambiar el comando, ejecutarlo al pegar o no, borrar),
+«Open SSH Tunnel...» abre un túnel con los puertos copiados (`8080:80`, o `8080:db.lan:5432` para una máquina detrás
+del servidor) en su propia pestaña; al cerrarla se cierra el túnel. También están
+«Import Hosts from ~/.ssh/config», «Import Sessions File...» y «Export Sessions to Downloads». El archivo exportado es
+el mismo JSON que usa la versión Rust y no lleva contraseñas. Importar no duplica sesiones y deja una copia `.bak`.
+
+Al arrancar se guarda una copia diaria de la configuración en `%APPDATA%\amstech\ams-term\config\backups` (las 7 últimas,
+la misma carpeta que usa la versión Rust). «Restore a Backup...» recupera sesiones o snippets.
+
+Los paneles se mueven desde la paleta: «Move Pane Left/Right/Up/Down» lo cambia por el vecino, «Move Pane to a New Tab»
+lo saca a su pestaña y «Join with the Previous Tab» junta dos pestañas. Con el ratón: Ctrl+Alt y arrastrar un panel sobre
+otro; cerca de un borde se pone a ese lado y en el centro se intercambian.
+
+La primera vez se abre una bienvenida con lo principal; luego está en la paleta como «Welcome and Shortcuts».
+
+Si una conexión SSH que estabas usando se corta, se vuelve a abrir sola en el mismo sitio (hasta tres intentos, a los 2, 5 y 12
+segundos); la contraseña se pide otra vez. Con R se reconecta a mano. Si un comando largo termina en un terminal que no
+tienes delante, la app avisa. Las dos cosas se apagan en Settings.
+
+La app se compila dentro de la copia de Blood porque, como dependencia externa, el comprobador
+rechaza en Windows el código C de `pkg/ui/desktop`.
+
+`.\install.ps1` la instala para tu usuario con acceso en el menú Inicio (`-Uninstall` la quita).
+
+Para conectar un asistente, abre «AI Hub» (paleta o barra lateral): copia la configuración para Claude Code, OpenCode o
+Cursor, elige el permiso (nada, leer, o leer, escribir y ejecutar) y muestra lo último que han hecho los agentes. El
+asistente verá los nombres, usuarios y hosts de tus sesiones, y tus snippets; las claves y contraseñas guardadas no se le
+dan. Si le permites leer los terminales, ve todo lo que haya en pantalla, secretos incluidos.
+
+Con acceso completo, el asistente también puede abrir tus sesiones SSH guardadas y mover archivos en sus servidores
+(`sftp_*`, solo con clave o `ssh-agent`); con acceso de lectura, solo listar y leer. No sobrescribe archivos sin pedirlo
+expresamente y solo borra archivos sueltos o carpetas vacías. Las herramientas `sftp_*` no salen en «Recent activity».
+
+Los tests escriben en `TMPDIR`; `build.ps1` lo apunta a la carpeta temporal de Windows.
+
+## Inicio, carpetas y agentes
+
+- La app arranca en **Home**: escribe para buscar, o `user@host` / `ssh user@host -p 2222` y Enter. Esc pasa al terminal.
+- Las sesiones con carpeta se agrupan en la barra lateral.
+- **Agent access** (barra lateral) está apagado por defecto. Alterna entre apagado, solo lectura y completo. Encendido, escucha solo en `127.0.0.1` y escribe el puerto y el token en `%APPDATA%\ams-term-blood\runtime.json`. En modo completo, cualquier proceso de tu usuario que lea ese archivo puede escribir en tus terminales.
+- Los agentes pueden listar terminales, leer pantalla e historial, escribir, ejecutar un comando y esperar su resultado (`exec`), esperar un texto (`wait`), y abrir o cerrar consolas. Rutas en el README de `blood-agent`.
+- El botón ≡ de una sesión abre sus archivos en un panel a la derecha; ✕ lo cierra.

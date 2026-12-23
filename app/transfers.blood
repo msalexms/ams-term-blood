@@ -1,0 +1,229 @@
+/// The file panel's transfer: one download or upload that advances a little in every turn of the
+/// main loop, so the window keeps working. A download is written beside its final name as
+/// `.part` and renamed at the end; cancelling removes what was moved so far.
+namespace amsterm
+
+/// Longest wait between turns while a file is moving.
+priv const BT_TRANSFER_WAIT_MS: u64 = 5u64
+
+priv struct BtTransfer {
+    /// Exactly one of the two lists has the transfer.
+    down: Vec<sftp.Download>
+    up: Vec<sftp.Upload>
+    name: str
+    local: str
+    remote: str
+    total: u64
+    shown: u64
+}
+
+/// What to show in the panel's header while `t` runs.
+priv fn bt_transfer_text(t: BtTransfer) -> str {
+    let verb: str = if t.up.is_empty() { "Downloading" } else { "Uploading" }
+    "${verb} ${bt_short_path(t.name, 16u64)} ${t.shown}%"
+}
+
+priv fn bt_transfer_percent(moved: u64, total: u64) -> u64 {
+    if total == 0u64 {
+        return 0u64
+    }
+    std.num.min(moved * 100u64 / total, 100u64)
+}
+
+/// Starts saving `entries[i]` into `folder` under a name that is free.
+priv fn bt_browser_download(mut b: BtBrowser, i: u64, folder: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    if !b.transfers.is_empty() {
+        return "Wait for the current transfer"
+    }
+    let name: str = b.entries[i].name.clone()
+    // A colon would write an NTFS alternate data stream.
+    if !sftp.is_safe_name(name) || name.contains(":") {
+        return "Not downloaded: unsafe file name"
+    }
+    try {
+        let free: str = bt_free_name(folder, name)?
+        let local: str = "${folder}\\${free}"
+        std.sys.Fs.write("${local}.part", Vec.new<u8>())?
+        let remote: str = b.entries[i].path.clone()
+        let total: u64 = b.entries[i].attrs.size ?? 0u64
+        let proc = b.proc
+        let opened: Option<sftp.Download> = .None
+        let why: str = ""
+        try {
+            provide { sftp.Stream.Process(proc) } { opened = .Some(b.client.download(remote)?) }
+        } catch {
+            e => { why = bt_browser_error(e) }
+        }
+        let .Some(down) = move opened else {
+            std.sys.Fs.remove("${local}.part")?
+            return why
+        }
+        b.view = .Listing
+        b.transfers.push(BtTransfer { down: [move down], up: [], name: free, local, remote, total, shown: 0u64 })
+        bt_transfer_text(b.transfers[0u64])
+    } catch {
+        std.sys.IoError { .. } => "Could not write to ${folder}",
+    }
+}
+
+/// Starts uploading the local file at `path` into the current folder, never over an existing name.
+priv fn bt_browser_upload(mut b: BtBrowser, path: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    if path.is_empty() {
+        return "Copy a file path first"
+    }
+    if !b.transfers.is_empty() {
+        return "Wait for the current transfer"
+    }
+    let name: str = path.clone()
+    for i in 0u64..path.len() {
+        let c = path.byte(i)
+        if c == '\\' || c == '/' {
+            name = path[i + 1u64..path.len()].clone()
+        }
+    }
+    if !sftp.is_safe_name(name) {
+        return "Not a file: ${path}"
+    }
+    try {
+        let st = std.sys.Fs.stat(path)?
+        if !(st.kind is std.sys.FileKind.File) {
+            return "Not a file: ${path}"
+        }
+        let names: Vec<str> = bt_browser_names(b)
+        let free: str = sftp.unique_name(names.view_of(), name)
+        let remote: str = sftp.join(b.dir, free)
+        let proc = b.proc
+        let up: sftp.Upload = provide { sftp.Stream.Process(proc) } { b.client.upload(remote)? }
+        b.view = .Listing
+        b.transfers.push(BtTransfer { down: [], up: [move up], name: free, local: path.clone(), remote, total: st.len, shown: 0u64 })
+        bt_transfer_text(b.transfers[0u64])
+    } catch {
+        std.sys.IoError { .. } => "Could not read ${path}",
+        e => bt_browser_error(e),
+    }
+}
+
+/// Moves what can be moved without waiting. Whether the file is complete.
+priv fn bt_transfer_advance(mut t: BtTransfer, mut client: sftp.Client) -> bool needs { sftp.Stream, std.sys.Fs } fails { sftp.SftpError, std.sys.IoError } {
+    if !t.down.is_empty() {
+        let data: std.bytes.Bytes = t.down[0u64].poll(mut client)?
+        if data.len() > 0u64 {
+            let fd = std.sys.Fs.open("${t.local}.part", .Append)?
+            let wrote: bool = try { std.sys.Fs.write_all(fd, data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+            std.sys.Fs.close(move fd)?
+            if !wrote {
+                fail sftp.SftpError.Protocol { message: "the disk refused the data" }
+            }
+        }
+        t.shown = bt_transfer_percent(t.down[0u64].received(), t.total)
+        return t.down[0u64].is_done()
+    }
+    t.up[0u64].poll(mut client)?
+    if t.up[0u64].wants_data() && t.up[0u64].position() < t.total {
+        let fd = std.sys.Fs.open(t.local, .Read)?
+        let failed: bool = false
+        while !failed && t.up[0u64].wants_data() && t.up[0u64].position() < t.total {
+            let at: u64 = t.up[0u64].position()
+            let piece = std.bytes.Bytes.new()
+            let want: u64 = std.num.min(sftp.UPLOAD_PIECE, t.total - at)
+            failed = try {
+                std.sys.Fs.read_at(fd, at, want, mut piece)? == 0u64
+            } catch {
+                std.sys.IoError { .. } => true,
+            }
+            if !failed {
+                failed = try { t.up[0u64].send(mut client, piece.view_of())?; false } catch { _ => true }
+            }
+        }
+        std.sys.Fs.close(move fd)?
+        if failed {
+            fail sftp.SftpError.Protocol { message: "the file could not be read or sent" }
+        }
+    }
+    t.shown = bt_transfer_percent(t.up[0u64].stored(), t.total)
+    t.up[0u64].position() >= t.total && t.up[0u64].is_idle()
+}
+
+/// Ends `t`, keeping the result when `complete`. Returns what went wrong, or `""`.
+priv fn bt_transfer_end(mut t: BtTransfer, mut client: sftp.Client, complete: bool) -> str needs { sftp.Stream, std.sys.Fs } {
+    let why: str = ""
+    try {
+        if t.down.is_empty() {
+            t.up[0u64].finish(mut client)?
+            if !complete {
+                client.remove_file(t.remote)?
+            }
+        } else {
+            t.down[0u64].finish(mut client)?
+        }
+    } catch {
+        e => { why = bt_browser_error(e) }
+    }
+    if !t.down.is_empty() {
+        try {
+            if complete && why.is_empty() {
+                std.sys.Fs.rename("${t.local}.part", t.local)?
+            } else {
+                std.sys.Fs.remove("${t.local}.part")?
+            }
+        } catch {
+            std.sys.IoError { .. } => {
+                if why.is_empty() { why = "Could not finish ${t.local}" }
+            }
+        }
+    }
+    why
+}
+
+/// One turn of the transfer in progress. Returns a new header for the panel, if it changed.
+priv fn bt_browser_step(mut b: BtBrowser) -> Option<str> needs { sftp.WinPipeSys, std.sys.Fs } {
+    if b.transfers.is_empty() {
+        // Listed again only when nothing on screen points at the old rows.
+        if b.stale && b.view == BtBrowserView.Listing {
+            b.stale = false
+            let dir: str = b.dir.clone()
+            return .Some(try { bt_browser_enter(mut b, dir)?; b.after.clone() } catch { e => bt_browser_error(e) })
+        }
+        return .None
+    }
+    let t: BtTransfer = try { b.transfers.pop()? } catch { _ => return .None }
+    let before: u64 = t.shown
+    let proc = b.proc
+    let why: str = ""
+    let complete: bool = false
+    provide { sftp.Stream.Process(proc) } {
+        try {
+            complete = bt_transfer_advance(mut t, mut b.client)?
+        } catch {
+            std.sys.IoError { .. } => { why = "Could not use ${t.local}" }
+            e => { why = bt_browser_error(e) }
+        }
+        if !complete && why.is_empty() {
+            let text: str = bt_transfer_text(t)
+            let changed: bool = t.shown != before
+            b.transfers.push(move t)
+            return if changed { .Some(text) } else { .None }
+        }
+        let end: str = bt_transfer_end(mut t, mut b.client, complete)
+        if why.is_empty() {
+            why = end
+        }
+    }
+    if !why.is_empty() {
+        return .Some(why)
+    }
+    if t.up.is_empty() {
+        return .Some("Saved to ${t.local}")
+    }
+    b.stale = true
+    b.after = "Uploaded ${t.name}"
+    .Some(b.after.clone())
+}
+
+/// Stops the transfer in progress and removes the partial file.
+priv fn bt_browser_cancel(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    let t: BtTransfer = try { b.transfers.pop()? } catch { _ => return "" }
+    let proc = b.proc
+    let why: str = provide { sftp.Stream.Process(proc) } { bt_transfer_end(mut t, mut b.client, false) }
+    if why.is_empty() { "Cancelled ${t.name}" } else { why }
+}

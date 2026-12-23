@@ -1,0 +1,199 @@
+/// Writing to the files shared with the Rust ams-term. Changes only ever add to them: the old
+/// contents are copied aside first, and a file that can't be read is left alone.
+namespace amsterm
+
+/// Adds `session` to the `sessions.toml` at `path`. Returns `""` on success, else why not.
+priv fn bt_append_session(path: str, session: sessions.Session) -> str needs { std.sys.Fs } {
+    try {
+        let old: str = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+        let new: str = sessions.append(old, session)?
+        if !old.is_empty() {
+            std.sys.Fs.write("${path}.bak", std.bytes.of_str(old))?
+        }
+        std.sys.Fs.write(path, std.bytes.of_str(new))?
+        ""
+    } catch {
+        sessions.Invalid { .. } => "sessions.toml was not changed: it can't be extended safely",
+        _ => "sessions.toml could not be read or written",
+    }
+}
+
+priv enum BtSessionChange {
+    Rename(str),
+    /// A new `user@host:port`.
+    Address(str),
+    Favorite(bool),
+    Delete,
+}
+
+/// Applies `change` to session `id` in the `sessions.toml` at `path`, keeping a backup.
+/// `""` on success.
+priv fn bt_change_session(path: str, id: str, change: BtSessionChange) -> str needs { std.sys.Fs } {
+    try {
+        let old: str = std.sys.Fs.read_text(path)?
+        let new: str = match change {
+            .Rename(name) => sessions.rename(old, id, name)?,
+            .Address(address) => {
+                let .Some(to) = sessions.from_address(address, "new") else {
+                    return "Copy an address first: user@host or user@host:port"
+                }
+                sessions.move_to(old, id, to)?
+            }
+            .Favorite(on) => sessions.set_favorite(old, id, on)?,
+            .Delete => sessions.remove(old, id)?,
+        }
+        std.sys.Fs.write("${path}.bak", std.bytes.of_str(old))?
+        std.sys.Fs.write(path, std.bytes.of_str(new))?
+        ""
+    } catch {
+        sessions.Invalid { message } => "sessions.toml was not changed: ${message}",
+        _ => "sessions.toml could not be read or written",
+    }
+}
+
+/// Adds `snippet` to the `snippets.toml` at `path`. A missing file starts from the ten default
+/// snippets, so saving one never hides them. `""` on success.
+priv fn bt_append_snippet(path: str, move snippet: snippets.Snippet) -> str needs { std.sys.Fs } {
+    try {
+        let old: str = if std.sys.Fs.exists(path)? {
+            std.sys.Fs.read_text(path)?
+        } else {
+            snippets.Store.default_seeded().to_toml()
+        }
+        let new: str = snippets.append(old, move snippet)?
+        std.sys.Fs.write("${path}.bak", std.bytes.of_str(old))?
+        std.sys.Fs.write(path, std.bytes.of_str(new))?
+        ""
+    } catch {
+        snippets.Invalid { .. } => "snippets.toml was not changed: it can't be extended safely",
+        _ => "snippets.toml could not be read or written",
+    }
+}
+
+priv enum BtSnippetChange {
+    Rename(str),
+    Command(str),
+    SendEnter(bool),
+    Delete,
+}
+
+/// Applies `change` to snippet `id` in the `snippets.toml` at `path`, keeping a backup. A missing
+/// file starts from the ten default snippets, so those can be changed too. `""` on success.
+priv fn bt_change_snippet(path: str, id: str, change: BtSnippetChange) -> str needs { std.sys.Fs } {
+    try {
+        let old: str = if std.sys.Fs.exists(path)? {
+            std.sys.Fs.read_text(path)?
+        } else {
+            snippets.Store.default_seeded().to_toml()
+        }
+        let store: snippets.Store = snippets.Store.from_toml(old)?
+        let done: bool = false
+        for i in 0u64..store.snippets.len() {
+            if store.snippets[i].id != id {
+                continue
+            }
+            done = true
+            match change {
+                .Rename(name) => { store.snippets[i].name = name.clone() }
+                .Command(command) => { store.snippets[i].command = command.clone() }
+                .SendEnter(on) => { store.snippets[i].send_enter = on }
+                .Delete => {}
+            }
+        }
+        if !done {
+            return "This snippet is no longer in snippets.toml"
+        }
+        if change is .Delete {
+            let _ = store.remove(id)
+        }
+        std.sys.Fs.write("${path}.bak", std.bytes.of_str(old))?
+        std.sys.Fs.write(path, std.bytes.of_str(store.to_toml()))?
+        ""
+    } catch {
+        snippets.Invalid { message } => "snippets.toml was not changed: ${message}",
+        _ => "snippets.toml could not be read or written",
+    }
+}
+
+/// Adds the sessions of `found` that the `sessions.toml` at `path` doesn't have, keeping a
+/// backup. Returns what to tell the user.
+priv fn bt_merge_sessions(path: str, found: [sessions.Session], stamp: u64) -> str needs { std.sys.Fs } {
+    if found.is_empty() {
+        return "No sessions to import"
+    }
+    try {
+        let old: str = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+        let merged: sessions.Merged = sessions.merge(old, found, "im${stamp}-")?
+        if merged.added == 0u64 {
+            return "Nothing new: all ${found.len()} already saved or not usable"
+        }
+        if !old.is_empty() {
+            std.sys.Fs.write("${path}.bak", std.bytes.of_str(old))?
+        }
+        std.sys.Fs.write(path, std.bytes.of_str(merged.text))?
+        "Imported ${merged.added} of ${found.len()} sessions"
+    } catch {
+        sessions.Invalid { message } => "sessions.toml was not changed: ${message}",
+        _ => "sessions.toml could not be read or written",
+    }
+}
+
+/// Imports the sessions file at `file`, made here or by the Rust ams-term.
+priv fn bt_import_file(path: str, file: str, stamp: u64) -> str needs { std.sys.Fs } {
+    let found: Vec<sessions.Session> = try {
+        sessions.from_json(std.sys.Fs.read_text(file)?)?
+    } catch {
+        sessions.Invalid { message } => return "Not imported: ${message}",
+        _ => return "Could not read ${bt_short_path(file, 24u64)}",
+    }
+    bt_merge_sessions(path, found.view_of(), stamp)
+}
+
+/// Writes `list` to a new file in `folder`. There are no passwords in it.
+priv fn bt_export_sessions(folder: str, list: [sessions.Session]) -> str needs { std.sys.Fs } {
+    if list.is_empty() {
+        return "There are no sessions to export"
+    }
+    try {
+        let name: str = bt_free_name(folder, "ams-term-sessions.json")?
+        std.sys.Fs.write("${folder}\\${name}", std.bytes.of_str(sessions.to_json(list)))?
+        "Exported ${list.len()} sessions to ${folder}\\${name} (no passwords)"
+    } catch {
+        _ => "Could not write to ${folder}",
+    }
+}
+
+/// Keeps today's copy of the configuration in `backups`, as the Rust ams-term does on starting.
+/// The agent token is left out of it.
+priv fn bt_backup_today(folder: str) needs { std.sys.Fs, std.sys.Clock } {
+    let files: [str; 4] = ["sessions.toml", "settings.toml", "snippets.toml", "known_hosts.toml"]
+    let secrets: Vec<backup.Secret> = [backup.Secret { file: "settings.toml", key: "agent_token" }]
+    try {
+        let _ = backup.backup_config(folder, files, secrets.view_of(), backup.today()?, backup.KEEP)?
+    } catch { _ => {} }
+}
+
+/// What can be restored in `folder`, newest first: the day and the file. Only the files this app
+/// writes.
+priv fn bt_backup_list(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    let found: Vec<backup.Backup> = try { backup.list_backups(folder)? } catch { _ => return out }
+    for b in found {
+        for file in b.files {
+            if file == "sessions.toml" || file == "snippets.toml" {
+                out.push((b.day.clone(), file.clone()))
+            }
+        }
+    }
+    out
+}
+
+priv fn bt_backup_restore(folder: str, day: str, file: str) -> str needs { std.sys.Fs } {
+    try {
+        let _ = backup.restore_file(folder, day, file)?
+        "Restored ${file} from ${day}. The one you had is kept as .before-restore"
+    } catch {
+        backup.Invalid { message } => "Not restored: ${message}",
+        _ => "Not restored: the file could not be read or written",
+    }
+}

@@ -1,0 +1,7 @@
+namespace amsterm
+
+test "the file panel takes room only when it has rows and the terminal keeps enough" {
+    assert bt_files_fit(true, 1200.0, 210.0) == 290.0
+    assert bt_files_fit(true, 700.0, 210.0) == 0.0
+    assert bt_files_fit(false, 1200.0, 210.0) == 0.0
+}

@@ -1,0 +1,37 @@
+namespace amsterm
+
+test "the backdrops go around, with none among them" {
+    let name: str = "none"
+    let seen: u64 = 0u64
+    loop {
+        name = bt_backdrop_next(name, 1i32)
+        if name == "none" { break }
+        assert bt_backdrop(name).is_some() && bt_backdrop_label(name) != "Custom"
+        assert bt_backdrop_next(bt_backdrop_next(name, 1i32), -1i32) == name
+        seen += 1u64
+    }
+    assert seen == backdrop.PRESETS.len()
+    assert bt_backdrop_label("none") == "None" && bt_backdrop_label("lava") == "Lava"
+    let own: str = backdrop.random(7u64).text()
+    assert bt_backdrop_label(own) == "Custom" && bt_backdrop(own).is_some()
+    assert bt_backdrop("none").is_none()
+}
+
+test "the editor changes one thing at a time and stops at the ends" {
+    let name: str = "#000000 #ff0000@50,50,50"
+    assert (bt_glow_step(name, 0u64, .Across, 1i32) ?? "") == "#000000 #ff0000@55,50,50"
+    assert (bt_glow_step(name, 0u64, .Down, -1i32) ?? "") == "#000000 #ff0000@50,45,50"
+    assert (bt_glow_step(name, 0u64, .Size, 1i32) ?? "") == "#000000 #ff0000@50,50,55"
+    assert (bt_glow_step(name, 0u64, .Motion, 1i32) ?? "") == "#000000 #ff0000@50,50,50 motion=10"
+    assert (bt_glow_step(name, 0u64, .Hue, 1i32) ?? "").starts_with("#000000 #ff")
+    assert bt_glow_step(name, 0u64, .Motion, -1i32).is_none()
+    assert bt_glow_step(name, 0u64, .Count, -1i32).is_none()
+    assert bt_glow_step(name, 3u64, .Hue, 1i32).is_none()
+    assert bt_glow_step("none", 0u64, .Hue, 1i32).is_none()
+    for _ in 0u64..4u64 {
+        name = bt_glow_step(name, 0u64, .Count, 1i32) ?? "stuck"
+    }
+    assert bt_backdrop(name).is_some() && bt_glow_step(name, 0u64, .Count, 1i32).is_none()
+    // The chosen one goes.
+    assert !(bt_glow_step(name, 0u64, .Count, -1i32) ?? "#ff0000").contains("#ff0000")
+}

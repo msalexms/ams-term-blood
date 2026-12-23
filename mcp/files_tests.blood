@@ -1,0 +1,53 @@
+namespace amstermmcp
+
+/// The OpenSSH server Git for Windows ships; the test is skipped without it.
+priv const SERVER: str = "C:\\Program Files\\Git\\usr\\lib\\ssh\\sftp-server.exe"
+
+/// Runs a tool on a real sftp-server; an error comes back as `error: ...`.
+priv fn attempt(name: str, arguments: str) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs } {
+    try {
+        let value = std.json.Value.parse(arguments)?
+        let server = sftp.Process.spawn(SERVER, [])?
+        defer server.close()
+        provide { sftp.Stream.Process(server) } { file_action(name, value)? }
+    } catch {
+        mcp.ToolError { message } => "error: $message",
+        sftp.SftpError.Status { code, .. } => "error: status $code",
+        _ => "error",
+    }
+}
+
+test "file tools list, move, refuse to overwrite and delete" {
+    provide { sftp.WinPipeSys, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        if std.sys.Fs.exists(SERVER)? {
+            let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
+            let dir: str = "$temp\\amsterm-mcp-${std.sys.Clock.now()}"
+            std.sys.Fs.make_dir_all(dir)?
+            let unix: str = dir.replace("\\", "/")
+            let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
+            let root: str = "/$drive${unix[2u64..unix.len()]}"
+            let here: str = std.json.encode("$dir\\local.txt")
+
+            assert attempt("sftp_list", "{\"path\":\"$root\"}") == "Empty folder."
+            assert attempt("sftp_mkdir", "{\"path\":\"$root/d\"}") == "Created $root/d"
+            assert attempt("sftp_write", "{\"path\":\"$root/d/a\",\"content\":\"hola\"}").starts_with("Wrote 4 bytes")
+            assert attempt("sftp_write", "{\"path\":\"$root/d/a\",\"content\":\"x\"}").contains("exists")
+            assert attempt("sftp_read", "{\"path\":\"$root/d/a\"}") == "hola"
+            assert attempt("sftp_read", "{\"path\":\"$root/d/a\",\"max_bytes\":2}").starts_with("error")
+            assert attempt("sftp_write", "{\"path\":\"$root/d/a\",\"content\":\"\",\"overwrite\":true}").starts_with("Wrote 0")
+            assert attempt("sftp_write", "{\"path\":\"$root/d/b\"}") == "error: missing 'content'"
+            assert attempt("sftp_write", "{\"path\":\"$root/d/a\",\"content\":\"adios\",\"overwrite\":true}").starts_with("Wrote 5")
+            assert attempt("sftp_download", "{\"remote_path\":\"$root/d/a\",\"local_path\":$here}").starts_with("Downloaded 5")
+            assert std.sys.Fs.read_text("$dir\\local.txt")? == "adios"
+            assert attempt("sftp_download", "{\"remote_path\":\"$root/d/a\",\"local_path\":$here}").contains("exists")
+            assert attempt("sftp_upload", "{\"remote_path\":\"$root/d/c\",\"local_path\":$here}").starts_with("Uploaded 5")
+            // A folder with something in it is not deleted.
+            assert attempt("sftp_delete", "{\"path\":\"$root/d\",\"is_dir\":true}").starts_with("error")
+            assert attempt("sftp_delete", "{\"path\":\"$root/d/a\"}").starts_with("Deleted")
+            assert attempt("sftp_delete", "{\"path\":\"$root/d/c\"}").starts_with("Deleted")
+            assert attempt("sftp_delete", "{\"path\":\"$root/d\",\"is_dir\":true}").starts_with("Deleted")
+            assert attempt("sftp_read", "{\"path\":\"$root/nope\"}") == "error: status 2"
+            std.sys.Fs.remove_tree(dir)?
+        }
+    }
+}

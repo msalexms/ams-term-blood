@@ -1,0 +1,39 @@
+namespace amsterm
+
+test "short paths keep the end, at a folder boundary" {
+    assert bt_short_path("C:\\a\\b", 40u64) == "C:\\a\\b"
+    let long: str = "C:\\Users\\someone\\AppData\\Local\\projects\\term\\docs"
+    let short: str = bt_short_path(long, 20u64)
+    assert short == "…\\projects\\term\\docs"
+    assert bt_chars(short) <= 20u64
+    assert bt_short_path("abcdefghijklmnop", 6u64) == "…lmnop"
+    assert bt_short_path("/home/ana/carpeta/año", 9u64) == "…/año"
+}
+
+test "long notices wrap into rows that fit" {
+    let rows = bt_wrap("Connection: ssh: Could not resolve hostname db.invalid: unknown host", 24u64)
+    assert rows.len() == 3u64
+    for row in rows {
+        assert bt_chars(row) <= 24u64
+    }
+    assert rows[0u64] == "Connection: ssh: Could"
+    assert rows[2u64] == "db.invalid: unknown host"
+    assert bt_wrap("", 24u64).len() == 1u64
+    assert bt_wrap("short", 24u64)[0u64] == "short"
+}
+
+test "tab titles shorten the program path a Windows console reports" {
+    assert bt_tab_title("C:\\Windows\\System32\\wsl.exe") == "wsl"
+    assert bt_tab_title("C:\\Windows\\system32\\cmd.exe - ping host") == "ping host"
+    assert bt_tab_title("user@host: ~") == "user@host: ~"
+    assert bt_tab_title("C:\\Users\\ana") == "C:\\Users\\ana"
+    assert bt_tab_title("") == ""
+}
+
+test "only a Windows path in SHELL replaces the default shell" {
+    assert dm_windows_shell_override("C:\\Program Files\\PowerShell\\7\\pwsh.exe")
+    assert !dm_windows_shell_override("/bin/bash.exe")
+    assert !dm_windows_shell_override("/usr/bin/bash")
+    assert !dm_windows_shell_override("  ")
+    assert !dm_windows_shell_override("")
+}

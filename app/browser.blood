@@ -1,0 +1,323 @@
+/// A remote file browser shown in the file panel. Folders open; a file offers download, rename and
+/// delete; the header row offers upload, new folder and deleting the folder. Names and local paths
+/// come from the clipboard, and every delete is confirmed first. Built on the `sftp` library.
+/// Files move in the background (see transfers.blood); the short requests here wait for the
+/// server, and one that stops answering ends the connection after a few seconds.
+namespace amsterm
+
+@derive(Copy, Eq, Show)
+priv enum BtBrowserView {
+    Listing,
+    File(u64),
+    Folder,
+    ConfirmFile(u64),
+    ConfirmFolder,
+}
+
+priv struct BtBrowser {
+    proc: sftp.Process
+    client: sftp.Client
+    home: str
+    dir: str
+    entries: Vec<sftp.Entry>
+    view: BtBrowserView
+    /// The file being moved, at most one.
+    transfers: Vec<BtTransfer>
+    /// Whether the folder must be listed again, and what to say then.
+    stale: bool
+    after: str
+    edits: Vec<BtRemoteEdit>
+    /// Whether the user was told that closing the panel ends saving to the server.
+    warned: bool
+}
+
+/// Row 0 of the palette is always a header. In the listing, row 1 is the parent folder and the
+/// entries follow.
+priv fn bt_browser_titles(b: BtBrowser, notice_now: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let notice: str = notice_now.clone()
+    let moving: bool = !b.transfers.is_empty()
+    if moving && notice.is_empty() && (b.view == BtBrowserView.Listing || b.view == BtBrowserView.Folder) {
+        notice = bt_transfer_text(b.transfers[0u64])
+    }
+    match b.view {
+        .Listing => out.push(if notice.is_empty() { "In ${bt_short_path(b.dir, 24u64)}  (click: more)" } else { "${notice}" }),
+        .File(i) => {
+            out.push(if notice.is_empty() { "${b.entries[i].name}" } else { "${notice}" })
+            out.push("Edit")
+            out.push("Download to Downloads")
+            out.push("Rename to the name on the clipboard")
+            out.push("Delete...")
+            out.push("Back")
+            return out
+        }
+        .Folder => {
+            out.push(if notice.is_empty() { "In ${bt_short_path(b.dir, 36u64)}" } else { "${notice}" })
+            out.push("Upload the file whose path is on the clipboard")
+            out.push("New folder with the name on the clipboard")
+            out.push("Delete this folder and everything in it...")
+            out.push("Back")
+            if moving {
+                out.push("Cancel the transfer")
+            }
+            return out
+        }
+        .ConfirmFile(i) => {
+            out.push("Delete ${bt_short_path(b.entries[i].name, 18u64)}? No undo.")
+            out.push("No, keep it")
+            out.push("Yes, delete it")
+            return out
+        }
+        .ConfirmFolder => {
+            out.push("Delete all in ${bt_short_path(b.dir, 14u64)}? No undo.")
+            out.push("No, keep it")
+            out.push("Yes, delete it all")
+            return out
+        }
+    }
+    out.push("..  (parent folder)")
+    for entry in b.entries {
+        if entry.attrs.is_dir() {
+            out.push("${entry.name}/")
+        } else {
+            let size: u64 = entry.attrs.size ?? 0u64
+            let human: str = if size < 1024u64 {
+                "${size} B"
+            } else if size < 1048576u64 {
+                "${size / 1024u64} KB"
+            } else {
+                "${size / 1048576u64} MB"
+            }
+            out.push("${entry.name}  (${human})")
+        }
+    }
+    out
+}
+
+/// Lists `dir` and makes it the current folder: folders first, then by name.
+priv fn bt_browser_enter(mut b: BtBrowser, dir: str) needs { sftp.WinPipeSys, std.sys.Fs } fails { sftp.SftpError } {
+    let proc = b.proc
+    let found: Vec<sftp.Entry> = provide { sftp.Stream.Process(proc) } { b.client.list_dir(dir)? }
+    found.sort_by({ (x: sftp.Entry, y: sftp.Entry) -> std.Ordering =>
+        let xd: u8 = if x.attrs.is_dir() { 0u8 } else { 1u8 }
+        let yd: u8 = if y.attrs.is_dir() { 0u8 } else { 1u8 }
+        xd.cmp(yd).then(x.name.cmp(y.name))
+    })
+    b.entries = move found
+    b.dir = dir.clone()
+    b.view = .Listing
+}
+
+/// A connection being made; the window keeps working meanwhile.
+priv struct BtDial {
+    proc: sftp.Process
+    client: sftp.Client
+    win_id: u64
+}
+
+priv fn bt_dial(proc: sftp.Process, win_id: u64) -> BtDial needs { sftp.WinPipeSys } fails { sftp.SftpError } {
+    let client: sftp.Client = provide { sftp.Stream.Process(proc) } { sftp.Client.begin()? }
+    BtDial { proc, client: move client, win_id }
+}
+
+/// Whether the server has answered.
+priv fn bt_dial_ready(d: BtDial) -> bool needs { sftp.WinPipeSys } fails { sftp.SftpError } {
+    let proc = d.proc
+    provide { sftp.Stream.Process(proc) } { sftp.Stream.ready()? }
+}
+
+/// Opens the server's home folder on a connection that is ready.
+priv fn bt_browser_start(move d: BtDial) -> BtBrowser needs { sftp.WinPipeSys, std.sys.Fs } fails { sftp.SftpError } {
+    let BtDial { proc, client: dialed, .. } = move d
+    let (client, home) = provide { sftp.Stream.Process(proc) } {
+        let c: sftp.Client = move dialed
+        c.finish_connect()?
+        let h: str = c.realpath(".")?
+        (move c, h)
+    }
+    let b = BtBrowser {
+        proc,
+        client: move client,
+        home: home.clone(),
+        dir: "",
+        entries: Vec.new<sftp.Entry>(),
+        view: .Listing,
+        transfers: [],
+        stale: false,
+        after: "",
+        edits: [],
+        warned: false,
+    }
+    bt_browser_enter(mut b, home)?
+    b
+}
+
+/// The clipboard as one line, without the quotes Explorer's "Copy as path" adds.
+priv fn bt_browser_clip(clipboard: str) -> str {
+    let text: str = clipboard.trim().clone()
+    if text.contains("\n") {
+        return ""
+    }
+    let n: u64 = text.len()
+    if n >= 2u64 && text.starts_with("\"") && text.ends_with("\"") {
+        return text[1u64..n - 1u64].clone()
+    }
+    text
+}
+
+priv fn bt_browser_names(b: BtBrowser) -> Vec<str> {
+    let out = Vec.new<str>()
+    for entry in b.entries {
+        out.push(entry.name.clone())
+    }
+    out
+}
+
+/// Runs one remote change and lists the folder again, returning `done` or what went wrong.
+priv fn bt_browser_change(mut b: BtBrowser, change: BtBrowserChange, done: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    try {
+        let proc = b.proc
+        let next: str = b.dir.clone()
+        provide { sftp.Stream.Process(proc) } {
+            match change {
+                .MakeDir(path) => b.client.make_dir(path)?,
+                .Rename(from, to) => b.client.rename(from, to)?,
+                .RemoveFile(path) => b.client.remove_file(path)?,
+                .RemoveTree(path) => {
+                    b.client.remove_tree(path)?
+                    next = sftp.parent(path)
+                }
+            }
+        }
+        bt_browser_enter(mut b, next)?
+        done.clone()
+    } catch {
+        e => {
+            b.view = .Listing
+            bt_browser_error(e)
+        }
+    }
+}
+
+priv enum BtBrowserChange {
+    MakeDir(str),
+    Rename(str, str),
+    RemoveFile(str),
+    RemoveTree(str),
+}
+
+/// Acts on the chosen row (`scratch` is a new folder for a copy to edit) and returns a notice for the header (`""` for none).
+priv fn bt_browser_pick(mut b: BtBrowser, row: u64, clipboard: str, downloads: str, scratch: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    match b.view {
+        .Listing => {
+            if row == 0u64 {
+                b.view = .Folder
+                return ""
+            }
+            let up: str = sftp.parent(b.dir)
+            if row == 1u64 {
+                return try { bt_browser_enter(mut b, up)?; "" } catch { e => bt_browser_error(e) }
+            }
+            if row - 2u64 >= b.entries.len() {
+                return ""
+            }
+            let i: u64 = row - 2u64
+            let is_link: bool = b.entries[i].attrs.is_symlink()
+            if b.entries[i].attrs.is_dir() || is_link {
+                let path: str = b.entries[i].path.clone()
+                return try { bt_browser_enter(mut b, path)?; "" } catch {
+                    e => {
+                        // A link to a file can't be listed: offer the file actions instead.
+                        if is_link { b.view = .File(i) }
+                        if is_link { "" } else { bt_browser_error(e) }
+                    }
+                }
+            }
+            b.view = .File(i)
+            ""
+        }
+        .File(i) => {
+            if row == 1u64 {
+                let why: str = bt_edit_fetch(mut b, i, scratch)
+                b.view = if why.is_empty() { .Listing } else { .File(i) }
+                return why
+            }
+            if row == 2u64 {
+                return bt_browser_download(mut b, i, downloads)
+            }
+            if row == 3u64 {
+                let name: str = bt_browser_clip(clipboard)
+                if !sftp.is_safe_name(name) {
+                    return "Copy the new name first"
+                }
+                let from: str = b.entries[i].path.clone()
+                return bt_browser_change(mut b, .Rename(from, sftp.join(b.dir, name)), "Renamed to ${name}")
+            }
+            if row == 4u64 {
+                b.view = .ConfirmFile(i)
+            } else if row == 5u64 {
+                b.view = .Listing
+            }
+            ""
+        }
+        .Folder => {
+            if row == 1u64 {
+                return bt_browser_upload(mut b, bt_browser_clip(clipboard))
+            }
+            if row == 2u64 {
+                let name: str = bt_browser_clip(clipboard)
+                if !sftp.is_safe_name(name) {
+                    return "Copy the folder name first"
+                }
+                return bt_browser_change(mut b, .MakeDir(sftp.join(b.dir, name)), "Created ${name}")
+            }
+            if row == 3u64 {
+                if b.dir == "/" || b.dir == b.home {
+                    return "The root and home folders cannot be deleted from here"
+                }
+                b.view = .ConfirmFolder
+            } else if row == 4u64 {
+                b.view = .Listing
+            } else if row == 5u64 && !b.transfers.is_empty() {
+                b.view = .Listing
+                return bt_browser_cancel(mut b)
+            }
+            ""
+        }
+        .ConfirmFile(i) => {
+            if row == 1u64 {
+                b.view = .Listing
+            } else if row == 2u64 {
+                let path: str = b.entries[i].path.clone()
+                let done: str = "Deleted ${b.entries[i].name}"
+                return bt_browser_change(mut b, .RemoveFile(path), done)
+            }
+            ""
+        }
+        .ConfirmFolder => {
+            if row == 1u64 {
+                b.view = .Listing
+            } else if row == 2u64 {
+                let path: str = b.dir.clone()
+                let done: str = "Deleted ${path}"
+                return bt_browser_change(mut b, .RemoveTree(path), done)
+            }
+            ""
+        }
+    }
+}
+
+priv fn bt_browser_error(e: sftp.SftpError) -> str {
+    match e {
+        .Status { message, .. } => "Server: ${message}",
+        .Protocol { message } => "Protocol error: ${message}",
+        .Transport { message } => "Connection: ${message}",
+    }
+}
+
+priv fn bt_browser_close(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
+    let _ = bt_browser_cancel(mut b)
+    let _ = bt_edit_sync(mut b, true)
+    let proc = b.proc
+    proc.close()
+}

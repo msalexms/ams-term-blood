@@ -1,0 +1,197 @@
+/// Home: the connection launcher. One field takes `user@host`, an `ssh ...` command or a search
+/// over the saved sessions and local shells (arrows and Enter).
+namespace amsterm
+
+priv const BT_HOME_HOSTS: u64 = 7u64
+
+priv enum BtHomeHit {
+    /// A launch target: its index in the shell list.
+    Shell(u64),
+    /// An address typed in the field, not saved.
+    Address(str),
+}
+
+priv struct BtHomeRow {
+    hit: BtHomeHit,
+    name: str,
+    meta: str,
+    /// Listed with the hosts; otherwise with the local shells.
+    remote: bool,
+}
+
+/// What `user@host:port` or `ssh user@host -p port` in the field asks for, or `.None` for a search.
+priv fn bt_home_address(text: str) -> Option<str> {
+    let trimmed: str = text.trim().clone()
+    let command: bool = trimmed.ascii_lower_str().starts_with("ssh ")
+    let rest: str = if command { trimmed[4u64..trimmed.len()].trim().clone() } else { trimmed.clone() }
+    let destination: str = rest.clone()
+    let port: str = ""
+    for i in 0u64..rest.len() {
+        if rest.byte(i) == ' ' {
+            destination = rest[0u64..i].clone()
+            let option: str = rest[i..rest.len()].trim().clone()
+            // Only a port is understood; anything else would be silently dropped.
+            if !command || !option.starts_with("-p ") {
+                return .None
+            }
+            port = option[3u64..option.len()].trim().clone()
+            break
+        }
+    }
+    if destination.starts_with("-") || destination.is_empty() {
+        return .None
+    }
+    if !command && !destination.contains("@") && !destination.contains(":") {
+        return .None
+    }
+    let address: str = if port.is_empty() { destination } else { "${destination}:${port}" }
+    if sessions.from_address(address, "home").is_none() {
+        return .None
+    }
+    .Some(move address)
+}
+
+/// Every word of `query` appears in `text`, ignoring ASCII case.
+priv fn bt_home_matches(text: str, query: str) -> bool {
+    let hay: str = text.ascii_lower_str()
+    let needle: str = query.ascii_lower_str()
+    let start: u64 = 0u64
+    for i in 0u64..needle.len() + 1u64 {
+        if i < needle.len() && needle.byte(i) != ' ' {
+            continue
+        }
+        if i > start && !hay.contains(needle[start..i].clone()) {
+            return false
+        }
+        start = i + 1u64
+    }
+    true
+}
+
+/// The rows in keyboard order: the typed address, the matching hosts, the matching shells.
+/// `titles` are the palette's launch targets and `meta` the address of each `SSH: ` one, in order.
+priv fn bt_home_rows(titles: [str], meta: [str], query: str) -> Vec<BtHomeRow> {
+    let out = Vec.new<BtHomeRow>()
+    if bt_home_address(query) is .Some(address) {
+        let label: str = "Connect to ${address}"
+        out.push(BtHomeRow { hit: .Address(move address), name: label, meta: "not saved", remote: true })
+    }
+    let hosts: u64 = 0u64
+    let seen: u64 = 0u64
+    for i in 0u64..titles.len() {
+        if !titles[i].starts_with("SSH: ") {
+            continue
+        }
+        let name: str = titles[i][5u64..titles[i].len()].clone()
+        let detail: str = if seen < meta.len() { meta[seen].clone() } else { "" }
+        seen += 1u64
+        if hosts < BT_HOME_HOSTS && bt_home_matches("${name} ${detail}", query) {
+            out.push(BtHomeRow { hit: .Shell(i), name, meta: detail, remote: true })
+            hosts += 1u64
+        }
+    }
+    for i in 0u64..titles.len() {
+        if !titles[i].starts_with("New Tab: ") {
+            continue
+        }
+        let name: str = titles[i][9u64..titles[i].len()].clone()
+        if bt_home_matches(name, query) {
+            out.push(BtHomeRow { hit: .Shell(i), name, meta: "", remote: false })
+        }
+    }
+    out
+}
+
+priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, mut v: ui.View<BtMsg>) {
+    let page_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_bg(pal, if bt_backdrop(m.cfg.backdrop).is_some() { 0.3 } else { 1.0 })),
+        blocks_input: true,
+        clip_children: true,
+    })
+    let title_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.96)),
+        font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD),
+        text_trim: .Cap,
+    })
+    let dim_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.45)),
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+        text_trim: .Cap,
+    })
+    let head_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.45)),
+        font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD),
+        text_trim: .Cap,
+    })
+    let field_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_surface(pal, 0.05, 1.0)),
+        border: .Some(ch_fg(pal, 0.16)),
+        border_w: 1.0,
+        radius: 12.0,
+        pad: ui.Insets.xy(16.0, 0.0),
+        clip_children: true,
+    })
+    let input_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, if query.is_empty() { 0.38 } else { 0.96 })),
+        font: ui.Font.sized(14.0, ui.FACE_REGULAR),
+        text_trim: .Cap,
+    })
+    let row_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(ch_fg(pal, 0.07)),
+        pressed_bg: .Some(ch_fg(pal, 0.12)),
+        color: .Some(ch_fg(pal, 0.85)),
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 0.0),
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
+        text_trim: .Cap,
+    })
+    let sel_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_accent(0.18)),
+        border: .Some(ch_accent(0.45)),
+        border_w: 1.0,
+        color: .Some(ch_fg(pal, 0.98)),
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 0.0),
+        font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD),
+        text_trim: .Cap,
+    })
+    let rows: Vec<BtHomeRow> = bt_home_rows(m.side_titles.view_of(), m.home_meta.view_of(), query)
+    let width: f32 = std.f32.max(240.0, std.f32.min(700.0, m.win_w - bt_sidebar_width(m) - 48.0))
+    let column: f32 = (width - 24.0) / 2.0
+    v.col("bt_home", ui.Box { style: page_st, w: .Fill, h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(24.0, 24.0) }) { mut v =>
+        v.text("title", "ams\u{00B7}term", title_st)
+        v.text("tagline", "Connect anywhere in two keystrokes.", dim_st)
+        v.row("field", ui.Box { style: field_st, w: .Fixed { pt: width }, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
+            let shown: str = if query.is_empty() { "name, user@host or ssh user@host -p 2222" } else { "${query}|" }
+            v.text("input", shown, input_st)
+        }
+        v.row("lists", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 24.0 }) { mut v =>
+            for side in 0u64..2u64 {
+                let remote: bool = side == 0u64
+                v.col_ix(side, ui.Box { w: .Fixed { pt: column }, h: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("head", if remote { "SAVED HOSTS" } else { "LOCAL SHELLS" }, head_st)
+                    let any: bool = false
+                    for i in 0u64..rows.len() {
+                        if rows[i].remote != remote {
+                            continue
+                        }
+                        any = true
+                        let label: str = if rows[i].meta.is_empty() {
+                            ch_truncate_utf8(rows[i].name, 36u64)
+                        } else {
+                            "${ch_truncate_utf8(rows[i].name, 22u64)}   ${ch_truncate_utf8(rows[i].meta, 20u64)}"
+                        }
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }) { mut v =>
+                            v.button_box("row", label, .Fill, .Fill, if i == selected { sel_st } else { row_st }, BtMsg.HomePick(i))
+                        }
+                    }
+                    if !any {
+                        v.text("none", if remote { "No saved hosts match." } else { "No shell matches." }, dim_st)
+                    }
+                }
+            }
+        }
+        v.text("keys", "Enter connect  \u{00B7}  Esc terminal  \u{00B7}  Ctrl+Shift+P commands", dim_st)
+    }
+}

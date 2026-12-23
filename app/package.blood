@@ -1,0 +1,51 @@
+/// Standalone interactive terminal application (`amsterm.main`, `namespace amsterm`) hosting
+/// `pkg/ui/terminal` in a native `pkg/ui` window with `pkg/ui/desktop` link opening.
+Package {
+    name: "amsterm"
+    src: "."
+    entry: "amsterm.main"
+    deps: [
+        Dep { name: "winshells" }
+        Dep { name: "sessions" }
+        Dep { name: "snippets" }
+        Dep { name: "sftp", caps: [.Env], allow_ffi: true }
+        Dep { name: "settings" }
+        Dep { name: "agent" }
+        Dep { name: "mcp" }
+        Dep { name: "termstream" }
+        Dep { name: "tunnel", allow_ffi: true }
+        Dep { name: "sessionwatch" }
+        Dep { name: "backdrop" }
+        Dep { name: "backup", caps: [.Clock, .Fs] }
+        Dep { name: "ui.terminal", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "vt", caps: [.Env] }
+        Dep { name: "pty", allow_ffi: true }
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "log", caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "toml" }
+    ]
+    // No C sources of its own: FFI layers come from `pkg/ui/terminal`, `pkg/ui`, `pkg/ui/desktop`,
+    // `pkg/pty`, and `std.os.Libc`. `blood_ui_post_event` is bound via a `shareable` service in
+    // `main.blood` so the background PTY worker can wake `Window.poll` without sharing `WindowHost`.
+    ffi: Ffi { symbols: ["blood_ui_post_event", "GetActiveWindow", "GetModuleHandleW", "LoadIconW", "SetClassLongPtrW"] }
+    batches: [
+        Batch { name: "args", include: ["apps/amsterm/args.blood"] }
+        Batch { name: "notif", include: ["apps/amsterm/notif.blood"] }
+        Batch { name: "themes", include: ["apps/amsterm/themes.blood"] }
+        Batch { name: "layout", include: ["apps/amsterm/layout.blood"] }
+        Batch { name: "config", include: ["apps/amsterm/config.blood"] }
+        Batch { name: "redact", include: ["apps/amsterm/redact.blood"] }
+        Batch { name: "config_io", include: ["apps/amsterm/config_io.blood"] }
+        Batch { name: "keymap", include: ["apps/amsterm/keymap.blood"] }
+        Batch { name: "transport", include: ["apps/amsterm/transport.blood"] }
+        Batch { name: "chrome", include: ["apps/amsterm/chrome.blood", "apps/amsterm/sidebar.blood", "apps/amsterm/home.blood", "apps/amsterm/files_panel.blood", "apps/amsterm/glows.blood"] }
+        Batch { name: "browser", include: ["apps/amsterm/browser.blood", "apps/amsterm/transfers.blood", "apps/amsterm/remote_edit.blood", "apps/amsterm/local.blood"] }
+        Batch { name: "store", include: ["apps/amsterm/store.blood"] }
+        Batch { name: "worker", include: ["apps/amsterm/worker.blood"] }
+        Batch { name: "amsterm", marks: [.Leaf], include: ["apps/amsterm/main.blood", "apps/amsterm/agent_host.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["apps/amsterm/*_tests.blood"] }
+    ]
+}

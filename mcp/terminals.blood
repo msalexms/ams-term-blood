@@ -1,0 +1,130 @@
+/// The tools that act on the terminals of a running ams-term, through its local agent API. The
+/// app decides what is allowed: off, read only or full.
+namespace amstermmcp
+
+priv const OFF: str = "ams-term is not open, or its agent access is off. The user can allow it in ams-term: command palette, AI Hub."
+
+priv fn tool(name: str, description: str, properties: str, required: str) -> mcp.Tool {
+    mcp.Tool {
+        name: name.clone(),
+        description: description.clone(),
+        input_schema: "{\"type\":\"object\",\"properties\":{$properties},\"required\":[$required]}",
+    }
+}
+
+priv fn prop(name: str, kind: str, description: str) -> str {
+    "\"$name\":{\"type\":\"$kind\",\"description\":${std.json.encode(description)}}"
+}
+
+priv fn terminal_tools() -> Vec<mcp.Tool> {
+    let id: str = prop("session_id", "string", "Terminal id, from list_sessions")
+    let need: str = "\"session_id\""
+    let out: Vec<mcp.Tool> = []
+    out.push(tool("list_sessions", "Open terminals: id, title, shell, status, size and output sequence", "", ""))
+    out.push(tool("open_local_session", "Open a new local terminal", "${prop("shell", "string", "powershell, pwsh, cmd, bash or wsl")},${prop("cwd", "string", "Folder to start in")},${prop("title", "string", "Tab title")}", ""))
+    out.push(tool("open_ssh_session", "Open an SSH session the user saved, by its id from list_saved_sessions. The user may have to type a password", "${prop("saved_id", "string", "Saved session id")},${prop("title", "string", "Tab title")}", "\"saved_id\""))
+    out.push(tool("close_session", "Close a terminal", id, need))
+    out.push(tool("read_screen", "Read the visible screen of a terminal", "$id,${prop("tail_scrollback", "integer", "Lines of history to include above the screen")}", need))
+    out.push(tool("read_output_since", "Read terminal output from a sequence number on", "$id,${prop("since_seq", "integer", "Where to start (default 0)")},${prop("max_bytes", "integer", "Most bytes to return (default 65536)")},${prop("strip_ansi", "boolean", "Remove escape sequences (default true)")}", need))
+    out.push(tool("send_input", "Type text into a terminal. End it with \\r for Enter", "$id,${prop("text", "string", "Text to type")}", "$need,\"text\""))
+    out.push(tool("send_keys", "Press named keys, such as Enter, Ctrl+C, Up or Tab", "$id,\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}", "$need,\"keys\""))
+    out.push(tool("run_command", "Run a command in a terminal's shell; returns its output and exit code", "$id,${prop("command", "string", "Command to run")},${prop("timeout_ms", "integer", "Default 30000")},${prop("max_bytes", "integer", "Default 65536")}", "$need,\"command\""))
+    out.push(tool("wait_for_output", "Wait until a text appears or the output goes quiet", "$id,${prop("pattern", "string", "Text to wait for")},${prop("idle_ms", "integer", "Or end after this long without output")},${prop("timeout_ms", "integer", "Default 15000")},${prop("since_seq", "integer", "Look only at output after this")}", need))
+    out
+}
+
+/// The id in `arguments`, which goes into the request's path.
+priv fn session_path(arguments: std.json.Value) -> str fails { mcp.ToolError } {
+    let id: str = match arguments.get_view("session_id") {
+        .Some(value) => value.as_str() ?? "",
+        .None => "",
+    }
+    if id.is_empty() {
+        fail mcp.ToolError { message: "missing 'session_id'" }
+    }
+    for i in 0u64..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            fail mcp.ToolError { message: "bad 'session_id'" }
+        }
+    }
+    "/api/v1/sessions/$id"
+}
+
+priv fn number(arguments: std.json.Value, key: str, fallback: u64) -> u64 {
+    match arguments.get_view(key) {
+        .Some(value) => value.as_u64() ?? fallback,
+        .None => fallback,
+    }
+}
+
+/// Whether `name` is one of these tools, and its answer.
+priv fn call_terminal(name: str, text: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock } fails { mcp.ToolError } {
+    let known: bool = false
+    for t in terminal_tools() {
+        if t.name == name {
+            known = true
+        }
+    }
+    if !known {
+        return .None
+    }
+    let given: str = if text.is_empty() { "{}" } else { text.clone() }
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(given)?) } catch { _ => .None }
+    let .Some(arguments) = move parsed else { fail mcp.ToolError { message: "arguments are not JSON" } }
+    if name == "list_sessions" {
+        return .Some(api("GET", "/api/v1/sessions", "", 10000u64)?)
+    }
+    if name == "open_local_session" {
+        return .Some(api("POST", "/api/v1/sessions/local", given, 20000u64)?)
+    }
+    if name == "open_ssh_session" {
+        return .Some(api("POST", "/api/v1/sessions/ssh", given, 20000u64)?)
+    }
+    let path: str = session_path(arguments)?
+    .Some(if name == "close_session" {
+        api("DELETE", path, "", 10000u64)?
+    } else if name == "read_screen" {
+        api("GET", "$path/screen?tail=${number(arguments, "tail_scrollback", 0u64)}", "", 10000u64)?
+    } else if name == "read_output_since" {
+        let keep: bool = match arguments.get_view("strip_ansi") {
+            .Some(value) => match value { .Bool { value: on } => !on, _ => false },
+            .None => false,
+        }
+        let strip: str = if keep { "false" } else { "true" }
+        api("GET", "$path/output?since=${number(arguments, "since_seq", 0u64)}&max_bytes=${number(arguments, "max_bytes", 65536u64)}&strip=$strip", "", 10000u64)?
+    } else if name == "send_input" || name == "send_keys" {
+        api("POST", "$path/input", given, 10000u64)?
+    } else {
+        // The app answers when its own limit runs out; allow it some margin.
+        let wait: u64 = std.num.min(number(arguments, "timeout_ms", 30000u64), 120000u64) + 10000u64
+        api("POST", if name == "run_command" { "$path/exec" } else { "$path/wait" }, given, wait)?
+    })
+}
+
+priv fn api(method: str, path: str, body: str, timeout_ms: u64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock } fails { mcp.ToolError } {
+    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
+    let published: str = try { std.sys.Fs.read_text("$appdata\\ams-term-blood\\runtime.json")? } catch {
+        _ => fail mcp.ToolError { message: OFF.clone() },
+    }
+    let .Some(runtime) = agent.parse_runtime(published) else { fail mcp.ToolError { message: OFF.clone() } }
+    let answer: agent.Response = try { agent.call(runtime, method, path, body, timeout_ms)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .TimedOut {
+                fail mcp.ToolError { message: "ams-term did not answer in time" }
+            }
+            fail mcp.ToolError { message: OFF.clone() }
+        }
+    }
+    if answer.status >= 400u16 {
+        let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(answer.body)?) } catch { _ => .None }
+        let why: str = "ams-term refused with status ${answer.status}"
+        if parsed is .Some(value) {
+            if value.get_view("error") is .Some(field) {
+                why = field.as_str() ?? why.clone()
+            }
+        }
+        fail mcp.ToolError { message: move why }
+    }
+    answer.body.clone()
+}

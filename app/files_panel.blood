@@ -1,0 +1,75 @@
+/// The docked file panel: the remote folder of one session beside the terminals. Its rows are the
+/// browser's rows; clicking one acts on it.
+namespace amsterm
+
+priv const BT_FILES_W_PT: f32 = 290.0
+/// The least room left to the terminal; below it the panel is not drawn.
+priv const BT_FILES_MIN_WORK_PT: f32 = 260.0
+
+priv fn bt_files_fit(wanted: bool, win_w: f32, side_w: f32) -> f32 {
+    if wanted && win_w - side_w - BT_FILES_W_PT >= BT_FILES_MIN_WORK_PT { BT_FILES_W_PT } else { 0.0 }
+}
+
+priv fn bt_files_width(m: BtWinModel) -> f32 {
+    bt_files_fit(!m.panel_rows.is_empty() && !m.is_quick, m.win_w, bt_sidebar_width(m))
+}
+
+/// Whether `px` is over the sidebar or the file panel rather than the terminals.
+priv fn bt_over_side(m: BtWinModel, px: f32) -> bool {
+    let files: f32 = bt_files_width(m)
+    px < bt_sidebar_width(m) || (files > 0.0 && px >= m.win_w - files)
+}
+
+priv fn bt_files_scroll(mut m: BtWinModel, down: bool) {
+    if down {
+        if m.panel_scroll + 1u64 < m.panel_rows.len() {
+            m.panel_scroll += 1u64
+        }
+    } else if m.panel_scroll > 0u64 {
+        m.panel_scroll -= 1u64
+    }
+    m.dirty = true
+}
+
+priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
+    let panel_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_fg(pal, 0.012)),
+        pad: ui.Insets.xy(8.0, 8.0),
+        clip_children: true,
+    })
+    let head_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.45)),
+        font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),
+        pad: ui.Insets.xy(6.0, 0.0),
+        text_trim: .Cap,
+    })
+    let row_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(ch_fg(pal, 0.09)),
+        pressed_bg: .Some(ch_fg(pal, 0.14)),
+        color: .Some(ch_fg(pal, 0.82)),
+        hover_color: .Some(ch_fg(pal, 0.98)),
+        radius: 6.0,
+        pad: ui.Insets.xy(6.0, 0.0),
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+        text_trim: .Cap,
+    })
+    let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 12.0)
+    let fits: u64 = (std.f32.max(0.0, height - 46.0) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
+    v.col("bt_files", ui.Box { style: panel_st, w: .Fixed { pt: bt_files_width(m) }, h: .Fill, gap: 2.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v =>
+            v.text("title", "FILES \u{00B7} ${ch_truncate_utf8(m.panel_title, 24u64)}", head_st)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            v.button_box("close", "\u{2715}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.FilesClose)
+            v.describe(0u8, "Close the file panel")
+        }
+        for n in m.panel_scroll..m.panel_rows.len() {
+            if n - m.panel_scroll >= fits {
+                break
+            }
+            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT } }) { mut v =>
+                v.button_box("row", ch_truncate_utf8(m.panel_rows[n], 36u64), .Fill, .Fill, row_st, BtMsg.FilesRow(n))
+            }
+        }
+    }
+}

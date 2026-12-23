@@ -1,0 +1,16 @@
+/// `ams-term-mcp`: an MCP server over stdio that lets an assistant read the saved SSH sessions and
+/// snippets and, when the user allows it in ams-term, use its terminals. Key files and passwords are never returned.
+Package {
+    name: "amstermmcp"
+    src: "."
+    entry: "amstermmcp.main"
+    deps: [
+        Dep { name: "mcp" }
+        Dep { name: "agent" }
+        Dep { name: "sessions" }
+        Dep { name: "snippets" }
+        Dep { name: "sftp", caps: [.Env], allow_ffi: true }
+    ]
+    // `sftp` starts `ssh` through its own Win32 bindings.
+    ffi: Ffi {}
+}
