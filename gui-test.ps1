@@ -1,0 +1,284 @@
+# Drives the real ams-term.exe window with the keyboard and checks the results on disk.
+# Uses a throwaway profile, so your sessions, snippets and files are not touched.
+#   powershell -ExecutionPolicy Bypass -File gui-test.ps1
+# Leave the keyboard alone while it runs (about two minutes). It stops if the window loses focus.
+param([string]$Exe = "$PSScriptRoot\ams-term.exe")
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path $Exe)) { throw "build first: $Exe not found" }
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Win {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
+}
+"@
+
+$root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
+$config = "$root\appdata\amstech\ams-term\config"
+New-Item -ItemType Directory -Force $config, "$root\home\docs", "$root\local" | Out-Null
+$utf8 = New-Object Text.UTF8Encoding($false)
+[IO.File]::WriteAllText("$config\sessions.toml", "[[sessions]]`nid = `"a1`"`nname = `"Demo web`"`nhost = `"web.invalid`"`nusername = `"demo`"`n`n[[sessions]]`nid = `"a2`"`nname = `"Demo db`"`nhost = `"db.invalid`"`n", $utf8)
+[IO.File]::WriteAllText("$root\home\docs\nota.txt", "hola`n", $utf8)
+[IO.File]::WriteAllText("$root\home\docs\otra.txt", "dos`n", $utf8)
+New-Item -ItemType Directory -Force "$root\home\.ssh", "$root\home\Downloads" | Out-Null
+[IO.File]::WriteAllText("$root\home\.ssh\config", "Host bastion`n  HostName bastion.invalid`n  User ops`n  Port 2022`n  IdentityFile ~/.ssh/id_test`nHost *`n  Compression yes`n", $utf8)
+# Agent access is off by default; this run turns it on to check it.
+New-Item -ItemType Directory -Force "$root\appdata\ams-term-blood" | Out-Null
+[IO.File]::WriteAllText("$root\appdata\ams-term-blood\agent-mode", 'full', $utf8)
+
+$savedText = if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText() }
+$savedImage = if ([Windows.Forms.Clipboard]::ContainsImage()) { [Windows.Forms.Clipboard]::GetImage() }
+
+$script:failed = 0
+function Check([string]$what, [scriptblock]$ok) {
+    for ($i = 0; $i -lt 40; $i++) { if (& $ok) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }
+    Write-Host "FAIL  $what" -ForegroundColor Red; $script:failed++
+}
+function Focus {
+    $app.Refresh(); $h = $app.MainWindowHandle
+    if ([Win]::GetForegroundWindow() -ne $h) {
+        [Win]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); [void][Win]::SetForegroundWindow($h); [Win]::keybd_event(0x12, 0, 2, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 300
+    }
+    if ([Win]::GetForegroundWindow() -ne $h) { throw 'the test window lost focus; stopped without typing' }
+}
+function Keys([string]$text) { Focus; [Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 700 }
+function Palette([string]$command) {
+    Focus
+    foreach ($k in 0x11, 0x10, 0x50) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
+    foreach ($k in 0x50, 0x10, 0x11) { [Win]::keybd_event($k, 0, 2, [IntPtr]::Zero) }
+    Start-Sleep -Milliseconds 600
+    Keys $command; Keys '{ENTER}'
+}
+function Read-Config([string]$name) { if (Test-Path "$config\$name") { [IO.File]::ReadAllText("$config\$name") } else { '' } }
+function Title { $app.Refresh(); $app.MainWindowTitle }
+function Child([string]$name) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='$name'").Count -gt 0 }
+
+$old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
+try {
+    $env:APPDATA = "$root\appdata"; $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\local"
+    $env:SHELL = $null   # Set by Git Bash; it would replace the default shell.
+    try { $app = Start-Process $Exe -PassThru -WorkingDirectory "$root\home" }
+    finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
+    for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
+    Start-Sleep -Seconds 3
+    # PowerShell 7 when it is on PATH, else Windows PowerShell.
+    Check 'the window opens with a shell' { -not $app.HasExited -and ((Child 'pwsh.exe') -or (Child 'powershell.exe')) }
+
+    # A new user is greeted once; Enter goes on to Home.
+    Check 'the first run is noted' { Test-Path "$root\appdata\ams-term-blood\welcomed" }
+    Keys '{ENTER}'
+
+    # The app starts on Home: typing filters, Enter opens.
+    Keys 'command'; Keys '{ENTER}'
+    Check 'Home opens the shell typed for' { (Child 'cmd.exe') -and (Title) -eq 'Command Prompt' }
+
+    # Agents: loopback API with the token from runtime.json.
+    $runtimeFile = "$root\appdata\ams-term-blood\runtime.json"
+    Check 'agent access publishes runtime.json' { Test-Path $runtimeFile }
+    $runtime = Get-Content -Raw $runtimeFile | ConvertFrom-Json
+    $api = "http://127.0.0.1:$($runtime.port)"
+    $auth = @{ Authorization = "Bearer $($runtime.token)" }
+    function Status([scriptblock]$call) { try { & $call | Out-Null; 200 } catch { [int]$_.Exception.Response.StatusCode } }
+    Check 'the API refuses a call without the token' { (Status { Invoke-RestMethod "$api/api/v1/sessions" -TimeoutSec 5 }) -eq 401 }
+    $list = Invoke-RestMethod "$api/api/v1/sessions" -Headers $auth -TimeoutSec 5
+    $sessions = @($list | ForEach-Object { $_ })
+    Check 'an agent sees the open terminals and their shells' { $sessions.Count -eq 2 -and $sessions[1].shell_type -eq 'cmd' }
+    $id = $sessions[1].id
+    $body = @{ text = 'echo from-agent> agent.txt'; keys = @() } | ConvertTo-Json -Compress
+    Invoke-RestMethod "$api/api/v1/sessions/$id/input" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 5 | Out-Null
+    Invoke-RestMethod "$api/api/v1/sessions/$id/input" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"keys":["enter"]}' -TimeoutSec 5 | Out-Null
+    Check 'an agent can type into a terminal' { Test-Path "$root\home\agent.txt" }
+    Check 'an agent can read the screen' { (Invoke-RestMethod "$api/api/v1/sessions/$id/screen" -Headers $auth -TimeoutSec 5 | ConvertTo-Json -Depth 5) -match 'from-agent' }
+
+    Check 'an agent can read the output history' { $o = Invoke-RestMethod "$api/api/v1/sessions/$id/output?since=0" -Headers $auth -TimeoutSec 5; $o.text -match 'from-agent' -and $o.next_seq -gt 0 }
+
+    function Api([string]$method, [string]$path, $data) {
+        $extra = if ($null -ne $data) { @{ ContentType = 'application/json'; Body = ($data | ConvertTo-Json -Compress) } } else { @{} }
+        Invoke-RestMethod "$api/api/v1$path" -Method $method -Headers $auth -TimeoutSec 40 @extra
+    }
+    $r = Api Post "/sessions/$id/exec" @{ command = 'echo uno& ver >nul& cmd /c exit 7'; timeout_ms = 15000 }
+    Check 'exec in cmd returns the output and exit code' { $r.output -match 'uno' -and $r.exit_code -eq 7 -and -not $r.timed_out }
+    $opened = Api Post '/sessions/local' @{ shell = 'powershell'; title = 'From agent'; cwd = "$root\home\docs" }
+    Check 'an agent can open a shell in a folder' { $opened.id -and (Title) -eq 'From agent' }
+    $r = Api Post "/sessions/$($opened.id)/exec" @{ command = '(Get-Location).Path; 6*7'; timeout_ms = 30000 }
+    Check 'exec in PowerShell returns the output' { $r.output -match '42' -and $r.output -match 'docs' -and $r.exit_code -eq 0 }
+    $r = Api Post "/sessions/$($opened.id)/exec" @{ command = 'Start-Sleep 5'; timeout_ms = 1000 }
+    Check 'exec reports a timeout' { $r.timed_out }
+    Api Post "/sessions/$id/input" @{ text = "ping -n 3 127.0.0.1 >nul & echo listo-%OS%`r" } | Out-Null
+    $r = Api Post "/sessions/$id/wait" @{ pattern = 'listo-Windows_NT'; timeout_ms = 15000 }
+    Check 'wait returns when the text appears' { $r.matched -and -not $r.timed_out }
+    Check 'an unknown shell is refused' { (Status { Api Post '/sessions/local' @{ shell = 'nope' } }) -ge 400 }
+    Api Delete "/sessions/$($opened.id)" | Out-Null
+    Check 'an agent can close a terminal' { @(Api Get '/sessions' | ForEach-Object { $_ } | Where-Object id -eq $opened.id).Count -eq 0 }
+
+    # Edit a file: pick it from the list, type, save, close.
+    Set-Clipboard 'not a path'
+    Palette 'Edit File'
+    Keys 'docs'; Keys '{ENTER}'; Keys 'nota'; Keys '{ENTER}'
+    Check 'the picker opens the file in the editor' { (Child 'ams-term-edit.exe') -and (Title) -like '*nota.txt' }
+    Keys '{END} mundo'; Keys '^s'
+    Check 'saving writes the file' { [IO.File]::ReadAllText("$root\home\docs\nota.txt") -eq "hola mundo`n" }
+    Keys '^q'
+    Check 'Ctrl+Q closes the editor' { -not (Child 'ams-term-edit.exe') }
+
+    Set-Clipboard "$root\home\docs\otra.txt"
+    Palette 'Edit File'
+    Check 'a path on the clipboard opens at once' { (Title) -like '*otra.txt' }
+    Keys '^q'
+
+    # The editor in half of the terminal: the tab stays, and Ctrl+Q gives the space back.
+    $open = @(Api Get '/sessions' | ForEach-Object { $_ }).Count
+    Palette 'Edit Beside'
+    Check 'the editor opens beside the terminal' { (Child 'ams-term-edit.exe') -and @(Api Get '/sessions' | ForEach-Object { $_ }).Count -eq $open + 1 }
+    Keys '{END}!'; Keys '^s'
+    Check 'the editor beside saves' { [IO.File]::ReadAllText("$root\home\docs\otra.txt") -match '!' }
+    Keys '^q'
+    Check 'closing it leaves the terminal' { -not (Child 'ams-term-edit.exe') -and @(Api Get '/sessions' | ForEach-Object { $_ }).Count -eq $open }
+
+    # Manage saved sessions. Row 0 of each list is its header.
+    Set-Clipboard 'Web renamed'
+    Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'rename' { (Read-Config 'sessions.toml') -match 'name = "Web renamed"' }
+
+    Set-Clipboard 'ana@moved.invalid:2200'
+    Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'change address' { $t = Read-Config 'sessions.toml'; $t -match 'host = "moved.invalid"' -and $t -match 'port = 2200' -and $t -match 'username = "ana"' }
+
+    Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'favorite' { (Read-Config 'sessions.toml') -match 'favorite = true' }
+
+    Set-Clipboard 'root@new.invalid:2222'
+    Palette 'Save SSH Session'; Keys '{ESC}'
+    Check 'save a session from the clipboard' { (Read-Config 'sessions.toml') -match 'host = "new.invalid"' }
+
+    # "Demo db" is not a favorite, so it is listed after the renamed one.
+    Palette 'Manage Saved'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'deleting and answering No keeps the session' { (Read-Config 'sessions.toml') -match 'db\.invalid' }
+    Palette 'Manage Saved'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'delete with confirmation' { (Read-Config 'sessions.toml') -notmatch 'db\.invalid' }
+    Check 'a backup of sessions.toml is kept' { Test-Path "$config\sessions.toml.bak" }
+
+    Set-Clipboard 'Get-ChildItem -Force'
+    Palette 'Save Snippet'; Keys '{ESC}'
+    Check 'save a snippet, keeping the built-in ones' { $t = Read-Config 'snippets.toml'; $t -match 'Get-ChildItem -Force' -and ([regex]::Matches($t, '\[\[snippets\]\]')).Count -gt 1 }
+
+    # Manage snippets: the one just saved is the last of eleven.
+    $last = '{DOWN 11}{ENTER}'
+    Set-Clipboard 'Listar todo'
+    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'rename a snippet' { (Read-Config 'snippets.toml') -match 'name = "Listar todo"' }
+    Set-Clipboard 'Get-Date'
+    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'change the command of a snippet' { $t = Read-Config 'snippets.toml'; $t -match 'command = "Get-Date"' -and $t -notmatch 'Get-ChildItem -Force' }
+    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN 4}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'delete a snippet' { $t = Read-Config 'snippets.toml'; $t -notmatch 'Listar todo' -and ([regex]::Matches($t, '\[\[snippets\]\]')).Count -eq 10 }
+
+    # Sessions in and out.
+    Palette 'Import Hosts'; Keys '{ESC}'
+    Check 'import the hosts of ~/.ssh/config' { $t = Read-Config 'sessions.toml'; $t -match 'name = "bastion"' -and $t -match 'port = 2022' -and $t -match 'folder = "SSH Config"' -and $t -match 'id_test' }
+    Palette 'Export Sessions'; Keys '{ESC}'
+    $export = "$root\home\Downloads\ams-term-sessions.json"
+    Check 'export the sessions' { (Test-Path $export) -and ((Get-Content -Raw $export | ConvertFrom-Json).sessions.name -contains 'bastion') }
+    [IO.File]::WriteAllText("$root\home\docs\other.json", '[{"name":"From file","host":"file.invalid","port":2201,"username":"eva"}]', $utf8)
+    Set-Clipboard 'not a path'
+    Palette 'Import Sessions'; Keys 'docs'; Keys '{ENTER}'; Keys 'other'; Keys '{ENTER}'; Keys '{ESC}'
+    Check 'import a sessions file' { $t = Read-Config 'sessions.toml'; $t -match 'name = "From file"' -and $t -match 'port = 2201' }
+    $before = Read-Config 'sessions.toml'
+    Set-Clipboard $export
+    Palette 'Import Sessions'; Keys '{ESC}'
+    Check 'importing the same sessions again adds nothing' { (Read-Config 'sessions.toml') -eq $before }
+
+    # The copy made on starting has the two sessions of the beginning.
+    Check 'starting makes a backup of the day' { @(Get-ChildItem "$config\backups" -Directory).Count -eq 1 }
+    $before = Read-Config 'sessions.toml'
+    Palette 'Restore a Backup'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'answering No restores nothing' { (Read-Config 'sessions.toml') -eq $before }
+    Palette 'Restore a Backup'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'restoring brings the sessions back and keeps the current file' { (Read-Config 'sessions.toml') -match 'Demo db' -and (Test-Path "$config\sessions.toml.before-restore") }
+
+    # AI Hub, then an assistant driving a terminal through the MCP server.
+    Palette 'AI Hub'; Keys '{DOWN 4}{ENTER}'; Keys '{ESC}'
+    Check 'the AI Hub copies the Claude Code setup' { (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'.command -eq "$PSScriptRoot\ams-term-mcp.exe" }
+    function Mcp([string]$tool, $arguments) {
+        $call = @{ jsonrpc = '2.0'; id = 1; method = 'tools/call'; params = @{ name = $tool; arguments = $arguments } } | ConvertTo-Json -Compress -Depth 6
+        $env:APPDATA = "$root\appdata"
+        try { ($call | & "$PSScriptRoot\ams-term-mcp.exe" | Out-String | ConvertFrom-Json).result } finally { $env:APPDATA = $old.APPDATA }
+    }
+    $r = Mcp 'open_local_session' @{ shell = 'cmd'; title = 'From MCP' }
+    $mcpId = ($r.content[0].text | ConvertFrom-Json).id
+    Check 'MCP opens a terminal' { -not $r.isError -and $mcpId }
+    $r = Mcp 'run_command' @{ session_id = $mcpId; command = 'echo via-mcp' }
+    Check 'MCP runs a command' { -not $r.isError -and $r.content[0].text -match 'via-mcp' }
+    $r = Mcp 'read_screen' @{ session_id = $mcpId }
+    Check 'MCP reads the screen' { -not $r.isError -and $r.content[0].text -match 'via-mcp' }
+    Check 'MCP refuses a session that is not saved' { (Mcp 'open_ssh_session' @{ saved_id = 'nope' }).isError }
+    $r = Mcp 'open_ssh_session' @{ saved_id = 'a1'; title = 'Saved by MCP' }
+    Check 'MCP opens a saved SSH session' { -not $r.isError -and (Title) -eq 'Saved by MCP' }
+    Palette 'AI Hub'; Keys '{DOWN 2}{ENTER}'; Keys '{ESC}'
+    $r = Mcp 'send_input' @{ session_id = $mcpId; text = 'echo no' }
+    Check 'read only access refuses changing remote files' { $x = Mcp 'sftp_delete' @{ saved_id = 'a1'; path = '/x' }; $x.isError -and $x.content[0].text -match 'not allowed' }
+    Check 'read only access refuses typing' { $r.isError -and -not (Mcp 'read_screen' @{ session_id = $mcpId }).isError }
+    Palette 'AI Hub'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'turning access off closes the API' { -not (Test-Path $runtimeFile) -and (Mcp 'list_sessions' @{}).isError }
+
+    Palette 'Random Backdrop'
+    Check 'a random backdrop is kept in the settings' { (Get-Content -Raw "$root\appdata\ams-term-blood\config.toml") -match 'backdrop = "#[0-9a-f]{6} #' }
+    # A tunnel: the server does not exist, so this checks the command and not the connection.
+    Set-Clipboard 'nonsense'
+    Palette 'Open SSH Tunnel'; Keys '{ESC}'
+    Check 'a tunnel without ports is not opened' { (Title) -notlike 'Tunnel*' }
+    Set-Clipboard '18080:db.lan:5432'
+    Palette 'Open SSH Tunnel'; Keys '{DOWN}{ENTER}'
+    Check 'a tunnel opens in its own tab' { (Title) -like 'Tunnel 18080 > db.lan:5432*' }
+
+    # A server that accepts, says nothing and hangs up, as a dropped connection does.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $listener.Start()
+    try {
+        $port = $listener.LocalEndpoint.Port
+        function Dialed([int]$seconds) {
+            for ($i = 0; $i -lt $seconds * 5; $i++) { if ($listener.Pending()) { return $true }; Start-Sleep -Milliseconds 200 }
+            $false
+        }
+        Set-Clipboard "demo@127.0.0.1:$port"
+        Palette 'Save SSH Session'; Keys '{ESC}'
+        Palette 'SSH: 127'
+        $first = if (Dialed 10) { $listener.AcceptTcpClient() }
+        Check 'a saved session dials its server' { $first }
+        Keys 'x'; Start-Sleep -Seconds 31
+        if ($first) { $first.Close() }
+        $again = if (Dialed 10) { $listener.AcceptTcpClient() }
+        Check 'a dropped connection is opened again by itself' { $again }
+        # Nobody typed in this one, so the wait grows: 5 s now.
+        if ($again) { $again.Close() }
+        Start-Sleep -Seconds 2
+        Check 'the second attempt waits longer' { -not $listener.Pending() }
+        $third = if (Dialed 10) { $listener.AcceptTcpClient() }
+        Check 'and is made' { $third }
+        if ($third) { $third.Close() }
+        Start-Sleep -Seconds 2; Keys 'r'
+        $byHand = if (Dialed 5) { $listener.AcceptTcpClient() }
+        Check 'R connects again at once' { $byHand }
+        if ($byHand) { $byHand.Close() }
+        Start-Sleep -Seconds 4
+        Check 'a session nobody used is not retried' { -not $listener.Pending() }
+        Keys '{ENTER}'
+    } finally { $listener.Stop() }
+
+    # Local shells open in their own tab, named after the list entry.
+    Palette 'New Tab: Command'
+    Check 'Command Prompt opens' { (Child 'cmd.exe') -and (Title) -eq 'Command Prompt' }
+    Keys 'echo marker> made.txt{ENTER}'
+    Check 'typing reaches the shell' { @(Get-ChildItem "$root" -Recurse -Filter made.txt).Count -eq 1 }
+}
+finally {
+    if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    if ($savedImage) { [Windows.Forms.Clipboard]::SetImage($savedImage) }
+    elseif ($savedText) { [Windows.Forms.Clipboard]::SetText($savedText) }
+    Start-Sleep -Seconds 1
+    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+}
+if ($script:failed) { Write-Host "$script:failed check(s) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'gui: all passed'
