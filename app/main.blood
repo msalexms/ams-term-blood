@@ -4494,8 +4494,18 @@ priv fn bt_exec_action(
         .ImportSshConfig => {
             bt_drop_browser(mut app)
             let home: str = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
-            let text: str = try { std.sys.Fs.read_text("${home}\\.ssh\\config")? } catch { _ => "" }
-            let found: Vec<sessions.Session> = sessions.parse_ssh_config(text, home)
+            let found: Vec<sessions.Session> = provide { sessions.ConfigFiles.Disk() } {
+                sessions.read_ssh_config("${home}/.ssh/config", sessions.Computer {
+                    home: home.clone(),
+                    user: std.sys.Env.var_non_empty("USERNAME") ?? "",
+                    host_name: std.sys.Env.var_non_empty("COMPUTERNAME") ?? "",
+                    vars: [
+                        ("HOME", std.sys.Env.var_non_empty("HOME") ?? home.clone()),
+                        ("USERPROFILE", home.clone()),
+                        ("USERNAME", std.sys.Env.var_non_empty("USERNAME") ?? ""),
+                    ],
+                })
+            }
             let notice: str = if found.is_empty() {
                 "No hosts found in ~/.ssh/config"
             } else {

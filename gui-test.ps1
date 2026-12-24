@@ -23,7 +23,9 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 [IO.File]::WriteAllText("$root\home\docs\nota.txt", "hola`n", $utf8)
 [IO.File]::WriteAllText("$root\home\docs\otra.txt", "dos`n", $utf8)
 New-Item -ItemType Directory -Force "$root\home\.ssh", "$root\home\Downloads" | Out-Null
-[IO.File]::WriteAllText("$root\home\.ssh\config", "Host bastion`n  HostName bastion.invalid`n  User ops`n  Port 2022`n  IdentityFile ~/.ssh/id_test`nHost *`n  Compression yes`n", $utf8)
+# The port comes from an included file, through a wildcard.
+[IO.File]::WriteAllText("$root\home\.ssh\bastion.port", "Port 2022`n", $utf8)
+[IO.File]::WriteAllText("$root\home\.ssh\config", "Host bastion`n  HostName bastion.invalid`n  User ops`n  Include *.port`n  IdentityFile ~/.ssh/id_test`nHost *`n  Compression yes`n", $utf8)
 # Agent access is off by default; this run turns it on to check it.
 New-Item -ItemType Directory -Force "$root\appdata\ams-term-blood" | Out-Null
 [IO.File]::WriteAllText("$root\appdata\ams-term-blood\agent-mode", 'full', $utf8)

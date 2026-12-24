@@ -2,8 +2,9 @@
 # the MCP server, a release build and the real window.
 #   powershell -ExecutionPolicy Bypass -File test-all.ps1            # everything
 #   powershell -ExecutionPolicy Bypass -File test-all.ps1 -NoGui     # without taking the keyboard
+#   ... -Built                   # skip the unit tests and the build: check the programs already here
 #   ... -Python path\to\python.exe   # with asyncssh: also the app against a real SSH server
-param([switch]$NoGui, [string]$Python = 'python', [string]$Toolchain = "$env:USERPROFILE\blood-port")
+param([switch]$NoGui, [switch]$Built, [string]$Python = 'python', [string]$Toolchain = "$env:USERPROFILE\blood-port")
 $ErrorActionPreference = 'Continue'
 $libs = (Resolve-Path "$PSScriptRoot\..\..\blood-libs").Path
 $results = @()
@@ -21,6 +22,7 @@ function Add-Blood([string]$name, $output) {
 }
 function Run([string]$script, [string[]]$rest) { & powershell -NoProfile -ExecutionPolicy Bypass -File $script @rest 2>&1 | ForEach-Object { "$_" } }
 
+if (-not $Built) {
 Add-Blood 'app' (Run "$PSScriptRoot\build.ps1" @('-Test'))
 Add-Blood 'mcp server' (Run "$PSScriptRoot\build.ps1" @('-TestMcp'))
 foreach ($lib in Get-ChildItem $libs -Directory | Where-Object Name -like 'blood-*') {
@@ -28,15 +30,16 @@ foreach ($lib in Get-ChildItem $libs -Directory | Where-Object Name -like 'blood
     Add-Blood $lib.Name (Run "$Toolchain\blood.ps1" @('test'))
     Pop-Location
 }
+}
 
 . "$Toolchain\env.ps1" 2>$null
 $env:BLOOD_STD_STORE = "$Toolchain\blood\std-store"
 $e2e = Run "$libs\blood-edit\e2e.ps1" @('-Blood', "$Toolchain\blood\blood.exe")
 Add-Result 'editor end to end' ("$($e2e | Select-Object -Last 1)" -eq 'e2e: all passed') "$($e2e | Select-Object -Last 1)"
 
-$built = Run "$PSScriptRoot\build.ps1" @()
+$log = if (-not $Built) { Run "$PSScriptRoot\build.ps1" @() }
 $fresh = Test-Path "$PSScriptRoot\ams-term.exe"
-Add-Result 'release build' ($fresh -and -not ($built | Select-String -Pattern '^error|rejected')) ''
+Add-Result 'release build' ($fresh -and -not ($log | Select-String -Pattern '^error|rejected|refused')) ''
 
 # Installs into a throwaway folder beside this script, never in your Start menu.
 $place = "$PSScriptRoot\.install-test"; $local = $env:LOCALAPPDATA

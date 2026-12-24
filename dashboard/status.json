@@ -1,5 +1,5 @@
 {
- "updated": "24/12/2026 00:30",
+ "updated": "24/12/2026 01:10",
  "components": [
   {
    "name": "ams-core",
@@ -448,7 +448,7 @@
    ]
   },
   {
-   "title": "Librerías independientes (repos locales, v0.1.0)",
+   "title": "Librerías independientes (18 repos locales)",
    "items": [
     {
      "text": "blood-sftp: cliente SFTP sobre OpenSSH",
@@ -540,11 +540,19 @@
      "done": true
     },
     {
+     "text": "MCP: recursos, prompts, autocompletado, suscripciones y progreso",
+     "done": true
+    },
+    {
+     "text": "MCP por HTTP (Streamable HTTP)",
+     "done": true
+    },
+    {
      "text": "JSON-RPC 2.0",
      "done": true
     },
     {
-     "text": "HTTP/1.1 (RFC 9112 y 9110)",
+     "text": "HTTP/1.1 (RFC 9112 y 9110), con cuerpos troceados",
      "done": true
     },
     {
@@ -552,11 +560,11 @@
      "done": true
     },
     {
-     "text": "ssh_config(5), comparado con ssh -G",
+     "text": "ssh_config(5) con Include y Match, comparado con ssh -G",
      "done": true
     },
     {
-     "text": "Túneles y direcciones de ssh(1)",
+     "text": "Túneles de ssh(1): -L, -R, -D y sockets Unix",
      "done": true
     },
     {
@@ -744,6 +752,7 @@
   }
  ],
  "log": [
+  "MCP completo para servidores, Include y Match en ssh_config, túneles -R y -D, y HTTP troceado. Todo guardado en git.",
   "Leídas las normas de SFTP, MCP, JSON-RPC, HTTP, ssh_config y terminal; corregido lo que no se cumplía, con tests, en seis librerías.",
   "Fondos de color (blood-backdrop), contador de túneles, conexión SFTP en segundo plano, nota de novedades y editor de fondos.",
   "Prueba contra un servidor SSH real en local: 26 comprobaciones.",

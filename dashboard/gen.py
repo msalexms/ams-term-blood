@@ -116,7 +116,7 @@ CHECKLISTS = [
         ("Detección de shells: pwsh, cmd, Git Bash, WSL", True),
         ("Menú para elegir shell al abrir pestaña (paleta)", True),
     ]),
-    ("Librerías independientes (repos locales, v0.1.0)", [
+    ("Librerías independientes (18 repos locales)", [
         ("blood-sftp: cliente SFTP sobre OpenSSH", True),
         ("blood-termstream: ANSI, búfer de salida, filtro de eco", True),
         ("blood-snippets: comandos con parámetros", True),
@@ -140,11 +140,13 @@ CHECKLISTS = [
     ("Cumplir cada estándar, leído de su documento", [
         ("SFTP versión 3 (draft-ietf-secsh-filexfer-02)", True),
         ("MCP 2026-07-28 y las cuatro versiones anteriores", True),
+        ("MCP: recursos, prompts, autocompletado, suscripciones y progreso", True),
+        ("MCP por HTTP (Streamable HTTP)", True),
         ("JSON-RPC 2.0", True),
-        ("HTTP/1.1 (RFC 9112 y 9110)", True),
+        ("HTTP/1.1 (RFC 9112 y 9110), con cuerpos troceados", True),
         ("Secuencias de terminal (ECMA-48 y xterm)", True),
-        ("ssh_config(5), comparado con ssh -G", True),
-        ("Túneles y direcciones de ssh(1)", True),
+        ("ssh_config(5) con Include y Match, comparado con ssh -G", True),
+        ("Túneles de ssh(1): -L, -R, -D y sockets Unix", True),
         ("Orden de versiones (SemVer 2.0)", True),
         ("Volver a probar la app completa con estas librerías", False),
     ]),
@@ -195,6 +197,7 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "MCP completo para servidores, Include y Match en ssh_config, túneles -R y -D, y HTTP troceado. Todo guardado en git.",
     "Leídas las normas de SFTP, MCP, JSON-RPC, HTTP, ssh_config y terminal; corregido lo que no se cumplía, con tests, en seis librerías.",
     "Fondos de color (blood-backdrop), contador de túneles, conexión SFTP en segundo plano, nota de novedades y editor de fondos.",
     "Prueba contra un servidor SSH real en local: 26 comprobaciones.",
