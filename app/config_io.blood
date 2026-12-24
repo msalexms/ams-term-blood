@@ -199,6 +199,12 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         files_roomy: cfg.files_roomy,
         files_mono: cfg.files_mono,
         files_font_size: cfg.files_font_size,
+        sidebar: cfg.sidebar,
+        sidebar_width: cfg.sidebar_width,
+        sidebar_right: cfg.sidebar_right,
+        files_width: cfg.files_width,
+        files_left: cfg.files_left,
+        files_outer: cfg.files_outer,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
         keys,
     }

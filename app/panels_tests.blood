@@ -1,0 +1,33 @@
+namespace amsterm
+
+test "the panels go at either side of the terminals" {
+    let cfg: BtConfig = cfg_default()
+    let c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0)
+    assert c.sessions_x == 46.0 && c.files_x == 700.0 && c.work_x == 246.0 && c.work_w == 454.0
+    assert bt_over_sessions(c, 46.0) && !bt_over_sessions(c, 246.0) && bt_over_files(c, 999.0) && !bt_over_files(c, 699.0)
+    cfg.sidebar_right = true
+    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0)
+    assert c.sessions_x == 800.0 && c.files_x == 500.0 && c.work_x == 46.0 && c.work_w == 454.0
+    cfg.files_outer = true
+    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0)
+    assert c.files_x == 700.0 && c.sessions_x == 500.0
+    cfg.files_left = true
+    c = bt_columns_of(cfg, 1000.0, 0.0, 200.0, 300.0)
+    assert c.files_x == 0.0 && c.sessions_x == 800.0 && c.work_x == 300.0 && c.work_w == 500.0
+    c = bt_columns_of(cfg, 1000.0, 0.0, 0.0, 0.0)
+    assert c.work_x == 0.0 && c.work_w == 1000.0 && !bt_over_files(c, 0.0)
+}
+
+test "the edge of a panel is dragged" {
+    let cfg: BtConfig = cfg_default()
+    let c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0)
+    assert bt_edge_at(cfg, c, 248.0) == .Some(BtPanel.Sessions) && bt_edge_at(cfg, c, 697.0) == .Some(BtPanel.Files)
+    assert bt_edge_at(cfg, c, 400.0).is_none() && bt_edge_at(cfg, c, 46.0).is_none()
+    assert bt_edge_to(cfg, c, .Sessions, 296.0) == 250.0 && bt_edge_to(cfg, c, .Files, 600.0) == 400.0
+    assert bt_edge_to(cfg, c, .Sessions, 0.0) == BT_SIDE_W_MIN && bt_edge_to(cfg, c, .Files, 0.0) == BT_FILES_W_MAX
+    cfg.sidebar_right = true
+    cfg.files_left = true
+    let d = bt_columns_of(cfg, 1000.0, 0.0, 200.0, 300.0)
+    assert bt_edge_to(cfg, d, .Sessions, 700.0) == 300.0 && bt_edge_to(cfg, d, .Files, 350.0) == 350.0
+    assert bt_letters_in(24u64, 210.0, 210.0) == 24u64 && bt_letters_in(24u64, 210.0, 276.0) == 34u64
+}

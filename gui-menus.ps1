@@ -56,10 +56,8 @@ try {
         Click ([int]($mid * $s)) ([int]($low * $s) + $top) 'right'; Keys '{ENTER}'
         Check 'the right button pastes' { Test-Path "$root\home\right.txt" }
         # The first line of the terminal: some letters of it are selected with the left button.
-        $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $y = $r.T + [int](54 * $s) + $top
-        [void][Win]::SetCursorPos($r.L + [int](285 * $s), $y); [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
-        for ($i = 1; $i -le 8; $i++) { Start-Sleep -Milliseconds 40; [void][Win]::SetCursorPos($r.L + [int]((285 + 10 * $i) * $s), $y) }
-        [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300
+        $y = [int](54 * $s) + $top
+        Drag ([int](285 * $s)) $y ([int](365 * $s)) $y
         Click ([int]($mid * $s)) ([int]($low * $s) + $top) 'right'
         Check 'with a selection it copies' { 'Microsoft Windows'.Contains([Windows.Forms.Clipboard]::GetText()) -and [Windows.Forms.Clipboard]::GetText() }
     }
@@ -96,11 +94,24 @@ try {
     Check 'it goes to a folder' { (Session 'Demo db') -match 'folder = "Work"' }
     Check 'and the other session is as it was' { (Session 'Demo web') -match 'username = "demo"' -and (Session 'Demo web') -notmatch 'color' }
 
+    # The sidebar is made wider by its edge, and goes to the other side.
+    function State-Config { [IO.File]::ReadAllText("$state\config.toml") }
+    Drag ([int]((8 + 256) * $s)) ([int](300 * $s)) ([int]((8 + 316) * $s)) ([int](300 * $s))
+    Check 'the edge of the sidebar is dragged' { (State-Config) -match 'sidebar_width = 270' }
+    if ($Shots) { Shot 'panels-wide' }
+    Palette 'Sidebar on the Right'
+    if ($Shots) { Shot 'panels-settings' }
+    Keys '{ESC}'
+    [IO.File]::WriteAllText("$state\config.toml", "confirm_close = false`nsidebar_right = true`n"); Start-Sleep -Seconds 1
+    if ($Shots) { Shot 'panels-right' }
+    Palette 'Toggle Sidebar'
+    Check 'a closed sidebar is remembered' { (State-Config) -match 'sidebar = false' }
+
     Palette 'Home'; Keys 'demo'
     if ($Shots) { Shot 'menus-sessions' }
     Keys '{ESC}'
     foreach ($pack in 'soft', 'win2k_classic', 'iso_beos', 'indie_aseprite', 'pc98_hardware', 'crt_dither', 'anomaly_editorial') {
-        [IO.File]::WriteAllText("$state\config.toml", "confirm_close = false`nicons = `"$pack`"`n"); Start-Sleep -Seconds 2
+        [IO.File]::WriteAllText("$state\config.toml", "confirm_close = false`nicons = `"$pack`"`n"); Start-Sleep -Seconds 1
         if ($Shots) { Shot "icons-$pack" }
     }
 }

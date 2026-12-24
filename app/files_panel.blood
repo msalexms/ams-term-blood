@@ -2,6 +2,7 @@
 /// say and do is decided in browser.blood; this file only draws them.
 namespace amsterm
 
+/// How wide it is until its edge is dragged.
 priv const BT_FILES_W_PT: f32 = 300.0
 /// The least room left to the terminal; below it the panel is not drawn.
 priv const BT_FILES_MIN_WORK_PT: f32 = 260.0
@@ -97,18 +98,14 @@ priv struct BtFilesHead {
     starred: bool = false,
 }
 
-priv fn bt_files_fit(wanted: bool, win_w: f32, side_w: f32) -> f32 {
-    if wanted && win_w - side_w - BT_FILES_W_PT >= BT_FILES_MIN_WORK_PT { BT_FILES_W_PT } else { 0.0 }
+/// How wide it can be: `width`, or less when the terminals would have no room.
+priv fn bt_files_fit(wanted: bool, win_w: f32, side_w: f32, width: f32) -> f32 {
+    let room: f32 = win_w - side_w - BT_FILES_MIN_WORK_PT
+    if !wanted || room < BT_FILES_W_MIN { 0.0 } else { std.f32.min(width, room) }
 }
 
 priv fn bt_files_width(m: BtWinModel) -> f32 {
-    bt_files_fit(!m.panel_rows.is_empty() && !m.is_quick, m.win_w, bt_sidebar_width(m))
-}
-
-/// Whether `px` is over the sidebar or the file panel rather than the terminals.
-priv fn bt_over_side(m: BtWinModel, px: f32) -> bool {
-    let files: f32 = bt_files_width(m)
-    px < bt_sidebar_width(m) || (files > 0.0 && px >= m.win_w - files)
+    bt_files_fit(!m.panel_rows.is_empty() && !m.is_quick, m.win_w, bt_sidebar_width(m), m.cfg.files_width)
 }
 
 priv fn bt_files_scroll(mut m: BtWinModel, down: bool) {
@@ -140,7 +137,7 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
     let fits: u64 = (std.f32.max(0.0, height - top) / (bt_file_row_height(m.cfg) + 2.0)).to_u32().to_u64()
     v.col("bt_files", ui.Box { style: panel_st, w: .Fixed { pt: bt_files_width(m) }, h: .Fill, gap: 2.0 }) { mut v =>
         v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v =>
-            v.text("title", "FILES \u{00B7} ${ch_truncate_utf8(m.panel_title, 24u64)}", head_st)
+            v.text("title", "FILES \u{00B7} ${ch_truncate_utf8(m.panel_title, bt_letters_in(24u64, BT_FILES_W_PT, bt_files_width(m)))}", head_st)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             v.button_box("close", "\u{2715}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.FilesClose)
             v.describe(0u8, "Close the file panel")
@@ -215,7 +212,7 @@ priv fn bt_row_entry(row: BtFileRow) -> Option<(str, bool)> {
 
 priv fn bt_draw_file_row(m: BtWinModel, row: BtFileRow, n: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let cfg: BtConfig = m.cfg
-    let letters: u64 = bt_file_letters(cfg)
+    let letters: u64 = bt_letters_in(bt_file_letters(cfg), BT_FILES_W_PT, bt_files_width(m))
     let entry: Option<(str, bool)> = bt_row_entry(row)
     if entry.is_some() { letters -= 3u64 }
     if row.more is .Some(_) { letters -= 4u64 }

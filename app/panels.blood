@@ -1,0 +1,76 @@
+/// Where the sidebar and the file panel are: at either side of the terminals, as wide as they were
+/// left by dragging their edge.
+namespace amsterm
+
+/// How far from its edge a panel can be taken, in points.
+priv const BT_EDGE_PT: f32 = 4.0
+
+@derive(Copy, Eq, Show)
+priv enum BtPanel { Sessions, Files }
+
+/// The columns of a window from left to right, in points. A panel that isn't shown is 0 wide.
+@derive(Copy, Eq, Show)
+priv struct BtColumns {
+    sessions_x: f32,
+    sessions_w: f32,
+    files_x: f32,
+    files_w: f32,
+    work_x: f32,
+    work_w: f32,
+}
+
+/// The columns of a window `win_w` wide whose rail takes `rail`; panels of `sessions` and `files`.
+priv fn bt_columns_of(cfg: BtConfig, win_w: f32, rail: f32, sessions: f32, files: f32) -> BtColumns {
+    let left: f32 = rail
+    let right: f32 = win_w
+    let sessions_x: f32 = 0.0
+    let files_x: f32 = 0.0
+    // From the edges inwards.
+    for turn in 0u64..2u64 {
+        if (turn == 0u64) == cfg.files_outer {
+            files_x = if cfg.files_left { left } else { right - files }
+            if cfg.files_left { left += files } else { right -= files }
+        } else {
+            sessions_x = if cfg.sidebar_right { right - sessions } else { left }
+            if cfg.sidebar_right { right -= sessions } else { left += sessions }
+        }
+    }
+    BtColumns { sessions_x, sessions_w: sessions, files_x, files_w: files, work_x: left, work_w: std.f32.max(1.0, right - left) }
+}
+
+priv fn bt_columns(m: BtWinModel) -> BtColumns {
+    bt_columns_of(m.cfg, m.win_w, bt_rail_width(m), bt_side_panel_width(m), bt_files_width(m))
+}
+
+priv fn bt_over_sessions(c: BtColumns, x: f32) -> bool { c.sessions_w > 0.0 && x >= c.sessions_x && x < c.sessions_x + c.sessions_w }
+priv fn bt_over_files(c: BtColumns, x: f32) -> bool { c.files_w > 0.0 && x >= c.files_x && x < c.files_x + c.files_w }
+
+/// Whether `px` is over the sidebar, the rail or the file panel rather than the terminals.
+priv fn bt_over_side(m: BtWinModel, px: f32) -> bool {
+    let c: BtColumns = bt_columns(m)
+    px < c.work_x || px >= c.work_x + c.work_w
+}
+
+/// The panel whose inner edge is at `x`.
+priv fn bt_edge_at(cfg: BtConfig, c: BtColumns, x: f32) -> Option<BtPanel> {
+    if c.files_w > 0.0 && std.f32.abs(x - if cfg.files_left { c.files_x + c.files_w } else { c.files_x }) <= BT_EDGE_PT { return .Some(.Files) }
+    if c.sessions_w > 0.0 && std.f32.abs(x - if cfg.sidebar_right { c.sessions_x } else { c.sessions_x + c.sessions_w }) <= BT_EDGE_PT { return .Some(.Sessions) }
+    .None
+}
+
+/// How wide a panel is with its edge taken to `x`.
+priv fn bt_edge_to(cfg: BtConfig, c: BtColumns, panel: BtPanel, x: f32) -> f32 {
+    let wide: f32 = match panel {
+        .Files => if cfg.files_left { x - c.files_x } else { c.files_x + c.files_w - x },
+        .Sessions => if cfg.sidebar_right { c.sessions_x + c.sessions_w - x } else { x - c.sessions_x },
+    }
+    std.f32.floor(match panel {
+        .Files => ch_clamp_f32(wide, BT_FILES_W_MIN, BT_FILES_W_MAX),
+        .Sessions => ch_clamp_f32(wide, BT_SIDE_W_MIN, BT_SIDE_W_MAX),
+    } + 0.5)
+}
+
+/// What a row can say depends on the width: `usual` letters in `was` points.
+priv fn bt_letters_in(usual: u64, was: f32, now: f32) -> u64 {
+    std.f32.max(6.0, usual.to_f32() + (now - was) / 6.6).to_u32().to_u64()
+}

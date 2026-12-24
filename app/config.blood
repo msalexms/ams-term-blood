@@ -34,6 +34,11 @@ priv enum BtDock { Rail, Top, Floating, Hidden }
 @derive(Copy, Eq, Show)
 priv enum BtCursor { Bar, Block, Underline }
 
+/// How wide the sidebar and the file panel can be, in points.
+priv const BT_SIDE_W_MIN: f32 = 150.0
+priv const BT_SIDE_W_MAX: f32 = 420.0
+priv const BT_FILES_W_MIN: f32 = 220.0
+priv const BT_FILES_W_MAX: f32 = 640.0
 priv const BT_FILES_FONT_MIN: f32 = 10.5
 priv const BT_FILES_FONT_MAX: f32 = 16.0
 
@@ -79,6 +84,14 @@ priv struct BtConfig {
     files_roomy: bool = false,
     files_mono: bool = false,
     files_font_size: f32 = 12.0,
+    /// The sidebar and the file panel: whether the first one is open, how wide they are, and at
+    /// which side. `files_outer` says which one is at the edge when both are at the same side.
+    sidebar: bool = true,
+    sidebar_width: f32 = 210.0,
+    sidebar_right: bool = false,
+    files_width: f32 = 300.0,
+    files_left: bool = false,
+    files_outer: bool = false,
     quick_terminal_hotkey: str = "",
     keys: Vec<BtKeybind> = [],
 }
@@ -380,6 +393,24 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "files_font_size" => if cfg_parse_toml_f32(val, key, BT_FILES_FONT_MIN.to_f64(), BT_FILES_FONT_MAX.to_f64(), mut warnings) is .Some(v) {
             cfg.files_font_size = v
+        },
+        "sidebar" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.sidebar = v
+        },
+        "sidebar_width" => if cfg_parse_toml_f32(val, key, BT_SIDE_W_MIN.to_f64(), BT_SIDE_W_MAX.to_f64(), mut warnings) is .Some(v) {
+            cfg.sidebar_width = v
+        },
+        "sidebar_right" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.sidebar_right = v
+        },
+        "files_width" => if cfg_parse_toml_f32(val, key, BT_FILES_W_MIN.to_f64(), BT_FILES_W_MAX.to_f64(), mut warnings) is .Some(v) {
+            cfg.files_width = v
+        },
+        "files_left" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.files_left = v
+        },
+        "files_outer" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.files_outer = v
         },
         "cursor_style" => match val {
             .Str(s) => match cfg_parse_cursor(s) {
@@ -951,6 +982,12 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "files_roomy", cfg.files_roomy)
     cfg_push_kv_bool(mut out, "files_mono", cfg.files_mono)
     cfg_push_kv_f32(mut out, "files_font_size", cfg.files_font_size)
+    cfg_push_kv_bool(mut out, "sidebar", cfg.sidebar)
+    cfg_push_kv_f32(mut out, "sidebar_width", cfg.sidebar_width)
+    cfg_push_kv_bool(mut out, "sidebar_right", cfg.sidebar_right)
+    cfg_push_kv_f32(mut out, "files_width", cfg.files_width)
+    cfg_push_kv_bool(mut out, "files_left", cfg.files_left)
+    cfg_push_kv_bool(mut out, "files_outer", cfg.files_outer)
     cfg_push_kv_str(mut out, "quick_terminal_hotkey", cfg.quick_terminal_hotkey)
     if cfg.keys.len() > 0u64 {
         out.push_str("\n[keys]\n")

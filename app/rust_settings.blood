@@ -33,6 +33,10 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     cfg.unfocused_split_opacity = if theirs.dim_unfocused { bt_round_2(1.0 - ch_clamp_f32(theirs.dim_strength, 0.05, 0.6)) } else { 1.0 }
     cfg.dock = cfg_parse_dock(theirs.dock_mode) ?? cfg.dock
     cfg.icons = bt_parse_icons(theirs.icon_pack) ?? .Signal
+    cfg.sidebar = theirs.sidebar_visible
+    cfg.sidebar_right = theirs.sessions_right
+    cfg.files_left = theirs.files_left
+    cfg.files_outer = theirs.files_outer
     cfg.backdrop = bt_rust_backdrop(theirs)
     cfg.files_roomy = theirs.explorer_comfortable
     cfg.files_mono = theirs.explorer_mono_names

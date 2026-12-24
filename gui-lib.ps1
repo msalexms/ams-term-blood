@@ -57,6 +57,14 @@ function Click([int]$x, [int]$y, [string]$button = 'left', [switch]$Shift) {
     if ($Shift) { Start-Sleep -Milliseconds 60; [Win]::keybd_event(0x10, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 500
 }
+# Goes from a place to another with the left button down.
+function Drag([int]$x, [int]$y, [int]$toX, [int]$toY) {
+    Focus
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+    [void][Win]::SetCursorPos($r.L + $x, $r.T + $y); Start-Sleep -Milliseconds 100; [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+    for ($i = 1; $i -le 8; $i++) { Start-Sleep -Milliseconds 40; [void][Win]::SetCursorPos($r.L + $x + ($toX - $x) * $i / 8, $r.T + $y + ($toY - $y) * $i / 8) }
+    Start-Sleep -Milliseconds 100; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 400
+}
 function Palette([string]$command) {
     Focus
     foreach ($k in 0x11, 0x10, 0x50) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }

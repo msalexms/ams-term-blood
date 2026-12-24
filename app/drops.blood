@@ -8,10 +8,10 @@ priv const BT_DROP_OPENS: u64 = 5u64
 @derive(Copy, Eq, Show)
 priv enum BtDropTo { Panel, Server, Editor }
 
-/// Where a drop at `x` points from the left goes. Over the terminal of a server nothing says
+/// Where a drop goes, over the panel or not. Over the terminal of a server nothing says
 /// whether to upload or to open, so it is asked to drop on the panel.
-priv fn bt_drop_to(x: f32, win_w: f32, panel_w: f32, on_server: bool) -> BtDropTo {
-    if panel_w > 0.0 && x >= win_w - panel_w { .Panel } else if on_server { .Server } else { .Editor }
+priv fn bt_drop_to(on_panel: bool, on_server: bool) -> BtDropTo {
+    if on_panel { .Panel } else if on_server { .Server } else { .Editor }
 }
 
 /// Lets files be dropped on the windows, and does what was dropped on any.
@@ -33,7 +33,7 @@ priv fn bt_dropped(mut app: BtApp, win_id: u64, paths: [str], x: f32, mux: view 
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if paths.is_empty() { return }
     let on_server: bool = bt_front_session(app.wins[wi].model) is .Some(_)
-    match bt_drop_to(x, app.wins[wi].model.win_w, bt_files_width(app.wins[wi].model), on_server) {
+    match bt_drop_to(bt_over_files(bt_columns(app.wins[wi].model), x), on_server) {
         .Panel => {
             if app.browsers.is_empty() {
                 bt_set_toast(mut app, win_id, "The files are not connected yet", now_ns)

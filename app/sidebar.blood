@@ -2,6 +2,7 @@
 /// also has a button that browses its files.
 namespace amsterm
 
+/// How wide it is until its edge is dragged. A window has to be twice as wide to have panels.
 priv const BT_SIDEBAR_W_PT: f32 = 210.0
 priv const BT_SIDE_ROW_PT: f32 = 26.0
 
@@ -108,10 +109,10 @@ priv fn bt_session_color(n: i64) -> Option<ui.Color> {
 }
 
 priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
-    if m.sidebar_open && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_SIDEBAR_W_PT } else { 0.0 }
+    if m.sidebar_open && !m.is_quick && m.win_w > m.cfg.sidebar_width * 2.0 { m.cfg.sidebar_width } else { 0.0 }
 }
 
-/// All that is at the left of the terminals.
+/// What the rail and the sidebar take.
 priv fn bt_sidebar_width(m: BtWinModel) -> f32 { bt_rail_width(m) + bt_side_panel_width(m) }
 
 /// Scrolls the sidebar by one row, staying within the list.
@@ -171,14 +172,14 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
                         bt_icon_button(m, mut v, "tool", bt_tool_icon(message), ink, text, row_st, text_st, message)
                     }
                     .Shell(shell, label) => {
-                        bt_icon_button(m, mut v, "open", bt_launch_icon(m, shell), ink, ch_truncate_utf8(label, 24u64), row_st, text_st, BtMsg.SideShell(shell))
+                        bt_icon_button(m, mut v, "open", bt_launch_icon(m, shell), ink, ch_truncate_utf8(label, bt_letters_in(24u64, BT_SIDEBAR_W_PT, width)), row_st, text_st, BtMsg.SideShell(shell))
                     }
                     .Session(shell, files, label) => {
                         if files < m.side_colors.len() { if bt_session_color(m.side_colors[files]) is .Some(color) {
                             let dot: ui.StyleId = v.style(ui.Style { bg: .Some(color), radius: 3.0 })
                             v.row("dot", ui.Box { style: dot, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } }) { mut v => }
                         } }
-                        bt_icon_button(m, mut v, "open", .Server, ink, ch_truncate_utf8(label, 19u64), row_st, text_st, BtMsg.SideShell(shell))
+                        bt_icon_button(m, mut v, "open", .Server, ink, ch_truncate_utf8(label, bt_letters_in(19u64, BT_SIDEBAR_W_PT, width)), row_st, text_st, BtMsg.SideShell(shell))
                         v.button_box("files", "\u{2261}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.SideFiles(files))
                         v.describe(0u8, "Browse files")
                     }

@@ -127,6 +127,9 @@ priv enum BtMsg {
     CycleClipboardWrite,
     CycleCursor,
     ToggleFilesRoomy,
+    ToggleSideRight,
+    ToggleFilesLeft,
+    ToggleFilesOuter,
     ToggleFilesMono,
     StepFilesFont(i32),
     ToggleConfirmClose,
@@ -1587,6 +1590,12 @@ priv fn bt_settings_themes(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
 }
 
 priv fn bt_settings_window(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    // The page can't be scrolled from here, so what was looked for goes first.
+    let first: bool = false
+    for title in ["Sidebar on the Right", "Files on the Left", "Files at the Edge", "Roomy File List", "File List Font Size", "Monospace File Names"] {
+        if bt_is_marked(pal.mark, title) { first = true }
+    }
+    if first { bt_settings_panels(m, pal, mut v) }
     bt_settings_dock(m, pal, mut v)
     ch_section_label(mut v, "sec_win", pal, "WINDOW")
     v.col("grp_win", ch_group_box(mut v, pal)) { mut v =>
@@ -1632,6 +1641,19 @@ priv fn bt_settings_window(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
             BtMsg.StepUnfocusedOpacity(-1i32),
             BtMsg.StepUnfocusedOpacity(1i32),
         )
+    }
+    if !first { bt_settings_panels(m, pal, mut v) }
+}
+
+/// Where the panels are, and how the files are listed.
+priv fn bt_settings_panels(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    ch_section_label(mut v, "sec_panels", pal, "PANELS")
+    v.col("grp_panels", ch_group_box(mut v, pal)) { mut v =>
+        ch_settings_toggle(mut v, "side_right", pal, "Sidebar on the Right", "Drag the edge of a panel to make it wider", m.cfg.sidebar_right, BtMsg.ToggleSideRight)
+        ch_hairline_h(mut v, "l1", pal, 0.06)
+        ch_settings_toggle(mut v, "files_left", pal, "Files on the Left", "", m.cfg.files_left, BtMsg.ToggleFilesLeft)
+        ch_hairline_h(mut v, "l2", pal, 0.06)
+        ch_settings_toggle(mut v, "files_outer", pal, "Files at the Edge", "With the sidebar at the same side", m.cfg.files_outer, BtMsg.ToggleFilesOuter)
     }
     ch_section_label(mut v, "sec_files", pal, "FILE PANEL")
     v.col("grp_files", ch_group_box(mut v, pal)) { mut v =>
@@ -2332,6 +2354,16 @@ priv fn bt_draw_confirm(
 
 /// Renders the complete window tree: root background, chrome bar, split panes, bell flash,
 /// non-blocking toast/config pills, and any active modal overlay.
+/// The panels at one side of the terminals, from left to right.
+priv fn bt_draw_panels(m: BtWinModel, pal: ChPalette, height: f32, left: bool, mut v: ui.View<BtMsg>) {
+    let c: BtColumns = bt_columns(m)
+    let sessions: bool = c.sessions_w > 0.0 && m.cfg.sidebar_right != left
+    let files: bool = c.files_w > 0.0 && m.cfg.files_left == left
+    if files && (!sessions || c.files_x < c.sessions_x) { bt_draw_files(m, pal, height, mut v) }
+    if sessions { bt_draw_sidebar(m, pal, height, mut v) }
+    if files && sessions && c.files_x > c.sessions_x { bt_draw_files(m, pal, height, mut v) }
+}
+
 priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
     let pal: ChPalette = ChPalette {
         bg: m.theme.bg,
@@ -2358,14 +2390,11 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 bt_draw_tab_bar(m, pal, bar_h, mut v)
             }
             v.row("bt_body", ui.Box.fill()) { mut v =>
-            let side_w: f32 = bt_sidebar_width(m)
             if bt_rail_width(m) > 0.0 { bt_draw_rail(m, pal, mut v) }
-            if bt_side_panel_width(m) > 0.0 {
-                bt_draw_sidebar(m, pal, avail_h, mut v)
-            }
+            bt_draw_panels(m, pal, avail_h, true, mut v)
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
                 // The page lets the backdrop through, so the terminals can't be under it.
-                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, std.f32.max(0.0, avail_w - side_w - bt_files_width(m)), avail_h, mut v) }
+                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, bt_columns(m).work_w, avail_h, mut v) }
                 if m.overlay is .Home { query, selected } {
                     bt_draw_home(m, pal, query, selected, mut v)
                 }
@@ -2380,9 +2409,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                     }
                 }
             }
-            if bt_files_width(m) > 0.0 {
-                bt_draw_files(m, pal, avail_h, mut v)
-            }
+            bt_draw_panels(m, pal, avail_h, false, mut v)
             }
             if bt_dock_height(m) > 0.0 { bt_draw_floating(m, pal, mut v) }
         }

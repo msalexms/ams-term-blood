@@ -113,8 +113,7 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         bt_menu_show(mut app.wins[wi].model, x, y, move rows)
         return
     }
-    let files: f32 = bt_files_width(app.wins[wi].model)
-    if files > 0.0 && x >= app.wins[wi].model.win_w - files && !app.browsers.is_empty() {
+    if bt_over_files(bt_columns(app.wins[wi].model), x) && !app.browsers.is_empty() {
         if bt_files_right(app.browsers[0u64], msg) is .Some(act) { bt_handle_msg(mut app, win_id, BtMsg.Files(act), mux, now_ns) }
     }
 }

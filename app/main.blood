@@ -1735,6 +1735,8 @@ priv struct BtWin {
     last_light_chrome: bool = false,
     chrome_theme_synced: bool = false,
     last_chrome_dark: bool = true,
+    /// The panel whose edge is being dragged.
+    edge: Option<BtPanel> = .None,
     dragging: bool = false,
     drag_split: Option<SplitId> = .None,
     drag_dir: SplitDir = SplitDir.Horizontal,
@@ -2788,8 +2790,9 @@ priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
     let bar_h: f32 = bt_chrome_bar_height(m)
     let w: f32 = std.f32.max(1.0, if std.f32.is_finite(m.win_w) { m.win_w } else { 1.0 })
     let h: f32 = std.f32.max(1.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }) - bar_h - bt_dock_height(m))
-    let side_w: f32 = bt_sidebar_width(m)
-    LyRect { x: side_w, y: bar_h, w: std.f32.max(1.0, w - side_w - bt_files_width(m)), h }
+    if m.win_w != w { return LyRect { x: 0.0, y: bar_h, w, h } }
+    let c: BtColumns = bt_columns(m)
+    LyRect { x: c.work_x, y: bar_h, w: c.work_w, h }
 }
 
 priv fn bt_sync_native_title(mut win: BtWin) needs { ui.WindowHost } {
@@ -3147,8 +3150,8 @@ priv fn bt_open_window(
     let top_inset: f32 = if is_quick { 0.0 } else { dm_top_inset_pt(app.platform, app.is_headless) }
     let init_bar_h: f32 = if is_quick { 0.0 } else { (if top_inset > 0.0 || app.cfg.dock == .Top { BT_TABBAR_H_PT } else { 0.0 }) + (if app.cfg.dock == .Floating { BT_FLOAT_H_PT } else { 0.0 }) }
     let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
-    let sidebar_open: bool = !is_quick && !app.is_headless
-    let side_w: f32 = if !sidebar_open { 0.0 } else if app.cfg.dock == .Rail { BT_SIDEBAR_W_PT + BT_RAIL_W_PT } else { BT_SIDEBAR_W_PT }
+    let sidebar_open: bool = !is_quick && !app.is_headless && app.cfg.sidebar
+    let side_w: f32 = (if sidebar_open { app.cfg.sidebar_width } else { 0.0 }) + if app.cfg.dock == .Rail && !is_quick && !app.is_headless { BT_RAIL_W_PT } else { 0.0 }
     let win_w: f32 = cols.to_f32() * defaults.cell_w + (defaults.pad_x + app.cfg.padding_x) * 2.0 + side_w
     let win_h: f32 = rows.to_f32() * defaults.cell_h + (defaults.pad_y + app.cfg.padding_y) * 2.0 + init_bar_h
     let surface_mode: ui.SurfaceMode = if app.is_headless {
@@ -3865,6 +3868,15 @@ priv fn bt_nudge_split(mut ws: LyWorkspace, want_dir: SplitDir, delta: f32) -> b
         steps += 1u64
     }
     false
+}
+
+/// The edge of a panel goes to `x`, in every window: they share the configuration.
+priv fn bt_drag_edge(mut app: BtApp, win_id: u64, panel: BtPanel, x: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let wide: f32 = bt_edge_to(app.cfg, bt_columns(app.wins[wi].model), panel, x)
+    if wide == (if panel == BtPanel.Files { app.cfg.files_width } else { app.cfg.sidebar_width }) { return }
+    if panel == BtPanel.Files { app.cfg.files_width = wide } else { app.cfg.sidebar_width = wide }
+    bt_apply_config_all(mut app, mux, now_ns, false)
 }
 
 priv fn bt_persist_field(
@@ -4674,6 +4686,8 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 app.wins[wi].model.sidebar_open = !app.wins[wi].model.sidebar_open
                 app.wins[wi].model.dirty = true
+                app.cfg.sidebar = app.wins[wi].model.sidebar_open
+                bt_persist_field(mut app, win_id, "sidebar", if app.cfg.sidebar { "true" } else { "false" }, false, now_ns)
                 bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             }
         }
@@ -5020,6 +5034,21 @@ priv fn bt_handle_msg(
         .ToggleFilesRoomy => {
             app.cfg.files_roomy = !app.cfg.files_roomy
             bt_persist_field(mut app, win_id, "files_roomy", if app.cfg.files_roomy { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleSideRight => {
+            app.cfg.sidebar_right = !app.cfg.sidebar_right
+            bt_persist_field(mut app, win_id, "sidebar_right", if app.cfg.sidebar_right { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleFilesLeft => {
+            app.cfg.files_left = !app.cfg.files_left
+            bt_persist_field(mut app, win_id, "files_left", if app.cfg.files_left { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleFilesOuter => {
+            app.cfg.files_outer = !app.cfg.files_outer
+            bt_persist_field(mut app, win_id, "files_outer", if app.cfg.files_outer { "true" } else { "false" }, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .ToggleFilesMono => {
@@ -5776,6 +5805,18 @@ priv fn bt_handle_host_event(
         return true
     }
     if bt_menu_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
+    if app.wins[wi].edge is .Some(panel) {
+        if ev.kind == ui.engine.EV_MOVE {
+            bt_drag_edge(mut app, win_id, panel, ev.a.to_f32() / 16.0, mux, now_ns)
+            return true
+        }
+        if ev.kind == ui.engine.EV_UP {
+            app.wins[wi].edge = .None
+            let files: bool = panel == BtPanel.Files
+            bt_persist_field(mut app, win_id, if files { "files_width" } else { "sidebar_width" }, bt_fmt_f32_toml(if files { app.cfg.files_width } else { app.cfg.sidebar_width }), false, now_ns)
+            return true
+        }
+    }
     if app.wins[wi].dragging {
         if ev.kind == ui.engine.EV_MOVE {
             let px: f32 = ev.a.to_f32() / 16.0
@@ -5876,6 +5917,10 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
+        if py >= bar_h && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px) is .Some(panel) {
+            app.wins[wi].edge = .Some(panel)
+            return true
+        }
         if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) {
             app.wins[wi].bar_press_active = true
             app.wins[wi].last_ptr_in_bar = true
@@ -5999,14 +6044,13 @@ priv fn bt_handle_host_event(
     if ev.kind == ui.engine.EV_SCROLL {
         let px: f32 = app.wins[wi].pointer_x
         let py: f32 = app.wins[wi].pointer_y
-        if app.wins[wi].has_ptr && py >= bar_h && px < bt_sidebar_width(app.wins[wi].model)
+        if app.wins[wi].has_ptr && py >= bar_h && bt_over_sessions(bt_columns(app.wins[wi].model), px)
             && (app.wins[wi].model.overlay is BtOverlay.None)
         {
             bt_sidebar_scroll(mut app.wins[wi].model, ev.b < 0i32)
             return true
         }
-        if app.wins[wi].has_ptr && py >= bar_h && bt_files_width(app.wins[wi].model) > 0.0
-            && px >= app.wins[wi].model.win_w - bt_files_width(app.wins[wi].model)
+        if app.wins[wi].has_ptr && py >= bar_h && bt_over_files(bt_columns(app.wins[wi].model), px)
             && (app.wins[wi].model.overlay is BtOverlay.None)
         {
             bt_files_scroll(mut app.wins[wi].model, ev.b < 0i32)
@@ -6057,6 +6101,11 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
             want_kind = 2u8
             want_cursor = ui.PointerCursor.ResizeNS
         }
+    } else if win.edge is .Some(_) || ((win.model.overlay is BtOverlay.None) && !win.pane_drag_active && win.has_ptr
+        && win.pointer_y >= bt_chrome_bar_height(win.model) && bt_edge_at(win.model.cfg, bt_columns(win.model), win.pointer_x) is .Some(_))
+    {
+        want_kind = 1u8
+        want_cursor = ui.PointerCursor.ResizeEW
     } else if win.model.overlay is BtOverlay.None {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
         if !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x)) {

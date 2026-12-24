@@ -135,6 +135,12 @@ test "cfg_clone deep-copies all fields independently" {
         files_roomy: true,
         files_mono: true,
         files_font_size: 14.0,
+        sidebar: false,
+        sidebar_width: 250.0,
+        sidebar_right: true,
+        files_width: 400.0,
+        files_left: true,
+        files_outer: true,
         quick_terminal_hotkey: "ctrl+grave",
         keys: [BtKeybind { chord: "f1", action: "toggle_fullscreen" }],
     }
