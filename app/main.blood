@@ -7894,12 +7894,13 @@ priv fn bt_news_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
     bt_drop_browser(mut app)
     app.keymap.browser_titles = [
         "What's new in AMS Term. Esc to close",
-        "Check for Updates looks for a new version",
-        "Remote files connect without freezing the window",
-        "Settings, Editor: how each file is indented",
-        "Dropped SSH sessions open again by themselves",
-        "Ctrl+Alt and drag moves a split pane",
-        "Two logs: F6 moves them together by time",
+        "Right button: paste, or copy the selection",
+        "Shift and right button: the menu of a terminal",
+        "Right button on tabs, sessions and files: more",
+        "Middle button on a tab: close it",
+        "Drag the edge of a panel to make it wider",
+        "Settings, Panels: which side each one is on",
+        "Settings, Icon Style: six sets of pixels",
     ]
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         bt_open_palette(mut app.wins[wi], app.keymap)

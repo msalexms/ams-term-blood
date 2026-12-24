@@ -142,6 +142,7 @@ CHECKLISTS = [
         ("blood-credentials: contraseñas guardadas", True),
         ("blood-icons: iconos vectoriales en dos estilos", True),
         ("blood-filedrop: archivos soltados en una ventana", True),
+        ("blood-clicks: botones derecho y central del ratón", True),
         ("Publicadas en github.com/msalexms", True),
         ("Instaladas desde GitHub en proyectos aparte, siguiendo su README", True),
     ]),
@@ -235,12 +236,14 @@ CHECKLISTS = [
         ("Dos logs que se mueven juntos por hora", True),
         ("Reglas del editor desde Ajustes", True),
         ("Los agentes necesitan siempre un token", True),
-        ("Los seis juegos de iconos de píxeles", False),
-        ("Pegar con el botón derecho (Blood aún no lo ofrece)", False),
+        ("Los seis juegos de iconos de píxeles", True),
+        ("Botón derecho: pegar, copiar y menús; el central cierra pestañas", True),
+        ("Paneles a izquierda o derecha, con el ancho a mano", True),
     ]),
 ]
 
 LOG = [
+    "Botón derecho para pegar, copiar y abrir menús, y central para cerrar pestañas, con la nueva librería blood-clicks. Los seis juegos de iconos de píxeles de Rust, e iconos en pestañas, barra lateral, inicio y archivos. Los paneles cambian de lado y de ancho. blood-settings 0.3.0. 191 tests de la app.",
     "Publicadas las versiones 0.1.0 y 0.2.0 para Windows y Linux en ams-term-blood-releases, un repositorio público sin código. La app avisa cuando hay una nueva. Dos logs se mueven juntos por hora con F6 (blood-edit 0.10.1) y las reglas del editor se cambian en Ajustes. 182 tests de la app.",
     "La app funciona en Linux: 175 tests y la ventana manejada con el teclado en cada cambio, con terminal, editor, servidor SSH real y panel de archivos. Hay instalador. Publicada blood-termstream 0.4.0: en Windows la salida ya no se pega al prompt.",
     "Terminales en columnas, filas o cuadrícula con un comando; al dividir uno de un servidor, la mitad nueva sigue en él. Publicado blood-edit 0.9.0: recuerda la línea en la que se dejó cada archivo. 170 tests de la app.",

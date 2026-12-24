@@ -12,8 +12,8 @@ Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (
 
 La lógica portada vive en librerías independientes, cada una en su propio repositorio, por
 defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`,
-`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons` y `blood-filedrop`. La app usa
-`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons`, `blood-update` y `blood-filedrop`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
+`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons`, `blood-filedrop` y `blood-clicks`. La app usa
+`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons`, `blood-update`, `blood-filedrop` y `blood-clicks`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
 archivos); Ctrl+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
@@ -124,6 +124,9 @@ Los tests escriben en `TMPDIR`; `build.ps1` lo apunta a la carpeta temporal de W
 
 - La app arranca en **Home**: escribe para buscar, o `user@host` / `ssh user@host -p 2222` y Enter. Esc pasa al terminal.
 - Las sesiones con carpeta se agrupan en la barra lateral.
+- El botón derecho pega, o copia si hay algo seleccionado. Con Mayús abre el menú del terminal; en Ajustes («Right Click Pastes») se puede dejar siempre el menú. También hay menú en pestañas, sesiones y panel de archivos. El botón central cierra una pestaña. En Linux funciona con X11, no con Wayland.
+- La barra lateral y el panel de archivos se ensanchan arrastrando su borde, y en Ajustes se cambian de lado.
+- Hay ocho juegos de iconos. Los seis de píxeles son los de la versión Rust: `tools/pixel-art.py` los mete en `app/pixel_art.blood`.
 - **Agent access** (barra lateral) está apagado por defecto. Alterna entre apagado, solo lectura y completo. Encendido, escucha solo en `127.0.0.1` y escribe el puerto y el token en `%APPDATA%\ams-term-blood\runtime.json`. En modo completo, cualquier proceso de tu usuario que lea ese archivo puede escribir en tus terminales.
 - Los agentes pueden listar terminales, leer pantalla e historial, escribir, ejecutar un comando y esperar su resultado (`exec`), esperar un texto (`wait`), y abrir o cerrar consolas. Rutas en el README de `blood-agent`.
 - **MCP por HTTP**: con el acceso encendido, la app sirve `http://127.0.0.1:7878/mcp` como la de Rust, con las mismas 19 herramientas y recursos (MCP 2025-03-26 a 2026-07-28, sin sesiones). Usa `agent_port` y `agent_token` del mismo `settings.toml`; si falta el token, lo crea, y si ese archivo no existe lo guarda en `%APPDATA%\ams-term-blood\mcp-token`. Si el puerto está ocupado usa otro libre. La dirección real y el token están en `%APPDATA%\ams-term-blood\mcp.json` mientras funciona, y **AI Hub > Copy setup over HTTP** copia la configuración. El token hace falta siempre y no caduca: trátalo como una contraseña.

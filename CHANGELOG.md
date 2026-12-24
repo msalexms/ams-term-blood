@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.0
+
+- The right mouse button pastes, or copies what is selected. With Shift, or with "Right Click Pastes" off in Settings, it opens a menu. Tabs, saved sessions and the file panel have theirs too.
+- The middle button closes a tab.
+- Six sets of pixel icons more, and icons in the tabs, the sidebar, Home and the files.
+- The sidebar and the file panel can be at either side, and get wider by dragging their edge. A closed sidebar stays closed the next time.
+- Tabs can be renamed and sessions duplicated from their menus.
+- Home no longer shows the terminal behind it, and the thin lines between groups are visible.
+
 ## 0.2.0
 
 - Two logs can move together by time: open both and press F6. When you go to a line in one, the other goes to the same moment.

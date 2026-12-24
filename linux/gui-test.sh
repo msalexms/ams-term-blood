@@ -87,14 +87,14 @@ check 'a split' test -s "$HOME/third.txt"
 check 'each with its own terminal' sh -c '! cmp -s ~/second.txt ~/third.txt'
 shot split
 keys ctrl+k; shot palette; keys Escape
-keys ctrl+comma; shot settings; keys Escape; keys Escape
+keys ctrl+comma; sleep 1; shot settings; keys Escape; sleep 2
 
 # The right button: over the terminal it pastes, and with Shift, and over a tab, it opens a menu.
 printf 'echo right > ~/right.txt' | xclip -selection clipboard
-xdotool mousemove 760 560 click 3; sleep .6; keys Return
+xdotool mousemove 900 560 click 3; sleep 2; shot pasted; keys Return
 check 'the right button pastes' grep -q right "$HOME/right.txt"
 before=$(pgrep -c -P $app)
-xdotool mousemove 760 400 keydown shift click 3 keyup shift; sleep .6; shot menu
+xdotool mousemove 900 400 keydown shift click 3 keyup shift; sleep 1; shot menu
 keys Down Down Down Down Down Return; sleep 1
 check 'its menu splits the terminal' sh -c "[ \$(pgrep -c -P $app) -gt $before ]"
 
@@ -102,12 +102,12 @@ printf %s "$HOME/note.txt" | xclip -selection clipboard
 palette 'Edit File'; sleep 2
 keys End; typed ' dos'; keys ctrl+s; shot editor
 check 'the editor opens the path on the clipboard and saves' grep -qx 'uno dos' "$HOME/note.txt"
-keys ctrl+q
+keys ctrl+w; sleep 1
 
 if [ -n "$locked" ]; then
   # The password is written in the form of the session, and then nothing asks for it.
-  xdotool mousemove 230 498 click 3; sleep .6; shot session-menu
-  keys Down Down Down Down Down Down Return; sleep .6
+  xdotool mousemove 230 536 click 3; sleep 1; shot session-menu
+  keys Down Down Down Down Down Down Return; sleep 1
   keys Tab Tab Tab Tab Tab Tab Tab; typed "$secret"; shot session-form; keys Return; sleep 2
   keys ctrl+Return; sleep 2; shot locked
   check 'the password is in the keyring' sh -c "[ \"\$(secret-tool lookup service ams-term username r2)\" = '$secret' ]"
