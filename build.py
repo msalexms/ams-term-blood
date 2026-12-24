@@ -123,7 +123,11 @@ def lay_out(workspace):
 
 
 def environment():
-    env = dict(os.environ, BLOOD_STD_STORE=os.path.join(ROOT, "blood", "std-store"))
+    env = dict(os.environ)
+    # The released programs carry it inside.
+    store = os.path.join(ROOT, "blood", "std-store")
+    if os.path.exists(os.path.join(store, "sysroot.k2")):
+        env["BLOOD_STD_STORE"] = store
     env.setdefault("TMPDIR", tempfile.gettempdir())
     # The compiler and the linker that Blood looks for on Windows, when they aren't on the path.
     setup = os.path.join(ROOT, "env.ps1")

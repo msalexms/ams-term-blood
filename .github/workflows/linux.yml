@@ -27,10 +27,11 @@ jobs:
         if: "!cancelled()"
         run: python3 build.py test
       - name: Build
+        id: build
         if: "!cancelled()"
         run: python3 build.py build --dev --out out
       - name: Window
-        if: "!cancelled()"
+        if: "!cancelled() && steps.build.outcome == 'success'"
         run: |
           sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core
           bash linux/gui-test.sh out/ams-term shots
