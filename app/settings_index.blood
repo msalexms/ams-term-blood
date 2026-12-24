@@ -8,6 +8,7 @@ priv enum BtSettingsTab {
     Typography,
     Terminal,
     Behavior,
+    Editor,
     Keybindings,
 }
 
@@ -19,7 +20,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 33] = [
+priv const BT_SETTINGS: [BtSetting; 39] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons signal soft", tab: .Appearance },
@@ -52,6 +53,12 @@ priv const BT_SETTINGS: [BtSetting; 33] = [
     BtSetting { title: "Show How Busy the Server Is", words: "telemetry load memory disk cpu monitor", tab: .Behavior },
     BtSetting { title: "Check for New Versions", words: "update upgrade download startup", tab: .Behavior },
     BtSetting { title: "Quick Terminal Hotkey", words: "global drop down quake", tab: .Behavior },
+    BtSetting { title: "Line Numbers", words: "editor gutter", tab: .Editor },
+    BtSetting { title: "Indent with Spaces", words: "editor tabs rules language", tab: .Editor },
+    BtSetting { title: "Indent Width", words: "editor tab size columns", tab: .Editor },
+    BtSetting { title: "Keep the Indentation on Enter", words: "editor auto indent", tab: .Editor },
+    BtSetting { title: "Wrap Long Lines", words: "editor word wrap", tab: .Editor },
+    BtSetting { title: "Trim Line Ends on Save", words: "editor whitespace trailing newline", tab: .Editor },
     BtSetting { title: "Keyboard Shortcuts", words: "keys bindings hotkeys rebind", tab: .Keybindings },
 ]
 

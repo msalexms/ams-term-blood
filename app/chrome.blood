@@ -52,11 +52,12 @@ priv const CH_ACCENT: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 58u8, b
 priv const CH_AMBER: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 168u8, b: 56u8 }
 priv const CH_GREEN: ui.terminal.Srgb = ui.terminal.Srgb { r: 76u8, g: 195u8, b: 118u8 }
 
-priv const CH_SETTINGS_TABS: [BtSettingsTab; 5] = [
+priv const CH_SETTINGS_TABS: [BtSettingsTab; 6] = [
     BtSettingsTab.Appearance,
     BtSettingsTab.Typography,
     BtSettingsTab.Terminal,
     BtSettingsTab.Behavior,
+    BtSettingsTab.Editor,
     BtSettingsTab.Keybindings,
 ]
 
@@ -102,6 +103,9 @@ priv enum BtMsg {
     SideFiles(u64),
     CloseOverlay,
     SettingsTab(BtSettingsTab),
+    /// The previous or next kind of file of the editor page, and a change in its rule.
+    EditorKind(i32),
+    EditorSet(BtEditorChange),
     PickTheme(u64),
     StepFontSize(i32),
     StepLineHeight(i32),
@@ -248,6 +252,7 @@ priv struct BtWinModel {
     key_rows: Vec<BtKeyRow> = [],
     key_query: str = "",
     key_asking: Option<u64> = .None,
+    editor: BtEditorPage = BtEditorPage {},
     key_message: str = "",
 }
 
@@ -463,6 +468,7 @@ priv fn ch_settings_tab_label(tab: BtSettingsTab) -> str {
         .Typography => "Typography",
         .Terminal => "Terminal",
         .Behavior => "Behavior",
+        .Editor => "Editor",
         .Keybindings => "Keybindings",
     }
 }
@@ -2142,6 +2148,7 @@ priv fn bt_draw_settings(
                             .Typography => bt_settings_typography(m, pal, mut v),
                             .Terminal => bt_settings_terminal(m, pal, mut v),
                             .Behavior => bt_settings_behavior(m, pal, mut v),
+                            .Editor => bt_settings_editor(m, pal, mut v),
                             .Keybindings => bt_settings_keybindings(m, pal, mut v),
                         }
                     }

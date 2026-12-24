@@ -83,6 +83,8 @@ if (-not $NoGui) {
     $links = Run "$PSScriptRoot\gui-links.ps1" @()
     $links | ForEach-Object { Write-Host "      $_" }
     Add-Result 'clicked paths and settings by name' ($links -contains 'gui-links: all passed') "$(@($links -match '^ok ').Count) checks"
+    $editor = Run "$PSScriptRoot\gui-editor.ps1" @()
+    Add-Result 'logs together and editor settings' ($editor -contains 'gui-editor: all passed') "$(@($editor -match '^ok ').Count) checks"
     & $Python -c 'import asyncssh' 2>$null
     if ($LASTEXITCODE -eq 0) {
         $ssh = Run "$PSScriptRoot\ssh-test\ssh-test.ps1" @('-Python', $Python)

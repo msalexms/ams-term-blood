@@ -1,0 +1,60 @@
+# Drives the real window: two logs that move together by time, the editor page of Settings, and the
+# offer of a new version when the program is older than the published one.
+# Uses a throwaway profile. Leave the keyboard alone while it runs (less than a minute).
+#   powershell -ExecutionPolicy Bypass -File gui-editor.ps1
+param([string]$Exe = "$PSScriptRoot\ams-term.exe", [string]$Shots)
+$ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path $Exe).Path
+. "$PSScriptRoot\gui-lib.ps1"
+
+$root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
+$config = "$root\appdata\ams-term-blood"
+New-Item -ItemType Directory -Force $config, "$root\home", "$root\local" | Out-Null
+[IO.File]::WriteAllText("$config\welcomed", '9.9.9')
+$old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
+# Two logs of the same minutes; the second starts later, so the same time is on another line.
+function Write-Log([string]$file, [int]$from) {
+    [IO.File]::WriteAllText($file, (($from..59 | ForEach-Object { '2026-12-17 06:{0:d2}:00 event {0}' -f $_ }) -join "`n") + "`n")
+}
+# The line where a file is, as the editor keeps it while it is open.
+function Place([string]$name) { if ((Read-Config 'editor-places.txt') -match "(?m)^(\d+)`t.*$([regex]::Escape($name))") { [int]$Matches[1] } else { 0 } }
+$offer = (& $Exe --check-update) -like 'new *'
+
+try {
+    Write-Log "$root\home\a.log" 0; Write-Log "$root\home\b.log" 10
+    $env:APPDATA = "$root\appdata"; $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\local"; $env:SHELL = $null
+    try { $app = Start-Process $Exe -PassThru -WorkingDirectory "$root\home" }
+    finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
+    for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
+    Start-Sleep -Seconds 3
+    if ($Shots) { Shot 'start' }
+    Keys '{ESC}'
+    if ($offer) {
+        Palette 'Check for Updates'
+        if ($Shots) { Shot 'offer' }
+        Keys '{ESC}'
+    }
+    Palette 'New Tab: Command'; Start-Sleep -Seconds 1
+
+    foreach ($name in 'a.log', 'b.log') { Set-Clipboard "$root\home\$name"; Palette 'Edit Beside'; Start-Sleep -Seconds 1 }
+    Check 'two editors are open' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 2 }
+    Keys '{F6}'; Keys '^g'; Keys '6{ENTER}'
+    if ($Shots) { Start-Sleep 1; Shot 'sync' }
+    Check 'moving in one log moves the other to the same time' { (Place 'b.log') -eq 6 -and (Place 'a.log') -eq 16 }
+    Keys '{F6}'; Keys '^g'; Keys '11{ENTER}'
+    Check 'F6 again leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
+    Keys '^q'
+
+    Palette 'Wrap Long Lines'
+    if ($Shots) { Shot 'editor-page' }
+    Check 'a setting of the editor is found by name' { -not $app.HasExited }
+    Keys '{ESC}'
+    Check 'the window is still there' { -not $app.HasExited }
+}
+finally {
+    if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    Start-Sleep -Seconds 1
+    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+}
+if ($script:failed) { Write-Host "$script:failed check(s) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'gui-editor: all passed'

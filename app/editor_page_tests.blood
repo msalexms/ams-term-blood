@@ -1,0 +1,44 @@
+namespace amsterm
+
+test "a rule changes and the rest of the settings stay" {
+    let text: str = "# mine\ntheme = \"nord\" # keep\n\n[[editor_rules]]\next = \"*\"\ntab_width = 4\n\n[[editor_rules]]\next = \"rs\"\ntab_width = 4 # four\nuse_spaces = true\n\n[keybindings]\nhome = \"Ctrl+H\"\n"
+    let .Some(wide) = bt_editor_changed(text, "rs", .Width(1i32)) else { assert false; return }
+    assert wide == text.replace("tab_width = 4 # four", "tab_width = 5 # four")
+    let .Some(tabs) = bt_editor_changed(wide, "rs", .Spaces) else { assert false; return }
+    assert !settings.parse(tabs).editor_rule_for("a.rs").use_spaces && settings.parse(tabs).editor_rule_for("a.zz").use_spaces
+    // A key that the rule didn't have.
+    let .Some(trim) = bt_editor_changed(tabs, "*", .Trim) else { assert false; return }
+    assert settings.parse(trim).editor_rule_for("a.zz").trim_trailing_ws && !settings.parse(trim).editor_rule_for("a.rs").trim_trailing_ws
+    assert trim.contains("# mine") && trim.contains("home = \"Ctrl+H\"")
+    let .Some(back) = bt_editor_changed(trim, "rs", .Defaults) else { assert false; return }
+    assert !back.contains("editor_rules") && back.contains("theme = \"nord\" # keep") && settings.parse(back).editor_rule_for("a.go").use_spaces == false
+}
+
+test "without rules in the file the ones of the program are written with the change" {
+    for text in ["", "theme = \"nord\"", "[keybindings]\nhome = \"Ctrl+H\"\n"] {
+        let .Some(made) = bt_editor_changed(text, "md", .Wrap) else { assert false; return }
+        let s: settings.Settings = settings.parse(made)
+        assert s.editor_rules.len() == settings.default_editor_rules().len()
+        assert !s.editor_rule_for("a.md").word_wrap && s.editor_rule_for("a.txt").word_wrap
+        assert s.editor_rule_for("makefile").tab_width == 8u8 && made.starts_with(text)
+    }
+}
+
+test "every change of the editor page" {
+    let text: str = bt_rules_written("")
+    let .Some(a) = bt_editor_changed(text, "*", .Indent) else { assert false; return }
+    assert !settings.parse(a).editor_rule_for("x").auto_indent
+    let .Some(b) = bt_editor_changed(text, "makefile", .FinalNewline) else { assert false; return }
+    assert settings.parse(b).editor_rule_for("Makefile").final_newline
+    let .Some(c) = bt_editor_changed(text, "*", .Numbers) else { assert false; return }
+    assert !settings.parse(c).editor_line_numbers && settings.parse(c).editor_rules.len() == settings.parse(text).editor_rules.len()
+    // The width stays where the editor takes it.
+    let narrow: str = text.clone()
+    for _ in 0u64..20u64 { narrow = bt_editor_changed(narrow, "sql", .Width(-1i32)) ?? "" }
+    assert settings.parse(narrow).editor_rule_for("a.sql").tab_width == 1u8
+}
+
+test "settings that are not understood are left alone" {
+    assert bt_editor_changed("theme = ", "*", .Wrap).is_none()
+    assert bt_editor_changed("[[editor_rules]]\next = \"rs\"\n", "py", .Wrap).is_none()
+}

@@ -1,0 +1,47 @@
+/// Reading and keeping what the editor page of Settings changes.
+namespace amsterm
+
+/// The settings of the Rust ams-term, or a file of ours with the same names where it never was: its
+/// own file is not for us to start.
+priv fn bt_editor_file() -> str needs { std.sys.Env, std.sys.Fs } {
+    let shared: str = if bt_settings_base().is_empty() { "" } else { bt_under(bt_config_folder(), "settings.toml") }
+    let there: bool = !shared.is_empty() && (try { std.sys.Fs.exists(shared)? } catch { _ => true })
+    if there { shared } else if bt_own_dir().is_empty() { "" } else { bt_under(bt_own_dir(), "editor.toml") }
+}
+
+/// Its text, empty when it doesn't exist yet; `.None` when it can't be read.
+priv fn bt_editor_text(file: str) -> Option<str> needs { std.sys.Fs } {
+    if file.is_empty() { return .None }
+    try { if std.sys.Fs.exists(file)? { .Some(std.sys.Fs.read_text(file)?) } else { .Some("") } } catch { _ => .None }
+}
+
+/// Brings the page of window `wi` up to date with the file.
+priv fn bt_editor_load(mut app: BtApp, wi: u64) needs { std.sys.Env, std.sys.Fs } {
+    let s: settings.Settings = settings.parse(bt_editor_text(bt_editor_file()) ?? "")
+    app.wins[wi].model.editor.numbers = s.editor_line_numbers
+    app.wins[wi].model.editor.rules = s.editor_rules.clone()
+    if app.wins[wi].model.editor.at >= s.editor_rules.len() { app.wins[wi].model.editor.at = 0u64 }
+    app.wins[wi].model.dirty = true
+}
+
+priv fn bt_editor_kind(mut app: BtApp, win_id: u64, by: i32) {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let n: u64 = app.wins[wi].model.editor.rules.len()
+    if n == 0u64 { return }
+    app.wins[wi].model.editor.at = (app.wins[wi].model.editor.at + (if by > 0i32 { 1u64 } else { n - 1u64 })) % n
+    app.wins[wi].model.dirty = true
+}
+
+priv fn bt_editor_set(mut app: BtApp, win_id: u64, change: BtEditorChange) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let at: u64 = app.wins[wi].model.editor.at
+    let ext: str = if at < app.wins[wi].model.editor.rules.len() { app.wins[wi].model.editor.rules[at].ext.clone() } else { "*" }
+    let file: str = bt_editor_file()
+    // The file is read again: the Rust program may have written it meanwhile.
+    let kept: bool = match bt_editor_text(file) {
+        .Some(text) => match bt_editor_changed(text, ext, change) { .Some(made) => bt_keep_private(file, made), .None => false },
+        .None => false,
+    }
+    app.wins[wi].model.editor.problem = if kept { "" } else { "That could not be kept in $file" }
+    bt_editor_load(mut app, wi)
+}

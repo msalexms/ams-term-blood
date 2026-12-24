@@ -1,0 +1,89 @@
+/// The page of Settings for the editor: how each kind of file is indented, shown and saved. The
+/// rules are those of the Rust ams-term and are kept where it keeps them.
+namespace amsterm
+
+@derive(Copy, Eq, Show)
+priv enum BtEditorChange { Numbers, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults }
+
+/// What the page shows: the rules, and which of them.
+priv struct BtEditorPage {
+    rules: Vec<settings.EditorRule> = [],
+    numbers: bool = true,
+    at: u64 = 0u64,
+    /// Why the last change was not kept.
+    problem: str = "",
+}
+
+/// `*` is for the files without a rule of their own.
+priv fn bt_rule_name(ext: str) -> str { if ext == "*" { "Any other" } else if ext == "makefile" { "Makefile" } else { ".$ext" } }
+
+/// Where rule `ext` is in the file, counting also those that are not understood.
+priv fn bt_rule_place(text: str, ext: str) -> Option<u64> {
+    let doc: toml.Value = try { toml.parse(text)? } catch { _ => return .None }
+    let rules: Vec<toml.Value> = doc.get_array("editor_rules") ?? []
+    for i in 0u64..rules.len() { if (rules[i].get_str("ext") ?? "*") == ext { return .Some(i) } }
+    .None
+}
+
+/// The settings with every rule written, so that one can be changed: nothing in the file means the
+/// ones that come with the program.
+priv fn bt_rules_written(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    if !text.is_empty() && !text.ends_with("\n") { out.push_str("\n") }
+    for r in settings.default_editor_rules() {
+        out.push_str("\n[[editor_rules]]\next = \"${r.ext}\"\ntab_width = ${r.tab_width}\nuse_spaces = ${r.use_spaces}\nword_wrap = ${r.word_wrap}\nsyntax = \"${r.syntax}\"\ntrim_trailing_ws = ${r.trim_trailing_ws}\nfinal_newline = ${r.final_newline}\nauto_indent = ${r.auto_indent}\n")
+    }
+    out.into_str_lossy()
+}
+
+/// `text`, a `settings.toml`, with a change in the rule of `ext`; the rest stays as it was, comments
+/// too. `.None` when it can't be understood.
+priv fn bt_editor_changed(text: str, ext: str, change: BtEditorChange) -> Option<str> {
+    try {
+        let doc: toml.Value = toml.parse(text)?
+        if change == .Numbers { return .Some(toml.set_value_with(text, "editor_line_numbers", if settings.parse(text).editor_line_numbers { "false" } else { "true" }, .V1_0)?) }
+        if change == .Defaults { return .Some(if doc.get("editor_rules").is_some() { toml.delete_path_with(text, "editor_rules", true, .V1_0)? } else { text.clone() }) }
+        let full: str = if doc.get("editor_rules").is_some() { text.clone() } else { bt_rules_written(text) }
+        let .Some(at) = bt_rule_place(full, ext) else { return .None }
+        let rule: settings.EditorRule = settings.parse(full).editor_rule_for(if ext == "*" { "" } else { ext })
+        let one: (str, str) = match change {
+            .Width(by) => ("tab_width", "${std.num.max(1i32, std.num.min(16i32, rule.tab_width.to_i32() + by))}"),
+            .Spaces => ("use_spaces", "${!rule.use_spaces}"),
+            .Indent => ("auto_indent", "${!rule.auto_indent}"),
+            .Wrap => ("word_wrap", "${!rule.word_wrap}"),
+            .Trim => ("trim_trailing_ws", "${!rule.trim_trailing_ws}"),
+            _ => ("final_newline", "${!rule.final_newline}"),
+        }
+        .Some(toml.set_value_with(full, "editor_rules[$at].${one.0}", one.1, .V1_0)?)
+    } catch { _ => .None }
+}
+
+priv fn bt_settings_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    ch_section_label(mut v, "sec_all", pal, "ALL FILES")
+    v.col("grp_all", ch_group_box(mut v, pal)) { mut v =>
+        ch_settings_toggle(mut v, "numbers", pal, "Line Numbers", "", m.editor.numbers, BtMsg.EditorSet(.Numbers))
+    }
+    if m.editor.at < m.editor.rules.len() {
+        let name: str = bt_rule_name(m.editor.rules[m.editor.at].ext)
+        ch_section_label(mut v, "sec_kind", pal, "EACH KIND OF FILE")
+        v.col("grp_kind", ch_group_box(mut v, pal)) { mut v =>
+            ch_settings_stepper(mut v, "kind", pal, "Files", "Choose which ones the rest is about", name, BtMsg.EditorKind(-1i32), BtMsg.EditorKind(1i32))
+            ch_hairline_h(mut v, "l1", pal, 0.06)
+            ch_settings_toggle(mut v, "spaces", pal, "Indent with Spaces", "Otherwise with tabs", m.editor.rules[m.editor.at].use_spaces, BtMsg.EditorSet(.Spaces))
+            ch_hairline_h(mut v, "l2", pal, 0.06)
+            ch_settings_stepper(mut v, "width", pal, "Indent Width", "", "${m.editor.rules[m.editor.at].tab_width}", BtMsg.EditorSet(.Width(-1i32)), BtMsg.EditorSet(.Width(1i32)))
+            ch_hairline_h(mut v, "l3", pal, 0.06)
+            ch_settings_toggle(mut v, "indent", pal, "Keep the Indentation on Enter", "", m.editor.rules[m.editor.at].auto_indent, BtMsg.EditorSet(.Indent))
+            ch_hairline_h(mut v, "l4", pal, 0.06)
+            ch_settings_toggle(mut v, "wrap", pal, "Wrap Long Lines", "", m.editor.rules[m.editor.at].word_wrap, BtMsg.EditorSet(.Wrap))
+            ch_hairline_h(mut v, "l5", pal, 0.06)
+            ch_settings_toggle(mut v, "trim", pal, "Trim Line Ends on Save", "Drops the spaces and tabs at the end of each line", m.editor.rules[m.editor.at].trim_trailing_ws, BtMsg.EditorSet(.Trim))
+            ch_hairline_h(mut v, "l6", pal, 0.06)
+            ch_settings_toggle(mut v, "final", pal, "End Files with a Line Break", "", m.editor.rules[m.editor.at].final_newline, BtMsg.EditorSet(.FinalNewline))
+        }
+    }
+    let said_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if m.editor.problem.is_empty() { 0.5 } else { 0.95 })), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+    v.text("said", if m.editor.problem.is_empty() { "For the files that you open from now on." } else { m.editor.problem }, said_st)
+    v.button_box("restore", "Restore the Original Rules", .Hug, .Fixed { pt: 30.0 }, ch_chip_style(mut v, pal, false), BtMsg.EditorSet(.Defaults))
+}

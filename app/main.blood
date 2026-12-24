@@ -4559,6 +4559,7 @@ priv fn bt_exec_action(
                 app.wins[wi].model.setting_mark = n + 1u64
                 app.wins[wi].model.overlay = BtOverlay.Settings { tab: BT_SETTINGS[n].tab }
                 bt_open_shortcuts(mut app, wi)
+                bt_editor_load(mut app, wi)
                 app.wins[wi].model.dirty = true
             }
         }
@@ -4864,9 +4865,12 @@ priv fn bt_handle_msg(
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
                 app.wins[wi].model.overlay = BtOverlay.Settings { tab }
                 bt_open_shortcuts(mut app, wi)
+                bt_editor_load(mut app, wi)
                 app.wins[wi].model.dirty = true
             }
         }
+        .EditorKind(by) => bt_editor_kind(mut app, win_id, by),
+        .EditorSet(change) => bt_editor_set(mut app, win_id, change),
         .PickTheme(idx) => {
             if idx < BT_THEME_NAMES.len() {
                 let name: str = BT_THEME_NAMES[idx].clone()
@@ -6912,6 +6916,7 @@ priv fn bt_run_app_inner(
     bt_sync_hotkey(mut app, mux, now0)
     if !app.is_headless {
         bt_agent_set(mut app, bt_agent_load())
+        bt_editor_sync_reset()
     }
     while !app.quitting && app.wins.len() > 0u64 {
         app.quit_prompted_this_tick = false
@@ -7704,13 +7709,22 @@ priv fn bt_ssh_target(session: sessions.Session, program: str) -> Option<winshel
 /// How `path` is edited, by the rules for its kind of file in the settings shared with the Rust
 /// ams-term, or by the same built-in ones.
 priv fn bt_editor_args(path: str, line: u64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
-    let text: str = if bt_settings_base().is_empty() { "" } else {
-        try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => "" }
-    }
-    let args: Vec<str> = bt_editor_rule_args(settings.parse(text), path, line)
+    let args: Vec<str> = bt_editor_rule_args(settings.parse(bt_editor_text(bt_editor_file()) ?? ""), path, line)
     let own: str = bt_own_dir()
     if !own.is_empty() { try { args.insert(0u64, "--positions=${bt_under(own, "editor-places.txt")}")? } catch { _ => {} } }
+    try { args.insert(0u64, "--sync=${bt_editor_sync()}")? } catch { _ => {} }
     args
+}
+
+/// What the open editors share to move together by time (F6 in any of them).
+priv fn bt_editor_sync() -> str needs { std.sys.Env } { bt_under(bt_scratch_dir(), "editor-sync") }
+
+/// They start apart, whatever they did the last time.
+priv fn bt_editor_sync_reset() needs { std.sys.Env, std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(bt_scratch_dir())?
+        std.sys.Fs.write(bt_editor_sync(), std.bytes.of_str(""))?
+    } catch { _ => {} }
 }
 
 priv fn bt_editor_rule_args(s: settings.Settings, path: str, line: u64) -> Vec<str> {
@@ -7774,12 +7788,12 @@ priv fn bt_news_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
     bt_drop_browser(mut app)
     app.keymap.browser_titles = [
         "What's new in AMS Term. Esc to close",
-        "Coloured backdrops: Settings, or Random Backdrop",
+        "Check for Updates looks for a new version",
         "Remote files connect without freezing the window",
-        "Tunnels show how many connections they carry",
+        "Settings, Editor: how each file is indented",
         "Dropped SSH sessions open again by themselves",
         "Ctrl+Alt and drag moves a split pane",
-        "Huge logs: open, filter, follow, go to a time",
+        "Two logs: F6 moves them together by time",
     ]
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         bt_open_palette(mut app.wins[wi], app.keymap)

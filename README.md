@@ -7,13 +7,13 @@ Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (
 | `app/` | La aplicación. Parte de `apps/bterm` de Blood (MIT, ver `app/LICENSE-blood`): no es un port del `ams-app` en Rust |
 | `ssh/` | `ams-term-ssh.exe`: nuestro cliente SSH, con `blood-ssh`: terminal, archivos, comandos y túneles |
 | `mcp/` | `ams-term-mcp.exe`: servidor MCP (stdio; la app también lo sirve por HTTP): sesiones y snippets guardados y, si lo permites, los terminales abiertos |
+| `packaging/` | Instalador de Windows, paquete de Linux y publicación de versiones |
 | `dashboard/` | Panel de avance (`gen.py` genera `status.json`) |
 
 La lógica portada vive en librerías independientes, cada una en su propio repositorio, por
 defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`,
-`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons` y `blood-filedrop`
-(`blood-update` aún sin usar en la app). La app usa
-`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons` y `blood-filedrop`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
+`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons` y `blood-filedrop`. La app usa
+`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons`, `blood-update` y `blood-filedrop`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
 archivos); Ctrl+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
@@ -29,7 +29,7 @@ Los atajos de fábrica también son los suyos: Ctrl+K comandos, Ctrl+T y Ctrl+W 
  También están los snippets (`snippets.toml`, o los diez de fábrica).
 
 "Edit File (path on the clipboard)" abre ese archivo en una pestaña con `ams-term-edit.exe` (Ctrl+S
-guarda, Ctrl+Q o Ctrl+W sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). Los archivos de más de 10 MB se abren solo para leer. «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
+guarda, Ctrl+Q o Ctrl+W sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). Los archivos de más de 10 MB se abren solo para leer. F6 mueve juntos por hora los logs abiertos. Sus reglas para cada tipo de archivo están en Ajustes, «Editor». «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
 
 "Files: <sesión>" explora el servidor desde la paleta. Enter en una carpeta la abre; en un archivo
 ofrece editarlo, descargarlo (a Descargas), renombrarlo o borrarlo; en la primera fila, subir un archivo,
@@ -132,3 +132,13 @@ Los tests escriben en `TMPDIR`; `build.ps1` lo apunta a la carpeta temporal de W
 - «Layout: Two Columns», «Two Rows» y «Grid of Four» ordenan los terminales de la pestaña y abren los que falten. Al dividir uno de un servidor, la mitad nueva sigue en él.
 - El editor abre cada archivo en la línea en la que se dejó.
 - Los archivos se arrastran desde el Explorador: sobre el panel de un servidor se suben a esa carpeta; en otro sitio se abren en el editor.
+
+## Publicar una versión
+
+Las descargas están en [ams-term-blood-releases](https://github.com/msalexms/ams-term-blood-releases), un repositorio público sin código.
+La app pregunta allí si hay una versión nueva al arrancar (se puede quitar en Ajustes) o con «Check for Updates».
+
+1. Sube `VERSION_TRIPLE` y `VERSION` en `app/args.blood` y añade su sección a `CHANGELOG.md`: son las notas que verá la gente.
+2. En Windows, `python packaging/package.py pack` deja el instalador en `dist/`. Hace falta Inno Setup 6.
+3. Lanza el flujo `package` de GitHub Actions: compila el paquete de Linux y lo prueba sin las librerías de compilar y en Debian 13. Descarga su `.tar.gz` a `dist/`.
+4. `python packaging/package.py publish` publica los dos con sus sumas SHA-256.
