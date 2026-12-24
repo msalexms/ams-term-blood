@@ -22,7 +22,7 @@ priv fn bt_session_form(s: sessions.Session, is_new: bool, keys: [(str, str)], o
     let key_path: BtField = bt_field("key_path", "PRIVATE KEY", .Text, s.key_path, "~/.ssh/id_ed25519")
     key_path.browse = true
     let star: BtField = bt_field("favorite", "Favorite", .Switch, if s.favorite { "1" } else { "" }, "")
-    let kept: str = if has_secret { "Saved. Leave empty to keep it" } else { "Stored securely in Windows Credential Manager" }
+    let kept: str = if has_secret { "Saved. Leave empty to keep it" } else if bt_windows() { "Stored securely in Windows Credential Manager" } else { "Stored securely in the keyring of your desktop" }
     let f = BtForm {
         purpose: .Session { id: s.id.clone() },
         title: if is_new { "New session" } else { "Edit ${s.name}" },

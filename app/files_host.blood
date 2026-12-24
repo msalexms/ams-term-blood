@@ -71,7 +71,7 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, act: BtFileAct, mux: view BtMu
     }
     // Marking and ticking don't move what is under the mouse.
     if act is .Mark(_) | .Star | .StarThis | .Sort(_) | .Reverse | .Hidden | .Follow { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
-    if act == BtFileAct.Edit && notice.is_empty() { bt_open_remote_edit(mut app, win_id, mux, now_ns) }
+    if act == BtFileAct.Edit && notice.is_empty() { bt_open_remote_edit(mut app, win_id, 0u64, mux, now_ns) }
 }
 
 priv fn bt_ask_files(mut app: BtApp, win_id: u64, title: str, folder: bool, now_ns: u64) -> Vec<str> needs { ui.desktop.Host } {

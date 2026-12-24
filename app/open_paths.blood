@@ -1,0 +1,162 @@
+/// Paths clicked in a terminal. One of this computer opens in the editor beside the terminal; one
+/// of a server opens through the file panel, connecting it first if needed, and is saved back.
+namespace amsterm
+
+priv struct BtWantedPath {
+    win_id: u64,
+    /// The saved session that has it; `""` for this computer.
+    session: str,
+    path: str,
+    /// 0 when the text didn't say one.
+    line: u64,
+    /// Whether the panel was already asked to connect.
+    asked: bool = false,
+}
+
+/// `path` seen from `cwd`; `None` when it is relative and the folder isn't known. Server paths may
+/// start with `~`.
+priv fn bt_path_from(path: str, cwd: str, far: bool) -> Option<str> {
+    if far {
+        if path.starts_with("/") || path == "~" || path.starts_with("~/") { return .Some(path.clone()) }
+        if !(cwd.starts_with("/") || cwd.starts_with("~")) { return .None }
+        return .Some(sftp.join(cwd, if path.starts_with("./") { path[2u64..path.len()].clone() } else { path.clone() }))
+    }
+    let full: str = dm_normalize_reveal_path(path, bt_windows())
+    let whole: bool = if bt_windows() {
+        full.len() >= 3u64 && std.text.is_ascii_alpha(full.byte(0u64)) && full.byte(1u64) == ':' && (full.byte(2u64) == '/' || full.byte(2u64) == '\\')
+    } else {
+        full.starts_with("/")
+    }
+    if whole { return .Some(full) }
+    // Not `\\server\share`: looking at it would give that server the user's name.
+    if cwd.is_empty() || full.starts_with("/") || full.starts_with("\\") || full.starts_with("~") || full.contains(":") { return .None }
+    .Some(bt_under(cwd, full))
+}
+
+/// The folder in the prompt `line`: `user@host:~/src$`, `[user@host /etc]#`, `C:\work>` or
+/// `PS C:\work>`; `""` in any other line.
+priv fn bt_prompt_cwd(line: str, far: bool) -> str {
+    let text: str = line.trim().clone()
+    if !far {
+        if text.starts_with("PS ") { text = text[3u64..text.len()].clone() }
+        let end: u64 = std.text.find_byte_in(text, 0u64, text.len(), '>')
+        if end < 3u64 || end >= text.len() { return "" }
+        return bt_path_from(text[0u64..end].clone(), "", false) ?? ""
+    }
+    let bracket: bool = text.starts_with("[")
+    if bracket {
+        let close: u64 = std.text.find_byte_in(text, 0u64, text.len(), ']')
+        if close + 1u64 >= text.len() || !bt_ends_prompt(text, close + 1u64) { return "" }
+        let gap: u64 = std.text.find_byte_in(text, 0u64, close, ' ')
+        if gap >= close { return "" }
+        return bt_remote_cwd("${text[1u64..gap]}:${text[gap + 1u64..close]}") ?? ""
+    }
+    let colon: u64 = std.text.find_byte_in(text, 0u64, text.len(), ':')
+    for i in colon..text.len() {
+        if bt_ends_prompt(text, i) { return bt_remote_cwd(text[0u64..i].clone()) ?? "" }
+    }
+    ""
+}
+
+/// Whether byte `i` is the `$`, `#` or `%` that ends a prompt.
+priv fn bt_ends_prompt(text: str, i: u64) -> bool {
+    let c: u8 = text.byte(i)
+    (c == '$' || c == '#' || c == '%') && (i + 1u64 == text.len() || text.byte(i + 1u64) == ' ')
+}
+
+/// The line of the cursor of a terminal, with the rows above that it continues.
+priv fn bt_cursor_line(pane: BtPaneEntry) -> str {
+    if pane.state.term.is_alt_screen() { return "" }
+    let row: u64 = pane.state.term.cursor().row
+    let line: str = pane.state.term.row_text(row)
+    while row > 0u64 {
+        let above: str = pane.state.term.row_text(row - 1u64)
+        if above.len() < pane.state.term.cols() || above.ends_with(" ") { break }
+        line = "$above$line"
+        row -= 1u64
+    }
+    line
+}
+
+/// Keeps the clicked path for `bt_wanted_turn`. False when it isn't one to open in the editor.
+priv fn bt_want_path(mut app: BtApp, wi: u64, pi: u64, target: ui.terminal.LinkTarget, far: bool, is_remote: bool) -> bool {
+    let .File { path, line, .. } = target else { return false }
+    if path.is_empty() || path.len() > ui.desktop.MAX_INPUT_BYTES || (is_remote && !far) { return false }
+    let session: str = ""
+    if far && app.wins[wi].model.panes[pi].launch is .Some(shell) { session = shell.id[4u64..shell.id.len()].clone() }
+    let cwd: str = if far { app.wins[wi].model.panes[pi].far_cwd.clone() } else { app.wins[wi].model.panes[pi].cwd.clone() }
+    // A shell that doesn't say its folder still writes it in its prompt.
+    if cwd.is_empty() { cwd = bt_prompt_cwd(bt_cursor_line(app.wins[wi].model.panes[pi]), far) }
+    let full: str = bt_path_from(path, cwd, far) ?? ""
+    app.wanted.push(BtWantedPath { win_id: app.wins[wi].model.win_id, session, path: full, line: line ?? 0u64 })
+    true
+}
+
+/// Whether the start of a file has bytes that text never has. It is not read when it can't be.
+priv fn bt_looks_binary(path: str) -> bool needs { std.sys.Fs } {
+    let head: str = try { std.sys.Fs.read_text(path)? } catch { _ => return true }
+    head.contains("\0")
+}
+
+priv fn bt_wanted_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.wanted.is_empty() { return }
+    let win_id: u64 = app.wanted[0u64].win_id
+    let path: str = app.wanted[0u64].path.clone()
+    let line: u64 = app.wanted[0u64].line
+    let session: str = app.wanted[0u64].session.clone()
+    let said: str = ""
+    if path.is_empty() {
+        said = "That path is relative and the folder isn't known: use the full path"
+    } else if session.is_empty() {
+        said = bt_open_here(mut app, win_id, path, line, mux, now_ns)
+    } else if !app.browsers.is_empty() && app.browsers[0u64].session == session {
+        said = bt_open_there(mut app, win_id, path, line, mux, now_ns)
+    } else if !app.dials.is_empty() {
+        return
+    } else if !app.wanted[0u64].asked {
+        app.wanted[0u64].asked = true
+        for i in 0u64..app.sessions.len() {
+            if app.sessions[i].id == session {
+                bt_exec_action(mut app, win_id, BtAction.Files(i), mux, now_ns)
+                return
+            }
+        }
+        said = "That session is no longer saved"
+    }
+    let _ = app.wanted.try_remove(0u64)
+    if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+}
+
+/// A folder, or a file that isn't text, is shown in the system's file manager and never run.
+priv fn bt_open_here(mut app: BtApp, win_id: u64, path: str, line: u64, mux: view BtMux, now_ns: u64) -> str needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let there: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
+    if !there { return "Not found: ${bt_short_path(path, 40u64)}" }
+    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { _ => 0u64 }
+    if !bt_is_file(path) || (size <= BT_EDIT_MAX_BYTES && bt_looks_binary(path)) {
+        dm_open_link(ui.terminal.LinkTarget.File { path: path.clone(), line: .None, col: .None }, true)
+        return ""
+    }
+    bt_open_editor_at(mut app, win_id, path, line, true, mux, now_ns)
+    ""
+}
+
+/// The same with the server of the file panel; a folder is shown in the panel.
+priv fn bt_open_there(mut app: BtApp, win_id: u64, path: str, line: u64, mux: view BtMux, now_ns: u64) -> str needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let full: str = bt_at_home(path, app.browsers[0u64].home)
+    if bt_browser_has_folder(mut app.browsers[0u64], full) {
+        let why: str = bt_browser_go(mut app.browsers[0u64], full)
+        bt_show_files(mut app, win_id, why)
+        return ""
+    }
+    let why: str = bt_edit_fetch_path(mut app.browsers[0u64], full, bt_edit_folder())
+    if !why.is_empty() { return why }
+    bt_open_remote_edit(mut app, win_id, line, mux, now_ns)
+    ""
+}
+
+priv fn bt_browser_has_folder(mut b: BtBrowser, path: str) -> bool needs { sftp.WinPipeSys, std.sys.Fs } {
+    let proc = b.proc
+    try {
+        provide { sftp.Stream.Process(proc) } { b.client.stat(path)?.is_dir() }
+    } catch { _ => false }
+}

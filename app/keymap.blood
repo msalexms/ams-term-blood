@@ -49,6 +49,8 @@ priv enum BtAction {
     NewWindow,
     ToggleQuickTerminal,
     OpenSettings,
+    /// Shows setting `n` of `BT_SETTINGS`.
+    Setting(u64),
     OpenPalette,
     OpenFind,
     Copy,
@@ -617,6 +619,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .NewWindow
         | .ToggleQuickTerminal
         | .OpenSettings
+        | .Setting(_)
         | .OpenPalette
         | .OpenFind
         | .Copy
@@ -973,6 +976,17 @@ priv fn km_palette_entries_for(
     let entries: Vec<BtPaletteEntry> = km_palette_entries(platform)
     // Snippets go right before the themes; shells are inserted near the top afterwards.
     let at: u64 = entries.len() - BT_THEME_NAMES.len()
+    for i in 0u64..BT_SETTINGS.len() {
+        let entry = BtPaletteEntry {
+            title: "Settings: ${BT_SETTINGS[i].title}",
+            category: "Config",
+            shortcut: "",
+            action: .Setting(i),
+            theme_idx: .None,
+        }
+        try { entries.insert(at + i, move entry)? } catch { _ => {} }
+    }
+    at += BT_SETTINGS.len()
     let n_snippets: u64 = km.snippet_titles.len()
     let k: u64 = 0u64
     while k < n_snippets {
@@ -1047,6 +1061,7 @@ priv fn km_contains_ascii_ci(haystack: str, needle: str, n_start: u64, n_end: u6
 }
 
 priv fn km_entry_matches_query(entry: BtPaletteEntry, query: str) -> bool {
+    let words: str = bt_setting_words(entry.action)
     let qn: u64 = query.len()
     let pos: u64 = 0u64
     while pos < qn {
@@ -1062,7 +1077,7 @@ priv fn km_entry_matches_query(entry: BtPaletteEntry, query: str) -> bool {
         }
         let in_title: bool = km_contains_ascii_ci(entry.title, query, tok_start, pos)
         let in_cat: bool = km_contains_ascii_ci(entry.category, query, tok_start, pos)
-        if !in_title && !in_cat {
+        if !in_title && !in_cat && !km_contains_ascii_ci(words, query, tok_start, pos) {
             return false
         }
     }

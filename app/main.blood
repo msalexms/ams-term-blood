@@ -1819,6 +1819,8 @@ priv struct BtApp {
     icon_set: bool = false,
     /// A copy of a server's file to open with its own program.
     open_outside: str = "",
+    /// Paths clicked in a terminal, to open in the editor.
+    wanted: Vec<BtWantedPath> = [],
     /// When the backdrop moves next.
     drift_ns: u64 = 0u64,
     /// When to count again the connections of the open tunnels.
@@ -2951,7 +2953,7 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .OpenLink(target) => {
-                dm_open_link(target, !is_remote)
+                if !bt_want_path(mut app, wi, pi, target, far, is_remote) { dm_open_link(target, !is_remote) }
             }
             .OscExt(ext) => {
                 dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf)
@@ -4023,6 +4025,7 @@ priv fn bt_open_settings(mut win: BtWin) needs { ui.WindowHost } {
         win.model.overlay = BtOverlay.None
     } else {
         bt_clear_win_pointer_state(mut win)
+        win.model.setting_mark = 0u64
         win.model.overlay = BtOverlay.Settings { tab: BtSettingsTab.Appearance }
     }
     win.model.dirty = true
@@ -4505,6 +4508,15 @@ priv fn bt_exec_action(
                 bt_open_settings(mut app.wins[wi])
             }
         }
+        .Setting(n) => {
+            if n < BT_SETTINGS.len() && bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                bt_clear_pending_clipboard_if_overlay(mut app, wi)
+                app.wins[wi].model.setting_mark = n + 1u64
+                app.wins[wi].model.overlay = BtOverlay.Settings { tab: BT_SETTINGS[n].tab }
+                bt_open_shortcuts(mut app, wi)
+                app.wins[wi].model.dirty = true
+            }
+        }
         .OpenPalette => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
@@ -4794,8 +4806,18 @@ priv fn bt_handle_msg(
                 app.wins[wi].model.dirty = true
             }
         }
+        .FindSetting => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                bt_drop_browser(mut app)
+                bt_open_palette(mut app.wins[wi], app.keymap)
+                let query: str = "Settings: "
+                app.wins[wi].model.palette_filtered = km_filter_palette(app.wins[wi].model.palette_entries.view_of(), query)
+                app.wins[wi].model.overlay = BtOverlay.Palette { query, selected: 0u64 }
+            }
+        }
         .SettingsTab(tab) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                app.wins[wi].model.setting_mark = 0u64
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
                 app.wins[wi].model.overlay = BtOverlay.Settings { tab }
                 bt_open_shortcuts(mut app, wi)
@@ -6910,6 +6932,7 @@ priv fn bt_run_app_inner(
             if !bt_open_outside(app.open_outside) { bt_set_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
             app.open_outside = ""
         }
+        bt_wanted_turn(mut app, mux, post_ns)
         if !app.icon_set {
             app.icon_set = bt_set_icon()
         }
@@ -7528,7 +7551,7 @@ priv fn bt_edit_folder() -> str needs { std.sys.Env, std.sys.Clock } {
 }
 
 /// Opens the editor on the copy just fetched, if there is one.
-priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, line: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if app.browsers.is_empty() || app.browsers[0u64].edits.is_empty() {
         return
     }
@@ -7539,7 +7562,7 @@ priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns
     let mux_id: u64 = app.next_mux_id
     let local: str = app.browsers[0u64].edits[n].local.clone()
     bt_leave_home(mut app, win_id)
-    bt_open_editor(mut app, win_id, local, true, mux, now_ns)
+    bt_open_editor_at(mut app, win_id, local, line, true, mux, now_ns)
     app.browsers[0u64].edits[n].mux_id = mux_id
     app.browsers[0u64].warned = false
 }
@@ -7945,12 +7968,17 @@ priv const BT_EDITOR_BESIDE_PT: f32 = 640.0
 
 /// Opens `path` in a tab or, with `beside`, in half of the focused terminal when there is room.
 priv fn bt_open_editor(mut app: BtApp, win_id: u64, path: str, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    bt_open_editor_at(mut app, win_id, path, 0u64, beside, mux, now_ns)
+}
+
+/// The same, with the cursor on `line`; 0 for the start.
+priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(program) = bt_companion("ams-term-edit") else {
         bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-edit")} was not found next to ams-term")
         return
     }
     // A one-off launch target: it is not offered in the palette or the sidebar.
-    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: [path.clone()] })
+    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: if line > 0u64 { ["+$line", path.clone()] } else { [path.clone()] } })
     let editor: Option<u64> = .Some(app.shells.len() - 1u64)
     let room: bool = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)

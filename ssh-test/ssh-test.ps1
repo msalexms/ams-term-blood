@@ -152,6 +152,17 @@ try {
     Check 'typing reaches the server' { (Typed) -match 'echo desde la app' }
     Check 'the connection of the terminal also brings how busy the server is' { $f = "$root\local\ams-term-blood\ask\load-r1.txt"; (Test-Path $f) -and [IO.File]::ReadAllText($f) -match 'L 1.25' }
     Start-Sleep -Seconds 3; Shot 'load'
+    # The second button of the rail closes the panel of files and opens it again.
+    $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
+    Click (31 * $s) (129 * $s); Start-Sleep -Seconds 1; Shot 'files-closed'
+    Click (31 * $s) (129 * $s); Start-Sleep -Seconds 3; Shot 'files-open'
+    # A path of the server, clicked where it was typed.
+    [IO.File]::WriteAllText("$remote\docs\enlace.txt", "uno`ndos`n", $utf8)
+    Keys '/docs/enlace.txt:2{ENTER}'; Shot 'link'
+    [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (330 * $s) (137 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
+    Start-Sleep -Seconds 2; Keys 'x'; Keys '^s'; Shot 'link-editor'
+    Check 'a clicked path of the server is edited there' { [IO.File]::ReadAllText("$remote\docs\enlace.txt") -eq "uno`nxdos`n" }
+    Keys '^q'
     # Only a connection that lasted is opened again by itself.
     Start-Sleep -Seconds 31
     Stop-Server; Start-Sleep -Seconds 1; Shot 'dropped'; Start-Server; Start-Sleep -Seconds 9

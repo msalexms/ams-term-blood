@@ -6,14 +6,14 @@ Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (
 | --- | --- |
 | `app/` | La aplicación. Parte de `apps/bterm` de Blood (MIT, ver `app/LICENSE-blood`): no es un port del `ams-app` en Rust |
 | `ssh/` | `ams-term-ssh.exe`: nuestro cliente SSH, con `blood-ssh`: terminal, archivos, comandos y túneles |
-| `mcp/` | `ams-term-mcp.exe`: servidor MCP (stdio): sesiones y snippets guardados y, si lo permites, los terminales abiertos |
+| `mcp/` | `ams-term-mcp.exe`: servidor MCP (stdio; la app también lo sirve por HTTP): sesiones y snippets guardados y, si lo permites, los terminales abiertos |
 | `dashboard/` | Panel de avance (`gen.py` genera `status.json`) |
 
 La lógica portada vive en librerías independientes, cada una en su propio repositorio, por
 defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`,
-`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch` y `blood-backdrop`
+`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console` y `blood-icons`
 (`blood-update` aún sin usar en la app). La app usa
-`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch` y `blood-backdrop`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
+`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop` y `blood-icons`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
 archivos); Ctrl+Shift+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File test-all.ps1          # todo
 powershell -ExecutionPolicy Bypass -File test-all.ps1 -NoGui   # sin ocupar el teclado
 ```
 
-`gui-test.ps1` abre la app con un perfil temporal, la maneja con el teclado y comprueba los archivos en disco. No toques el teclado mientras corre. `gui-panes.ps1` hace lo mismo con escribir en todos los paneles, grabar un terminal y recuperar las pestañas.
+`gui-test.ps1` abre la app con un perfil temporal, la maneja con el teclado y comprueba los archivos en disco. No toques el teclado mientras corre. `gui-links.ps1` pulsa rutas del terminal para abrirlas en el editor y busca ajustes por su nombre. `gui-panes.ps1` hace lo mismo con escribir en todos los paneles, grabar un terminal y recuperar las pestañas.
 
 `ssh-test/ssh-test.ps1` prueba la app contra un servidor SSH de verdad que arranca en este mismo equipo (solo loopback, claves de usar y tirar): terminal, panel de archivos con el ratón, edición remota, túnel, MCP y reconexión. Necesita Python con `asyncssh`; indícalo con `-Python`. No toca tu `~/.ssh`. `test-all.ps1` lo incluye si encuentra `asyncssh`.
 

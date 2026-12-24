@@ -55,6 +55,12 @@ try {
     Check 'the original keys come back' { (Read-Config 'config.toml') -notmatch 'random_backdrop' }
     Keys '{ESC}'; Keys '{ESC}'
 
+    foreach ($place in 'hidden', 'floating', 'top', 'rail') {
+        Palette 'Move the Buttons'
+        if ($Shots) { Shot "buttons-$place" }
+        Check "the buttons go to: $place" { (Read-Config 'config.toml') -match "dock = `"$place`"" }
+    }
+
     Palette 'Record This Terminal'; Answer-Dialog "$root\rec.log"
     Check 'the recording has its header' { (Test-Path "$root\rec.log") -and (Text "$root\rec.log") -match '# AMS Term session log' }
     if ($Shots) { Shot 'recording' }

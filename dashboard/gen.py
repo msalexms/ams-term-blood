@@ -118,7 +118,7 @@ CHECKLISTS = [
         ("Detección de shells: pwsh, cmd, Git Bash, WSL", True),
         ("Menú para elegir shell al abrir pestaña (paleta)", True),
     ]),
-    ("Librerías independientes (21 repos públicos)", [
+    ("Librerías independientes (22 repos públicos)", [
         ("blood-ssh: SSH 2 completo, sin programas externos", True),
         ("blood-sftp: cliente SFTP sobre cualquier conexión SSH", True),
         ("blood-termstream: ANSI, búfer de salida, filtro de eco", True),
@@ -140,6 +140,7 @@ CHECKLISTS = [
         ("blood-backdrop: fondos de color", True),
         ("blood-console: el terminal donde corre un programa", True),
         ("blood-credentials: contraseñas guardadas", True),
+        ("blood-icons: iconos vectoriales en dos estilos", True),
         ("Publicadas en github.com/msalexms", True),
         ("Instaladas desde GitHub en proyectos aparte, siguiendo su README", True),
     ]),
@@ -157,7 +158,7 @@ CHECKLISTS = [
         ("Volver a probar la app completa con estas librerías", True),
     ]),
     ("Linux", [
-        ("21 librerías pasan sus tests en Linux, con cada cambio", True),
+        ("22 librerías pasan sus tests en Linux, con cada cambio", True),
         ("SSH contra un servidor OpenSSH real en Linux", True),
         ("SFTP sobre nuestro SSH: subir, listar y descargar", True),
         ("Contraseñas guardadas en el Secret Service", True),
@@ -173,7 +174,7 @@ CHECKLISTS = [
         ("Subir, borrar y renombrar remotos", True),
         ("Instalador por usuario (install.ps1), con prueba", True),
         ("Barra lateral básica (Ctrl+Shift+B)", True),
-        ("Tests de la app: 153 de 153", True),
+        ("Tests de la app: 160 de 160", True),
         ("Prueba de la ventana real: 61 comprobaciones", True),
         ("Túneles SSH", True),
         ("Editar archivos del servidor y subirlos al guardar", True),
@@ -207,7 +208,11 @@ CHECKLISTS = [
         ("Una shell por cada distribución de WSL (sin probar con un WSL real)", True),
         ("Duplicar pestaña, cerrar las demás y conectar de nuevo", True),
         ("MCP por HTTP y sus 19 herramientas", True),
-        ("Estilos de iconos y posición de la barra", False),
+        ("Dos estilos de iconos y la barra en cuatro sitios (sin los seis juegos de píxeles del Rust)", True),
+        ("Carga, memoria y disco del servidor en la barra", True),
+        ("Abrir en el editor la ruta que se pulsa en el terminal", True),
+        ("Buscar un ajuste por su nombre o por sinónimos", True),
+        ("Editor: saltar a errores, marcas, mapa y ratón", True),
         ("Agentes: ejecutar, esperar, abrir y cerrar terminales", True),
         ("Editor con resaltado de sintaxis", True),
         ("Editar y borrar snippets", True),
@@ -224,6 +229,8 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Publicado blood-edit 0.7.0: saltos a errores y avisos, marcas, mapa del archivo y ratón. Ctrl+clic en una ruta del terminal la abre en el editor, en su línea. Los ajustes se buscan por nombre. 160 tests de la app.",
+    "Publicada blood-icons. Los botones de la barra van a la izquierda, arriba, flotando u ocultos, y se ve la carga del servidor.",
     "Servidor MCP por HTTP con las 19 herramientas de la versión Rust: 76 comprobaciones con la app abierta.",
     "Publicada blood-sftp 0.9.0: lanzar procesos también en Linux. 44 tests en Windows y 44 en Linux.",
     "Panel de archivos nuevo, buscar en el servidor, distribuciones de WSL y duplicar pestañas.",

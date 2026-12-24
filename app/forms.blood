@@ -344,7 +344,7 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
             bt_test_stop(mut app)
             let why: str = bt_put_session(bt_config_file("sessions.toml"), s)
             let secret: str = bt_form_secret(app.wins[wi].model.form)
-            if why.is_empty() && !secret.is_empty() && !bt_secret("set", s.id, secret) { why = "The session is saved, but Windows did not keep the password" }
+            if why.is_empty() && !secret.is_empty() && !bt_secret("set", s.id, secret) { why = "The session is saved, but ${if bt_windows() { "Windows" } else { "the keyring" }} did not keep the password" }
             bt_reload_sessions(mut app)
             if !why.is_empty() {
                 bt_form_say(mut app, wi, why, false, false)

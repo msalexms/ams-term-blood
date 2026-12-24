@@ -1,0 +1,27 @@
+namespace amsterm
+
+priv fn found(query: str) -> str {
+    let none: Vec<BtKeybind> = []
+    let km: BtKeymap = km_build(ui.terminal.HostPlatform.Other, none.view_of())
+    let all: Vec<BtPaletteEntry> = km_palette_entries_for(ui.terminal.HostPlatform.Other, km)
+    let hits: Vec<u64> = km_filter_palette(all.view_of(), query)
+    if hits.is_empty() { "" } else { all[hits[0u64]].title.clone() }
+}
+
+test "settings are found by their name and by what people call them" {
+    assert found("scrollback lines") == "Settings: Scrollback Lines"
+    assert found("settings dim") == "Settings: Unfocused Split Opacity"
+    assert found("telemetry") == "Settings: Show How Busy the Server Is"
+    assert found("transparency") == "Settings: Background Opacity"
+    assert found("open settings") == "Open Settings"
+}
+
+test "the setting looked for is the one marked" {
+    for i in 0u64..BT_SETTINGS.len() {
+        assert bt_is_marked(i + 1u64, BT_SETTINGS[i].title)
+        assert !bt_is_marked(0u64, BT_SETTINGS[i].title)
+        for k in 0u64..i { assert BT_SETTINGS[k].title != BT_SETTINGS[i].title }
+    }
+    assert bt_is_marked(1u64, "THEME")
+    assert !bt_is_marked(BT_SETTINGS.len() + 1u64, "Theme")
+}

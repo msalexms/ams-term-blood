@@ -1,0 +1,62 @@
+/// The settings by name, for the command list: "Settings: Scrollback Lines" opens the tab that
+/// has it and marks it there.
+namespace amsterm
+
+@derive(Copy, Eq, Show)
+priv enum BtSettingsTab {
+    Appearance,
+    Typography,
+    Terminal,
+    Behavior,
+    Keybindings,
+}
+
+priv struct BtSetting {
+    /// As its row says it.
+    title: str,
+    /// What else people call it.
+    words: str,
+    tab: BtSettingsTab,
+}
+
+priv const BT_SETTINGS: [BtSetting; 28] = [
+    BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
+    BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
+    BtSetting { title: "Icon Style", words: "buttons icons signal soft", tab: .Appearance },
+    BtSetting { title: "Backdrop", words: "background gradient glow colors editor movement", tab: .Appearance },
+    BtSetting { title: "Background Opacity", words: "transparency transparent", tab: .Appearance },
+    BtSetting { title: "Liquid Glass", words: "blur translucent vibrancy", tab: .Appearance },
+    BtSetting { title: "Unfocused Split Opacity", words: "dim panels panes focus", tab: .Appearance },
+    BtSetting { title: "Font Family", words: "typeface letter", tab: .Typography },
+    BtSetting { title: "Font Size", words: "zoom letter text bigger smaller", tab: .Typography },
+    BtSetting { title: "Line Height", words: "spacing", tab: .Typography },
+    BtSetting { title: "Cell Width", words: "spacing letter", tab: .Typography },
+    BtSetting { title: "Horizontal Padding", words: "margin", tab: .Typography },
+    BtSetting { title: "Vertical Padding", words: "margin", tab: .Typography },
+    BtSetting { title: "Cursor Blink", words: "caret", tab: .Terminal },
+    BtSetting { title: "Scrollback Lines", words: "history buffer", tab: .Terminal },
+    BtSetting { title: "Shell Integration", words: "prompt marks folder", tab: .Terminal },
+    BtSetting { title: "Option as Alt", words: "meta key mac", tab: .Terminal },
+    BtSetting { title: "Copy on Select", words: "clipboard selection mouse", tab: .Terminal },
+    BtSetting { title: "Clipboard Write", words: "osc 52 copy", tab: .Terminal },
+    BtSetting { title: "Confirm Before Closing", words: "ask quit exit", tab: .Behavior },
+    BtSetting { title: "Visual Bell", words: "flash beep", tab: .Behavior },
+    BtSetting { title: "Haptic Bell", words: "vibration beep", tab: .Behavior },
+    BtSetting { title: "Tell Me When a Long Command Finishes", words: "notification notify alert", tab: .Behavior },
+    BtSetting { title: "Open the Tabs of the Last Time", words: "restore session startup", tab: .Behavior },
+    BtSetting { title: "Reopen Dropped SSH Connections", words: "reconnect network", tab: .Behavior },
+    BtSetting { title: "Show How Busy the Server Is", words: "telemetry load memory disk cpu monitor", tab: .Behavior },
+    BtSetting { title: "Quick Terminal Hotkey", words: "global drop down quake", tab: .Behavior },
+    BtSetting { title: "Keyboard Shortcuts", words: "keys bindings hotkeys rebind", tab: .Keybindings },
+]
+
+/// What setting `n` is also called; empty for any other command.
+priv fn bt_setting_words(action: BtAction) -> str {
+    if action is .Setting(n) && n < BT_SETTINGS.len() { BT_SETTINGS[n].words.clone() } else { "" }
+}
+
+/// Whether `label`, a row of Settings, is the setting that was looked for: `mark` is its number
+/// plus one, 0 for none.
+priv fn bt_is_marked(mark: u64, label: str) -> bool {
+    mark > 0u64 && mark <= BT_SETTINGS.len() && std.text.eq_ignore_ascii_case(BT_SETTINGS[mark - 1u64].title, label)
+}

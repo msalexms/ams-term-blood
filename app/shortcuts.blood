@@ -88,7 +88,7 @@ priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
         .WhatsNew => "whats_new",
         .RandomBackdrop => "random_backdrop",
         .Snippet(n) => if n < km.snippet_ids.len() { "snippet:${km.snippet_ids[n]}" } else { "" },
-        .Unbound | .SendText(_) | .SnippetId(_) | .NewShell(_) | .Files(_) | .Browse(_) => "",
+        .Unbound | .Setting(_) | .SendText(_) | .SnippetId(_) | .NewShell(_) | .Files(_) | .Browse(_) => "",
     }
 }
 

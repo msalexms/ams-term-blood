@@ -1,0 +1,44 @@
+namespace amsterm
+
+test "a clicked path of a server starts at the folder of its terminal" {
+    assert bt_path_from("/etc/hosts", "", true) == .Some("/etc/hosts")
+    assert bt_path_from("~/notes.txt", "", true) == .Some("~/notes.txt")
+    assert bt_path_from("src/main.c", "/srv/app", true) == .Some("/srv/app/src/main.c")
+    assert bt_path_from("./main.c", "~", true) == .Some("~/main.c")
+    assert bt_path_from("main.c", "", true) is .None
+    assert bt_last_part("/srv/app/main.c") == "main.c"
+    assert bt_last_part("main.c") == "main.c"
+}
+
+test "a clicked path of this computer is whole or starts at the folder of its terminal" {
+    if bt_windows() {
+        assert bt_path_from("C:\\work\\a.txt", "", false) == .Some("C:\\work\\a.txt")
+        assert bt_path_from("/C:/work/a.txt", "", false) == .Some("C:/work/a.txt")
+        assert bt_path_from("a.txt", "C:\\work", false) == .Some("C:\\work\\a.txt")
+        // Neither a network share nor the root of an unknown drive.
+        assert bt_path_from("\\\\host\\share\\a.txt", "C:\\work", false) is .None
+        assert bt_path_from("//host/share/a.txt", "C:\\work", false) is .None
+        assert bt_path_from("C:a.txt", "C:\\work", false) is .None
+    } else {
+        assert bt_path_from("/etc/hosts", "", false) == .Some("/etc/hosts")
+        assert bt_path_from("a.txt", "/srv", false) == .Some("/srv/a.txt")
+    }
+    assert bt_path_from("a.txt", "", false) is .None
+}
+
+test "the folder is read from the prompt when the shell doesn't say it" {
+    assert bt_prompt_cwd("ana@web:~/src$ ls", true) == "~/src"
+    assert bt_prompt_cwd("root@web:/var/log#", true) == "/var/log"
+    assert bt_prompt_cwd("[ana@web /etc]$ ", true) == "/etc"
+    // Only the last part of the folder: it isn't known where it is.
+    assert bt_prompt_cwd("[ana@web etc]$ ", true) == ""
+    assert bt_prompt_cwd("$ ls", true) == ""
+    assert bt_prompt_cwd("error: 5$ paid", true) == ""
+    if bt_windows() {
+        assert bt_prompt_cwd("C:\\Users\\ana>dir", false) == "C:\\Users\\ana"
+        assert bt_prompt_cwd("PS D:\\work> ", false) == "D:\\work"
+        assert bt_prompt_cwd("\\\\host\\share>", false) == ""
+    }
+    assert bt_prompt_cwd("a > b", false) == ""
+    assert bt_prompt_cwd("", false) == ""
+}

@@ -1,5 +1,5 @@
 {
- "updated": "24/12/2026 13:52",
+ "updated": "24/12/2026 14:22",
  "components": [
   {
    "name": "ams-core",
@@ -448,7 +448,7 @@
    ]
   },
   {
-   "title": "Librerías independientes (21 repos públicos)",
+   "title": "Librerías independientes (22 repos públicos)",
    "items": [
     {
      "text": "blood-ssh: SSH 2 completo, sin programas externos",
@@ -535,6 +535,10 @@
      "done": true
     },
     {
+     "text": "blood-icons: iconos vectoriales en dos estilos",
+     "done": true
+    },
+    {
      "text": "Publicadas en github.com/msalexms",
      "done": true
     },
@@ -597,7 +601,7 @@
    "title": "Linux",
    "items": [
     {
-     "text": "21 librerías pasan sus tests en Linux, con cada cambio",
+     "text": "22 librerías pasan sus tests en Linux, con cada cambio",
      "done": true
     },
     {
@@ -658,7 +662,7 @@
      "done": true
     },
     {
-     "text": "Tests de la app: 153 de 153",
+     "text": "Tests de la app: 160 de 160",
      "done": true
     },
     {
@@ -794,8 +798,24 @@
      "done": true
     },
     {
-     "text": "Estilos de iconos y posición de la barra",
-     "done": false
+     "text": "Dos estilos de iconos y la barra en cuatro sitios (sin los seis juegos de píxeles del Rust)",
+     "done": true
+    },
+    {
+     "text": "Carga, memoria y disco del servidor en la barra",
+     "done": true
+    },
+    {
+     "text": "Abrir en el editor la ruta que se pulsa en el terminal",
+     "done": true
+    },
+    {
+     "text": "Buscar un ajuste por su nombre o por sinónimos",
+     "done": true
+    },
+    {
+     "text": "Editor: saltar a errores, marcas, mapa y ratón",
+     "done": true
     },
     {
      "text": "Agentes: ejecutar, esperar, abrir y cerrar terminales",
@@ -849,6 +869,8 @@
   }
  ],
  "log": [
+  "Publicado blood-edit 0.7.0: saltos a errores y avisos, marcas, mapa del archivo y ratón. Ctrl+clic en una ruta del terminal la abre en el editor, en su línea. Los ajustes se buscan por nombre. 160 tests de la app.",
+  "Publicada blood-icons. Los botones de la barra van a la izquierda, arriba, flotando u ocultos, y se ve la carga del servidor.",
   "Servidor MCP por HTTP con las 19 herramientas de la versión Rust: 76 comprobaciones con la app abierta.",
   "Publicada blood-sftp 0.9.0: lanzar procesos también en Linux. 44 tests en Windows y 44 en Linux.",
   "Panel de archivos nuevo, buscar en el servidor, distribuciones de WSL y duplicar pestañas.",
