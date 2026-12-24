@@ -1,10 +1,96 @@
-/// The docked file panel: the remote folder of one session beside the terminals. Its rows are the
-/// browser's rows; clicking one acts on it.
+/// The docked file panel: the remote folder of one session beside the terminals. What its rows
+/// say and do is decided in browser.blood; this file only draws them.
 namespace amsterm
 
-priv const BT_FILES_W_PT: f32 = 290.0
+priv const BT_FILES_W_PT: f32 = 300.0
 /// The least room left to the terminal; below it the panel is not drawn.
 priv const BT_FILES_MIN_WORK_PT: f32 = 260.0
+
+@derive(Copy, Eq, Show)
+pub enum BtFileSort { Name, Size, Date }
+
+/// Everything the file panel can be asked for. A number is a row of the listing; without one it
+/// is about the entries whose menu is open.
+@derive(Copy, Eq, Show)
+pub enum BtFileAct {
+    Nothing,
+    Open(u64),
+    Menu(u64),
+    /// The menu of everything marked.
+    MenuMarked,
+    Mark(u64),
+    MarkMode,
+    MarkOne,
+    MarkAll,
+    Unmark,
+    Up,
+    Back,
+    Forward,
+    Reload,
+    /// Back to the listing.
+    List,
+    /// What can be done in this folder.
+    Here,
+    Places,
+    Options,
+    Edit,
+    OpenWith,
+    Download,
+    DownloadTo,
+    Cut,
+    Copy,
+    Paste,
+    PasteInto,
+    Forget,
+    Duplicate,
+    CopyPath,
+    Rename,
+    Modes,
+    Info,
+    Delete,
+    Really,
+    NewFolder,
+    NewFile,
+    Upload,
+    UploadFolder,
+    GoTo,
+    Star,
+    StarThis,
+    Home,
+    Place(u64),
+    Recent(u64),
+    Sort(BtFileSort),
+    Reverse,
+    Hidden,
+    Follow,
+    Terminal,
+    Stop,
+}
+
+@derive(Copy, Eq, Show)
+priv enum BtFileLook { Plain, Folder, Quiet, Danger }
+
+@derive(Eq, Show)
+priv struct BtFileRow {
+    text: str,
+    /// At the right end: the size, or a tick.
+    detail: str = "",
+    act: BtFileAct = .Nothing,
+    look: BtFileLook = .Plain,
+    /// The entry whose menu the button at the end opens.
+    more: Option<u64> = .None,
+    /// Whether it is marked, while entries are being marked.
+    mark: Option<bool> = .None,
+}
+
+/// The two lines over the rows.
+@derive(Eq, Show)
+priv struct BtFilesHead {
+    path: str = "",
+    back: bool = false,
+    forward: bool = false,
+    starred: bool = false,
+}
 
 priv fn bt_files_fit(wanted: bool, win_w: f32, side_w: f32) -> f32 {
     if wanted && win_w - side_w - BT_FILES_W_PT >= BT_FILES_MIN_WORK_PT { BT_FILES_W_PT } else { 0.0 }
@@ -43,19 +129,10 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
         pad: ui.Insets.xy(6.0, 0.0),
         text_trim: .Cap,
     })
-    let row_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(ch_fg(pal, 0.09)),
-        pressed_bg: .Some(ch_fg(pal, 0.14)),
-        color: .Some(ch_fg(pal, 0.82)),
-        hover_color: .Some(ch_fg(pal, 0.98)),
-        radius: 6.0,
-        pad: ui.Insets.xy(6.0, 0.0),
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
-        text_trim: .Cap,
-    })
-    let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 12.0)
-    let fits: u64 = (std.f32.max(0.0, height - 46.0) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
+    let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 13.0)
+    let connected: bool = !m.panel_head.path.is_empty()
+    let top: f32 = if connected { 104.0 } else { 46.0 }
+    let fits: u64 = (std.f32.max(0.0, height - top) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
     v.col("bt_files", ui.Box { style: panel_st, w: .Fixed { pt: bt_files_width(m) }, h: .Fill, gap: 2.0 }) { mut v =>
         v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v =>
             v.text("title", "FILES \u{00B7} ${ch_truncate_utf8(m.panel_title, 24u64)}", head_st)
@@ -63,13 +140,79 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
             v.button_box("close", "\u{2715}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.FilesClose)
             v.describe(0u8, "Close the file panel")
         }
+        if connected {
+            v.row("tools", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, gap: 2.0, align: .Center }) { mut v =>
+                bt_files_tool("back", "\u{2190}", "Back", m.panel_head.back, .Back, pal, mut v)
+                bt_files_tool("forward", "\u{2192}", "Forward", m.panel_head.forward, .Forward, pal, mut v)
+                bt_files_tool("up", "\u{2191}", "Parent folder", m.panel_head.path != "/", .Up, pal, mut v)
+                bt_files_tool("reload", "\u{21BB}", "List the folder again", true, .Reload, pal, mut v)
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                bt_files_tool("star", if m.panel_head.starred { "\u{2605}" } else { "\u{2606}" }, "Keep this folder in the bookmarks", true, .StarThis, pal, mut v)
+                bt_files_tool("places", "\u{2302}", "Bookmarks and recent folders", true, .Places, pal, mut v)
+                bt_files_tool("here", "\u{22EF}", "New, upload and more", true, .Here, pal, mut v)
+            }
+            v.button_box("path", m.panel_head.path, .Fill, .Fixed { pt: BT_SIDE_ROW_PT }, bt_files_text(pal, .Quiet, mut v), BtMsg.Files(.GoTo))
+            v.describe(0u8, "Write the folder to go to")
+        }
         for n in m.panel_scroll..m.panel_rows.len() {
             if n - m.panel_scroll >= fits {
                 break
             }
-            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT } }) { mut v =>
-                v.button_box("row", ch_truncate_utf8(m.panel_rows[n], 36u64), .Fill, .Fill, row_st, BtMsg.FilesRow(n))
-            }
+            bt_draw_file_row(m.panel_rows[n], n, pal, mut v)
+        }
+    }
+}
+
+priv fn bt_files_tool(key: str, icon: str, what: str, on: bool, act: BtFileAct, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let off_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.22)), font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+    })
+    let on_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 14.0)
+    v.button_box(key, icon, .Fixed { pt: 28.0 }, .Fixed { pt: 24.0 }, if on { on_st } else { off_st }, BtMsg.Files(if on { act } else { .Nothing }))
+    v.describe(0u8, what)
+}
+
+priv fn bt_files_text(pal: ChPalette, look: BtFileLook, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    let color: ui.Color = match look {
+        .Plain => ch_fg(pal, 0.82),
+        .Folder => ch_fg(pal, 0.96),
+        .Quiet => ch_fg(pal, 0.5),
+        .Danger => ch_accent(1.0),
+    }
+    v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(ch_fg(pal, 0.09)),
+        pressed_bg: .Some(ch_fg(pal, 0.14)),
+        color: .Some(color),
+        hover_color: .Some(if look == BtFileLook.Danger { color } else { ch_fg(pal, 0.98) }),
+        radius: 6.0,
+        pad: ui.Insets.xy(6.0, 0.0),
+        font: ui.Font.aligned(12.0, if look == BtFileLook.Folder { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Left),
+        text_align: .Some(.Left),
+        text_trim: .Cap,
+    })
+}
+
+priv fn bt_draw_file_row(row: BtFileRow, n: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let letters: u64 = 40u64
+    if row.more is .Some(_) { letters -= 4u64 }
+    if row.mark is .Some(_) { letters -= 4u64 }
+    if !row.detail.is_empty() { letters -= bt_letters(row.detail) + 1u64 }
+    v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v =>
+        let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 13.0)
+        if row.mark is .Some(on) {
+            v.button_box("mark", if on { "\u{2611}" } else { "\u{2610}" }, .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.Files(row.act))
+        }
+        v.button_box("row", ch_truncate_utf8(row.text, letters), .Fill, .Fill, bt_files_text(pal, row.look, mut v), BtMsg.Files(row.act))
+        if !row.detail.is_empty() {
+            let detail_st: ui.StyleId = v.style(ui.Style {
+                color: .Some(ch_fg(pal, 0.42)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), pad: ui.Insets.xy(4.0, 0.0), text_trim: .Cap,
+            })
+            v.text("detail", row.detail, detail_st)
+        }
+        if row.more is .Some(i) {
+            v.button_box("more", "\u{22EF}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.Files(.Menu(i)))
+            v.describe(0u8, "What can be done with ${row.text}")
         }
     }
 }

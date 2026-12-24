@@ -1,0 +1,63 @@
+/// The permissions of a file of a server: as text, as a number and as a form.
+namespace amsterm
+
+/// The mode bits as `rwxr-xr-x`.
+priv fn bt_mode_text(mode: u32) -> str {
+    let out: str = ""
+    for i in 0u32..9u32 {
+        let on: bool = (mode >> (8u32 - i)) & 1u32 == 1u32
+        out.push(if !on { "-" } else if i % 3u32 == 0u32 { "r" } else if i % 3u32 == 1u32 { "w" } else { "x" })
+    }
+    out
+}
+
+priv fn bt_mode_octal(mode: u32) -> str {
+    let out: str = if mode & 0o7000u32 != 0u32 { "${(mode >> 9u32) & 7u32}" } else { "" }
+    "$out${(mode >> 6u32) & 7u32}${(mode >> 3u32) & 7u32}${mode & 7u32}"
+}
+
+/// `644` or `0755`; nothing else.
+priv fn bt_parse_octal(text: str) -> Option<u32> {
+    let t: str = text.trim()
+    if t.len() < 3u64 || t.len() > 4u64 { return .None }
+    let mode: u32 = 0u32
+    for i in 0u64..t.len() {
+        let c: u8 = t.byte(i)
+        if c < '0' || c > '7' { return .None }
+        mode = mode * 8u32 + (c - '0').to_u32()
+    }
+    .Some(mode)
+}
+
+/// The form for the permissions of `e`: a switch for each one, and the number that they make.
+priv fn bt_modes_form(e: sftp.Entry) -> BtForm {
+    let mode: u32 = (e.attrs.permissions ?? 0o644u32) & 0o7777u32
+    let fields = Vec.new<BtField>()
+    for i in 0u32..9u32 {
+        let who: str = match i / 3u32 { 0u32 => "Owner", 1u32 => "Group", _ => "Others" }
+        let what: str = match i % 3u32 { 0u32 => "read", 1u32 => "write", _ => if e.attrs.is_dir() { "enter" } else { "run" } }
+        let d: BtField = bt_field("m$i", "$who: $what", .Switch, if (mode >> (8u32 - i)) & 1u32 == 1u32 { "1" } else { "" }, "")
+        d.beside = i % 3u32 != 0u32
+        fields.push(move d)
+    }
+    fields.push(bt_field("octal", "NUMBER", .Text, bt_mode_octal(mode), "644"))
+    let inside: BtField = bt_field("inside", "Also everything inside; files keep whether they can run", .Switch, "", "")
+    inside.shown = e.attrs.is_dir()
+    fields.push(move inside)
+    BtForm { purpose: .File { act: .Modes }, title: "Permissions of ${ch_truncate_utf8(e.name, 40u64)}", fields: move fields, focus: 0u64, buttons: ["Change"], message: "" }
+}
+
+/// Keeps the switches and the number saying the same.
+priv fn bt_modes_changed(mut f: BtForm) {
+    if f.focus >= f.fields.len() { return }
+    let number: str = f.text("octal")
+    if f.fields[f.focus].key == "octal" {
+        if bt_parse_octal(number) is .Some(mode) {
+            for i in 0u32..9u32 { f.put("m$i", if (mode >> (8u32 - i)) & 1u32 == 1u32 { "1" } else { "" }) }
+        }
+    } else if f.fields[f.focus].key.starts_with("m") {
+        let mode: u32 = (bt_parse_octal(number) ?? 0u32) & 0o7000u32
+        for i in 0u32..9u32 { if f.on("m$i") { mode |= 1u32 << (8u32 - i) } }
+        f.put("octal", bt_mode_octal(mode))
+    }
+}

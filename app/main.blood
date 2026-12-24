@@ -46,6 +46,13 @@ priv extern service BtIconSys {
     fn module_handle(name: u64) -> u64 = "GetModuleHandleW";
     fn load_icon(module: u64, id: u64) -> u64 = "LoadIconW";
     fn set_class(window: u64, index: i32, value: u64) -> u64 = "SetClassLongPtrW";
+    fn shell_execute(window: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW";
+}
+
+/// Opens a file with the program that the system has for it.
+priv fn bt_open_outside(path: str) -> bool needs { BtIconSys } {
+    if std.os.target() != .Windows { return false }
+    BtIconSys.shell_execute(0u64, std.sys.utf8_to_utf16_nul("open"), std.sys.utf8_to_utf16_nul(path), 0u64, 0u64, 1i32) > 32u64
 }
 
 /// Whether it is done: there must be a window in front. It holds for the ones opened later.
@@ -1795,6 +1802,8 @@ priv struct BtApp {
     /// When to look next for those questions.
     ask_ns: u64 = 0u64,
     icon_set: bool = false,
+    /// A copy of a server's file to open with its own program.
+    open_outside: str = "",
     /// When the backdrop moves next.
     drift_ns: u64 = 0u64,
     /// When to count again the connections of the open tunnels.
@@ -2866,6 +2875,7 @@ priv fn bt_dispatch_pane_actions(
         let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
         let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
         let is_remote: bool = app.wins[wi].model.panes[pi].is_remote
+        let far: bool = if app.wins[wi].model.panes[pi].launch is .Some(shell) { shell.id.starts_with("ssh:") } else { false }
         match move act {
             .SendBytes(bytes) => {
                 bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
@@ -2929,6 +2939,7 @@ priv fn bt_dispatch_pane_actions(
                 dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf)
             }
             .TitleChanged(raw_title) => {
+                if far && bt_remote_cwd(raw_title) is .Some(dir) { app.wins[wi].model.panes[pi].far_cwd = dir }
                 let next_title: str = bt_tab_title(dm_sanitize_title(raw_title))
                 if next_title != app.wins[wi].model.panes[pi].title {
                     app.wins[wi].model.panes[pi].title = move next_title
@@ -2937,6 +2948,7 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .CwdChanged(raw_cwd) => {
+                if far && bt_remote_cwd(raw_cwd) is .Some(dir) { app.wins[wi].model.panes[pi].far_cwd = dir }
                 if bt_decode_osc7_cwd(raw_cwd, is_windows, app.local_host) is .Some(dir) {
                     if dir != app.wins[wi].model.panes[pi].cwd {
                         app.wins[wi].model.panes[pi].cwd = dir.clone()
@@ -4529,7 +4541,8 @@ priv fn bt_exec_action(
                     bt_show_notice(mut app, win_id, notice)
                 } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                     app.wins[wi].model.panel_title = title
-                    app.wins[wi].model.panel_rows = ["Connecting..."]
+                    app.wins[wi].model.panel_rows = [bt_quiet_row("Connecting...")]
+                    app.wins[wi].model.panel_head = BtFilesHead {}
                     app.wins[wi].model.dirty = true
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
@@ -4721,22 +4734,7 @@ priv fn bt_handle_msg(
         }
         .FormPress(n) => bt_form_press(mut app, win_id, n, mux, now_ns),
         .FormCancel => bt_form_cancel(mut app, win_id),
-        .FilesRow(row) => {
-            if !app.browsers.is_empty() {
-                let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                    app.wins[wi].sh.clipboard_read() ?? ""
-                } else {
-                    ""
-                }
-                if bt_file_form(app, row, clipboard) is .Some(form) {
-                    bt_open_form(mut app, win_id, form.clone())
-                    return
-                }
-                let notice: str = bt_browser_pick(mut app.browsers[0u64], row, clipboard, bt_downloads_dir(), bt_edit_folder())
-                bt_show_files(mut app, win_id, notice)
-                bt_open_remote_edit(mut app, win_id, mux, now_ns)
-            }
-        }
+        .Files(act) => bt_files_act(mut app, win_id, act, mux, now_ns),
         .SideAgent => bt_hub_show(mut app, win_id),
         .SideFiles(idx) => bt_exec_action(mut app, win_id, BtAction.Files(idx), mux, now_ns),
         .SideEdit => bt_exec_action(mut app, win_id, BtAction.EditFile, mux, now_ns),
@@ -6644,7 +6642,14 @@ priv fn bt_run_headless_demo(
                 app.wins[wi].model.side_titles = ["New Tab: PowerShell", "SSH: Web server", "SSH: Lab one", "SSH: Lab two"]
                 app.wins[wi].model.side_folders = ["", "Lab", "Lab"]
                 app.wins[wi].model.panel_title = "Web server"
-                app.wins[wi].model.panel_rows = ["In /home/demo  (click: more)", "..", "docs/", "site/", "notes.txt", "backup.tar.gz"]
+                app.wins[wi].model.panel_head = BtFilesHead { path: "/home/demo", back: true, starred: true }
+                app.wins[wi].model.panel_rows = [
+                    BtFileRow { text: "..", act: .Up, look: .Folder },
+                    BtFileRow { text: "docs/", act: .Open(0u64), look: .Folder, more: .Some(0u64) },
+                    BtFileRow { text: "site/", act: .Open(1u64), look: .Folder, more: .Some(1u64) },
+                    BtFileRow { text: "backup.tar.gz", detail: "1.4 MB", act: .Menu(2u64), more: .Some(2u64) },
+                    BtFileRow { text: "notes.txt", detail: "812 B", act: .Menu(3u64), more: .Some(3u64) },
+                ]
                 app.wins[wi].model.dirty = true
             }
         }
@@ -6804,6 +6809,10 @@ priv fn bt_run_app_inner(
         bt_test_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
+        if !app.open_outside.is_empty() {
+            if !bt_open_outside(app.open_outside) { bt_set_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
+            app.open_outside = ""
+        }
         if !app.icon_set {
             app.icon_set = bt_set_icon()
         }
@@ -7307,7 +7316,9 @@ priv fn bt_connect_browser(mut app: BtApp, idx: u64, win_id: u64) -> str needs {
     try {
         let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["sftp", app.sessions[idx].id.clone(), "--ask", bt_ask_dir()])?
         try {
-            app.dials.push(bt_dial(proc, win_id)?)
+            let dial: BtDial = bt_dial(proc, win_id)?
+            dial.session = app.sessions[idx].id.clone()
+            app.dials.push(move dial)
             ""
         } catch {
             e => bt_dial_failed(proc, e),
@@ -7325,7 +7336,7 @@ priv fn bt_dial_failed(proc: sftp.Process, e: sftp.SftpError) -> str needs { sft
 }
 
 /// Opens the panel once the server answers, or says why it didn't.
-priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Fs } {
+priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if app.dials.is_empty() {
         return
     }
@@ -7343,6 +7354,7 @@ priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std
     if why.is_empty() {
         try {
             app.browsers.push(bt_browser_start(move dial)?)
+            bt_take_places(mut app.browsers[0u64])
             bt_show_files(mut app, win_id, "")
             return
         } catch {
@@ -7365,18 +7377,19 @@ priv fn bt_show_notice(mut app: BtApp, win_id: u64, notice: str) needs { ui.Wind
 }
 
 /// Advances the panel's transfer, updating its rows where they are.
-priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs } {
+priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
     if app.browsers.is_empty() {
         return
     }
     let changed: Option<str> = bt_browser_step(mut app.browsers[0u64])
+    bt_files_follow(mut app)
     if !app.browsers[0u64].edits.is_empty() && now_ns >= app.edit_check_ns {
         let edited: Option<str> = .None
         app.edit_check_ns = now_ns + BT_EDIT_CHECK_NS
         let n: u64 = 0u64
         while n < app.browsers[0u64].edits.len() {
             let mux_id: u64 = app.browsers[0u64].edits[n].mux_id
-            if bt_agent_find(app, "t${mux_id}").is_some() {
+            if mux_id == BT_OUTSIDE || bt_agent_find(app, "t${mux_id}").is_some() {
                 n += 1u64
                 continue
             }
@@ -7402,8 +7415,7 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
     if changed is .Some(notice) {
         for i in 0u64..app.wins.len() {
             if !app.wins[i].model.panel_rows.is_empty() {
-                app.wins[i].model.panel_rows = bt_browser_titles(app.browsers[0u64], notice)
-                app.wins[i].model.dirty = true
+                bt_fill_files(mut app, i, notice)
             }
         }
     }
@@ -7433,7 +7445,7 @@ priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns
 
 /// Whether to keep the panel: the first time it is closed with files open in the editor, since
 /// saving them would no longer reach the server.
-priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool {
+priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool needs { std.sys.Clock } {
     if app.browsers.is_empty() || app.browsers[0u64].edits.is_empty() || app.browsers[0u64].warned {
         return false
     }
@@ -7443,20 +7455,7 @@ priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool {
 }
 
 priv fn bt_files_busy(app: BtApp) -> bool {
-    !app.browsers.is_empty() && !app.browsers[0u64].transfers.is_empty()
-}
-
-/// Puts the browser's rows, under `notice`, in the panel of window `win_id`.
-priv fn bt_show_files(mut app: BtApp, win_id: u64, notice: str) {
-    if app.browsers.is_empty() {
-        return
-    }
-    let rows: Vec<str> = bt_browser_titles(app.browsers[0u64], notice)
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        app.wins[wi].model.panel_rows = move rows
-        app.wins[wi].model.panel_scroll = 0u64
-        app.wins[wi].model.dirty = true
-    }
+    !app.browsers.is_empty() && !app.browsers[0u64].jobs.is_empty()
 }
 
 priv fn bt_copy_titles(titles: [str]) -> Vec<str> {

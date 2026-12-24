@@ -104,7 +104,7 @@ priv enum BtMsg {
     SideHome,
     SideAgent,
     HomePick(u64),
-    FilesRow(u64),
+    Files(BtFileAct),
     FilesClose,
     SideFiles(u64),
     CloseOverlay,
@@ -179,6 +179,8 @@ priv struct BtPaneEntry {
     notif_buf: Vec<DmNotifPending>,
     a11y_tracker: DmA11yTracker,
     recording: bool = false,
+    /// The folder that the shell of a server says it is in.
+    far_cwd: str = "",
     /// Doesn't get what is typed for all the panes.
     skips_typing: bool = false,
 }
@@ -197,7 +199,8 @@ priv struct BtWinModel {
     home_meta: Vec<str>,
     /// The docked file panel: the session shown and the browser rows; empty when closed.
     panel_title: str,
-    panel_rows: Vec<str>,
+    panel_rows: Vec<BtFileRow>,
+    panel_head: BtFilesHead = BtFilesHead {},
     panel_scroll: u64,
     /// The folder of each saved session.
     side_folders: Vec<str>,

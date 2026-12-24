@@ -412,51 +412,20 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
                 }
             }
         },
-        .FileRow { row } => {
-            let typed: str = app.wins[wi].model.form.text("value")
+        .File { act } => {
             if app.browsers.is_empty() {
                 bt_close_form(mut app, wi)
                 return
             }
-            let before: str = app.wins[wi].model.form.text("before")
-            if typed.trim().is_empty() || typed == before {
-                bt_form_say(mut app, wi, if typed.trim().is_empty() { "Write it first" } else { "It has that name already" }, false, false)
+            let why: str = bt_file_form_done(mut app.browsers[0u64], act, app.wins[wi].model.form)
+            if !why.is_empty() {
+                bt_form_say(mut app, wi, why, false, false)
                 return
             }
             bt_close_form(mut app, wi)
-            let notice: str = bt_browser_pick(mut app.browsers[0u64], row, typed, bt_downloads_dir(), bt_edit_folder())
-            bt_show_files(mut app, win_id, notice)
+            bt_show_files(mut app, win_id, "")
         },
     }
-}
-
-/// A form with one thing to write, that remembers what it began with.
-priv fn bt_file_row_form(row: u64, title: str, label: str, value: str, hint: str, button: str) -> Option<BtForm> {
-    let hidden: BtField = bt_field("before", "", .Note, value, "")
-    hidden.shown = false
-    .Some(BtForm { purpose: .FileRow { row }, title: title.clone(), fields: [bt_field("value", label, .Text, value, hint), hidden], focus: 0u64, buttons: [button.clone()], message: "" })
-}
-
-/// The form for a row of the file panel that needs something written, if it is one of those.
-priv fn bt_file_form(app: BtApp, row: u64, clipboard: str) -> Option<BtForm> needs { std.sys.Fs } {
-    if app.browsers.is_empty() { return .None }
-    match app.browsers[0u64].view {
-        .File(i) => { if row == 3u64 && i < app.browsers[0u64].entries.len() { return bt_file_row_form(row, "Rename", "NEW NAME", app.browsers[0u64].entries[i].name, "", "Rename") } },
-        .Folder => {
-            if row == 2u64 { return bt_file_row_form(row, "New folder", "NAME", "", "In ${app.browsers[0u64].dir}", "Create") }
-            if row == 1u64 {
-                let path: str = bt_browser_clip(clipboard)
-                let f: Option<BtForm> = bt_file_row_form(row, "Upload a file", "FILE OF THIS COMPUTER", "", "C:\\folder\\file.txt", "Upload")
-                if f is .Some(form) {
-                    let g: BtForm = form.clone()
-                    if bt_is_file(path) { g.put("value", path) }
-                    return .Some(g)
-                }
-            }
-        },
-        _ => {},
-    }
-    .None
 }
 
 /// Opens the form for a snippet: `.None` for a new one, which takes a command from the clipboard.

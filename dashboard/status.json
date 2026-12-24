@@ -1,5 +1,5 @@
 {
- "updated": "24/12/2026 12:36",
+ "updated": "24/12/2026 12:57",
  "components": [
   {
    "name": "ams-core",
@@ -597,7 +597,7 @@
    "title": "Linux",
    "items": [
     {
-     "text": "19 librerías pasan sus tests en Linux, con cada cambio",
+     "text": "21 librerías pasan sus tests en Linux, con cada cambio",
      "done": true
     },
     {
@@ -614,11 +614,11 @@
     },
     {
      "text": "blood-sessions en Linux",
-     "done": false
+     "done": true
     },
     {
      "text": "blood-edit en Linux",
-     "done": false
+     "done": true
     },
     {
      "text": "La app en Linux",
@@ -754,20 +754,20 @@
      "done": true
     },
     {
-     "text": "Escribir en varios terminales a la vez (falta probarlo en la ventana)",
-     "done": false
+     "text": "Escribir en varios terminales a la vez",
+     "done": true
     },
     {
-     "text": "Grabar un terminal y guardar su salida (falta probarlo en la ventana)",
-     "done": false
+     "text": "Grabar un terminal y guardar su salida",
+     "done": true
     },
     {
-     "text": "Recordar las pestañas al reiniciar (falta probarlo en la ventana)",
-     "done": false
+     "text": "Recordar las pestañas al reiniciar",
+     "done": true
     },
     {
      "text": "Cambiar los atajos desde Ajustes",
-     "done": false
+     "done": true
     },
     {
      "text": "Panel de archivos: permisos, favoritos, selección múltiple y arrastrar",
@@ -833,7 +833,9 @@
   }
  ],
  "log": [
-  "Escribir en varios terminales, grabar la salida y recordar las pestañas: hecho y con tests; falta la prueba en la ventana.",
+  "Los atajos se cambian desde Ajustes, con buscador. 114 tests y 13 comprobaciones nuevas en la ventana real.",
+  "Escribir en varios terminales, grabar la salida y recordar las pestañas: probado en la ventana real.",
+  "Publicado blood-edit 0.6.0: el editor también funciona en Linux.",
   "Publicadas blood-console y blood-credentials. 19 librerías se prueban solas en Linux.",
   "Publicada blood-ssh. La app ya no usa OpenSSH: terminal, archivos, túneles y saltos van con nuestro SSH.",
   "Formularios para sesiones, snippets, túneles y claves de servidores, y contraseñas guardadas como en Rust.",

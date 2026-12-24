@@ -157,12 +157,12 @@ CHECKLISTS = [
         ("Volver a probar la app completa con estas librerías", True),
     ]),
     ("Linux", [
-        ("19 librerías pasan sus tests en Linux, con cada cambio", True),
+        ("21 librerías pasan sus tests en Linux, con cada cambio", True),
         ("SSH contra un servidor OpenSSH real en Linux", True),
         ("SFTP sobre nuestro SSH: subir, listar y descargar", True),
         ("Contraseñas guardadas en el Secret Service", True),
-        ("blood-sessions en Linux", False),
-        ("blood-edit en Linux", False),
+        ("blood-sessions en Linux", True),
+        ("blood-edit en Linux", True),
         ("La app en Linux", False),
     ]),
     ("Paridad con la versión Rust", [
@@ -197,10 +197,10 @@ CHECKLISTS = [
         ("Servidor MCP que maneja terminales", True),
         ("Formularios de sesiones, snippets y túneles", True),
         ("Servidores de confianza: ver y olvidar", True),
-        ("Escribir en varios terminales a la vez (falta probarlo en la ventana)", False),
-        ("Grabar un terminal y guardar su salida (falta probarlo en la ventana)", False),
-        ("Recordar las pestañas al reiniciar (falta probarlo en la ventana)", False),
-        ("Cambiar los atajos desde Ajustes", False),
+        ("Escribir en varios terminales a la vez", True),
+        ("Grabar un terminal y guardar su salida", True),
+        ("Recordar las pestañas al reiniciar", True),
+        ("Cambiar los atajos desde Ajustes", True),
         ("Panel de archivos: permisos, favoritos, selección múltiple y arrastrar", False),
         ("MCP por HTTP y sus 19 herramientas", False),
         ("Estilos de iconos y posición de la barra", False),
@@ -220,7 +220,9 @@ CHECKLISTS = [
 ]
 
 LOG = [
-    "Escribir en varios terminales, grabar la salida y recordar las pestañas: hecho y con tests; falta la prueba en la ventana.",
+    "Los atajos se cambian desde Ajustes, con buscador. 114 tests y 13 comprobaciones nuevas en la ventana real.",
+    "Escribir en varios terminales, grabar la salida y recordar las pestañas: probado en la ventana real.",
+    "Publicado blood-edit 0.6.0: el editor también funciona en Linux.",
     "Publicadas blood-console y blood-credentials. 19 librerías se prueban solas en Linux.",
     "Publicada blood-ssh. La app ya no usa OpenSSH: terminal, archivos, túneles y saltos van con nuestro SSH.",
     "Formularios para sesiones, snippets, túneles y claves de servidores, y contraseñas guardadas como en Rust.",

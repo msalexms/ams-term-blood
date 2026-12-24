@@ -3,69 +3,139 @@ namespace amsterm
 /// The OpenSSH server Git for Windows ships; the test is skipped without it.
 priv const BT_SFTP_SERVER: str = "C:\\Program Files\\Git\\usr\\lib\\ssh\\sftp-server.exe"
 
-/// Runs the transfer that `started` announced to its end and returns the last header.
-priv fn bt_browser_wait(mut b: BtBrowser, started: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
-    let last: str = started.clone()
-    while !b.transfers.is_empty() || b.stale {
-        if bt_browser_step(mut b) is .Some(text) {
-            last = text.clone()
-        }
+/// Runs the work under way to its end and returns what is said then.
+priv fn bt_browser_wait(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs } {
+    let last: str = ""
+    while !b.jobs.is_empty() || b.stale {
+        if bt_browser_step(mut b) is .Some(text) { last = text.clone() }
     }
     last
 }
 
-priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs } fails { sftp.SftpError, std.sys.IoError } {
+/// Presses the row that begins with `text`, or the button at its end.
+priv fn bt_press(mut b: BtBrowser, text: str, menu: bool, local: str) -> str needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
+    for row in bt_browser_rows(b, "") {
+        if !row.text.starts_with(text) || row.act == BtFileAct.Nothing { continue }
+        let act: BtFileAct = row.act
+        if menu { if row.more is .Some(i) { act = .Menu(i) } }
+        return bt_browser_do(mut b, act, local)
+    }
+    "no row $text"
+}
+
+priv fn bt_names(b: BtBrowser) -> str {
+    let out = Vec.new<str>()
+    for e in b.entries { out.push(e.name.clone()) }
+    std.text.join(out, " ")
+}
+
+priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
     let b = bt_browser_start(bt_dial(sftp.Process.spawn(BT_SFTP_SERVER, [])?, 1u64)?)?
-    bt_browser_enter(mut b, remote)?
-    let titles = bt_browser_titles(b, "")
-    assert titles.len() == 4u64
+    let home: str = b.dir.clone()
+    assert bt_browser_go(mut b, remote) == ""
     // Folders come first.
-    assert titles[2u64] == "docs/"
-    assert titles[3u64] == "note.txt  (5 B)"
+    let rows = bt_browser_rows(b, "")
+    assert rows.len() == 3u64
+    assert rows[0u64].act == BtFileAct.Up
+    assert rows[1u64].text == "docs/"
+    assert rows[2u64].text == "note.txt" && rows[2u64].detail == "5 B"
 
-    let first: str = bt_browser_download(mut b, 1u64, local)
-    assert first.starts_with("Downloading note.txt")
-    assert bt_browser_download(mut b, 1u64, local) == "Wait for the current transfer"
-    first = bt_browser_wait(mut b, first)
-    assert first == "Saved to ${local}\\note.txt"
-    // A second download never overwrites the first.
-    let second: str = bt_browser_download(mut b, 1u64, local)
-    assert second.starts_with("Downloading note copy.txt")
-    assert bt_browser_download(mut b, 1u64, local) == "Wait for the current transfer"
-    second = bt_browser_wait(mut b, second)
-    assert second == "Saved to ${local}\\note copy.txt"
+    // Downloads never overwrite, and one work at a time.
+    assert bt_press(mut b, "note.txt", false, local) == ""
+    assert bt_press(mut b, "Download", false, local) == ""
+    let _ = bt_press(mut b, "note.txt", false, local)
+    assert bt_press(mut b, "Download", false, local) == "Wait for the current work"
+    let _ = bt_press(mut b, "Back to", false, local)
+    assert bt_browser_wait(mut b).starts_with("Saved in $local")
+    let _ = bt_press(mut b, "note.txt", false, local)
+    let _ = bt_press(mut b, "Download", false, local)
+    let _ = bt_browser_wait(mut b)
 
-    bt_browser_enter(mut b, sftp.join(remote, "docs"))?
-    assert bt_browser_titles(b, "").len() == 2u64
-    // Folder actions: new folder, then upload the downloaded copy into it.
-    assert bt_browser_pick(mut b, 0u64, "", local, "${local}\\edit") == ""
-    assert bt_browser_pick(mut b, 2u64, "up", local, "${local}\\edit") == "Created up"
-    bt_browser_enter(mut b, sftp.join(b.dir, "up"))?
-    let _ = bt_browser_pick(mut b, 0u64, "", local, "${local}\\edit")
-    let sent: str = bt_browser_pick(mut b, 1u64, "\"${local}\\note.txt\"", local, "${local}\\edit")
-    assert bt_browser_wait(mut b, sent) == "Uploaded note.txt"
-    // Cancelling, from the folder's actions, leaves nothing behind on either side.
-    let _ = bt_browser_pick(mut b, 0u64, "", local, "${local}\\edit")
-    let _ = bt_browser_pick(mut b, 1u64, "${local}\\big.bin", local, "${local}\\edit")
-    assert bt_browser_pick(mut b, 0u64, "", local, "${local}\\edit") == ""
-    assert bt_browser_titles(b, "").len() == 6u64
-    assert bt_browser_pick(mut b, 5u64, "", local, "${local}\\edit") == "Cancelled big.bin"
+    // Upload, and stop one half way.
+    assert bt_press(mut b, "docs/", false, local) == ""
+    assert bt_browser_rows(b, "").len() == 2u64
+    assert bt_browser_change(mut b, .Folder(sftp.join(b.dir, "up"))) == ""
+    assert bt_press(mut b, "up/", false, local) == ""
     let here: str = b.dir.clone()
-    bt_browser_enter(mut b, here)?
-    assert b.entries.len() == 1u64
-    // A larger file comes back whole.
-    let _ = bt_browser_pick(mut b, 0u64, "", local, "${local}\\edit")
-    let big: str = bt_browser_pick(mut b, 1u64, "${local}\\big.bin", local, "${local}\\edit")
-    assert bt_browser_wait(mut b, big) == "Uploaded big.bin"
-    let back: str = bt_browser_download(mut b, 0u64, local)
-    assert bt_browser_wait(mut b, back) == "Saved to ${local}\\big copy.bin"
-    let cut: str = bt_browser_download(mut b, 0u64, local)
-    assert cut.starts_with("Downloading")
-    assert bt_browser_cancel(mut b) == "Cancelled big copy 2.bin"
-    let _ = bt_browser_change(mut b, .RemoveFile(sftp.join(here, "big.bin")), "ok")
+    assert bt_browser_upload(mut b, ["$local\\note.txt", "$local\\big.bin"]) == ""
+    assert bt_browser_wait(mut b) == "Uploaded 2 items"
+    assert bt_names(b) == "big.bin note.txt"
+    assert bt_browser_upload(mut b, ["$local\\big.bin"]) == ""
+    let _ = bt_browser_step(mut b)
+    assert bt_press(mut b, "Stop it", false, local) == "Stopped"
+    let _ = bt_browser_wait(mut b)
+    assert bt_names(b) == "big.bin note.txt"
+
+    // Back, forward and the recent folders.
+    assert bt_browser_do(mut b, .Back, local) == ""
+    assert b.dir == sftp.join(remote, "docs")
+    assert bt_files_head(b).forward
+    assert bt_browser_do(mut b, .Forward, local) == ""
+    assert b.dir == here && !bt_files_head(b).forward
+    assert bt_recent(b)[0u64] == sftp.join(remote, "docs")
+
+    // Marking several, and moving them by cutting and pasting.
+    assert bt_browser_do(mut b, .MarkMode, local) == ""
+    assert bt_press(mut b, "big.bin", false, local) == ""
+    assert bt_press(mut b, "note.txt", false, local) == ""
+    assert bt_browser_rows(b, "").any({ (r: BtFileRow) -> bool => r.mark == .Some(true) })
+    assert bt_press(mut b, "2 marked", false, local) == ""
+    let _ = bt_press(mut b, "Cut", false, local)
+    let _ = bt_browser_do(mut b, .Up, local)
+    assert bt_press(mut b, "Move 2 here", false, local) == ""
+    assert bt_browser_wait(mut b) == "Moved 2 items"
+    assert bt_names(b) == "up big.bin note.txt"
+    assert b.clip.is_empty()
+
+    // Copies: into a folder, and beside the original.
+    let _ = bt_press(mut b, "note.txt", false, local)
+    let _ = bt_press(mut b, "Copy", false, local)
+    let _ = bt_press(mut b, "up/", true, local)
+    assert bt_press(mut b, "Paste 1 inside", false, local) == ""
+    assert bt_browser_wait(mut b) == "Copied note.txt"
+    let _ = bt_browser_do(mut b, .Forget, local)
+    let _ = bt_press(mut b, "note.txt", false, local)
+    assert bt_press(mut b, "Duplicate", false, local) == ""
+    let _ = bt_browser_wait(mut b)
+    assert bt_names(b) == "up big.bin note copy.txt note.txt"
+
+    // Order, dots and names.
+    assert bt_browser_do(mut b, .Sort(.Size), local) == ""
+    let _ = bt_browser_do(mut b, .Reverse, local)
+    assert bt_names(b).starts_with("up big.bin")
+    let _ = bt_browser_do(mut b, .Reverse, local)
+    let _ = bt_browser_do(mut b, .Sort(.Name), local)
+    assert bt_browser_change(mut b, .File(sftp.join(b.dir, ".dot"))) == ""
+    assert bt_names(b).contains(".dot")
+    let _ = bt_browser_do(mut b, .Hidden, local)
+    assert !bt_names(b).contains(".dot")
+    assert bt_browser_change(mut b, .File(sftp.join(b.dir, ".dot"))) != ""
+    let _ = bt_browser_do(mut b, .List, local)
+    let _ = bt_press(mut b, "note copy.txt", false, local)
+    let other: BtForm = bt_file_form(b, .Rename) ?? bt_no_form()
+    assert other.text("value") == "note copy.txt"
+    other.put("value", "../escape")
+    assert bt_file_form_done(mut b, .Rename, other) == "Write a name, without /"
+    other.put("value", "note.txt")
+    assert bt_file_form_done(mut b, .Rename, other) == "There is one with that name already"
+    other.put("value", "other.txt")
+    assert bt_file_form_done(mut b, .Rename, other) == ""
+    assert bt_names(b).contains("other.txt")
+
+    // Going to a folder by writing it.
+    let go: BtForm = bt_file_form(b, .GoTo) ?? bt_no_form()
+    go.put("value", "up/../up")
+    assert bt_file_form_done(mut b, .GoTo, go) == ""
+    assert b.dir == here
+    go.put("value", "~")
+    assert bt_file_form_done(mut b, .GoTo, go) == ""
+    assert b.dir == home
+    go.put("value", "/no/such/folder")
+    assert bt_file_form_done(mut b, .GoTo, go) != ""
+    let _ = bt_browser_go(mut b, here)
+
     // Editing: the saved copy goes back; one changed on the server needs a second save.
-    let _ = bt_browser_pick(mut b, 2u64, "", local, "${local}\\edit")
-    assert bt_browser_pick(mut b, 1u64, "", local, "${local}\\edit") == ""
+    assert bt_edit_fetch(mut b, 0u64, "${local}\\edit") == ""
     assert bt_edit_fetch(mut b, 0u64, "${local}\\other") == "It is already open"
     let copy: str = b.edits[0u64].local.clone()
     let target: str = b.edits[0u64].remote.clone()
@@ -76,7 +146,7 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     b.edits[0u64].seen_ns = 0i64
     assert bt_edit_sync(mut b, false).is_none()
     assert (bt_edit_sync(mut b, false) ?? "") == "Saved note.txt to the server"
-    assert bt_browser_titles(b, "").any({ (t: str) -> bool => t == "note.txt  (11 B)" })
+    assert b.entries[0u64].attrs.size == .Some(11u64)
     let proc = b.proc
     provide { sftp.Stream.Process(proc) } {
         assert std.bytes.eq(b.client.read_file(target, 100u64)?, std.bytes.of_str("edited here"))
@@ -93,25 +163,72 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     bt_edit_drop(mut b, 0u64)
     assert b.edits.is_empty()
     assert !std.sys.Fs.exists("${local}\\edit")?
-    // File actions: rename, then delete only after confirming.
-    let _ = bt_browser_pick(mut b, 2u64, "", local, "${local}\\edit")
-    assert bt_browser_pick(mut b, 3u64, "../escape", local, "${local}\\edit") == "Copy the new name first"
-    assert bt_browser_pick(mut b, 3u64, "renamed.txt", local, "${local}\\edit") == "Renamed to renamed.txt"
-    let _ = bt_browser_pick(mut b, 2u64, "", local, "${local}\\edit")
-    let _ = bt_browser_pick(mut b, 4u64, "", local, "${local}\\edit")
-    let _ = bt_browser_pick(mut b, 1u64, "", local, "${local}\\edit")
-    assert b.entries.len() == 1u64
-    let _ = bt_browser_pick(mut b, 2u64, "", local, "${local}\\edit")
-    let _ = bt_browser_pick(mut b, 4u64, "", local, "${local}\\edit")
-    assert bt_browser_pick(mut b, 2u64, "", local, "${local}\\edit") == "Deleted renamed.txt"
-    assert b.entries.len() == 0u64
-    // Deleting the folder goes back to its parent.
-    let gone: str = b.dir.clone()
-    let _ = bt_browser_pick(mut b, 0u64, "", local, "${local}\\edit")
-    let _ = bt_browser_pick(mut b, 3u64, "", local, "${local}\\edit")
-    assert bt_browser_pick(mut b, 2u64, "", local, "${local}\\edit") == "Deleted ${gone}"
-    assert bt_browser_titles(b, "").len() == 2u64
+
+    // Deleting asks first.
+    let _ = bt_browser_do(mut b, .Up, local)
+    let _ = bt_press(mut b, "up/", true, local)
+    let _ = bt_press(mut b, "Delete...", false, local)
+    let _ = bt_press(mut b, "No, keep it", false, local)
+    assert b.jobs.is_empty() && bt_names(b).starts_with("up")
+    let _ = bt_press(mut b, "up/", true, local)
+    let _ = bt_press(mut b, "Delete...", false, local)
+    assert bt_press(mut b, "Yes, delete it", false, local) == ""
+    assert bt_browser_wait(mut b) == "Deleted up"
+    assert bt_names(b) == "big.bin note.txt other.txt"
     bt_browser_close(mut b)
+}
+
+test "the folder that a server's terminal says" {
+    assert bt_remote_cwd("file://web/var/log%20s") == .Some("/var/log s")
+    assert bt_remote_cwd("ana@web: ~/site") == .Some("~/site")
+    assert bt_remote_cwd("ana@web:/etc") == .Some("/etc")
+    assert bt_remote_cwd("vim: /etc/hosts") is .None
+    assert bt_remote_cwd("file://web") is .None
+    assert bt_remote_cwd("make all") is .None
+    assert bt_at_home("~/site", "/home/ana") == "/home/ana/site"
+    assert bt_at_home("~", "/root") == "/root"
+}
+
+test "permissions as switches and as a number" {
+    let e = sftp.Entry { name: "run.sh", path: "/run.sh", attrs: sftp.Attrs { permissions: .Some(0o100754u32) } }
+    let f: BtForm = bt_modes_form(e)
+    assert f.text("octal") == "754"
+    assert f.on("m0") && f.on("m5") && !f.on("m7") && f.on("m6")
+    f.put("m7", "1")
+    f.focus = f.find("m7") ?? 0u64
+    bt_form_changed(mut f)
+    assert f.text("octal") == "756"
+    f.put("octal", "1600")
+    f.focus = f.find("octal") ?? 0u64
+    bt_form_changed(mut f)
+    assert f.on("m1") && !f.on("m2") && !f.on("m3")
+    // The digit in front stays when a switch changes.
+    f.focus = 2u64
+    f.put("m2", "1")
+    bt_form_changed(mut f)
+    assert f.text("octal") == "1700"
+    assert bt_parse_octal("0644") == .Some(0o644u32)
+    assert bt_parse_octal("888") is .None && bt_parse_octal("44") is .None
+    assert bt_mode_text(0o754u32) == "rwxr-xr--"
+}
+
+test "bookmarks and the way of listing are kept for each session" {
+    let o = BtFileOptions { sort: .Date, reverse: true, hidden: false, follow: false }
+    let text: str = bt_places_write("*\tname\t0\t1\t1\na\t/old\nb\t/srv\n", "a", o, ["/etc", "/var/log"])
+    let (back, places) = bt_places_read(text, "a")
+    assert back == o
+    assert places == ["/etc", "/var/log"]
+    let (_, others) = bt_places_read(text, "b")
+    assert others == ["/srv"]
+    let (first, none) = bt_places_read("", "a")
+    assert first == BtFileOptions {} && none.is_empty()
+}
+
+test "sizes of files for people" {
+    assert bt_file_size(812u64) == "812 B"
+    assert bt_file_size(1536u64) == "1.5 KB"
+    assert bt_file_size(1048576u64) == "1.0 MB"
+    assert bt_file_size(52428800u64) == "50 MB"
 }
 
 test "browser lists a real sftp-server, opens folders and downloads without overwriting" {
@@ -134,10 +251,10 @@ test "browser lists a real sftp-server, opens folders and downloads without over
             let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
             bt_browser_exercise("/${drive}${unix[2u64..unix.len()]}", local)?
             assert std.sys.Fs.read_text("${local}\\note copy.txt")? == "hello"
-            let copied: Vec<u8> = std.sys.Fs.read("${local}\\big copy.bin")?
-            assert std.bytes.eq(copied, big.view_of())
-            // note.txt, its copy, big.bin and its copy: no `.part` left.
-            assert std.sys.Fs.list(local)?.len() == 4u64
+            let sent: Vec<u8> = std.sys.Fs.read("${source}\\docs\\big.bin")?
+            assert std.bytes.eq(sent, big.view_of())
+            // note.txt, its copy and big.bin: no `.part` left.
+            assert std.sys.Fs.list(local)?.len() == 3u64
             std.sys.Fs.remove_tree(dir)?
         }
     }

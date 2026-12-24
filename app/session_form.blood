@@ -58,6 +58,7 @@ priv fn bt_session_form(s: sessions.Session, is_new: bool, keys: [(str, str)], o
 
 /// Shows what goes with the choices, after a change in the field with the focus.
 priv fn bt_form_changed(mut f: BtForm) {
+    if f.purpose == (BtFormFor.File { act: .Modes }) { bt_modes_changed(mut f); return }
     if !(f.purpose is .Session { .. }) || f.focus >= f.fields.len() { return }
     let touched: str = f.fields[f.focus].key.clone()
     if touched == "found" && !f.text("found").is_empty() {
