@@ -148,7 +148,7 @@ CHECKLISTS = [
         ("ssh_config(5) con Include y Match, comparado con ssh -G", True),
         ("Túneles de ssh(1): -L, -R, -D y sockets Unix", True),
         ("Orden de versiones (SemVer 2.0)", True),
-        ("Volver a probar la app completa con estas librerías", False),
+        ("Volver a probar la app completa con estas librerías", True),
     ]),
     ("Paridad con la versión Rust", [
         ("Abrir las sesiones SSH guardadas desde la paleta", True),
@@ -197,6 +197,7 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Probada la app entera con las librerías nuevas: 93 tests, 61 comprobaciones de la ventana y 26 contra un servidor SSH real.",
     "MCP completo para servidores, Include y Match en ssh_config, túneles -R y -D, y HTTP troceado. Todo guardado en git.",
     "Leídas las normas de SFTP, MCP, JSON-RPC, HTTP, ssh_config y terminal; corregido lo que no se cumplía, con tests, en seis librerías.",
     "Fondos de color (blood-backdrop), contador de túneles, conexión SFTP en segundo plano, nota de novedades y editor de fondos.",
