@@ -3027,6 +3027,7 @@ priv fn bt_spawn_pane(
     }
     let login_shell: bool = !app.is_demo && std.os.target_os() == 1u8
     let enable_si: bool = app.cfg.shell_integration && !app.is_demo
+    state.term.feed_str(cfg_cursor_code(app.cfg.cursor_style))
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     let eff_cwd: str = cwd.clone()
     let open_tr: Option<DmTransport> = dm_open_transport_in(
@@ -4943,6 +4944,14 @@ priv fn bt_handle_msg(
             app.cfg.copy_on_select = !app.cfg.copy_on_select
             let raw: str = if app.cfg.copy_on_select { "true" } else { "false" }
             bt_persist_field(mut app, win_id, "copy_on_select", raw, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .CycleCursor => {
+            app.cfg.cursor_style = match app.cfg.cursor_style { .Bar => .Block, .Block => .Underline, .Underline => .Bar }
+            for w in 0u64..app.wins.len() {
+                for p in 0u64..app.wins[w].model.panes.len() { app.wins[w].model.panes[p].state.term.feed_str(cfg_cursor_code(app.cfg.cursor_style)) }
+            }
+            bt_persist_field(mut app, win_id, "cursor_style", cfg_cursor_str(app.cfg.cursor_style), true, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .CycleClipboardWrite => {
@@ -7622,9 +7631,36 @@ priv fn bt_import_rust_settings(mut cfg: BtConfig) needs { std.sys.Env, std.sys.
     let theirs: settings.Settings = settings.parse(text)
     cfg.theme = "AMS ${theirs.theme.label()}"
     cfg.copy_on_select = theirs.copy_on_select
+    cfg.cursor_style = cfg_parse_cursor(theirs.cursor_style.key()) ?? cfg.cursor_style
     if theirs.font_size >= 9.0 && theirs.font_size <= 32.0 {
         cfg.font_size = theirs.font_size
     }
+}
+
+/// How `path` is edited, by the rules for its kind of file in the settings shared with the Rust
+/// ams-term, or by the same built-in ones.
+priv fn bt_editor_args(path: str, line: u64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let text: str = if bt_settings_base().is_empty() { "" } else {
+        try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => "" }
+    }
+    bt_editor_rule_args(settings.parse(text), path, line)
+}
+
+priv fn bt_editor_rule_args(s: settings.Settings, path: str, line: u64) -> Vec<str> {
+    let at: u64 = 0u64
+    for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1u64 } }
+    let rule: settings.EditorRule = s.editor_rule_for(path[at..path.len()].clone())
+    let out: Vec<str> = []
+    if line > 0u64 { out.push("+$line") }
+    let width: u64 = rule.tab_width.to_u64()
+    out.push(if !rule.use_spaces { "--tabs" } else if width >= 1u64 && width <= 16u64 { "--spaces=$width" } else { "--spaces=4" })
+    if !rule.auto_indent { out.push("--no-indent") }
+    if rule.word_wrap { out.push("--wrap") }
+    if rule.trim_trailing_ws { out.push("--trim") }
+    if rule.final_newline { out.push("--final-newline") }
+    if !s.editor_line_numbers { out.push("--no-numbers") }
+    out.push(path.clone())
+    out
 }
 
 /// Puts the current shells and sessions back into the palette and every sidebar.
@@ -7978,7 +8014,7 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         return
     }
     // A one-off launch target: it is not offered in the palette or the sidebar.
-    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: if line > 0u64 { ["+$line", path.clone()] } else { [path.clone()] } })
+    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: bt_editor_args(path, line) })
     let editor: Option<u64> = .Some(app.shells.len() - 1u64)
     let room: bool = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)

@@ -193,6 +193,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         auto_reconnect: cfg.auto_reconnect,
         backdrop: cfg.backdrop.clone(),
         cursor_blink: cfg.cursor_blink,
+        cursor_style: cfg.cursor_style,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
         keys,
     }

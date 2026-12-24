@@ -2,8 +2,9 @@
 # thrown away): terminal, file panel with the mouse, editing on the server, tunnel, MCP, and a server that goes away.
 # Nothing reaches your ~/.ssh or your sessions. Needs Python with asyncssh.
 #   powershell -ExecutionPolicy Bypass -File ssh-test.ps1 -Python path\to\python.exe
+# -Links checks only the paths clicked in the terminal.
 # Leave the keyboard and the mouse alone while it runs (about two minutes).
-param([string]$Python = 'python', [string]$Exe = "$PSScriptRoot\..\ams-term.exe", [string]$Shots)
+param([string]$Python = 'python', [string]$Exe = "$PSScriptRoot\..\ams-term.exe", [string]$Shots, [switch]$Links)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 . "$PSScriptRoot\..\gui-lib.ps1"
@@ -45,6 +46,17 @@ function RowOf([string]$name, [string]$in = '') {
 }
 function Typed { if (Test-Path "$run\typed.txt") { [IO.File]::ReadAllText("$run\typed.txt") } else { '' } }
 
+# A path of the server, clicked on the fourth line, where it was typed.
+function Test-Link {
+    $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
+    [IO.File]::WriteAllText("$remote\docs\enlace.txt", "uno`ndos`n", $utf8)
+    Keys '/docs/enlace.txt:2{ENTER}'; Shot 'link'
+    Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (330 * $s) (137 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
+    Start-Sleep -Seconds 3; Keys 'x'; Keys '^s'; Shot 'link-editor'
+    Check 'a clicked path of the server is edited there' { [IO.File]::ReadAllText("$remote\docs\enlace.txt") -eq "uno`nxdos`n" }
+    Keys '^q'
+}
+
 $savedText = if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText() }
 $mouse = [Windows.Forms.Cursor]::Position
 $old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
@@ -61,6 +73,12 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3; Keys '{ESC}'
+    if ($Links) {
+        Palette 'SSH: Real'; Start-Sleep -Seconds 3; Keys 'echo desde la app{ENTER}'
+        Test-Link
+        if ($script:failed) { 'ssh links: failed' } else { 'ssh links: passed' }
+        return
+    }
 
     # The file panel, with the mouse.
     Palette 'Files: Real'; Shot 'connecting'; Start-Sleep -Seconds 2; Shot 'panel'
@@ -156,13 +174,7 @@ try {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     Click (31 * $s) (129 * $s); Start-Sleep -Seconds 1; Shot 'files-closed'
     Click (31 * $s) (129 * $s); Start-Sleep -Seconds 3; Shot 'files-open'
-    # A path of the server, clicked where it was typed.
-    [IO.File]::WriteAllText("$remote\docs\enlace.txt", "uno`ndos`n", $utf8)
-    Keys '/docs/enlace.txt:2{ENTER}'; Shot 'link'
-    [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (330 * $s) (137 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
-    Start-Sleep -Seconds 2; Keys 'x'; Keys '^s'; Shot 'link-editor'
-    Check 'a clicked path of the server is edited there' { [IO.File]::ReadAllText("$remote\docs\enlace.txt") -eq "uno`nxdos`n" }
-    Keys '^q'
+    Test-Link
     # Only a connection that lasted is opened again by itself.
     Start-Sleep -Seconds 31
     Stop-Server; Start-Sleep -Seconds 1; Shot 'dropped'; Start-Server; Start-Sleep -Seconds 9

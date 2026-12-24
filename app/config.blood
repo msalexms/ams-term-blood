@@ -30,6 +30,10 @@ priv struct BtKeybind {
 @derive(Copy, Eq, Show)
 priv enum BtDock { Rail, Top, Floating, Hidden }
 
+/// The cursor of a new terminal; the programs in it can change theirs.
+@derive(Copy, Eq, Show)
+priv enum BtCursor { Bar, Block, Underline }
+
 @derive(Eq, Show)
 priv struct BtConfig {
     theme: str = "AMS Mono Ice",
@@ -63,6 +67,7 @@ priv struct BtConfig {
     /// `none`, a name of `backdrop.PRESETS`, or one's own as `backdrop.parse` reads it.
     backdrop: str = "midnight",
     cursor_blink: bool = true,
+    cursor_style: BtCursor = .Bar,
     quick_terminal_hotkey: str = "",
     keys: Vec<BtKeybind> = [],
 }
@@ -170,6 +175,23 @@ priv fn cfg_parse_option_as_alt(raw: str) -> Option<vt.OptionAsAlt> {
 }
 
 priv const CFG_DOCKS: [(str, BtDock); 4] = [("rail", BtDock.Rail), ("top", BtDock.Top), ("floating", BtDock.Floating), ("hidden", BtDock.Hidden)]
+
+priv const CFG_CURSORS: [(str, BtCursor); 3] = [("bar", BtCursor.Bar), ("block", BtCursor.Block), ("underline", BtCursor.Underline)]
+
+priv fn cfg_parse_cursor(raw: str) -> Option<BtCursor> {
+    for one in CFG_CURSORS { if raw.eq_ignore_ascii_case(one.0) { return .Some(one.1) } }
+    .None
+}
+
+priv fn cfg_cursor_str(cursor: BtCursor) -> str {
+    for one in CFG_CURSORS { if one.1 == cursor { return one.0.clone() } }
+    ""
+}
+
+/// What makes a terminal show `cursor` (DECSCUSR).
+priv fn cfg_cursor_code(cursor: BtCursor) -> str {
+    match cursor { .Bar => "\x1b[5 q", .Block => "\x1b[1 q", .Underline => "\x1b[3 q" }
+}
 
 priv fn cfg_parse_dock(raw: str) -> Option<BtDock> {
     for one in CFG_DOCKS { if raw.eq_ignore_ascii_case(one.0) { return .Some(one.1) } }
@@ -332,6 +354,13 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "server_load" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.server_load = v
+        },
+        "cursor_style" => match val {
+            .Str(s) => match cfg_parse_cursor(s) {
+                .Some(cursor) => cfg.cursor_style = cursor,
+                .None => warnings.push("invalid value for cursor_style: expected bar, block, or underline"),
+            },
+            _ => warnings.push("invalid value for cursor_style: expected string"),
         },
         "dock" => match val {
             .Str(s) => match cfg_parse_dock(s) {
@@ -615,6 +644,7 @@ priv fn cfg_apply_ghostty_entry(
             "confirm-close-surface" => cfg.confirm_close = def.confirm_close,
             "copy-on-select" => cfg.copy_on_select = def.copy_on_select,
             "cursor-style-blink" => cfg.cursor_blink = def.cursor_blink,
+            "cursor-style" => cfg.cursor_style = def.cursor_style,
             "font-feature" => {
                 cfg.font_features.clear()
                 feat_capped = false
@@ -704,6 +734,10 @@ priv fn cfg_apply_ghostty_entry(
             } else {
                 warnings.push("invalid Ghostty value for copy-on-select: expected true, false, or clipboard")
             }
+        },
+        "cursor-style" => match cfg_parse_cursor(val) {
+            .Some(cursor) => cfg.cursor_style = cursor,
+            .None => warnings.push("unsupported Ghostty value for cursor-style"),
         },
         "cursor-style-blink" => match cfg_parse_bool_str(val) {
             .Some(b) => cfg.cursor_blink = b,
@@ -885,6 +919,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "auto_reconnect", cfg.auto_reconnect)
     cfg_push_kv_str(mut out, "backdrop", cfg.backdrop)
     cfg_push_kv_bool(mut out, "cursor_blink", cfg.cursor_blink)
+    cfg_push_kv_str(mut out, "cursor_style", cfg_cursor_str(cfg.cursor_style))
     cfg_push_kv_str(mut out, "quick_terminal_hotkey", cfg.quick_terminal_hotkey)
     if cfg.keys.len() > 0u64 {
         out.push_str("\n[keys]\n")

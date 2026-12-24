@@ -42,3 +42,18 @@ test "the folder is read from the prompt when the shell doesn't say it" {
     assert bt_prompt_cwd("a > b", false) == ""
     assert bt_prompt_cwd("", false) == ""
 }
+
+test "a file is edited by the rules of its kind" {
+    let rules: settings.Settings = settings.parse("")
+    assert std.text.join(bt_editor_rule_args(rules, "C:\\a b\\Makefile", 0u64), "|") == "--tabs|C:\\a b\\Makefile"
+    assert std.text.join(bt_editor_rule_args(rules, "/srv/notes.md", 7u64), "|") == "+7|--spaces=2|--wrap|/srv/notes.md"
+    assert std.text.join(bt_editor_rule_args(rules, "/etc/app.conf", 0u64), "|") == "--spaces=4|--final-newline|/etc/app.conf"
+    let own: settings.Settings = settings.parse("editor_line_numbers = false\n[[editor_rules]]\next = \"*\"\ntab_width = 3\nuse_spaces = true\nauto_indent = false\ntrim_trailing_ws = true\n")
+    assert std.text.join(bt_editor_rule_args(own, "a", 0u64), "|") == "--spaces=3|--no-indent|--trim|--no-numbers|a"
+}
+
+test "the cursor of the settings" {
+    for one in CFG_CURSORS { assert cfg_parse_cursor(cfg_cursor_str(one.1)) == .Some(one.1) }
+    assert cfg_parse_cursor("BLOCK") == .Some(BtCursor.Block)
+    assert cfg_parse_cursor("dot") is .None
+}

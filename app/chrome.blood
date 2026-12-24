@@ -120,6 +120,7 @@ priv enum BtMsg {
     CycleOptionAsAlt,
     ToggleCopyOnSelect,
     CycleClipboardWrite,
+    CycleCursor,
     ToggleConfirmClose,
     ToggleBellVisual,
     ToggleBellHaptic,
@@ -1705,6 +1706,8 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             m.cfg.cursor_blink,
             BtMsg.ToggleCursorBlink,
         )
+        ch_hairline_h(mut v, "l0", pal, 0.06)
+        ch_settings_cycle(mut v, "cursor_style", pal, "Cursor Shape", "", match m.cfg.cursor_style { .Bar => "Bar", .Block => "Block", .Underline => "Underline" }, BtMsg.CycleCursor)
         ch_hairline_h(mut v, "l1", pal, 0.06)
         ch_settings_stepper(
             mut v,

@@ -41,6 +41,8 @@ try {
     Keys 'x'; Keys '^s'
     if ($Shots) { Shot 'link-editor' }
     Check 'and typing goes to that line' { (Text "$root\home\notes.txt") -eq "one`ntwo`nxthree`nfour`n" }
+    Click (699 * $s) (87 * $s); Keys 'y'; Keys '^s'
+    Check 'the mouse places the cursor in the editor' { (Text "$root\home\notes.txt") -eq "yone`ntwo`nxthree`nfour`n" }
     Keys '^q'
     Check 'closing it goes back to the terminal' { @(Editors).Count -eq 0 }
 

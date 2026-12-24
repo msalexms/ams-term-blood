@@ -19,7 +19,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 28] = [
+priv const BT_SETTINGS: [BtSetting; 29] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons signal soft", tab: .Appearance },
@@ -34,6 +34,7 @@ priv const BT_SETTINGS: [BtSetting; 28] = [
     BtSetting { title: "Horizontal Padding", words: "margin", tab: .Typography },
     BtSetting { title: "Vertical Padding", words: "margin", tab: .Typography },
     BtSetting { title: "Cursor Blink", words: "caret", tab: .Terminal },
+    BtSetting { title: "Cursor Shape", words: "caret bar block underline style", tab: .Terminal },
     BtSetting { title: "Scrollback Lines", words: "history buffer", tab: .Terminal },
     BtSetting { title: "Shell Integration", words: "prompt marks folder", tab: .Terminal },
     BtSetting { title: "Option as Alt", words: "meta key mac", tab: .Terminal },
