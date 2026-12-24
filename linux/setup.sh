@@ -32,8 +32,8 @@ if [ ! -x "$root/blood/blood" ]; then
   git clone -q --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood "$root/blood"
   get https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz \
     1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8 "$tmp/blood.tar.gz"
-  mkdir "$tmp/blood" && tar -xzf "$tmp/blood.tar.gz" -C "$tmp/blood"
-  cp "$(find "$tmp/blood" -name blood -type f | head -1)" "$root/blood/blood"
+  # The program and, beside it, its standard library.
+  tar -xzf "$tmp/blood.tar.gz" -C "$root/blood" blood std-store
 fi
 
 for name in $libs; do
