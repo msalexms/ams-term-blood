@@ -10,9 +10,33 @@ concurrency:
   group: linux
   cancel-in-progress: true
 jobs:
-  linux:
+  window:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      BLOOD_CC: clang-19
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up
+        run: |
+          bash linux/setup.sh
+          echo "BLOOD_LIBS=$HOME/blood-port/libs" >> "$GITHUB_ENV"
+      - name: Build
+        run: python3 build.py build --dev --out out
+      - name: Window
+        run: |
+          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core
+          bash linux/gui-test.sh out/ams-term shots
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: shots
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 5
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       BLOOD_CC: clang-19
     steps:
@@ -24,23 +48,6 @@ jobs:
       - name: Check
         run: python3 build.py check
       - name: Test
-        if: "!cancelled()"
         run: |
           sudo apt-get install -yqq --no-install-recommends openssh-sftp-server
           python3 build.py test
-      - name: Build
-        id: build
-        if: "!cancelled()"
-        run: python3 build.py build --dev --out out
-      - name: Window
-        if: "!cancelled() && steps.build.outcome == 'success'"
-        run: |
-          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core
-          bash linux/gui-test.sh out/ams-term shots
-      - uses: actions/upload-artifact@v4
-        if: "!cancelled()"
-        with:
-          name: shots
-          path: shots
-          if-no-files-found: ignore
-          retention-days: 5
