@@ -1,0 +1,16 @@
+namespace amsterm
+
+test "each WSL distribution is a shell, and errors are not" {
+    let shells: Vec<winshells.Shell> = [
+        winshells.Shell { id: "cmd", label: "Command Prompt", program: "cmd.exe", args: [] },
+        winshells.Shell { id: "wsl", label: "WSL", program: "wsl.exe", args: [] },
+        winshells.Shell { id: "ssh:a", label: "A", program: "s", args: [] },
+    ]
+    for name in ["Ubuntu-24.04", "Debian", "Debian", "docker-desktop", "No hay distribuciones", "-x", ""] { bt_add_distro(mut shells, name) }
+    assert shells.len() == 5u64
+    assert shells[2u64].id == "wsl:Ubuntu-24.04" && shells[3u64].id == "wsl:Debian" && shells[4u64].id == "ssh:a"
+    assert shells[3u64].args[0u64] == "-d" && shells[3u64].args[1u64] == "Debian"
+    let none: Vec<winshells.Shell> = []
+    bt_add_distro(mut none, "Debian")
+    assert none.is_empty()
+}

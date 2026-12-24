@@ -1,111 +1,296 @@
-/// A remote file browser shown in the file panel. Folders open; a file offers download, rename and
-/// delete; the header row offers upload, new folder and deleting the folder. Names and local paths
-/// come from the clipboard, and every delete is confirmed first. Built on the `sftp` library.
-/// Files move in the background (see transfers.blood); the short requests here wait for the
-/// server, and one that stops answering ends the connection after a few seconds.
+/// A remote file browser shown in the file panel. This file knows what the panel shows and what
+/// each row does to the server; what needs the window (forms, dialogs, the clipboard) is in
+/// files_host.blood. Built on the `sftp` library. Copies, moves, deletes and transfers advance in
+/// the background (see transfers.blood); the short requests here wait for the server, and one that
+/// stops answering ends the connection after a few seconds.
 namespace amsterm
 
 @derive(Copy, Eq, Show)
-priv enum BtBrowserView {
-    Listing,
-    File(u64),
-    Folder,
-    ConfirmFile(u64),
-    ConfirmFolder,
+priv enum BtBrowserView { Listing, Menu, Here, Places, Options, Info, Confirm, Found }
+
+/// How the listings are shown, kept for all the sessions.
+@derive(Copy, Eq, Show)
+priv struct BtFileOptions {
+    sort: BtFileSort = .Name,
+    reverse: bool = false,
+    hidden: bool = true,
+    /// Goes where the terminal of the session goes.
+    follow: bool = true,
 }
 
 priv struct BtBrowser {
     proc: sftp.Process
     client: sftp.Client
+    /// The id of the saved session.
+    session: str
     home: str
     dir: str
     entries: Vec<sftp.Entry>
     view: BtBrowserView
-    /// The file being moved, at most one.
-    transfers: Vec<BtTransfer>
+    options: BtFileOptions
+    /// What the open menu is about.
+    target: Vec<sftp.Entry>
+    /// Paths marked to work on several at once.
+    marked: Vec<str>
+    marking: bool
+    /// Paths to paste, and whether they move.
+    clip: Vec<str>
+    clip_moves: bool
+    /// The folders visited, and which one this is.
+    past: Vec<str>
+    at: u64
+    places: Vec<str>
+    /// The work under way, at most one.
+    jobs: Vec<BtJob>
     /// Whether the folder must be listed again, and what to say then.
     stale: bool
     after: str
     edits: Vec<BtRemoteEdit>
     /// Whether the user was told that closing the panel ends saving to the server.
     warned: bool
+    /// The search under way, at most one, and what the last one found.
+    search: Vec<BtSearch>
+    found: Vec<BtHit>
+    found_in: str
+    found_text: str
+    /// The last folder of the terminal that was followed.
+    followed: str
 }
 
-/// Row 0 of the palette is always a header. In the listing, row 1 is the parent folder and the
-/// entries follow.
-priv fn bt_browser_titles(b: BtBrowser, notice_now: str) -> Vec<str> {
-    let out = Vec.new<str>()
-    let notice: str = notice_now.clone()
-    let moving: bool = !b.transfers.is_empty()
-    if moving && notice.is_empty() && (b.view == BtBrowserView.Listing || b.view == BtBrowserView.Folder) {
-        notice = bt_transfer_text(b.transfers[0u64])
+priv fn bt_file_size(n: u64) -> str {
+    if n < 1024u64 { return "$n B" }
+    let unit: u64 = 1024u64
+    let names: [str; 4] = ["KB", "MB", "GB", "TB"]
+    let k: u64 = 0u64
+    while k < 3u64 && n / unit >= 1024u64 {
+        unit *= 1024u64
+        k += 1u64
     }
+    let tenths: u64 = n / (unit / 10u64)
+    if tenths < 100u64 { "${tenths / 10u64}.${tenths % 10u64} ${names[k]}" } else { "${n / unit} ${names[k]}" }
+}
+
+priv fn bt_file_date(secs: u32) -> str needs { std.sys.Clock } {
+    try {
+        let when = std.time.local(std.time.Timestamp { ns: secs.to_i64() * 1000000000i64 })?
+        "${std.time.format_date(when.date)} ${bt_pad2(when.time.hour.to_u64())}:${bt_pad2(when.time.minute.to_u64())}"
+    } catch { _ => "" }
+}
+
+priv fn bt_pad2(n: u64) -> str { if n < 10u64 { "0$n" } else { "$n" } }
+
+priv fn bt_files_head(b: BtBrowser) -> BtFilesHead {
+    BtFilesHead {
+        path: bt_short_path(b.dir, 38u64),
+        back: b.at > 0u64,
+        forward: b.at + 1u64 < b.past.len(),
+        starred: b.places.contains(b.dir),
+    }
+}
+
+priv fn bt_file_row(text: str, act: BtFileAct) -> BtFileRow { BtFileRow { text: text.clone(), act } }
+priv fn bt_quiet_row(text: str) -> BtFileRow { BtFileRow { text: text.clone(), look: .Quiet } }
+priv fn bt_danger_row(text: str, act: BtFileAct) -> BtFileRow { BtFileRow { text: text.clone(), act, look: .Danger } }
+priv fn bt_tick_row(text: str, on: bool, act: BtFileAct) -> BtFileRow {
+    BtFileRow { text: text.clone(), act, detail: if on { "\u{2713}" } else { "" } }
+}
+
+priv fn bt_target_text(b: BtBrowser) -> str {
+    if b.target.len() == 1u64 { bt_short_path(b.target[0u64].name, 28u64) } else { "${b.target.len()} items" }
+}
+
+/// The rows of the panel, after what there is to say.
+priv fn bt_browser_rows(b: BtBrowser, notice: str) -> Vec<BtFileRow> needs { std.sys.Clock } {
+    let out = Vec.new<BtFileRow>()
+    if !b.jobs.is_empty() {
+        out.push(bt_quiet_row(bt_job_text(b.jobs[0u64])))
+        out.push(bt_danger_row("Stop it", .Stop))
+    }
+    if !notice.is_empty() { for line in bt_wrap(notice, 40u64) { out.push(bt_quiet_row(line)) } }
     match b.view {
-        .Listing => out.push(if notice.is_empty() { "In ${bt_short_path(b.dir, 24u64)}  (click: more)" } else { "${notice}" }),
-        .File(i) => {
-            out.push(if notice.is_empty() { "${b.entries[i].name}" } else { "${notice}" })
-            out.push("Edit")
-            out.push("Download to Downloads")
-            out.push("Rename to the name on the clipboard")
-            out.push("Delete...")
-            out.push("Back")
-            return out
-        }
-        .Folder => {
-            out.push(if notice.is_empty() { "In ${bt_short_path(b.dir, 36u64)}" } else { "${notice}" })
-            out.push("Upload the file whose path is on the clipboard")
-            out.push("New folder with the name on the clipboard")
-            out.push("Delete this folder and everything in it...")
-            out.push("Back")
-            if moving {
-                out.push("Cancel the transfer")
+        .Listing => bt_listing_rows(b, mut out),
+        .Menu => bt_menu_rows(b, mut out),
+        .Here => {
+            out.push(bt_quiet_row("In this folder"))
+            out.push(bt_file_row("New folder...", .NewFolder))
+            out.push(bt_file_row("New empty file...", .NewFile))
+            out.push(bt_file_row("Upload files...", .Upload))
+            out.push(bt_file_row("Upload a folder...", .UploadFolder))
+            if !b.clip.is_empty() {
+                out.push(bt_file_row("Paste ${b.clip.len()} here", .Paste))
+                out.push(bt_file_row("Forget what was cut or copied", .Forget))
             }
-            return out
-        }
-        .ConfirmFile(i) => {
-            out.push("Delete ${bt_short_path(b.entries[i].name, 18u64)}? No undo.")
-            out.push("No, keep it")
-            out.push("Yes, delete it")
-            return out
-        }
-        .ConfirmFolder => {
-            out.push("Delete all in ${bt_short_path(b.dir, 14u64)}? No undo.")
-            out.push("No, keep it")
-            out.push("Yes, delete it all")
-            return out
-        }
-    }
-    out.push("..  (parent folder)")
-    for entry in b.entries {
-        if entry.attrs.is_dir() {
-            out.push("${entry.name}/")
-        } else {
-            let size: u64 = entry.attrs.size ?? 0u64
-            let human: str = if size < 1024u64 {
-                "${size} B"
-            } else if size < 1048576u64 {
-                "${size / 1024u64} KB"
-            } else {
-                "${size / 1048576u64} MB"
-            }
-            out.push("${entry.name}  (${human})")
-        }
+            out.push(bt_file_row("Search...", .Search))
+            if !b.found.is_empty() { out.push(bt_file_row("What the last search found", .Found(BT_SEARCH_MOST))) }
+            out.push(bt_file_row("Mark several", .MarkMode))
+            out.push(bt_file_row("Mark all", .MarkAll))
+            out.push(bt_file_row("Go to the terminal's folder", .Terminal))
+            out.push(bt_file_row("Order and hidden files", .Options))
+            out.push(bt_file_row("Back to the list", .List))
+        },
+        .Places => {
+            out.push(bt_quiet_row("Bookmarks"))
+            out.push(bt_file_row("Home folder", .Home))
+            for i in 0u64..b.places.len() { out.push(bt_file_row(bt_short_path(b.places[i], 38u64), .Place(i))) }
+            out.push(bt_tick_row("Keep this folder here", b.places.contains(b.dir), .StarThis))
+            let recent: Vec<str> = bt_recent(b)
+            if !recent.is_empty() { out.push(bt_quiet_row("Recent")) }
+            for i in 0u64..recent.len() { out.push(bt_file_row(bt_short_path(recent[i], 38u64), .Recent(i))) }
+            out.push(bt_file_row("Back to the list", .List))
+        },
+        .Options => {
+            out.push(bt_quiet_row("Order"))
+            out.push(bt_tick_row("By name", b.options.sort == BtFileSort.Name, .Sort(.Name)))
+            out.push(bt_tick_row("By size", b.options.sort == BtFileSort.Size, .Sort(.Size)))
+            out.push(bt_tick_row("By date", b.options.sort == BtFileSort.Date, .Sort(.Date)))
+            out.push(bt_tick_row("Backwards", b.options.reverse, .Reverse))
+            out.push(bt_quiet_row("Show"))
+            out.push(bt_tick_row("Names that start with a dot", b.options.hidden, .Hidden))
+            out.push(bt_tick_row("Follow the folder of the terminal", b.options.follow, .Follow))
+            out.push(bt_file_row("Back to the list", .List))
+        },
+        .Info => bt_info_rows(b, mut out),
+        .Found => bt_found_rows(b, mut out),
+        .Confirm => {
+            let inside: bool = b.target.any({ (e: sftp.Entry) -> bool => e.attrs.is_dir() })
+            out.push(bt_quiet_row("Delete ${bt_target_text(b)}? There is no undo."))
+            if inside { out.push(bt_quiet_row("Folders go with everything inside.")) }
+            out.push(bt_file_row("No, keep it", .List))
+            out.push(bt_danger_row("Yes, delete it", .Really))
+        },
     }
     out
 }
 
-/// Lists `dir` and makes it the current folder: folders first, then by name.
+priv fn bt_listing_rows(b: BtBrowser, mut out: Vec<BtFileRow>) needs { std.sys.Clock } {
+    if b.marking {
+        if b.marked.is_empty() {
+            out.push(bt_quiet_row("Press what you want to mark"))
+        } else {
+            out.push(bt_file_row("${b.marked.len()} marked: what to do...", .MenuMarked))
+        }
+        out.push(bt_file_row("Stop marking", .Unmark))
+    } else if !b.clip.is_empty() {
+        out.push(bt_file_row("${if b.clip_moves { "Move" } else { "Copy" }} ${b.clip.len()} here", .Paste))
+        out.push(bt_file_row("Forget it", .Forget))
+    }
+    if b.dir != "/" { out.push(BtFileRow { text: "..", act: .Up, look: .Folder }) }
+    for i in 0u64..b.entries.len() {
+        let dir: bool = b.entries[i].attrs.is_dir()
+        let detail: str = if b.options.sort == BtFileSort.Date {
+            bt_file_date(b.entries[i].attrs.modified ?? 0u32)
+        } else if dir { "" } else { bt_file_size(b.entries[i].attrs.size ?? 0u64) }
+        out.push(BtFileRow {
+            text: "${b.entries[i].name}${if dir { "/" } else { "" }}",
+            detail,
+            act: if b.marking { .Mark(i) } else if dir || b.entries[i].attrs.is_symlink() { .Open(i) } else { .Menu(i) },
+            look: if dir { .Folder } else { .Plain },
+            more: if b.marking { .None } else { .Some(i) },
+            mark: if b.marking { .Some(b.marked.contains(b.entries[i].path)) } else { .None },
+        })
+    }
+    if b.entries.is_empty() { out.push(bt_quiet_row("Empty folder")) }
+}
+
+priv fn bt_menu_rows(b: BtBrowser, mut out: Vec<BtFileRow>) {
+    let one: bool = b.target.len() == 1u64
+    let dir: bool = one && b.target[0u64].attrs.is_dir()
+    out.push(bt_quiet_row(bt_target_text(b)))
+    if one && !dir {
+        out.push(bt_file_row("Edit", .Edit))
+        out.push(bt_file_row("Open with its program", .OpenWith))
+    }
+    if dir { out.push(bt_tick_row("Keep it in the bookmarks", b.places.contains(b.target[0u64].path), .Star)) }
+    out.push(bt_file_row("Download", .Download))
+    out.push(bt_file_row("Download to...", .DownloadTo))
+    out.push(bt_file_row("Cut", .Cut))
+    out.push(bt_file_row("Copy", .Copy))
+    if dir && !b.clip.is_empty() { out.push(bt_file_row("Paste ${b.clip.len()} inside", .PasteInto)) }
+    out.push(bt_file_row("Duplicate", .Duplicate))
+    out.push(bt_file_row(if one { "Copy its path" } else { "Copy their paths" }, .CopyPath))
+    if one {
+        out.push(bt_file_row("Rename...", .Rename))
+        out.push(bt_file_row("Permissions...", .Modes))
+        out.push(bt_file_row("Properties", .Info))
+        out.push(bt_file_row("Mark it and others", .MarkOne))
+    }
+    out.push(bt_danger_row("Delete...", .Delete))
+    out.push(bt_file_row("Back to the list", .List))
+}
+
+priv fn bt_info_rows(b: BtBrowser, mut out: Vec<BtFileRow>) needs { std.sys.Clock } {
+    if b.target.is_empty() { return }
+    let e: sftp.Entry = b.target[0u64].clone()
+    let mode: u32 = e.attrs.permissions ?? 0u32
+    out.push(bt_quiet_row(bt_short_path(e.name, 38u64)))
+    let kind: str = if e.attrs.is_dir() { "Folder" } else if e.attrs.is_symlink() { "Link" } else { "File" }
+    let facts = Vec.new<(str, str)>()
+    facts.push(("Type", kind))
+    if !e.attrs.is_dir() { if e.attrs.size is .Some(n) { facts.push(("Size", "${bt_file_size(n)} ($n bytes)")) } }
+    if e.attrs.modified is .Some(when) { facts.push(("Changed", bt_file_date(when))) }
+    if e.attrs.permissions is .Some(_) { facts.push(("Permissions", "${bt_mode_text(mode)} (${bt_mode_octal(mode & 0o7777u32)})")) }
+    if e.attrs.owner is .Some((user, group)) { facts.push(("Owner", "user $user, group $group")) }
+    for (name, value) in facts { out.push(BtFileRow { text: name.clone(), detail: value.clone() }) }
+    for line in bt_wrap(e.path, 40u64) { out.push(bt_quiet_row(line)) }
+    out.push(bt_file_row("Copy its path", .CopyPath))
+    out.push(bt_file_row("Back to the list", .List))
+}
+
+/// The folders visited lately, the last one first, without this one.
+priv fn bt_recent(b: BtBrowser) -> Vec<str> {
+    let out = Vec.new<str>()
+    let i: u64 = b.past.len()
+    while i > 0u64 && out.len() < 8u64 {
+        i -= 1u64
+        if b.past[i] != b.dir && !out.contains(b.past[i]) { out.push(b.past[i].clone()) }
+    }
+    out
+}
+
+/// Folders first, each group in the order asked for.
+priv fn bt_sort_entries(mut list: Vec<sftp.Entry>, o: BtFileOptions) {
+    let sort: BtFileSort = o.sort
+    let reverse: bool = o.reverse
+    list.sort_by({ (x: sftp.Entry, y: sftp.Entry) -> std.Ordering =>
+        let xd: u8 = if x.attrs.is_dir() { 0u8 } else { 1u8 }
+        let yd: u8 = if y.attrs.is_dir() { 0u8 } else { 1u8 }
+        let names: std.Ordering = std.text.ascii_lower_str(x.name).cmp(std.text.ascii_lower_str(y.name)).then(x.name.cmp(y.name))
+        let order: std.Ordering = match sort {
+            .Name => names,
+            .Size => (x.attrs.size ?? 0u64).cmp(y.attrs.size ?? 0u64).then(names),
+            .Date => (x.attrs.modified ?? 0u32).cmp(y.attrs.modified ?? 0u32).then(names),
+        }
+        xd.cmp(yd).then(if !reverse { order } else {
+            match order { .Less => .Greater, .Greater => .Less, .Equal => .Equal }
+        })
+    })
+}
+
+/// Lists `dir` and makes it the current folder.
 priv fn bt_browser_enter(mut b: BtBrowser, dir: str) needs { sftp.WinPipeSys, std.sys.Fs } fails { sftp.SftpError } {
     let proc = b.proc
     let found: Vec<sftp.Entry> = provide { sftp.Stream.Process(proc) } { b.client.list_dir(dir)? }
-    found.sort_by({ (x: sftp.Entry, y: sftp.Entry) -> std.Ordering =>
-        let xd: u8 = if x.attrs.is_dir() { 0u8 } else { 1u8 }
-        let yd: u8 = if y.attrs.is_dir() { 0u8 } else { 1u8 }
-        xd.cmp(yd).then(x.name.cmp(y.name))
-    })
+    if !b.options.hidden { found.retain({ (e: sftp.Entry) -> bool => !e.name.starts_with(".") }) }
+    bt_sort_entries(mut found, b.options)
     b.entries = move found
-    b.dir = dir.clone()
     b.view = .Listing
+    b.target = []
+    if b.dir != dir {
+        b.marked = []
+        b.marking = false
+    }
+    b.dir = dir.clone()
+}
+
+/// Goes to `dir`, which going back then remembers.
+priv fn bt_browser_go(mut b: BtBrowser, dir: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    try { bt_browser_enter(mut b, dir)? } catch { e => return bt_browser_error(e) }
+    if b.at < b.past.len() && b.past[b.at] == dir { return "" }
+    while b.past.len() > b.at + 1u64 { try { let _ = b.past.pop()? } catch { _ => {} } }
+    b.past.push(dir.clone())
+    if b.past.len() > 100u64 { let _ = b.past.try_remove(0u64) }
+    b.at = b.past.len() - 1u64
+    ""
 }
 
 /// A connection being made; the window keeps working meanwhile.
@@ -113,6 +298,7 @@ priv struct BtDial {
     proc: sftp.Process
     client: sftp.Client
     win_id: u64
+    session: str = ""
 }
 
 priv fn bt_dial(proc: sftp.Process, win_id: u64) -> BtDial needs { sftp.WinPipeSys } fails { sftp.SftpError } {
@@ -128,7 +314,7 @@ priv fn bt_dial_ready(d: BtDial) -> bool needs { sftp.WinPipeSys } fails { sftp.
 
 /// Opens the server's home folder on a connection that is ready.
 priv fn bt_browser_start(move d: BtDial) -> BtBrowser needs { sftp.WinPipeSys, std.sys.Fs } fails { sftp.SftpError } {
-    let BtDial { proc, client: dialed, .. } = move d
+    let BtDial { proc, client: dialed, session, .. } = move d
     let (client, home) = provide { sftp.Stream.Process(proc) } {
         let c: sftp.Client = move dialed
         c.finish_connect()?
@@ -138,15 +324,30 @@ priv fn bt_browser_start(move d: BtDial) -> BtBrowser needs { sftp.WinPipeSys, s
     let b = BtBrowser {
         proc,
         client: move client,
+        session,
         home: home.clone(),
         dir: "",
         entries: Vec.new<sftp.Entry>(),
         view: .Listing,
-        transfers: [],
+        options: BtFileOptions {},
+        target: [],
+        marked: [],
+        marking: false,
+        clip: [],
+        clip_moves: false,
+        past: [home.clone()],
+        at: 0u64,
+        places: [],
+        jobs: [],
         stale: false,
         after: "",
         edits: [],
         warned: false,
+        search: Vec.new<BtSearch>(),
+        found: Vec.new<BtHit>(),
+        found_in: "",
+        found_text: "",
+        followed: "",
     }
     bt_browser_enter(mut b, home)?
     b
@@ -165,145 +366,188 @@ priv fn bt_browser_clip(clipboard: str) -> str {
     text
 }
 
-priv fn bt_browser_names(b: BtBrowser) -> Vec<str> {
+/// One short change on the server, for what is written in a form.
+priv enum BtFileChange { Folder(str), File(str), Rename(str, str) }
+
+/// Makes the change and lists the folder again. What went wrong, or `""`.
+priv fn bt_browser_change(mut b: BtBrowser, change: BtFileChange) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    let dir: str = b.dir.clone()
+    try {
+        let proc = b.proc
+        provide { sftp.Stream.Process(proc) } {
+            match change {
+                .Folder(path) => b.client.make_dir(path)?,
+                .File(path) => {
+                    let f: sftp.File = b.client.open(path, sftp.FXF_WRITE | sftp.FXF_CREAT | sftp.FXF_EXCL, sftp.Attrs {})?
+                    b.client.close_file(f)?
+                }
+                .Rename(from, to) => b.client.rename(from, to)?,
+            }
+        }
+        bt_browser_enter(mut b, dir)?
+        ""
+    } catch { e => bt_browser_error(e) }
+}
+
+/// Where the only thing the menu is about is in the listing.
+priv fn bt_target_index(b: BtBrowser) -> Option<u64> {
+    if b.target.len() != 1u64 { return .None }
+    for i in 0u64..b.entries.len() { if b.entries[i].path == b.target[0u64].path { return .Some(i) } }
+    .None
+}
+
+priv fn bt_target_paths(b: BtBrowser) -> Vec<str> {
     let out = Vec.new<str>()
-    for entry in b.entries {
-        out.push(entry.name.clone())
-    }
+    for e in b.target { out.push(e.path.clone()) }
     out
 }
 
-/// Runs one remote change and lists the folder again, returning `done` or what went wrong.
-priv fn bt_browser_change(mut b: BtBrowser, change: BtBrowserChange, done: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
-    try {
-        let proc = b.proc
-        let next: str = b.dir.clone()
-        provide { sftp.Stream.Process(proc) } {
-            match change {
-                .MakeDir(path) => b.client.make_dir(path)?,
-                .Rename(from, to) => b.client.rename(from, to)?,
-                .RemoveFile(path) => b.client.remove_file(path)?,
-                .RemoveTree(path) => {
-                    b.client.remove_tree(path)?
-                    next = sftp.parent(path)
-                }
-            }
-        }
-        bt_browser_enter(mut b, next)?
-        done.clone()
-    } catch {
-        e => {
-            b.view = .Listing
-            bt_browser_error(e)
-        }
+priv fn bt_toggle(mut list: Vec<str>, item: str) {
+    for i in 0u64..list.len() { if list[i] == item { let _ = list.try_remove(i); return } }
+    list.push(item.clone())
+}
+
+/// Copies or moves what was cut or copied into `dir`.
+priv fn bt_browser_paste(mut b: BtBrowser, dir: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    let tasks = Vec.new<sftp.Task>()
+    for path in b.clip {
+        if b.clip_moves { tasks.push(.Move { from: path.clone(), to_dir: dir.clone() }) } else { tasks.push(.Copy { from: path.clone(), to_dir: dir.clone() }) }
     }
+    let moves: bool = b.clip_moves
+    let why: str = bt_job_start(mut b, move tasks, if moves { "Moving" } else { "Copying" }, if moves { "Moved" } else { "Copied" })
+    // What moved is not where it was: it can't be pasted twice.
+    if why.is_empty() && moves { b.clip = [] }
+    why
 }
 
-priv enum BtBrowserChange {
-    MakeDir(str),
-    Rename(str, str),
-    RemoveFile(str),
-    RemoveTree(str),
-}
-
-/// Acts on the chosen row (`scratch` is a new folder for a copy to edit) and returns a notice for the header (`""` for none).
-priv fn bt_browser_pick(mut b: BtBrowser, row: u64, clipboard: str, downloads: str, scratch: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
-    match b.view {
-        .Listing => {
-            if row == 0u64 {
-                b.view = .Folder
+/// Does what a row asks for, when it needs nothing from the window. Returns what to say.
+priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    match act {
+        .Open(i) => {
+            if i >= b.entries.len() { return "" }
+            let path: str = b.entries[i].path.clone()
+            let why: str = bt_browser_go(mut b, path)
+            // A link to a file can't be listed: offer the file actions instead.
+            if !why.is_empty() && b.entries[i].attrs.is_symlink() {
+                b.target = [b.entries[i].clone()]
+                b.view = .Menu
                 return ""
             }
-            let up: str = sftp.parent(b.dir)
-            if row == 1u64 {
-                return try { bt_browser_enter(mut b, up)?; "" } catch { e => bt_browser_error(e) }
-            }
-            if row - 2u64 >= b.entries.len() {
-                return ""
-            }
-            let i: u64 = row - 2u64
-            let is_link: bool = b.entries[i].attrs.is_symlink()
-            if b.entries[i].attrs.is_dir() || is_link {
-                let path: str = b.entries[i].path.clone()
-                return try { bt_browser_enter(mut b, path)?; "" } catch {
-                    e => {
-                        // A link to a file can't be listed: offer the file actions instead.
-                        if is_link { b.view = .File(i) }
-                        if is_link { "" } else { bt_browser_error(e) }
-                    }
-                }
-            }
-            b.view = .File(i)
-            ""
-        }
-        .File(i) => {
-            if row == 1u64 {
-                let why: str = bt_edit_fetch(mut b, i, scratch)
-                b.view = if why.is_empty() { .Listing } else { .File(i) }
-                return why
-            }
-            if row == 2u64 {
-                return bt_browser_download(mut b, i, downloads)
-            }
-            if row == 3u64 {
-                let name: str = bt_browser_clip(clipboard)
-                if !sftp.is_safe_name(name) {
-                    return "Copy the new name first"
-                }
-                let from: str = b.entries[i].path.clone()
-                return bt_browser_change(mut b, .Rename(from, sftp.join(b.dir, name)), "Renamed to ${name}")
-            }
-            if row == 4u64 {
-                b.view = .ConfirmFile(i)
-            } else if row == 5u64 {
-                b.view = .Listing
+            why
+        },
+        .Menu(i) => {
+            if i < b.entries.len() {
+                b.target = [b.entries[i].clone()]
+                b.view = .Menu
             }
             ""
-        }
-        .Folder => {
-            if row == 1u64 {
-                return bt_browser_upload(mut b, bt_browser_clip(clipboard))
-            }
-            if row == 2u64 {
-                let name: str = bt_browser_clip(clipboard)
-                if !sftp.is_safe_name(name) {
-                    return "Copy the folder name first"
-                }
-                return bt_browser_change(mut b, .MakeDir(sftp.join(b.dir, name)), "Created ${name}")
-            }
-            if row == 3u64 {
-                if b.dir == "/" || b.dir == b.home {
-                    return "The root and home folders cannot be deleted from here"
-                }
-                b.view = .ConfirmFolder
-            } else if row == 4u64 {
-                b.view = .Listing
-            } else if row == 5u64 && !b.transfers.is_empty() {
-                b.view = .Listing
-                return bt_browser_cancel(mut b)
+        },
+        .MenuMarked => {
+            let list = Vec.new<sftp.Entry>()
+            for e in b.entries { if b.marked.contains(e.path) { list.push(e.clone()) } }
+            if !list.is_empty() {
+                b.target = move list
+                b.view = .Menu
             }
             ""
-        }
-        .ConfirmFile(i) => {
-            if row == 1u64 {
-                b.view = .Listing
-            } else if row == 2u64 {
-                let path: str = b.entries[i].path.clone()
-                let done: str = "Deleted ${b.entries[i].name}"
-                return bt_browser_change(mut b, .RemoveFile(path), done)
-            }
+        },
+        .Mark(i) => {
+            if i < b.entries.len() { bt_toggle(mut b.marked, b.entries[i].path) }
             ""
-        }
-        .ConfirmFolder => {
-            if row == 1u64 {
-                b.view = .Listing
-            } else if row == 2u64 {
-                let path: str = b.dir.clone()
-                let done: str = "Deleted ${path}"
-                return bt_browser_change(mut b, .RemoveTree(path), done)
-            }
+        },
+        .MarkMode => { b.marking = true; b.view = .Listing; "" },
+        .MarkOne => {
+            b.marked = bt_target_paths(b)
+            b.marking = true
+            b.view = .Listing
             ""
-        }
+        },
+        .MarkAll => {
+            b.marked = []
+            for e in b.entries { b.marked.push(e.path.clone()) }
+            b.marking = true
+            b.view = .Listing
+            ""
+        },
+        .Unmark => { b.marked = []; b.marking = false; "" },
+        .Up => { let up: str = sftp.parent(b.dir); bt_browser_go(mut b, up) },
+        .Back | .Forward => {
+            let to: u64 = if act == BtFileAct.Back { b.at.saturating_sub(1u64) } else { b.at + 1u64 }
+            if to >= b.past.len() || to == b.at { return "" }
+            let dir: str = b.past[to].clone()
+            try { bt_browser_enter(mut b, dir)?; b.at = to; "" } catch { e => bt_browser_error(e) }
+        },
+        .Reload => { let dir: str = b.dir.clone(); try { bt_browser_enter(mut b, dir)?; "" } catch { e => bt_browser_error(e) } },
+        .List => { b.view = .Listing; "" },
+        .Here => { b.view = if b.view == BtBrowserView.Here { .Listing } else { .Here }; "" },
+        .Places => { b.view = if b.view == BtBrowserView.Places { .Listing } else { .Places }; "" },
+        .Options => { b.view = .Options; "" },
+        .Info => { b.view = .Info; "" },
+        .Delete => { b.view = .Confirm; "" },
+        .Really => {
+            let tasks = Vec.new<sftp.Task>()
+            for path in bt_target_paths(b) { tasks.push(.Remove { path: path.clone() }) }
+            bt_job_start(mut b, move tasks, "Deleting", "Deleted")
+        },
+        .Download => bt_browser_download(mut b, downloads),
+        .Cut | .Copy => {
+            b.clip = bt_target_paths(b)
+            b.clip_moves = act == BtFileAct.Cut
+            b.view = .Listing
+            b.marked = []
+            b.marking = false
+            "Go to the other folder"
+        },
+        .Forget => { b.clip = []; b.view = .Listing; "" },
+        .Paste => { let dir: str = b.dir.clone(); bt_browser_paste(mut b, dir) },
+        .PasteInto => {
+            if b.target.is_empty() { return "" }
+            let dir: str = b.target[0u64].path.clone()
+            bt_browser_paste(mut b, dir)
+        },
+        .Duplicate => {
+            let tasks = Vec.new<sftp.Task>()
+            for path in bt_target_paths(b) { tasks.push(.Copy { from: path.clone(), to_dir: b.dir.clone() }) }
+            bt_job_start(mut b, move tasks, "Copying", "Copied")
+        },
+        .Star => { if !b.target.is_empty() { bt_toggle(mut b.places, b.target[0u64].path) }; "" },
+        .StarThis => { bt_toggle(mut b.places, b.dir); "" },
+        .Home => { let dir: str = b.home.clone(); bt_browser_go(mut b, dir) },
+        .Place(i) => {
+            if i >= b.places.len() { return "" }
+            let dir: str = b.places[i].clone()
+            bt_browser_go(mut b, dir)
+        },
+        .Recent(i) => {
+            let recent: Vec<str> = bt_recent(b)
+            if i >= recent.len() { return "" }
+            bt_browser_go(mut b, recent[i])
+        },
+        .Sort(_) | .Reverse | .Hidden | .Follow => {
+            match act {
+                .Sort(by) => b.options.sort = by,
+                .Reverse => b.options.reverse = !b.options.reverse,
+                .Hidden => b.options.hidden = !b.options.hidden,
+                _ => b.options.follow = !b.options.follow,
+            }
+            let dir: str = b.dir.clone()
+            let why: str = try { bt_browser_enter(mut b, dir)?; "" } catch { e => bt_browser_error(e) }
+            b.view = .Options
+            why
+        },
+        .Stop => bt_job_stop(mut b),
+        .StopSearch => { bt_search_stop(mut b); b.view = .Listing; "Stopped" },
+        .Found(i) => {
+            if i >= b.found.len() { b.view = .Found; return "" }
+            let path: str = b.found[i].path.clone()
+            let why: str = bt_browser_go(mut b, sftp.parent(path))
+            if !why.is_empty() { return why }
+            for e in b.entries { if e.path == path { b.target = [e.clone()] } }
+            if b.target.is_empty() { return "It is not there any more, or it is hidden" }
+            b.view = .Menu
+            if b.found[i].line > 0u64 { "Line ${b.found[i].line}" } else { "" }
+        },
+        .Nothing | .Search | .Edit | .OpenWith | .DownloadTo | .CopyPath | .Rename | .Modes | .NewFolder | .NewFile | .Upload | .UploadFolder | .GoTo | .Terminal => "",
     }
 }
 
@@ -316,8 +560,62 @@ priv fn bt_browser_error(e: sftp.SftpError) -> str {
 }
 
 priv fn bt_browser_close(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
-    let _ = bt_browser_cancel(mut b)
+    let _ = bt_job_stop(mut b)
+    bt_search_stop(mut b)
     let _ = bt_edit_sync(mut b, true)
     let proc = b.proc
     proc.close()
+}
+
+/// The folder of a server's terminal, from what its shell says: an OSC 7 address, or the title
+/// `user@host: folder` that many systems set. `~` stays for `bt_at_home`.
+priv fn bt_remote_cwd(raw: str) -> Option<str> {
+    let text: str = raw.trim().clone()
+    if text.is_empty() || text.len() > 4096u64 { return .None }
+    for b in std.bytes.of_str(text) { if b < 32u8 || b == 127u8 { return .None } }
+    if text.starts_with("file://") {
+        let slash: u64 = std.text.find_byte_in(text, 7u64, text.len(), '/')
+        if slash >= text.len() { return .None }
+        return .Some(bt_percent_decode(text[slash..text.len()]))
+    }
+    let colon: u64 = std.text.find_byte_in(text, 0u64, text.len(), ':')
+    let path: str = text.clone()
+    if colon < text.len() {
+        let who: str = text[0u64..colon].clone()
+        if !who.contains("@") || who.contains(" ") { return .None }
+        path = text[colon + 1u64..text.len()].trim().clone()
+    }
+    if path == "~" || path.starts_with("~/") || path.starts_with("/") { .Some(path) } else { .None }
+}
+
+priv fn bt_percent_decode(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    while i < text.len() {
+        if text.byte(i) == '%' && i + 2u64 < text.len() {
+            let hi: Option<u8> = bt_nibble(text.byte(i + 1u64))
+            let lo: Option<u8> = bt_nibble(text.byte(i + 2u64))
+            if hi is .Some(h) && lo is .Some(l) {
+                out.push_byte(h * 16u8 + l)
+                i += 3u64
+                continue
+            }
+        }
+        out.push_byte(text.byte(i))
+        i += 1u64
+    }
+    out.into_str_lossy()
+}
+
+priv fn bt_nibble(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    let l: u8 = std.text.ascii_lower(c)
+    if l >= 'a' && l <= 'f' { .Some(l - 'a' + 10u8) } else { .None }
+}
+
+/// `path` with the home folder instead of `~`.
+priv fn bt_at_home(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { return sftp.join(home, path[2u64..path.len()]) }
+    path.clone()
 }

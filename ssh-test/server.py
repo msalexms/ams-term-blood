@@ -16,6 +16,13 @@ root.mkdir(parents=True, exist_ok=True)
 
 
 async def shell(process):
+    if process.command:
+        # What the server would find: the command itself is tested with a real shell elsewhere.
+        (base / "command.txt").write_text(process.command, encoding="utf8")
+        if process.command.startswith("find "):
+            process.stdout.write("/docs/dentro.txt:1:dentro\n/hola.txt:1:otro\n")
+        process.exit(0)
+        return
     process.stdout.write("test server ready\r\n$ ")
     while True:
         try:

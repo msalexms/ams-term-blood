@@ -1,36 +1,27 @@
 /// Choosing a local file from the palette: folders open, a file opens in the editor.
 namespace amsterm
 
-/// The folder above `path`; a drive root stays where it is.
-priv fn bt_local_parent(path: str) -> str {
+/// The folder above `path`; a drive root, or `/`, stays where it is.
+priv fn bt_local_parent(path: str) -> str { bt_local_parent_in(bt_windows(), path) }
+
+priv fn bt_local_parent_in(windows: bool, path: str) -> str {
+    let mark: u8 = if windows { '\\' } else { '/' }
     let n: u64 = path.len()
-    while n > 0u64 && path.byte(n - 1u64) == '\\' {
-        n -= 1u64
-    }
-    let cut: u64 = 0u64
-    for i in 0u64..n {
-        if path.byte(i) == '\\' {
-            cut = i
-        }
-    }
-    if cut == 0u64 {
-        return path.clone()
-    }
+    while n > 0u64 && path.byte(n - 1u64) == mark { n -= 1u64 }
+    let cut: Option<u64> = .None
+    for i in 0u64..n { if path.byte(i) == mark { cut = .Some(i) } }
+    let .Some(at) = cut else { return path.clone() }
     // "C:" alone means the drive's current folder, so the root keeps its separator.
-    if path.byte(cut - 1u64) == ':' { path[0u64..cut + 1u64].clone() } else { path[0u64..cut].clone() }
+    if at == 0u64 || (windows && path.byte(at - 1u64) == ':') { path[0u64..at + 1u64].clone() } else { path[0u64..at].clone() }
 }
 
-priv fn bt_local_join(dir: str, name: str) -> str {
-    if dir.ends_with("\\") { "${dir}${name}" } else { "${dir}\\${name}" }
-}
-
-/// What is in `dir`: folder names end in `\`, folders come first, each group by name.
+/// What is in `dir`: folder names end in the separator, folders come first, each group by name.
 priv fn bt_local_names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let folders = Vec.new<str>()
     let files = Vec.new<str>()
     for entry in std.sys.Fs.list(dir)? {
         if entry.kind == std.sys.FileKind.Dir {
-            folders.push("${entry.name}\\")
+            folders.push("${entry.name}${if bt_windows() { "\\" } else { "/" }}")
         } else {
             files.push(entry.name.clone())
         }
@@ -139,7 +130,7 @@ priv fn bt_tab_title(title: str) -> str {
 priv fn bt_free_name(folder: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let taken: Vec<str> = []
     let free: str = name.clone()
-    while std.sys.Fs.exists("${folder}\\${free}")? || std.sys.Fs.exists("${folder}\\${free}.part")? {
+    while std.sys.Fs.exists(bt_under(folder, free))? || std.sys.Fs.exists(bt_under(folder, "$free.part"))? {
         taken.push(free.clone())
         free = sftp.unique_name(taken.view_of(), name)
     }

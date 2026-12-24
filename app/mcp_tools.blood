@@ -125,7 +125,7 @@ priv fn bt_mcp_begin(mut app: BtApp, now_ns: u64) needs { std.sys.Net, std.sys.F
         bt_agent_log(mut app, "MCP: no random source for the token", now_ns)
         return
     }
-    let found: (u16, str) = bt_mcp_identity("${bt_config_folder()}\\settings.toml", "${bt_agent_dir()}\\mcp-token", fresh[0u64..32u64].clone())
+    let found: (u16, str) = bt_mcp_identity(bt_under(bt_config_folder(), "settings.toml"), bt_under(bt_own_dir(), "mcp-token"), fresh[0u64..32u64].clone())
     let token: str = found.1.clone()
     try {
         let server: BtMcpServer = bt_mcp_open(found.0)?
@@ -133,7 +133,7 @@ priv fn bt_mcp_begin(mut app: BtApp, now_ns: u64) needs { std.sys.Net, std.sys.F
         app.mcp.token = token.clone()
         app.mcp_servers.push(move server)
         let started: str = std.time.format_rfc3339(std.sys.Clock.wall())
-        std.sys.Fs.write("${bt_agent_dir()}\\mcp.json", std.bytes.of_str(agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)))?
+        std.sys.Fs.write(bt_under(bt_own_dir(), "mcp.json"), std.bytes.of_str(agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)))?
     } catch { _ => bt_agent_log(mut app, "MCP over HTTP could not start", now_ns) }
 }
 
@@ -143,9 +143,9 @@ priv fn bt_mcp_end(mut app: BtApp) needs { std.sys.Net, std.sys.Fs, std.sys.Env 
         try { bt_mcp_close(app.mcp_servers.pop()?) } catch { _ => {} }
     }
     app.mcp.token = ""
-    let dir: str = bt_agent_dir()
+    let dir: str = bt_own_dir()
     if !dir.is_empty() {
-        try { std.sys.Fs.remove("$dir\\mcp.json")? } catch { _ => {} }
+        try { std.sys.Fs.remove(bt_under(dir, "mcp.json"))? } catch { _ => {} }
     }
 }
 
@@ -287,10 +287,10 @@ priv fn bt_mcp_route(app: BtApp, args: std.json.Value) -> BtMcpRoute needs { std
         session.jump_host = bt_mcp_str(args, "jump_host") ?? ""
         if !session.key_path.is_empty() || !session.jump_host.is_empty() {
             // The client reads the rest from a file: a copy of the saved ones with this one.
-            file = "${bt_ask_dir()}\\mcp-${std.sys.Clock.now()}.toml"
+            file = bt_under(bt_ask_dir(), "mcp-${std.sys.Clock.now()}.toml")
             try {
                 std.sys.Fs.make_dir_all(bt_ask_dir())?
-                let old: str = try { std.sys.Fs.read_text("${bt_config_folder()}\\sessions.toml")? } catch { _ => "" }
+                let old: str = try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "sessions.toml"))? } catch { _ => "" }
                 std.sys.Fs.write(file, std.bytes.of_str(sessions.put(old, session)?))?
             } catch { _ => fail BtMcpWrong { message: "the session could not be prepared" } }
             words.push("--sessions")
@@ -342,7 +342,7 @@ priv fn bt_mcp_dial(mut app: BtApp, args: std.json.Value, mux: view BtMux, now_n
 
 /// Starts the process that does file tool `name` on the server of terminal `w`, `p`.
 priv fn bt_mcp_file(app: BtApp, w: u64, p: u64, name: str, args: std.json.Value) -> BtMcpFile needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BtMcpWrong } {
-    let .Some(program) = bt_companion("ams-term-mcp.exe") else { fail BtMcpWrong { message: "ams-term-mcp.exe was not found next to ams-term" } }
+    let .Some(program) = bt_companion("ams-term-mcp") else { fail BtMcpWrong { message: "ams-term-mcp.exe was not found next to ams-term" } }
     let launch: Option<winshells.Shell> = app.wins[w].model.panes[p].launch.clone()
     let from: str = match launch { .Some(shell) => bt_mcp_word(shell.args.view_of(), "--sessions"), .None => "" }
     let secret: str = match bt_mcp_seen(app, app.wins[w].model.panes[p].mux_id) { .Some(i) => app.mcp.seen[i].secret.clone(), .None => "" }
@@ -415,7 +415,7 @@ priv fn bt_mcp_resource(app: BtApp, uri: str) -> BtMcpResult needs { std.sys.Env
 }
 
 priv fn bt_mcp_saved_now() -> BtMcpResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let file: str = "${bt_config_folder()}\\sessions.toml"
+    let file: str = bt_under(bt_config_folder(), "sessions.toml")
     let text: str = try { if std.sys.Fs.exists(file)? { std.sys.Fs.read_text(file)? } else { "" } } catch { _ => return bt_mcp_failed("sessions.toml could not be read") }
     bt_mcp_saved(text, std.time.format_rfc3339(std.sys.Clock.wall()))
 }

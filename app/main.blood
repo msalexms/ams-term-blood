@@ -42,14 +42,31 @@ priv shareable extern service DmHostPostSys {
 
 /// Gives the windows the icon that `set-icon.ps1` puts in the exe.
 priv extern service BtIconSys {
+    @target(os = "windows")
     fn active_window() -> u64 = "GetActiveWindow";
+    @target(os = "windows")
     fn module_handle(name: u64) -> u64 = "GetModuleHandleW";
+    @target(os = "windows")
     fn load_icon(module: u64, id: u64) -> u64 = "LoadIconW";
+    @target(os = "windows")
     fn set_class(window: u64, index: i32, value: u64) -> u64 = "SetClassLongPtrW";
+    @target(os = "windows")
+    fn shell_execute(window: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW";
+}
+
+/// Opens a file with the program that the system has for it.
+priv fn bt_open_outside(path: str) -> bool needs { BtIconSys, std.sys.Process } {
+    if !bt_windows() {
+        let cmd: std.sys.Command = std.sys.command("xdg-open")
+        std.sys.arg(mut cmd, path.clone())
+        return try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+    }
+    BtIconSys.shell_execute(0u64, std.sys.utf8_to_utf16_nul("open"), std.sys.utf8_to_utf16_nul(path), 0u64, 0u64, 1i32) > 32u64
 }
 
 /// Whether it is done: there must be a window in front. It holds for the ones opened later.
 priv fn bt_set_icon() -> bool needs { BtIconSys } {
+    if !bt_windows() { return true }
     let window: u64 = BtIconSys.active_window()
     if window == 0u64 {
         return false
@@ -1785,6 +1802,9 @@ priv struct BtApp {
     trusted_pick: str = "",
     /// The connection being tried from a session's form, at most one.
     tests: Vec<BtTest> = [],
+    /// The program that lists the distributions of WSL while it runs, and what it says.
+    distros: Vec<sftp.Process> = [],
+    distros_said: std.bytes.Bytes = std.bytes.Bytes.new(),
     /// The terminals being recorded.
     recordings: Vec<BtRecording> = [],
     /// The tabs as they were last written, and when to look again.
@@ -1795,6 +1815,8 @@ priv struct BtApp {
     /// When to look next for those questions.
     ask_ns: u64 = 0u64,
     icon_set: bool = false,
+    /// A copy of a server's file to open with its own program.
+    open_outside: str = "",
     /// When the backdrop moves next.
     drift_ns: u64 = 0u64,
     /// When to count again the connections of the open tunnels.
@@ -2869,6 +2891,7 @@ priv fn bt_dispatch_pane_actions(
         let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
         let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
         let is_remote: bool = app.wins[wi].model.panes[pi].is_remote
+        let far: bool = if app.wins[wi].model.panes[pi].launch is .Some(shell) { shell.id.starts_with("ssh:") } else { false }
         match move act {
             .SendBytes(bytes) => {
                 bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
@@ -2932,6 +2955,7 @@ priv fn bt_dispatch_pane_actions(
                 dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf)
             }
             .TitleChanged(raw_title) => {
+                if far && bt_remote_cwd(raw_title) is .Some(dir) { app.wins[wi].model.panes[pi].far_cwd = dir }
                 let next_title: str = bt_tab_title(dm_sanitize_title(raw_title))
                 if next_title != app.wins[wi].model.panes[pi].title {
                     app.wins[wi].model.panes[pi].title = move next_title
@@ -2940,6 +2964,7 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .CwdChanged(raw_cwd) => {
+                if far && bt_remote_cwd(raw_cwd) is .Some(dir) { app.wins[wi].model.panes[pi].far_cwd = dir }
                 if bt_decode_osc7_cwd(raw_cwd, is_windows, app.local_host) is .Some(dir) {
                     if dir != app.wins[wi].model.panes[pi].cwd {
                         app.wins[wi].model.panes[pi].cwd = dir.clone()
@@ -4183,6 +4208,8 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         // The first terminal of the tab, and then the splits.
         let lead: BtSavedNode = bt_first_saved(tab.nodes.view_of(), 0u64)
         let .Pane { shell, cwd } = lead else { continue }
+        // The list of distributions comes later.
+        if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
         let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
         // A session that was deleted, or a shell that was uninstalled.
         if idx is .None && !shell.is_empty() { continue }
@@ -4215,6 +4242,8 @@ priv fn bt_restore_splits(mut app: BtApp, win_id: u64, nodes: [BtSavedNode], at:
     let lead: BtSavedNode = bt_first_saved(nodes, middle)
     let there: Option<PaneId> = .None
     if lead is .Pane { shell, cwd } {
+        // The list of distributions comes later.
+        if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
         let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
         if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, bt_real_folder(cwd), mux, now_ns) {
             let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -4532,7 +4561,8 @@ priv fn bt_exec_action(
                     bt_show_notice(mut app, win_id, notice)
                 } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                     app.wins[wi].model.panel_title = title
-                    app.wins[wi].model.panel_rows = ["Connecting..."]
+                    app.wins[wi].model.panel_rows = [bt_quiet_row("Connecting...")]
+                    app.wins[wi].model.panel_head = BtFilesHead {}
                     app.wins[wi].model.dirty = true
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
@@ -4595,11 +4625,11 @@ priv fn bt_exec_action(
         .TrustedServers => bt_trusted_show(mut app, win_id),
         .ImportSshConfig => {
             bt_drop_browser(mut app)
-            let home: str = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
+            let home: str = bt_home()
             let found: Vec<sessions.Session> = provide { sessions.ConfigFiles.Disk() } {
                 sessions.read_ssh_config("${home}/.ssh/config", sessions.Computer {
                     home: home.clone(),
-                    user: std.sys.Env.var_non_empty("USERNAME") ?? "",
+                    user: std.sys.Env.var_non_empty(if bt_windows() { "USERNAME" } else { "USER" }) ?? "",
                     host_name: std.sys.Env.var_non_empty("COMPUTERNAME") ?? "",
                     vars: [
                         ("HOME", std.sys.Env.var_non_empty("HOME") ?? home.clone()),
@@ -4627,7 +4657,7 @@ priv fn bt_exec_action(
             if clipboard.ends_with(".json") && bt_is_file(clipboard) {
                 bt_picked(mut app, win_id, clipboard, mux, now_ns)
             } else {
-                bt_pick_show(mut app, win_id, std.sys.Env.var_non_empty("USERPROFILE") ?? "C:\\", "Choose the sessions file (.json)")
+                bt_pick_show(mut app, win_id, bt_pick_home(), "Choose the sessions file (.json)")
             }
         }
         .ExportSessions => {
@@ -4724,22 +4754,7 @@ priv fn bt_handle_msg(
         }
         .FormPress(n) => bt_form_press(mut app, win_id, n, mux, now_ns),
         .FormCancel => bt_form_cancel(mut app, win_id),
-        .FilesRow(row) => {
-            if !app.browsers.is_empty() {
-                let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                    app.wins[wi].sh.clipboard_read() ?? ""
-                } else {
-                    ""
-                }
-                if bt_file_form(app, row, clipboard) is .Some(form) {
-                    bt_open_form(mut app, win_id, form.clone())
-                    return
-                }
-                let notice: str = bt_browser_pick(mut app.browsers[0u64], row, clipboard, bt_downloads_dir(), bt_edit_folder())
-                bt_show_files(mut app, win_id, notice)
-                bt_open_remote_edit(mut app, win_id, mux, now_ns)
-            }
-        }
+        .Files(act) => bt_files_act(mut app, win_id, act, mux, now_ns),
         .SideAgent => bt_hub_show(mut app, win_id),
         .SideFiles(idx) => bt_exec_action(mut app, win_id, BtAction.Files(idx), mux, now_ns),
         .SideEdit => bt_exec_action(mut app, win_id, BtAction.EditFile, mux, now_ns),
@@ -6647,7 +6662,14 @@ priv fn bt_run_headless_demo(
                 app.wins[wi].model.side_titles = ["New Tab: PowerShell", "SSH: Web server", "SSH: Lab one", "SSH: Lab two"]
                 app.wins[wi].model.side_folders = ["", "Lab", "Lab"]
                 app.wins[wi].model.panel_title = "Web server"
-                app.wins[wi].model.panel_rows = ["In /home/demo  (click: more)", "..", "docs/", "site/", "notes.txt", "backup.tar.gz"]
+                app.wins[wi].model.panel_head = BtFilesHead { path: "/home/demo", back: true, starred: true }
+                app.wins[wi].model.panel_rows = [
+                    BtFileRow { text: "..", act: .Up, look: .Folder },
+                    BtFileRow { text: "docs/", act: .Open(0u64), look: .Folder, more: .Some(0u64) },
+                    BtFileRow { text: "site/", act: .Open(1u64), look: .Folder, more: .Some(1u64) },
+                    BtFileRow { text: "backup.tar.gz", detail: "1.4 MB", act: .Menu(2u64), more: .Some(2u64) },
+                    BtFileRow { text: "notes.txt", detail: "812 B", act: .Menu(3u64), more: .Some(3u64) },
+                ]
                 app.wins[wi].model.dirty = true
             }
         }
@@ -6699,6 +6721,7 @@ priv fn bt_run_app_inner(
     }
     if bt_find_win_idx(app.wins.view_of(), first_id) is .Some(wi) {
         if !app.is_headless && app.initial_cmd.is_empty() {
+            bt_distros_ask(mut app)
             if !bt_restore_tabs(mut app, first_id, mux, now0) { bt_show_home(mut app.wins[wi]) }
             match bt_first_run() {
                 .No => {}
@@ -6807,8 +6830,13 @@ priv fn bt_run_app_inner(
         if !app.recordings.is_empty() { bt_sweep_recordings(mut app, false) }
         bt_workspace_turn(mut app, post_ns)
         bt_test_turn(mut app, post_ns)
+        bt_distros_turn(mut app)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
+        if !app.open_outside.is_empty() {
+            if !bt_open_outside(app.open_outside) { bt_set_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
+            app.open_outside = ""
+        }
         if !app.icon_set {
             app.icon_set = bt_set_icon()
         }
@@ -7097,11 +7125,8 @@ priv fn bt_local_target(s: sessions.Session, shells: [winshells.Shell]) -> Optio
 /// Appends the SSH sessions saved by the Rust ams-term as launch targets, favourites first.
 /// The file is only read; a missing or unreadable one adds nothing.
 priv fn bt_add_saved_sessions(mut shells: Vec<winshells.Shell>, mut remote: Vec<sessions.Session>) needs { std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    if appdata.is_empty() {
-        return
-    }
-    let path: str = "${appdata}\\amstech\\ams-term\\config\\sessions.toml"
+    if bt_settings_base().is_empty() { return }
+    let path: str = bt_under(bt_config_folder(), "sessions.toml")
     let saved: Vec<sessions.Session> = try {
         sessions.parse(std.sys.Fs.read_text(path)?)?
     } catch {
@@ -7136,8 +7161,7 @@ priv fn bt_keymap_snippets(mut km: BtKeymap, list: [snippets.Snippet]) {
 
 /// The snippets saved by the Rust ams-term, or its starting set when there is no file.
 priv fn bt_load_snippets() -> Vec<snippets.Snippet> needs { std.sys.Env, std.sys.Fs, std.Log } {
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    let path: str = "${appdata}\\amstech\\ams-term\\config\\snippets.toml"
+    let path: str = bt_under(bt_config_folder(), "snippets.toml")
     let store: snippets.Store = try {
         snippets.Store.from_toml(std.sys.Fs.read_text(path)?)?
     } catch {
@@ -7269,8 +7293,8 @@ priv fn bt_file_titles(list: [sessions.Session]) -> Vec<str> {
 }
 
 priv fn bt_downloads_dir() -> str needs { std.sys.Env } {
-    let home: str = std.sys.Env.var_non_empty("USERPROFILE") ?? "."
-    "${home}\\Downloads"
+    let home: str = bt_home()
+    bt_under(if home.is_empty() { "." } else { home }, "Downloads")
 }
 
 /// Ends the connection of the file panel and hides it.
@@ -7313,7 +7337,9 @@ priv fn bt_connect_browser(mut app: BtApp, idx: u64, win_id: u64) -> str needs {
     try {
         let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["sftp", app.sessions[idx].id.clone(), "--ask", bt_ask_dir()])?
         try {
-            app.dials.push(bt_dial(proc, win_id)?)
+            let dial: BtDial = bt_dial(proc, win_id)?
+            dial.session = app.sessions[idx].id.clone()
+            app.dials.push(move dial)
             ""
         } catch {
             e => bt_dial_failed(proc, e),
@@ -7331,7 +7357,7 @@ priv fn bt_dial_failed(proc: sftp.Process, e: sftp.SftpError) -> str needs { sft
 }
 
 /// Opens the panel once the server answers, or says why it didn't.
-priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Fs } {
+priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if app.dials.is_empty() {
         return
     }
@@ -7349,6 +7375,7 @@ priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std
     if why.is_empty() {
         try {
             app.browsers.push(bt_browser_start(move dial)?)
+            bt_take_places(mut app.browsers[0u64])
             bt_show_files(mut app, win_id, "")
             return
         } catch {
@@ -7371,18 +7398,20 @@ priv fn bt_show_notice(mut app: BtApp, win_id: u64, notice: str) needs { ui.Wind
 }
 
 /// Advances the panel's transfer, updating its rows where they are.
-priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs } {
+priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
     if app.browsers.is_empty() {
         return
     }
     let changed: Option<str> = bt_browser_step(mut app.browsers[0u64])
+    if bt_search_turn(mut app.browsers[0u64], now_ns) { changed = .Some("") }
+    bt_files_follow(mut app)
     if !app.browsers[0u64].edits.is_empty() && now_ns >= app.edit_check_ns {
         let edited: Option<str> = .None
         app.edit_check_ns = now_ns + BT_EDIT_CHECK_NS
         let n: u64 = 0u64
         while n < app.browsers[0u64].edits.len() {
             let mux_id: u64 = app.browsers[0u64].edits[n].mux_id
-            if bt_agent_find(app, "t${mux_id}").is_some() {
+            if mux_id == BT_OUTSIDE || bt_agent_find(app, "t${mux_id}").is_some() {
                 n += 1u64
                 continue
             }
@@ -7408,8 +7437,7 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
     if changed is .Some(notice) {
         for i in 0u64..app.wins.len() {
             if !app.wins[i].model.panel_rows.is_empty() {
-                app.wins[i].model.panel_rows = bt_browser_titles(app.browsers[0u64], notice)
-                app.wins[i].model.dirty = true
+                bt_fill_files(mut app, i, notice)
             }
         }
     }
@@ -7417,7 +7445,7 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
 
 /// A new folder for the copy of a server's file.
 priv fn bt_edit_folder() -> str needs { std.sys.Env, std.sys.Clock } {
-    "${std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "."}\\ams-term-blood\\remote\\${std.sys.Clock.now()}"
+    bt_under(bt_scratch_dir(), "remote/${std.sys.Clock.now()}")
 }
 
 /// Opens the editor on the copy just fetched, if there is one.
@@ -7439,7 +7467,7 @@ priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns
 
 /// Whether to keep the panel: the first time it is closed with files open in the editor, since
 /// saving them would no longer reach the server.
-priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool {
+priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool needs { std.sys.Clock } {
     if app.browsers.is_empty() || app.browsers[0u64].edits.is_empty() || app.browsers[0u64].warned {
         return false
     }
@@ -7449,20 +7477,7 @@ priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool {
 }
 
 priv fn bt_files_busy(app: BtApp) -> bool {
-    !app.browsers.is_empty() && !app.browsers[0u64].transfers.is_empty()
-}
-
-/// Puts the browser's rows, under `notice`, in the panel of window `win_id`.
-priv fn bt_show_files(mut app: BtApp, win_id: u64, notice: str) {
-    if app.browsers.is_empty() {
-        return
-    }
-    let rows: Vec<str> = bt_browser_titles(app.browsers[0u64], notice)
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        app.wins[wi].model.panel_rows = move rows
-        app.wins[wi].model.panel_scroll = 0u64
-        app.wins[wi].model.dirty = true
-    }
+    !app.browsers.is_empty() && (!app.browsers[0u64].jobs.is_empty() || !app.browsers[0u64].search.is_empty())
 }
 
 priv fn bt_copy_titles(titles: [str]) -> Vec<str> {
@@ -7475,12 +7490,12 @@ priv fn bt_copy_titles(titles: [str]) -> Vec<str> {
 
 /// Our own SSH client.
 priv fn bt_ssh_program() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    bt_companion("ams-term-ssh.exe") ?? "ams-term-ssh.exe"
+    bt_companion("ams-term-ssh") ?? bt_program_file("ams-term-ssh")
 }
 
 /// Where the connections ask whether to trust a server's key, for this window to show it.
 priv fn bt_ask_dir() -> str needs { std.sys.Env } {
-    "${std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "."}\\ams-term-blood\\ask"
+    bt_under(bt_scratch_dir(), "ask")
 }
 
 /// The launch target that opens `session`, if it is an SSH one.
@@ -7496,12 +7511,9 @@ priv fn bt_ssh_target(session: sessions.Session, program: str) -> Option<winshel
 
 /// Until this app has its own config file, take the look chosen in the Rust ams-term.
 priv fn bt_import_rust_settings(mut cfg: BtConfig) needs { std.sys.Env, std.sys.Fs } {
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    if appdata.is_empty() {
-        return
-    }
+    if bt_settings_base().is_empty() { return }
     let text: str = try {
-        std.sys.Fs.read_text("${appdata}\\amstech\\ams-term\\config\\settings.toml")?
+        std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))?
     } catch {
         _ => return,
     }
@@ -7525,21 +7537,17 @@ priv fn bt_refresh_targets(mut app: BtApp) {
     }
 }
 
-priv fn bt_config_folder() -> str needs { std.sys.Env } {
-    "${std.sys.Env.var_non_empty("APPDATA") ?? ""}\\amstech\\ams-term\\config"
-}
-
 @derive(Copy, Eq, Show)
 priv enum BtFirstRun { No, First, Updated }
 
 /// Whether this version opens for the first time for this user, and notes that it did.
 priv fn bt_first_run() -> BtFirstRun needs { std.sys.Env, std.sys.Fs } {
-    let dir: str = bt_agent_dir()
+    let dir: str = bt_own_dir()
     if dir.is_empty() {
         return .No
     }
     try {
-        let path: str = "${dir}\\welcomed"
+        let path: str = bt_under(dir, "welcomed")
         let known: bool = std.sys.Fs.exists(path)?
         if known {
             let seen: str = std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of()).trim().clone()
@@ -7659,10 +7667,9 @@ priv fn bt_reload_sessions(mut app: BtApp) needs { std.sys.Env, std.sys.Fs, std.
 }
 
 priv fn bt_config_file(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    let folder: str = "${appdata}\\amstech\\ams-term\\config"
+    let folder: str = bt_config_folder()
     try { std.sys.Fs.make_dir_all(folder)? } catch { _ => {} }
-    "${folder}\\${name}"
+    bt_under(folder, name)
 }
 
 /// A row of the "manage sessions" palette. Row 0 is always a header. Step 1 chooses a session,
@@ -7800,7 +7807,7 @@ priv fn bt_manage_show(mut app: BtApp, win_id: u64, step: u8, move rows: Vec<str
     }
 }
 
-/// `name`, a program of ours: beside this program, else where `install.ps1` puts it.
+/// `name`, a program of ours: beside this program, else where the installer puts it.
 priv fn bt_companion(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let candidates: Vec<str> = []
     let own: str = try { std.sys.Process.self_path()? } catch { _ => "" }
@@ -7811,10 +7818,14 @@ priv fn bt_companion(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, 
         }
     }
     if cut > 0u64 {
-        candidates.push("${own[0u64..cut]}\\${name}")
+        candidates.push(bt_under(own[0u64..cut].clone(), bt_program_file(name)))
     }
-    let local: str = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? ""
-    candidates.push("${local}\\Programs\\ams-term-blood\\${name}")
+    if bt_windows() {
+        candidates.push(bt_under(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "Programs/ams-term-blood/${bt_program_file(name)}"))
+    } else {
+        candidates.push(bt_under(bt_home(), ".local/bin/$name"))
+        candidates.push("/usr/bin/$name")
+    }
     for candidate in candidates {
         let found: bool = try { std.sys.Fs.exists(candidate)? } catch { _ => false }
         if found {
@@ -7822,6 +7833,12 @@ priv fn bt_companion(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, 
         }
     }
     .None
+}
+
+/// Where choosing a file starts.
+priv fn bt_pick_home() -> str needs { std.sys.Env } {
+    let home: str = bt_home()
+    if !home.is_empty() { home } else if bt_windows() { "C:\\" } else { "/" }
 }
 
 /// Opens the editor. A file path on the clipboard opens at once; otherwise the palette shows
@@ -7838,7 +7855,7 @@ priv fn bt_edit_file(mut app: BtApp, win_id: u64, beside: bool, mux: view BtMux,
         bt_open_editor(mut app, win_id, path, beside, mux, now_ns)
         return
     }
-    let home: str = std.sys.Env.var_non_empty("USERPROFILE") ?? "C:\\"
+    let home: str = bt_pick_home()
     app.pick_beside = beside
     bt_pick_show(mut app, win_id, home, "")
 }
@@ -7848,8 +7865,8 @@ priv const BT_EDITOR_BESIDE_PT: f32 = 640.0
 
 /// Opens `path` in a tab or, with `beside`, in half of the focused terminal when there is room.
 priv fn bt_open_editor(mut app: BtApp, win_id: u64, path: str, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let .Some(program) = bt_companion("ams-term-edit.exe") else {
-        bt_show_notice(mut app, win_id, "ams-term-edit.exe was not found next to ams-term")
+    let .Some(program) = bt_companion("ams-term-edit") else {
+        bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-edit")} was not found next to ams-term")
         return
     }
     // A one-off launch target: it is not offered in the palette or the sidebar.
@@ -7935,10 +7952,10 @@ priv fn bt_pick_row(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now_
         bt_pick_show(mut app, win_id, bt_local_parent(dir), "")
     } else {
         let name: str = app.pick_names[row - 2u64].clone()
-        if name.ends_with("\\") {
-            bt_pick_show(mut app, win_id, bt_local_join(dir, name[0u64..name.len() - 1u64].clone()), "")
+        if name.ends_with("\\") || name.ends_with("/") {
+            bt_pick_show(mut app, win_id, bt_under(dir, name[0u64..name.len() - 1u64].clone()), "")
         } else {
-            bt_picked(mut app, win_id, bt_local_join(dir, name), mux, now_ns)
+            bt_picked(mut app, win_id, bt_under(dir, name), mux, now_ns)
         }
     }
 }

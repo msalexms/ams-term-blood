@@ -3,7 +3,7 @@
 namespace amstermssh
 
 @derive(std.Eq, std.Copy)
-enum Mode { Shell, Files, Tunnel, Test }
+enum Mode { Shell, Files, Command, Tunnel, Test }
 
 /// What the person has been asked.
 enum Asking {
@@ -41,6 +41,8 @@ struct Run {
     asking: Asking
     typed: std.bytes.Bytes
     terminal: bool
+    /// What to run, for `Command`.
+    command: str
     /// Where questions are left for ams-term's window, or nothing.
     ask_dir: str
     cols: u32
@@ -111,6 +113,7 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
         asking: .Nothing
         typed: std.bytes.Bytes.new()
         terminal
+        command: ""
         ask_dir: ask_dir.clone()
         cols: cols.to_u32()
         rows: rows.to_u32()
@@ -185,7 +188,7 @@ fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.
                 .Err(why) => {
                     if why is .Closed {
                         keys_open = false
-                        if r.channel is .Some(id) { if r.mode != .Shell { r.last_client_finish(id)? } }
+                        if r.channel is .Some(id) { if r.mode != .Shell && r.mode != .Command { r.last_client_finish(id)? } }
                         if r.mode == .Files && r.channel is .None { r.done = true }
                     }
                     break
@@ -264,6 +267,7 @@ priv fn Run.key_bytes(mut r: Run, bytes: [u8]) needs { std.sys.Random, std.sys.S
             for b in bytes { if b == 3 { r.finish(0)? } }
             return
         }
+        if r.mode == .Command { return }
         if r.channel is .Some(id) { r.route.clients[r.route.last()].send(id, bytes)? }
         return
     }
@@ -349,7 +353,12 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
             if r.mode == .Shell { r.shown.push_bytes(bytes.view_of()) } else { show(std.text.from_utf8_lossy(bytes.view_of())) }
         },
         .Refused { request, .. } => {
-            if request == "shell" || request == "subsystem" { fail lost(if request == "shell" { "the server gives no shell" } else { "the server has no SFTP" }) }
+            match request {
+                "shell" => fail lost("the server gives no shell"),
+                "subsystem" => fail lost("the server has no SFTP"),
+                "exec" => fail lost("the server runs no commands"),
+                _ => {},
+            }
             if request == "auth-agent-req@openssh.com" { tell("The server doesn't take our ssh-agent.") }
             if request == "pty-req" { tell("The server gives no terminal: some programs won't work well.") }
         },
@@ -390,6 +399,13 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
         .Files => {
             let id: u32 = r.route.clients[last].open_session()?
             r.route.clients[last].subsystem(id, "sftp")?
+            r.channel = .Some(id)
+        },
+        .Command => {
+            let id: u32 = r.route.clients[last].open_session()?
+            r.route.clients[last].exec(id, r.command)?
+            // Nobody writes to it.
+            r.route.clients[last].finish(id)?
             r.channel = .Some(id)
         },
         .Shell => {

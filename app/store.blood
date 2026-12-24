@@ -186,8 +186,8 @@ priv fn bt_export_sessions(folder: str, list: [sessions.Session]) -> str needs {
     }
     try {
         let name: str = bt_free_name(folder, "ams-term-sessions.json")?
-        std.sys.Fs.write("${folder}\\${name}", std.bytes.of_str(sessions.to_json(list)))?
-        "Exported ${list.len()} sessions to ${folder}\\${name} (no passwords)"
+        std.sys.Fs.write(bt_under(folder, name), std.bytes.of_str(sessions.to_json(list)))?
+        "Exported ${list.len()} sessions to ${bt_under(folder, name)} (no passwords)"
     } catch {
         _ => "Could not write to ${folder}",
     }

@@ -15,8 +15,8 @@ pub enum BtFormFor {
     /// The values that snippet number `n` asks for.
     Snippet { n: u64 },
     SnippetEdit { id: str },
-    /// What row `row` of the file panel needs: a name, or a file of this computer.
-    FileRow { row: u64 },
+    /// What the file panel needs to do `act`: a name, a folder or the permissions.
+    File { act: BtFileAct },
 }
 
 @derive(Eq, Show)

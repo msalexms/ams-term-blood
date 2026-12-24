@@ -6,27 +6,12 @@
 param([string]$Python = 'python', [string]$Exe = "$PSScriptRoot\..\ams-term.exe", [string]$Shots)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-Add-Type @"
-using System; using System.Runtime.InteropServices;
-public static class Win {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
-  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
-}
-"@
+. "$PSScriptRoot\..\gui-lib.ps1"
 [void][Win]::SetProcessDPIAware()
 $utf8 = New-Object Text.UTF8Encoding($false)
 $root = Join-Path $env:TEMP ("ams-term-ssh-" + [guid]::NewGuid().ToString('N'))
 $run = "$root\server"; $remote = "$run\root"; $config = "$root\appdata\amstech\ams-term\config"
-New-Item -ItemType Directory -Force $config, "$root\home\Downloads", "$root\local", "$root\appdata\ams-term-blood", "$remote\docs" | Out-Null
+New-Item -ItemType Directory -Force $config, "$root\home\Downloads", "$root\home\Desktop", "$root\local", "$root\appdata\ams-term-blood", "$remote\docs" | Out-Null
 [IO.File]::WriteAllText("$remote\hola.txt", "uno`n", $utf8)
 [IO.File]::WriteAllText("$remote\docs\dentro.txt", "dentro`n", $utf8)
 [IO.File]::WriteAllText("$root\appdata\ams-term-blood\agent-mode", 'full', $utf8)
@@ -41,54 +26,24 @@ function Start-Server {
 # A venv's python starts another one, so the whole tree goes.
 function Stop-Server { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($server.Id)" | Where-Object Name -like 'python*' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
 
-$script:failed = 0
-function Check([string]$what, [scriptblock]$ok) {
-    for ($i = 0; $i -lt 60; $i++) { if (& $ok) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }
-    Write-Host "FAIL  $what" -ForegroundColor Red; $script:failed++
-    Shot "fail$($script:failed)"
-}
-function Focus {
-    $app.Refresh(); $h = $app.MainWindowHandle
-    if ([Win]::GetForegroundWindow() -ne $h) {
-        [Win]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); [void][Win]::SetForegroundWindow($h); [Win]::keybd_event(0x12, 0, 2, [IntPtr]::Zero)
-        Start-Sleep -Milliseconds 300
-    }
-    if ([Win]::GetForegroundWindow() -ne $h) { throw 'the test window lost focus; stopped without typing' }
-}
-function Keys([string]$text) { Focus; [Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 700 }
-# Writes over the field with the focus, and in the next one after a Tab.
-function Fill([string]$text) { Keys '{END}{BACKSPACE 60}'; if ($text) { Keys ($text -replace '([+^%~(){}\[\]])', '{$1}') } }
-function Palette([string]$command) {
-    Focus
-    foreach ($k in 0x11, 0x10, 0x50) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
-    foreach ($k in 0x50, 0x10, 0x11) { [Win]::keybd_event($k, 0, 2, [IntPtr]::Zero) }
-    Start-Sleep -Milliseconds 600
-    Keys $command; Keys '{ENTER}'
-}
-function Shot([string]$name) {
-    if (-not $Shots) { return }
-    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
-    $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)
-    $dc = $g.GetHdc(); [void][Win]::PrintWindow($app.MainWindowHandle, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
-    $b.Save("$Shots\$name.png"); $b.Dispose()
-}
-# Clicks a row of the file panel. The panel starts lower when there is a tab bar.
-function Row([int]$n, [switch]$Tabs) {
+# Clicks the file panel, `$right` and `$y` points from the top right corner of the window.
+function Panel([double]$right, [double]$y) {
     Focus
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    $y = 80 + 28 * $n; if ($Tabs) { $y += 38 }
-    [void][Win]::SetCursorPos($r.R - 230 * $s, $r.T + $y * $s); Start-Sleep -Milliseconds 150
-    [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
-    Start-Sleep -Milliseconds 900
+    Click ($r.R - $r.L - $right * $s) ($y * $s); Start-Sleep -Milliseconds 400
 }
-# The row of a name in the listing of the server's top folder: folders first, both by name.
-function RowOf([string]$name) {
-    $all = @(Get-ChildItem $remote -Directory | Sort-Object Name) + @(Get-ChildItem $remote -File | Sort-Object Name)
-    2 + [array]::IndexOf(@($all.Name), $name)
+# A row, counted after the tools and the path; `-Menu` is the button at its end.
+function Row([int]$n, [switch]$Menu) { Panel $(if ($Menu) { 28 } else { 230 }) (136 + 28 * $n) }
+function Tool([string]$name) { Panel (@{ back = 286; up = 226; reload = 196; star = 90; places = 60; more = 30 }[$name]) 81 }
+# The row of a name in the listing of a folder of the server: folders first, both by name. Listing
+# again takes away what the panel was saying above.
+function RowOf([string]$name, [string]$in = '') {
+    Tool 'reload'
+    $all = @(Get-ChildItem "$remote\$in" -Directory | Sort-Object Name) + @(Get-ChildItem "$remote\$in" -File | Sort-Object Name)
+    [array]::IndexOf(@($all.Name), $name) + $(if ($in) { 1 } else { 0 })
 }
 function Typed { if (Test-Path "$run\typed.txt") { [IO.File]::ReadAllText("$run\typed.txt") } else { '' } }
-function Title { $app.Refresh(); $app.MainWindowTitle }
 
 $savedText = if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText() }
 $mouse = [Windows.Forms.Cursor]::Position
@@ -109,23 +64,43 @@ try {
 
     # The file panel, with the mouse.
     Palette 'Files: Real'; Shot 'connecting'; Start-Sleep -Seconds 2; Shot 'panel'
-    Row 0; Row 2; Shot 'new-folder'; Fill 'nueva'; Keys '{ENTER}'
+    Tool 'more'; Shot 'here'; Row 1; Shot 'new-folder'; Fill 'nueva'; Keys '{ENTER}'
     Check 'the panel makes a folder' { Test-Path "$remote\nueva" }
     [IO.File]::WriteAllText("$root\home\subir.txt", ("linea`n" * 100000), $utf8)
-    Set-Clipboard "$root\home\subir.txt"
-    Row 0; Row 1; Keys '{ENTER}'
+    Tool 'more'; Row 3; Answer-Dialog "$root\home\subir.txt"
     Check 'the panel uploads a file' { (Test-Path "$remote\subir.txt") -and (Get-Item "$remote\subir.txt").Length -eq 600000 }
     Start-Sleep -Seconds 1; Shot 'uploaded'
-    Row (RowOf 'subir.txt'); Row 2
+    Row (RowOf 'subir.txt'); Shot 'file-menu'; Row 3
     Check 'the panel downloads a file' { (Test-Path "$root\home\Downloads\subir.txt") -and (Get-FileHash "$root\home\Downloads\subir.txt").Hash -eq (Get-FileHash "$root\home\subir.txt").Hash }
     Start-Sleep -Seconds 1
-    Row (RowOf 'subir.txt'); Row 3; Fill 'otro.txt'; Keys '{ENTER}'
+    Row (RowOf 'subir.txt'); Row 9; Fill 'otro.txt'; Keys '{ENTER}'
     Check 'the panel renames a file' { (Test-Path "$remote\otro.txt") -and -not (Test-Path "$remote\subir.txt") }
-    Row (RowOf 'otro.txt'); Row 4; Row 1
+    Row (RowOf 'otro.txt'); Row 7
+    Check 'the panel duplicates a file' { (Test-Path "$remote\otro copy.txt") -and (Get-Item "$remote\otro copy.txt").Length -eq 600000 }
+    Start-Sleep -Seconds 1
+    # Cut, and pasted inside a folder from the menu of the folder.
+    Row (RowOf 'otro copy.txt'); Row 5; Tool 'reload'; Shot 'cut'; Row (2 + [array]::IndexOf(@((Get-ChildItem $remote -Directory | Sort-Object Name).Name), 'nueva')) -Menu; Shot 'folder-menu'; Row 6
+    Check 'cutting and pasting moves a file' { (Test-Path "$remote\nueva\otro copy.txt") -and -not (Test-Path "$remote\otro copy.txt") }
+    Start-Sleep -Seconds 1
+    # A folder comes down with what it has.
+    Row (RowOf 'nueva') -Menu; Row 2
+    Check 'the panel downloads a folder' { Test-Path "$root\home\Downloads\nueva\otro copy.txt" }
+    Start-Sleep -Seconds 1
+    Row (RowOf 'nueva') -Menu; Row 12; Shot 'delete-folder'; Row 3
+    Check 'the panel deletes a folder with what it has' { -not (Test-Path "$remote\nueva") }
+    Row (RowOf 'docs'); Shot 'docs'; Tool 'star'; Tool 'back'; Tool 'places'; Shot 'places'
+    Check 'a folder is kept in the bookmarks' { (Test-Path "$root\appdata\ams-term-blood\files.txt") -and [IO.File]::ReadAllText("$root\appdata\ams-term-blood\files.txt") -match '/docs' }
+    Tool 'places'
+    Row (RowOf 'otro.txt'); Row 13; Row 1
     Check 'delete asks first' { Test-Path "$remote\otro.txt" }
-    Palette 'Files: Real'; Start-Sleep -Seconds 2
-    Row (RowOf 'otro.txt'); Row 4; Row 2
+    Row (RowOf 'otro.txt'); Row 13; Row 2
     Check 'the panel deletes a file' { -not (Test-Path "$remote\otro.txt") }
+
+    # The menu of the folder has "Search..." after the uploads.
+    Tool 'more'; Row 5; Fill "it's"; Shot 'search'; Keys '{ENTER}'
+    Check 'the server is asked to search' { (Test-Path "$run\command.txt") -and [IO.File]::ReadAllText("$run\command.txt").Contains("grep -nIF -e 'it'\''s'") }
+    Start-Sleep -Seconds 1; Shot 'found'; Row 3; Start-Sleep -Milliseconds 500; Shot 'found-file'
+    Tool 'back'
 
     # Editing a file of the server.
     Palette 'Files: Real'; Start-Sleep -Seconds 2

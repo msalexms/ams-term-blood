@@ -1,0 +1,51 @@
+/// Where things are on this computer: on Windows where the Rust ams-term has them, elsewhere in
+/// the folders of the XDG specification.
+namespace amsterm
+
+priv fn bt_windows() -> bool { std.os.target() is .Windows }
+
+/// `rel`, written with `/`, under `dir`.
+priv fn bt_under(dir: str, rel: str) -> str { bt_under_in(bt_windows(), dir, rel) }
+
+priv fn bt_under_in(windows: bool, dir: str, rel: str) -> str {
+    if !windows { return if dir.ends_with("/") { "$dir$rel" } else { "$dir/$rel" } }
+    let own: str = rel.replace("/", "\\")
+    if dir.ends_with("\\") || dir.ends_with("/") { "$dir$own" } else { "$dir\\$own" }
+}
+
+/// The folder of the user, `""` if nobody says.
+priv fn bt_home() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(if bt_windows() { "USERPROFILE" } else { "HOME" }) ?? ""
+}
+
+/// A folder of the XDG specification, which ignores a relative one.
+priv fn bt_xdg(name: str, usual: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty(name) is .Some(dir) { if dir.starts_with("/") { return dir.clone() } }
+    let home: str = bt_home()
+    if home.is_empty() { "" } else { bt_under(home, usual) }
+}
+
+/// Where programs keep their settings, `""` if nobody says.
+priv fn bt_settings_base() -> str needs { std.sys.Env } {
+    if bt_windows() { std.sys.Env.var_non_empty("APPDATA") ?? "" } else { bt_xdg("XDG_CONFIG_HOME", ".config") }
+}
+
+/// What only this program writes: how it was left, bookmarks and agent access.
+priv fn bt_own_dir() -> str needs { std.sys.Env } {
+    let base: str = bt_settings_base()
+    if base.is_empty() { "" } else { bt_under(base, "ams-term-blood") }
+}
+
+/// Sessions, snippets and known servers, shared with the Rust ams-term.
+priv fn bt_config_folder() -> str needs { std.sys.Env } {
+    bt_under(bt_settings_base(), if bt_windows() { "amstech/ams-term/config" } else { "ams-term" })
+}
+
+/// Files that can be lost: copies of remote files and the questions of the connections.
+priv fn bt_scratch_dir() -> str needs { std.sys.Env } {
+    let base: str = if bt_windows() { std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "" } else { bt_xdg("XDG_CACHE_HOME", ".cache") }
+    bt_under(if base.is_empty() { "." } else { base }, "ams-term-blood")
+}
+
+/// The file of a program of ours.
+priv fn bt_program_file(name: str) -> str { if bt_windows() { "$name.exe" } else { name.clone() } }
