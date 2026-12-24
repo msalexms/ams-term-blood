@@ -25,8 +25,12 @@ jobs:
         run: python3 build.py build --dev --out out
       - name: Window
         run: |
-          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core
-          bash linux/gui-test.sh out/ams-term shots
+          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool xclip imagemagick openssh-server mesa-vulkan-drivers fonts-dejavu-core
+          # Installed, as somebody would use it.
+          bash linux/install.sh out
+          grep '^Exec' ~/.local/share/applications/ams-term-blood.desktop
+          bash linux/gui-test.sh ~/.local/bin/ams-term-blood shots
+          bash linux/install.sh --uninstall && ! ls ~/.local/bin/ams-term-blood ~/.local/lib/ams-term-blood 2>/dev/null
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:
