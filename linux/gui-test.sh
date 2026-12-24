@@ -82,9 +82,9 @@ typed "env > $root/ssh.txt"; keys Return
 check 'a terminal of the server' grep -qs "^SSH_CONNECTION=127.0.0.1 .* $port" "$root/ssh.txt"
 shot ssh
 palette 'Files: Real'; sleep 2; shot files
-# The menu of the panel, its second row. The folder is made where the server starts: the real home of this user.
+# The menu of the panel, its first row. The folder is made where the server starts: the real home of this user.
 made=$(getent passwd "$(id -u)" | cut -d: -f6)/ams-term-gui-$$
-xdotool mousemove 1147 200 click 1; sleep .6; keys Down Return; typed "$(basename "$made")"; shot new-folder; keys Return
+xdotool mousemove 1147 200 click 1; sleep .6; xdotool mousemove 920 285 click 1; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
 check 'the file panel makes a folder on the server' test -d "$made"
 rmdir "$made" 2>/dev/null
 check 'it is still running' kill -0 $app
