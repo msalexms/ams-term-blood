@@ -1802,6 +1802,9 @@ priv struct BtApp {
     trusted_pick: str = "",
     /// The connection being tried from a session's form, at most one.
     tests: Vec<BtTest> = [],
+    /// The program that lists the distributions of WSL while it runs, and what it says.
+    distros: Vec<sftp.Process> = [],
+    distros_said: std.bytes.Bytes = std.bytes.Bytes.new(),
     /// The terminals being recorded.
     recordings: Vec<BtRecording> = [],
     /// The tabs as they were last written, and when to look again.
@@ -4202,6 +4205,8 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         // The first terminal of the tab, and then the splits.
         let lead: BtSavedNode = bt_first_saved(tab.nodes.view_of(), 0u64)
         let .Pane { shell, cwd } = lead else { continue }
+        // The list of distributions comes later.
+        if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
         let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
         // A session that was deleted, or a shell that was uninstalled.
         if idx is .None && !shell.is_empty() { continue }
@@ -4234,6 +4239,8 @@ priv fn bt_restore_splits(mut app: BtApp, win_id: u64, nodes: [BtSavedNode], at:
     let lead: BtSavedNode = bt_first_saved(nodes, middle)
     let there: Option<PaneId> = .None
     if lead is .Pane { shell, cwd } {
+        // The list of distributions comes later.
+        if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
         let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
         if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, bt_real_folder(cwd), mux, now_ns) {
             let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -6711,6 +6718,7 @@ priv fn bt_run_app_inner(
     }
     if bt_find_win_idx(app.wins.view_of(), first_id) is .Some(wi) {
         if !app.is_headless && app.initial_cmd.is_empty() {
+            bt_distros_ask(mut app)
             if !bt_restore_tabs(mut app, first_id, mux, now0) { bt_show_home(mut app.wins[wi]) }
             match bt_first_run() {
                 .No => {}
@@ -6817,6 +6825,7 @@ priv fn bt_run_app_inner(
         if !app.recordings.is_empty() { bt_sweep_recordings(mut app, false) }
         bt_workspace_turn(mut app, post_ns)
         bt_test_turn(mut app, post_ns)
+        bt_distros_turn(mut app)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
         if !app.open_outside.is_empty() {

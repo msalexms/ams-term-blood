@@ -1,0 +1,55 @@
+/// The distributions of WSL, each a shell of its own. Windows takes a moment to list them, so they
+/// are asked for once the window is open.
+namespace amsterm
+
+/// Whether `name` can be one: what `wsl.exe` says when it fails comes the same way.
+priv fn bt_is_distro(name: str) -> bool {
+    for i in 0u64..name.len() {
+        let b: u8 = std.text.ascii_lower(name.byte(i))
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || (b == '-' && i > 0u64)) { return false }
+    }
+    // Those of Docker are not to work in.
+    !name.is_empty() && !name.starts_with("docker-desktop")
+}
+
+/// Puts a distribution after the plain "WSL", if there is WSL and it is not there yet.
+priv fn bt_add_distro(mut shells: Vec<winshells.Shell>, name: str) {
+    if !bt_is_distro(name) || bt_shell_by_id(shells.view_of(), "wsl:$name").is_some() { return }
+    let .Some(at) = bt_shell_by_id(shells.view_of(), "wsl") else { return }
+    let own = winshells.Shell { id: "wsl:$name", label: "WSL: $name", program: shells[at].program.clone(), args: ["-d", name.clone()] }
+    let out = Vec.new<winshells.Shell>()
+    let last: u64 = at
+    for i in at..shells.len() { if shells[i].id.starts_with("wsl:") { last = i } }
+    for i in 0u64..shells.len() {
+        out.push(shells[i].clone())
+        if i == last { out.push(own.clone()) }
+    }
+    shells = move out
+}
+
+/// Asks Windows for the list.
+priv fn bt_distros_ask(mut app: BtApp) needs { sftp.WinPipeSys } {
+    if !bt_windows() { return }
+    let .Some(at) = bt_shell_by_id(app.shells.view_of(), "wsl") else { return }
+    let program: str = app.shells[at].program.clone()
+    try { app.distros.push(sftp.Process.spawn(program, ["-l", "-q"])?) } catch { _ => {} }
+}
+
+/// Adds the distributions once they are known.
+priv fn bt_distros_turn(mut app: BtApp) needs { sftp.WinPipeSys } {
+    if app.distros.is_empty() { return }
+    let proc: sftp.Process = app.distros[0u64]
+    let ended: bool = false
+    provide { sftp.Stream.Process(proc) } {
+        for _ in 0u64..4u64 {
+            let ready: bool = try { sftp.Stream.ready()? } catch { _ => { ended = true; false } }
+            if !ready { break }
+            let _ = try { sftp.Stream.read_some(mut app.distros_said)? } catch { _ => 0u64 }
+        }
+    }
+    if !ended { return }
+    proc.close()
+    app.distros.truncate(0u64)
+    for name in winshells.parse_wsl_distros(app.distros_said.view_of()) { bt_add_distro(mut app.shells, name) }
+    bt_refresh_targets(mut app)
+}
