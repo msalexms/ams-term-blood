@@ -2,7 +2,12 @@
 # Drives the real window on a virtual screen, with a throwaway profile. About a minute.
 #   linux/gui-test.sh ./ams-term SHOTS
 # Needs xvfb, openbox, xdotool, xclip, imagemagick, openssh-server and a Vulkan driver (mesa-vulkan-drivers has one that needs no card).
+# With gnome-keyring, dbus and sudo without a password it also saves the password of a server: it
+# makes a user for that, and takes it away at the end.
 set -u
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -z "${AMS_TERM_BUS:-}" ]; then
+  command -v dbus-run-session >/dev/null && AMS_TERM_BUS=1 exec dbus-run-session -- bash "$0" "$@"
+fi
 exe=$(realpath "$1"); shots=$(realpath -m "$2"); mkdir -p "$shots"
 root=$(mktemp -d); mkdir -p "$root/home" "$root/run"; chmod 700 "$root/run"
 failed=0
@@ -10,8 +15,14 @@ unset WAYLAND_DISPLAY
 export DISPLAY=:97 HOME=$root/home XDG_CONFIG_HOME=$root/home/.config XDG_DATA_HOME=$root/home/.local/share XDG_RUNTIME_DIR=$root/run SHELL=/bin/bash
 Xvfb $DISPLAY -screen 0 1280x800x24 >/dev/null 2>&1 & xvfb=$!
 sleep 1; openbox >/dev/null 2>&1 & wm=$!
-trap 'kill $app $sshd $wm $xvfb 2>/dev/null; rm -rf "$root"' EXIT
-app= sshd=
+app= sshd= locked= user=
+end() {
+  kill $app $sshd $wm $xvfb 2>/dev/null
+  [ -n "$locked" ] && sudo kill "$(sudo cat "$root/locked.pid")"
+  [ -n "$user" ] && sudo userdel -r "$user" 2>/dev/null
+  sudo -n rm -rf "$root" 2>/dev/null || rm -rf "$root"
+}
+trap end EXIT
 
 # A server of this same user, with keys to throw away.
 port=20222; server=$root/server; config=$XDG_CONFIG_HOME/ams-term; mkdir -p "$server" "$config"; chmod 700 "$server"
@@ -38,6 +49,16 @@ username = "$(id -un)"
 auth_method = "key_file"
 key_path = '$server/id'
 EOF
+# Another one that asks for the password of a user made for this.
+if command -v gnome-keyring-daemon >/dev/null && sudo -n true 2>/dev/null; then
+  printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+  user=amsterm$$ secret=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  sudo useradd -m -s /bin/bash "$user" && echo "$user:$secret" | sudo chpasswd
+  sed -e 's/^Port .*/Port 20223/' -e 's/^PasswordAuthentication .*/PasswordAuthentication yes/' -e 's/^UsePAM .*/UsePAM yes/' -e "s|^PidFile .*|PidFile $root/locked.pid|" \
+    -e '/^AuthorizedKeysFile/d' "$server/config" > "$server/locked"
+  sudo mkdir -p /run/sshd; sudo /usr/sbin/sshd -f "$server/locked" -E "$root/locked.log" && locked=1
+  printf '\n[[sessions]]\nid = "r2"\nname = "Locked"\nhost = "127.0.0.1"\nport = 20223\nusername = "%s"\nauth_method = "password"\n' "$user" >> "$config/sessions.toml"
+fi
 printf 'uno\n' > "$HOME/note.txt"
 check() { # NAME COMMAND... : up to ten seconds
   local name=$1; shift
@@ -68,11 +89,32 @@ shot split
 keys ctrl+k; shot palette; keys Escape
 keys ctrl+comma; shot settings; keys Escape; keys Escape
 
+# The right button: over the terminal it pastes, and with Shift, and over a tab, it opens a menu.
+printf 'echo right > ~/right.txt' | xclip -selection clipboard
+xdotool mousemove 760 560 click 3; sleep .6; keys Return
+check 'the right button pastes' grep -q right "$HOME/right.txt"
+before=$(pgrep -c -P $app)
+xdotool mousemove 760 400 keydown shift click 3 keyup shift; sleep .6; shot menu
+keys Down Down Down Down Down Return; sleep 1
+check 'its menu splits the terminal' sh -c "[ \$(pgrep -c -P $app) -gt $before ]"
+
 printf %s "$HOME/note.txt" | xclip -selection clipboard
 palette 'Edit File'; sleep 2
 keys End; typed ' dos'; keys ctrl+s; shot editor
 check 'the editor opens the path on the clipboard and saves' grep -qx 'uno dos' "$HOME/note.txt"
 keys ctrl+q
+
+if [ -n "$locked" ]; then
+  # The password is written in the form of the session, and then nothing asks for it.
+  xdotool mousemove 230 498 click 3; sleep .6; shot session-menu
+  keys Down Down Down Down Down Down Return; sleep .6
+  keys Tab Tab Tab Tab Tab Tab Tab; typed "$secret"; shot session-form; keys Return; sleep 2
+  keys ctrl+Return; sleep 2; shot locked
+  check 'the password is in the keyring' sh -c "[ \"\$(secret-tool lookup service ams-term username r2)\" = '$secret' ]"
+  typed 'id -un > ~/in.txt'; keys Return
+  check 'and the server is entered with it' sudo grep -qx "$user" "/home/$user/in.txt"
+  shot locked-in
+fi
 
 palette 'SSH: Real'; sleep 2; shot trust
 check 'a new server is not trusted by itself' sh -c "! grep -qs '127.0.0.1:$port' '$config/known_hosts.toml'"
