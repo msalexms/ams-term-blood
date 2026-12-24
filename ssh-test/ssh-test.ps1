@@ -44,7 +44,7 @@ function RowOf([string]$name, [string]$in = '') {
     $all = @(Get-ChildItem "$remote\$in" -Directory | Sort-Object Name) + @(Get-ChildItem "$remote\$in" -File | Sort-Object Name)
     [array]::IndexOf(@($all.Name), $name) + $(if ($in) { 1 } else { 0 })
 }
-function Typed { if (Test-Path "$run\typed.txt") { [IO.File]::ReadAllText("$run\typed.txt") } else { '' } }
+function Typed { if (Test-Path "$run\typed.txt") { $(try { [IO.File]::ReadAllText("$run\typed.txt") } catch [IO.IOException] { '' }) } else { '' } }
 
 # A path of the server, clicked on the fourth line, where it was typed.
 function Test-Link {
@@ -60,6 +60,10 @@ function Test-Link {
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     Focus; Drop-File "$root\home\soltado $([char]0xF1).txt" ($r.R - $r.L - 150 * $s) (400 * $s); Shot 'dropped-there'
     Check 'a file dropped on the panel is uploaded' { @(Get-ChildItem $remote -Recurse -Filter 'soltado*').Count -eq 1 }
+    function Servers { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-ssh.exe'" | Where-Object CommandLine -match 'shell"? "?r1').Count }
+    $before = Servers
+    Click (400 * $s) (300 * $s); Keys '^+d'; Start-Sleep -Seconds 1; Shot 'split-there'
+    Check 'half of a terminal of the server is on the server too' { $before -ge 1 -and (Servers) -eq $before + 1 }
 }
 
 $savedText = if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText() }

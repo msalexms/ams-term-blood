@@ -1,0 +1,35 @@
+namespace amsterm
+
+priv fn art_rects(mut ws: LyWorkspace, shape: BtShape) -> str {
+    assert ly_arrange(mut ws, shape)
+    assert lyt_is_compact_tree(ws.tabs[ws.active])
+    let out: Vec<str> = []
+    for p in ly_compute_rects(ws, LyRect { x: 0.0, y: 0.0, w: 600.0, h: 600.0 }, 0.0).panes {
+        out.push("${ly_pane_raw(p.pane)}:${(p.rect.x + 0.5).to_u32()},${(p.rect.y + 0.5).to_u32()} ${(p.rect.w + 0.5).to_u32()}x${(p.rect.h + 0.5).to_u32()}")
+    }
+    std.text.join(out, " ")
+}
+
+test "the panes of a tab take a shape without losing any" {
+    let (ws, _first): (LyWorkspace, PaneId) = ly_workspace_new()
+    assert !ly_arrange(mut ws, .Columns)
+    let _ = ly_split(mut ws, .Vertical)
+    let a: str = art_rects(mut ws, .Columns)
+    assert a == "1:0,0 300x600 2:300,0 300x600"
+    let _ = ly_split(mut ws, .Vertical)
+    let kept: PaneId = ws.tabs[0u64].focused
+    let b: str = art_rects(mut ws, .Columns)
+    assert b == "1:0,0 200x600 2:200,0 200x600 3:400,0 200x600"
+    let c: str = art_rects(mut ws, .Rows)
+    assert c == "1:0,0 600x200 2:0,200 600x200 3:0,400 600x200"
+    let d: str = art_rects(mut ws, .Grid)
+    assert d == "1:0,0 300x300 2:0,300 300x300 3:300,0 300x600"
+    assert ws.tabs[0u64].focused == kept
+}
+
+test "how many go in each column" {
+    assert bt_shape_columns(.Grid, 4u64) == [2u64, 2u64]
+    assert bt_shape_columns(.Grid, 5u64) == [2u64, 2u64, 1u64]
+    assert bt_shape_columns(.Rows, 3u64) == [3u64]
+    assert bt_shape_columns(.Columns, 2u64) == [1u64, 1u64]
+}

@@ -45,6 +45,7 @@ try {
     Check 'the mouse places the cursor in the editor' { (Text "$root\home\notes.txt") -eq "yone`ntwo`nxthree`nfour`n" }
     Keys '^q'
     Check 'closing it goes back to the terminal' { @(Editors).Count -eq 0 }
+    Check 'where the file was left is remembered' { (Read-Config 'editor-places.txt') -match "^1`t.*notes\.txt" }
 
     Keys 'cls & echo notes.txt:2{ENTER}'; Follow
     if ($Shots) { Shot 'link-relative' }

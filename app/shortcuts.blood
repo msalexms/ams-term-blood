@@ -48,6 +48,7 @@ priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
         .FocusUp => "goto_split:up",
         .FocusDown => "goto_split:down",
         .EqualizeSplits => "equalize_splits",
+        .Arrange(shape) => match shape { .Columns => "layout:columns", .Rows => "layout:rows", .Grid => "layout:grid" },
         .ToggleZoom => "toggle_split_zoom",
         .Broadcast => "toggle_broadcast",
         .BroadcastSkip => "toggle_broadcast_pane",
@@ -97,6 +98,9 @@ priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
 priv fn km_own_action(lower: str) -> Option<BtAction> {
     match lower {
         "home" => .Some(.Home),
+        "layout:columns" => .Some(.Arrange(.Columns)),
+        "layout:rows" => .Some(.Arrange(.Rows)),
+        "layout:grid" => .Some(.Arrange(.Grid)),
         "new_session" => .Some(.SaveSession),
         "new_snippet" => .Some(.SaveSnippet),
         "manage_sessions" => .Some(.DeleteSession),

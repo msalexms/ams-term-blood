@@ -68,6 +68,11 @@ try {
         $c = Read-Config 'config.toml'
         $c -match 'theme = "AMS Gruvbox' -and $c -match 'backdrop = "ember"' -and $c -match 'dock = "rail"' -and $c -match 'files_roomy = true' -and $c -match 'f4 = "duplicate_tab"'
     }
+    Palette 'New Tab: Command'; Start-Sleep -Seconds 1
+    $before = Shells 'cmd.exe'
+    Palette 'Layout: Grid'; Start-Sleep -Seconds 1
+    if ($Shots) { Shot 'keys-grid' }
+    Check 'four terminals in a grid' { (Shells 'cmd.exe') -eq $before + 3 -and (Tabs) -match "`th:500`tv:500`tp:[^`t]*`tp:[^`t]*`tv:500`t" }
     Check 'the window is still there' { -not $app.HasExited }
 }
 finally {

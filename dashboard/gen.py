@@ -207,6 +207,8 @@ CHECKLISTS = [
         ("Arrastrar archivos desde el Explorador", True),
         ("Mismos atajos de fábrica que en Rust, y se traen los cambiados", True),
         ("Densidad y letra del panel de archivos", True),
+        ("Distribuciones: dos columnas, dos filas y cuadrícula de cuatro", True),
+        ("El editor vuelve a la línea en la que se dejó cada archivo", True),
         ("Forma del cursor y reglas del editor por tipo de archivo", True),
         ("Buscar en el servidor por nombre o contenido", True),
         ("Una shell por cada distribución de WSL (sin probar con un WSL real)", True),
@@ -233,6 +235,7 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Terminales en columnas, filas o cuadrícula con un comando; al dividir uno de un servidor, la mitad nueva sigue en él. Publicado blood-edit 0.9.0: recuerda la línea en la que se dejó cada archivo. 170 tests de la app.",
     "La primera vez que se abre toma todo de la versión Rust: aspecto, atajos cambiados y marcadores. Los atajos de fábrica son los mismos. Publicadas blood-settings 0.2.0 y blood-edit 0.8.1. 168 tests de la app.",
     "Los archivos se arrastran desde el Explorador: se abren en el editor o suben al servidor. Publicada blood-filedrop. blood-edit 0.8.0: ajuste de línea y reglas por tipo de archivo. 163 tests de la app.",
     "Publicado blood-edit 0.7.0: saltos a errores y avisos, marcas, mapa del archivo y ratón. Ctrl+clic en una ruta del terminal la abre en el editor, en su línea. Los ajustes se buscan por nombre. 160 tests de la app.",

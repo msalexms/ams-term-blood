@@ -1,0 +1,65 @@
+/// The panes of a tab put in order at once: side by side, one over another or in a grid.
+namespace amsterm
+
+@derive(Copy, Eq, Show)
+priv enum BtShape { Columns, Rows, Grid }
+
+/// How many panes a shape asks for; with more, they all take part.
+priv fn bt_shape_panes(shape: BtShape) -> u64 { if shape == .Grid { 4u64 } else { 2u64 } }
+
+/// The columns of `count` panes in `shape`, by how many go in each.
+priv fn bt_shape_columns(shape: BtShape, count: u64) -> Vec<u64> {
+    let wide: u64 = match shape {
+        .Columns => count,
+        .Rows => 1u64,
+        .Grid => {
+            let n: u64 = 1u64
+            while n * n < count { n += 1u64 }
+            n
+        }
+    }
+    let out: Vec<u64> = []
+    for c in 0u64..wide {
+        let some: u64 = count / wide + (if c < count % wide { 1u64 } else { 0u64 })
+        if some > 0u64 { out.push(some) }
+    }
+    out
+}
+
+/// Gives the panes of the tab in front that shape, in the order that they had.
+priv fn ly_arrange(mut ws: LyWorkspace, shape: BtShape) -> bool {
+    if ws.active >= ws.tabs.len() { return false }
+    let panes: Vec<PaneId> = ly_tab_panes(ws.tabs[ws.active])
+    if panes.len() < 2u64 { return false }
+    let nodes: Vec<LyNode> = []
+    let columns: Vec<u64> = []
+    let next: u64 = 0u64
+    for some in bt_shape_columns(shape, panes.len()) {
+        let leaves: Vec<u64> = []
+        for _ in 0u64..some {
+            leaves.push(nodes.len())
+            nodes.push(LyNode.Leaf { pane: panes[next] })
+            next += 1u64
+        }
+        columns.push(ly_chain(mut ws, mut nodes, leaves.view_of(), .Vertical))
+    }
+    let root: u64 = ly_chain(mut ws, mut nodes, columns.view_of(), .Horizontal)
+    let active: u64 = ws.active
+    ws.tabs[active].nodes = nodes
+    ws.tabs[active].root = root
+    ws.tabs[active].zoomed = .None
+    true
+}
+
+/// Joins `parts` with splits that give each the same room; the node that has them all.
+priv fn ly_chain(mut ws: LyWorkspace, mut nodes: Vec<LyNode>, parts: [u64], dir: SplitDir) -> u64 {
+    let at: u64 = parts.len - 1u64
+    let joined: u64 = parts[at]
+    while at > 0u64 {
+        at -= 1u64
+        let share: f32 = 1.0 / (parts.len - at).to_f32()
+        nodes.push(LyNode.Split { id: ly_alloc_split(mut ws), dir, ratio: share, first: parts[at], second: joined })
+        joined = nodes.len() - 1u64
+    }
+    joined
+}

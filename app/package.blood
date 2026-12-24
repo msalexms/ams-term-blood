@@ -39,7 +39,7 @@ Package {
         Batch { name: "args", include: ["apps/amsterm/args.blood"] }
         Batch { name: "notif", include: ["apps/amsterm/notif.blood"] }
         Batch { name: "themes", include: ["apps/amsterm/themes.blood"] }
-        Batch { name: "layout", include: ["apps/amsterm/layout.blood"] }
+        Batch { name: "layout", include: ["apps/amsterm/layout.blood", "apps/amsterm/arrange.blood"] }
         Batch { name: "config", include: ["apps/amsterm/config.blood"] }
         Batch { name: "redact", include: ["apps/amsterm/redact.blood"] }
         Batch { name: "config_io", include: ["apps/amsterm/config_io.blood"] }

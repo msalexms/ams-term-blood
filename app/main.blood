@@ -4166,7 +4166,27 @@ priv fn bt_open_tab_in(
 }
 
 priv fn bt_exec_split(mut app: BtApp, win_id: u64, dir: SplitDir, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let _ = bt_split_with(mut app, win_id, dir, .None, bt_focused_cwd(app, win_id), mux, now_ns)
+    let _ = bt_split_same(mut app, win_id, dir, mux, now_ns)
+}
+
+/// Splits the focused pane with another terminal like it: one of a server stays on its server.
+priv fn bt_split_same(mut app: BtApp, win_id: u64, dir: SplitDir, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let shell: Option<u64> = .None
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
+            if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
+                if app.wins[wi].model.panes[pi].launch is .Some(program) {
+                    if program.id != "edit" && program.id != "tunnel" {
+                        app.shells.push(bt_copy_shell(program))
+                        shell = .Some(app.shells.len() - 1u64)
+                    }
+                }
+            }
+        }
+    }
+    let done: bool = bt_split_with(mut app, win_id, dir, shell, bt_focused_cwd(app, win_id), mux, now_ns)
+    if shell is .Some(_) { try { let _ = app.shells.pop()? } catch { _ => {} } }
+    done
 }
 
 /// Splits the focused pane and runs `shell` in the new half; whether it started.
@@ -4452,6 +4472,18 @@ priv fn bt_exec_action(
                 bt_reopen_pane(mut app, win_id, pid, mux, now_ns)
             } else {
                 bt_set_toast(mut app, win_id, "This terminal is not an SSH session", now_ns)
+            }
+        }
+        .Arrange(shape) => {
+            // The terminals that are missing are opened first.
+            loop {
+                let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+                let at: u64 = app.wins[wi].model.ws.active
+                if at >= app.wins[wi].model.ws.tabs.len() || ly_pane_count(app.wins[wi].model.ws.tabs[at]) >= bt_shape_panes(shape) { break }
+                if !bt_split_same(mut app, win_id, SplitDir.Horizontal, mux, now_ns) { break }
+            }
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                if ly_arrange(mut app.wins[wi].model.ws, shape) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
             }
         }
         .EqualizeSplits => {
@@ -7648,7 +7680,10 @@ priv fn bt_editor_args(path: str, line: u64) -> Vec<str> needs { std.sys.Env, st
     let text: str = if bt_settings_base().is_empty() { "" } else {
         try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => "" }
     }
-    bt_editor_rule_args(settings.parse(text), path, line)
+    let args: Vec<str> = bt_editor_rule_args(settings.parse(text), path, line)
+    let own: str = bt_own_dir()
+    if !own.is_empty() { try { args.insert(0u64, "--positions=${bt_under(own, "editor-places.txt")}")? } catch { _ => {} } }
+    args
 }
 
 priv fn bt_editor_rule_args(s: settings.Settings, path: str, line: u64) -> Vec<str> {
