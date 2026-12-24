@@ -43,7 +43,24 @@ contraseña o la clave guardadas en la sesión.
 abierto. Si alguien lo cambió en el servidor, el primer guardado avisa y el segundo lo sobrescribe. Si un guardado no
 llega, la copia se conserva en `%LOCALAPPDATA%\ams-term-blood\remote`.
 
-## Compilar
+## Compilar en Linux
+
+En Ubuntu 24.04 o posterior:
+
+```sh
+linux/setup.sh                                          # paquetes, clang, wgpu-native, Blood 0.0.19 y las librerías
+export BLOOD_CC=clang-19 BLOOD_LIBS=~/blood-port/libs
+python3 build.py                                        # los cuatro programas, en esta carpeta
+linux/install.sh                                        # para tu usuario, con entrada en el menú (--uninstall la quita)
+```
+
+Hace falta un controlador de Vulkan; sin tarjeta gráfica sirve el de `mesa-vulkan-drivers`. Se instala como
+`ams-term-blood`, así que puede convivir con la versión Rust. `linux/gui-test.sh` maneja la ventana en una pantalla
+virtual, con un perfil y un `sshd` de usar y tirar; GitHub Actions la pasa con cada cambio.
+
+Soltar archivos desde el explorador solo funciona en Windows: el toolkit de Blood no lo ofrece en Linux.
+
+## Compilar en Windows
 
 Hace falta una copia de Blood 0.0.19 ya construida en `%USERPROFILE%\blood-port\blood`
 (o `BLOOD_PORT_ROOT`), con `env.ps1` junto a ella.

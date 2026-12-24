@@ -82,7 +82,11 @@ typed "env > $root/ssh.txt"; keys Return
 check 'a terminal of the server' grep -qs "^SSH_CONNECTION=127.0.0.1 .* $port" "$root/ssh.txt"
 shot ssh
 palette 'Files: Real'; sleep 2; shot files
-check 'the file panel asks the server' grep -q 'subsystem request for sftp' "$shots/sshd.log"
+# The menu of the panel, its second row. The folder is made where the server starts: the real home of this user.
+made=$(getent passwd "$(id -u)" | cut -d: -f6)/ams-term-gui-$$
+xdotool mousemove 1147 200 click 1; sleep .6; keys Down Return; typed "$(basename "$made")"; shot new-folder; keys Return
+check 'the file panel makes a folder on the server' test -d "$made"
+rmdir "$made" 2>/dev/null
 check 'it is still running' kill -0 $app
 find "$HOME" -type f | sed "s|$HOME|~|" > "$shots/files.txt"
 [ $failed = 0 ] && echo 'all passed' || { echo "$failed check(s) failed"; tail -30 "$shots/app.log"; exit 1; }
