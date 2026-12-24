@@ -802,17 +802,20 @@ priv fn ly_pane_to_tab(mut ws: LyWorkspace) -> bool {
 }
 
 /// Puts the active tab to the right of the tab before it, as one tab.
-priv fn ly_join_previous(mut ws: LyWorkspace) -> bool {
-    let from: u64 = ws.active
-    if from == 0u64 || from >= ws.tabs.len() {
+priv fn ly_join_previous(mut ws: LyWorkspace) -> bool { ws.active > 0u64 && ly_join_tabs(mut ws, ws.active, ws.active - 1u64) }
+
+/// The panes of tab `from` go to the right half of tab `into`, which comes to the front.
+priv fn ly_join_tabs(mut ws: LyWorkspace, from: u64, into: u64) -> bool {
+    let to: u64 = into
+    if from == to || from >= ws.tabs.len() || to >= ws.tabs.len() {
         return false
     }
-    let to: u64 = from - 1u64
     if ly_pane_count(ws.tabs[from]) + ly_pane_count(ws.tabs[to]) > LY_MAX_PANES_PER_TAB {
         return false
     }
     let split_id: SplitId = ly_alloc_split(mut ws)
     let .Some(tab) = ws.tabs.try_remove(from) else { return false }
+    if from < to { to -= 1u64 }
     let base: u64 = ws.tabs[to].nodes.len()
     for node in tab.nodes {
         ws.tabs[to].nodes.push(match node {

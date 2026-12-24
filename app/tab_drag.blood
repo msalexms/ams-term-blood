@@ -1,0 +1,61 @@
+/// The mouse over the tabs: dragged they are sorted or joined, and pressed twice they get a name.
+namespace amsterm
+
+priv const BT_TAB_DRAG_PT: f32 = 6.0
+priv const BT_TWICE_NS: u64 = 400_000_000u64
+
+/// The left button went down at `x` of the bar. The tab there, if that was for the second time in a
+/// row; then it is not pressed.
+priv fn bt_tab_pressed(mut win: BtWin, x: f32, now_ns: u64) -> Option<u64> {
+    let last: Option<(u64, u64)> = win.tab_last
+    win.tab_from = .None
+    win.tab_moving = false
+    win.tab_last = .None
+    let spans: Vec<(f32, f32)> = bt_tab_spans(win.model)
+    let .Some(i) = bt_tab_at(spans.view_of(), x) else { return .None }
+    // Its close button.
+    if x > spans[i].0 + spans[i].1 - 26.0 { return .None }
+    if last is .Some(one) && one.0 == i && now_ns.saturating_sub(one.1) < BT_TWICE_NS {
+        win.bar_press_active = false
+        return .Some(i)
+    }
+    win.tab_from = .Some((i, x))
+    win.tab_last = .Some((i, now_ns))
+    .None
+}
+
+/// The pointer is at `x`. Whether a tab is being dragged.
+priv fn bt_tab_dragged(mut win: BtWin, x: f32) -> bool {
+    let .Some(from) = win.tab_from else { return false }
+    if !win.tab_moving && std.f32.abs(x - from.1) < BT_TAB_DRAG_PT { return false }
+    win.tab_moving = true
+    win.tab_last = .None
+    let spans: Vec<(f32, f32)> = bt_tab_spans(win.model)
+    let drop: Option<BtTabDrop> = bt_tab_drop(spans.view_of(), from.0, x)
+    if drop != win.model.tab_drop {
+        win.model.tab_drop = drop
+        win.model.dirty = true
+    }
+    true
+}
+
+/// The button went up. Whether a tab was being dragged; then it goes where it was let go.
+priv fn bt_tab_released(mut win: BtWin, ev: ui.engine.HostEvent) -> bool {
+    let from: Option<(u64, f32)> = win.tab_from
+    let drop: Option<BtTabDrop> = win.model.tab_drop
+    win.tab_from = .None
+    if !win.tab_moving { return false }
+    win.tab_moving = false
+    win.bar_press_active = false
+    win.model.tab_drop = .None
+    win.model.dirty = true
+    // Away from the tab, so that it doesn't count as a click.
+    let _ = bt_scene_input(mut win, ui.engine.HostEvent { a: -1600i32, b: -1600i32, ..ev }, -100.0, -100.0)
+    let .Some(one) = from else { return true }
+    match drop {
+        .Some(.Into(to)) => { let _ = ly_join_tabs(mut win.model.ws, one.0, to) }
+        .Some(.Before(to)) => { let _ = ly_move_tab(mut win.model.ws, one.0, if to > one.0 { to - 1u64 } else { to }) }
+        .None => {}
+    }
+    true
+}

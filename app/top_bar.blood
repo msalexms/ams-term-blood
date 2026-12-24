@@ -1,0 +1,288 @@
+/// The bar at the top: Home, the tabs, the new tab button, and at the right the load of the server,
+/// the layout of the panes and the search. The tabs are dragged to sort them, or over the middle of
+/// another one to join both.
+namespace amsterm
+
+priv const BT_BAR_BTN_PT: f32 = 28.0
+priv const BT_BAR_GAP_PT: f32 = 6.0
+priv const BT_TAB_GAP_PT: f32 = 4.0
+priv const BT_TAB_MAX_PT: f32 = 220.0
+priv const BT_TAB_MIN_PT: f32 = 46.0
+/// What a tab has besides the letters of its name, and what each letter takes.
+priv const BT_TAB_REST_PT: f32 = 72.0
+priv const BT_TAB_LETTER_PT: f32 = 6.8
+/// The search with its words, in a window with room for it.
+priv const BT_SEARCH_PT: f32 = 190.0
+priv const BT_WIDE_BAR_PT: f32 = 860.0
+
+/// Where a dragged tab would go: before the tab with that number, or into it.
+@derive(Copy, Eq, Show)
+priv enum BtTabDrop { Before(u64), Into(u64) }
+
+priv fn bt_wide_bar(m: BtWinModel) -> bool { !m.is_quick && m.win_w >= BT_WIDE_BAR_PT }
+
+/// Whether the load of the server is shown in the bar; the sidebar has it otherwise.
+priv fn bt_load_in_bar(m: BtWinModel) -> bool { bt_wide_bar(m) && !m.load_text.is_empty() }
+
+priv fn bt_load_width(m: BtWinModel) -> f32 { bt_letters(m.load_text).to_f32() * 5.8 + 32.0 }
+
+/// Where the buttons of the bar start: over the rail, if there is one.
+priv fn bt_bar_left(m: BtWinModel) -> f32 {
+    if m.top_inset > 0.0 && !m.is_quick { return dm_MAC_TRAFFIC_LIGHT_PAD_PT }
+    if bt_rail_width(m) > 0.0 { (BT_RAIL_W_PT - BT_BAR_BTN_PT) / 2.0 } else { CH_BAR_PAD_PT }
+}
+
+priv fn bt_tabs_left(m: BtWinModel) -> f32 {
+    if m.is_quick { CH_BAR_PAD_PT } else { std.f32.max(BT_RAIL_W_PT, bt_bar_left(m) + BT_BAR_BTN_PT + BT_BAR_GAP_PT) }
+}
+
+/// What the right side of the bar takes, with its margin.
+priv fn bt_bar_right(m: BtWinModel) -> f32 {
+    if m.is_quick { return CH_BAR_PAD_PT }
+    let wide: f32 = CH_BAR_PAD_PT + (if bt_wide_bar(m) { BT_SEARCH_PT } else { BT_BAR_BTN_PT }) + (BT_BAR_GAP_PT + BT_BAR_BTN_PT)
+    if bt_load_in_bar(m) { wide += BT_BAR_GAP_PT + bt_load_width(m) }
+    if m.cfg.dock == .Hidden { wide += BT_BAR_GAP_PT + BT_BAR_BTN_PT }
+    if bt_dock_bar_width(m) > 0.0 { wide += BT_BAR_GAP_PT + bt_dock_bar_width(m) }
+    wide
+}
+
+/// Where each tab is, and how wide: what its name needs while there is room for all of them.
+priv fn bt_tab_spans(m: BtWinModel) -> Vec<(f32, f32)> {
+    let names: Vec<u64> = []
+    for i in 0u64..m.ws.tabs.len() { names.push(bt_letters(bt_tab_label(m, m.ws.tabs[i], i)) + if ly_pane_count(m.ws.tabs[i]) > 1u64 { 4u64 } else { 0u64 }) }
+    let left: f32 = bt_tabs_left(m)
+    bt_spans_of(names.view_of(), left, m.win_w - left - bt_bar_right(m) - BT_BAR_BTN_PT - BT_BAR_GAP_PT * 2.0)
+}
+
+priv fn bt_spans_of(letters: [u64], left: f32, room: f32) -> Vec<(f32, f32)> {
+    let wide: Vec<f32> = []
+    let all: f32 = 0.0
+    for n in letters {
+        let one: f32 = std.f32.min(BT_TAB_MAX_PT, BT_TAB_REST_PT + n.to_f32() * BT_TAB_LETTER_PT)
+        wide.push(one)
+        all += one + BT_TAB_GAP_PT
+    }
+    // Without room for that, all of them take the same.
+    let most: f32 = if all <= room || letters.len == 0u64 { BT_TAB_MAX_PT } else { std.f32.max(BT_TAB_MIN_PT, room / letters.len.to_f32() - BT_TAB_GAP_PT) }
+    let out: Vec<(f32, f32)> = []
+    let x: f32 = left
+    for one in wide {
+        let w: f32 = if all <= room { one } else { most }
+        out.push((x, w))
+        x += w + BT_TAB_GAP_PT
+    }
+    out
+}
+
+/// The tab at `x` of the bar.
+priv fn bt_tab_at(spans: [(f32, f32)], x: f32) -> Option<u64> {
+    for i in 0u64..spans.len { if x >= spans[i].0 && x < spans[i].0 + spans[i].1 { return .Some(i) } }
+    .None
+}
+
+/// Where tab `from` would go if it were let go at `x`; `.None` when it would stay.
+priv fn bt_tab_drop(spans: [(f32, f32)], from: u64, x: f32) -> Option<BtTabDrop> {
+    let to: u64 = spans.len
+    for i in 0u64..spans.len {
+        let middle: f32 = spans[i].0 + spans[i].1 / 2.0
+        if i != from && std.f32.abs(x - middle) < spans[i].1 * 0.28 { return .Some(.Into(i)) }
+        if x < middle && to == spans.len { to = i }
+    }
+    if to == from || to == from + 1u64 { .None } else { .Some(.Before(to)) }
+}
+
+/// The saved session that the terminal in front of a tab is of.
+priv fn bt_tab_session(m: BtWinModel, tab: LyTab) -> Option<u64> {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), tab.focused) else { return .None }
+    let .Some(shell) = m.panes[pi].launch else { return .None }
+    for i in 0u64..m.side_ids.len() { if shell.id == "ssh:${m.side_ids[i]}" { return .Some(i) } }
+    .None
+}
+
+/// Each server has a colour of the theme for its icon, always the same.
+priv fn bt_session_ink(m: BtWinModel, i: u64) -> ui.Color {
+    let sum: u64 = 7u64
+    let id: str = m.side_ids[i]
+    for n in 0u64..id.len() { sum = (sum * 31u64 + id.byte(n).to_u64()) % 1000003u64 }
+    ui.terminal.srgb_to_ui(m.theme.ansi[1u64 + sum % 6u64 + if m.is_dark { 8u64 } else { 0u64 }], 1.0)
+}
+
+priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
+    let bar_st: ui.StyleId = v.style(ui.Style {
+        pad: ui.Insets { left: if m.is_quick { bt_tabs_left(m) } else { bt_bar_left(m) }, top: 0.0, right: CH_BAR_PAD_PT, bottom: 0.0 },
+        clip_children: true,
+    })
+    v.row("bt_bar", ui.Box { style: bar_st, w: .Fill, h: .Fixed { pt: bar_h }, gap: BT_BAR_GAP_PT, align: .Center }) { mut v =>
+        if !m.is_quick {
+            bt_bar_button(m, pal, "home", .Home, "Home", m.overlay is .Home { .. }, BtMsg.Act(.Home), mut v)
+            let apart: f32 = bt_tabs_left(m) - bt_bar_left(m) - BT_BAR_BTN_PT - BT_BAR_GAP_PT * 2.0
+            if apart > 0.0 { v.spacer("apart", .Fixed { pt: apart }, .Fixed { pt: 1.0 }) }
+        }
+        bt_draw_tabs(m, pal, bar_h, mut v)
+        bt_bar_button(m, pal, "new_tab", .Plus, "New tab", false, if m.is_quick { BtMsg.NewTab } else { BtMsg.NewTabMenu }, mut v)
+        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+        if !m.is_quick {
+            if bt_load_in_bar(m) { bt_draw_load(m, pal, mut v) }
+            if bt_dock_bar_width(m) > 0.0 { bt_draw_dock_row(m, pal, BT_DOCK_SMALL_PT, mut v) }
+            let several: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
+            bt_bar_button(m, pal, "layout", .Grid, "Layout of the panes", several, BtMsg.LayoutMenu, mut v)
+            // Otherwise it is with the buttons of the panels.
+            if m.cfg.dock == .Hidden { bt_bar_button(m, pal, "settings", .Settings, "Settings", false, BtMsg.OpenSettings, mut v) }
+            if bt_wide_bar(m) { bt_draw_search(m, pal, mut v) } else { bt_bar_button(m, pal, "search", .Search, "Search or run a command", false, BtMsg.OpenPalette, mut v) }
+        }
+    }
+}
+
+priv fn bt_bar_button(m: BtWinModel, pal: ChPalette, key: str, icon: icons.Icon, label: str, on: bool, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if on { ch_fg(pal, 0.10) } else { ui.Color.clear() }), hover_bg: .Some(ch_fg(pal, 0.12)), pressed_bg: .Some(ch_fg(pal, 0.18)), radius: 8.0,
+    })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: BT_BAR_BTN_PT }, h: .Fixed { pt: BT_BAR_BTN_PT }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        bt_draw_icon(m, mut v, "icon", icon, 16.0, bt_ink(pal, if on { 0.95 } else { 0.66 }))
+    }
+}
+
+priv fn bt_draw_load(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let ink: ui.terminal.Srgb = if m.load_warn { pal.warn } else { pal.ok }
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), radius: 9.0, pad: ui.Insets.xy(9.0, 0.0) })
+    v.row("load", ui.Box { style: st, w: .Fixed { pt: bt_load_width(m) }, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center }) { mut v =>
+        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), radius: 2.5 })
+        v.rect("dot", ui.Box { style: dot, w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 } })
+        let text: ui.StyleId = v.style(ui.Style {
+            color: .Some(if m.load_warn { ui.terminal.srgb_to_ui(ink, 1.0) } else { ch_fg(pal, 0.62) }), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap,
+        })
+        v.text("text", m.load_text, text)
+    }
+}
+
+priv fn bt_draw_search(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), hover_bg: .Some(ch_surface(pal, 0.06, 1.0)), pressed_bg: .Some(ch_surface(pal, 0.10, 1.0)),
+        border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 9.0, pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 },
+    })
+    v.row("search", ui.Box { style: st, w: .Fixed { pt: BT_SEARCH_PT }, h: .Fixed { pt: BT_BAR_BTN_PT }, gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(BtMsg.OpenPalette)
+        v.describe(0u8, "Search or run a command")
+        bt_draw_icon(m, mut v, "icon", .Search, 14.0, bt_ink(pal, 0.6))
+        let hint: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.55)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+        v.text_box("hint", "Search...", .Fill, .Hug, hint)
+        let key: ui.StyleId = v.style(ui.Style {
+            bg: .Some(ui.terminal.srgb_to_ui(pal.back, 1.0)), border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(6.0, 3.0),
+            color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(10.0, ui.FACE_MONO), text_trim: .Cap,
+        })
+        // Not when it was given other keys.
+        let changed: bool = false
+        for one in m.cfg.keys { if one.action == "toggle_command_palette" { changed = true } }
+        if !changed { v.text("keys", if m.platform is ui.terminal.HostPlatform.MacOs { "\u{2318}K" } else { "Ctrl K" }, key) }
+    }
+}
+
+priv fn bt_draw_tabs(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
+    let spans: Vec<(f32, f32)> = bt_tab_spans(m)
+    let wide: f32 = 0.0
+    for one in spans { wide += one.1 + BT_TAB_GAP_PT }
+    let room: f32 = std.f32.max(1.0, m.win_w - bt_tabs_left(m) - bt_bar_right(m) - BT_BAR_BTN_PT - BT_BAR_GAP_PT * 2.0)
+    let strip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
+    v.row("bt_tabs", ui.Box { style: strip_st, w: .Fixed { pt: std.f32.max(1.0, std.f32.min(room, wide - BT_TAB_GAP_PT)) }, h: .Fixed { pt: bar_h }, gap: BT_TAB_GAP_PT, align: .Center }) { mut v =>
+        for i in 0u64..m.ws.tabs.len() { bt_draw_tab(m, pal, i, spans[i].1, mut v) }
+    }
+}
+
+priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, mut v: ui.View<BtMsg>) {
+    let front: bool = i == m.ws.active && !(m.overlay is .Home { .. })
+    let clear: ui.Color = ui.Color.clear()
+    let into: bool = m.tab_drop == .Some(.Into(i))
+    let before: bool = m.tab_drop == .Some(.Before(i)) || (i + 1u64 == m.ws.tabs.len() && m.tab_drop == .Some(.Before(i + 1u64)))
+    let session: Option<u64> = bt_tab_session(m, m.ws.tabs[i])
+    let mark: Option<ui.Color> = match session { .Some(n) => if n < m.side_colors.len() { bt_session_color(m.side_colors[n]) } else { .None }, .None => .None }
+    let label: str = bt_tab_label(m, m.ws.tabs[i], i)
+    let panes: u64 = ly_pane_count(m.ws.tabs[i])
+    let tab_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if into { ch_accent(pal, 0.18) } else if front { ui.terminal.srgb_to_ui(pal.bg, 1.0) } else { clear }),
+        hover_bg: .Some(if front { ch_surface(pal, 0.05, 1.0) } else { ch_fg(pal, 0.08) }),
+        border: .Some(if into { ch_accent(pal, 0.9) } else if front { ui.terminal.srgb_to_ui(pal.line, 1.0) } else { clear }),
+        border_w: 1.0,
+        radius: 9.0,
+        clip_children: true,
+    })
+    v.stack("tab${i}", ui.Box { style: tab_st, w: .Fixed { pt: wide }, h: .Fixed { pt: BT_BAR_BTN_PT + 2.0 } }) { mut v =>
+        v.on_click(BtMsg.SelectTab(i))
+        v.describe(0u8, label)
+        let line_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 }, clip_children: true })
+        v.row("line", ui.Box { style: line_st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            if m.ws.tabs[i].unread && !front {
+                let dot_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 0.95)), radius: 3.0 })
+                v.rect("dot", ui.Box { style: dot_st, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
+                v.decorative()
+            }
+            let ink: ui.Color = match session { .Some(n) => bt_session_ink(m, n), .None => bt_ink(pal, if front { 0.95 } else { 0.56 }) }
+            bt_draw_icon(m, mut v, "tab_icon", bt_tab_icon(m, m.ws.tabs[i]), 14.0, ink)
+            let name_st: ui.StyleId = v.style(ui.Style {
+                color: .Some(ch_fg(pal, if front { 0.95 } else { 0.6 })), font: ui.Font.aligned(12.0, if front { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Left),
+                text_align: .Some(.Left), text_trim: .Cap,
+            })
+            let fits: f32 = (wide - 58.0 - (if panes > 1u64 { 27.0 } else { 0.0 }) - (if m.ws.tabs[i].unread && !front { 13.0 } else { 0.0 })) / BT_TAB_LETTER_PT + 1.0
+            v.text_box("tab_lbl", if fits < 2.0 { "" } else { ch_truncate_utf8(label, fits.to_u32().to_u64()) }, .Fill, .Hug, name_st)
+            if panes > 1u64 && wide > 100.0 {
+                let badge: ui.StyleId = v.style(ui.Style {
+                    bg: .Some(ch_fg(pal, 0.10)), radius: 5.0, pad: ui.Insets.xy(4.0, 3.0), color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(9.5, ui.FACE_MEDIUM), text_trim: .Cap,
+                })
+                v.text("panes", "${panes}\u{00D7}", badge)
+            }
+            let close_st: ui.StyleId = v.style(ui.Style { bg: .Some(clear), hover_bg: .Some(ch_fg(pal, 0.14)), pressed_bg: .Some(ch_fg(pal, 0.2)), radius: 5.0 })
+            v.row("tab_close", ui.Box { style: close_st, w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.CloseTab(i))
+                v.describe(0u8, "Close Tab")
+                bt_draw_icon(m, mut v, "icon", .Close, 10.0, bt_ink(pal, if front { 0.7 } else { 0.42 }))
+            }
+        }
+        if mark is .Some(color) { bt_draw_tab_line("mark", color, wide - 16.0, 2.5, false, mut v) }
+        if front { bt_draw_tab_line("front", ch_accent(pal, 1.0), wide - 24.0, 2.0, true, mut v) }
+        if before {
+            let last: bool = m.tab_drop == .Some(.Before(i + 1u64))
+            v.row("before", ui.Box { w: .Fill, h: .Fill, justify: if last { .End } else { .Start } }) { mut v =>
+                v.decorative()
+                let bar: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 1.0)), radius: 1.0 })
+                v.rect("bar", ui.Box { style: bar, w: .Fixed { pt: 3.0 }, h: .Fill })
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// A line along the top of a tab, or along its foot.
+priv fn bt_draw_tab_line(key: str, color: ui.Color, wide: f32, thick: f32, foot: bool, mut v: ui.View<BtMsg>) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if foot { .End } else { .Start } }) { mut v =>
+        v.decorative()
+        let st: ui.StyleId = v.style(ui.Style { bg: .Some(color), radius: 1.0 })
+        v.rect("line", ui.Box { style: st, w: .Fixed { pt: std.f32.max(4.0, wide) }, h: .Fixed { pt: thick } })
+        v.decorative()
+    }
+}
+
+/// The menu of the new tab button: a tab with each shell, or a new session.
+priv fn bt_new_tab_menu(titles: [str]) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = []
+    for i in 0u64..titles.len { if titles[i].starts_with("New Tab: ") { out.push(bt_menu_row(titles[i][9u64..titles[i].len()].clone(), .SideShell(i))) } }
+    out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("New SSH session...", .Act(.SaveSession)) })
+    out
+}
+
+/// The menu of the layout button.
+priv fn bt_layout_menu(panes: u64, zoomed: bool, broadcast: bool, entries: [BtPaletteEntry]) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [
+        bt_menu_act("Two columns", .Arrange(.Columns), entries),
+        bt_menu_act("Two rows", .Arrange(.Rows), entries),
+        bt_menu_act("Grid of four", .Arrange(.Grid), entries),
+        BtMenuRow { apart: true, ..bt_menu_act("Split right", .SplitRight, entries) },
+        bt_menu_act("Split down", .SplitDown, entries),
+    ]
+    if panes > 1u64 {
+        out.push(BtMenuRow { apart: true, ..bt_menu_act(if zoomed { "Back to all the panes" } else { "Only this pane" }, .ToggleZoom, entries) })
+        out.push(bt_menu_act("All of the same size", .EqualizeSplits, entries))
+        out.push(BtMenuRow { apart: true, ticked: broadcast, ..bt_menu_act("Type in every pane", .Broadcast, entries) })
+    }
+    out
+}

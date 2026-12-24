@@ -43,11 +43,8 @@ priv const CH_QUICK_TABBAR_H_PT: f32 = 34.0
 priv const CH_MAX_SPLIT_DEPTH: u64 = 64u64
 priv const CH_SPLIT_KEY_OFFSET: u64 = 1_000_000u64
 priv const CH_PALETTE_MAX_ROWS: u64 = 64u64
-priv const CH_TAB_MAX_W_PT: f32 = 220.0
-priv const CH_TAB_H_PT: f32 = 26.0
 priv const CH_ICON_BTN_PT: f32 = 24.0
 priv const CH_BAR_PAD_PT: f32 = 10.0
-priv const CH_BAR_ACTIONS_W_PT: f32 = 50.0
 priv const CH_ACCENT: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 58u8, b: 68u8 }
 priv const CH_AMBER: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 168u8, b: 56u8 }
 priv const CH_GREEN: ui.terminal.Srgb = ui.terminal.Srgb { r: 76u8, g: 195u8, b: 118u8 }
@@ -174,6 +171,9 @@ priv enum BtMsg {
     TabNoName(u64),
     /// A button in the header of a pane: it gets the focus first.
     PaneDo(PaneId, BtAction),
+    /// The menus of two buttons of the top bar.
+    NewTabMenu,
+    LayoutMenu,
     /// Something done with a saved session.
     Saved(u64, BtSavedDo),
 }
@@ -214,6 +214,8 @@ priv struct BtWinModel {
     drop_rect: Option<LyRect>,
     /// The pane whose header shows all its buttons, because the pointer is over them.
     head_open: Option<PaneId> = .None,
+    /// Where the tab being dragged would go.
+    tab_drop: Option<BtTabDrop> = .None,
     /// The glow being changed in Settings.
     glow_pick: u64,
     /// The setting that was looked for, plus one; 0 for none.
@@ -239,6 +241,8 @@ priv struct BtWinModel {
     side_folders: Vec<str>,
     /// The colour of each session, 0 for none.
     side_colors: Vec<i64> = [],
+    /// What the sessions file calls each of them.
+    side_ids: Vec<str> = [],
     /// How busy the server of the terminal in front is; empty when it isn't known.
     load_text: str = "",
     load_warn: bool = false,
@@ -324,10 +328,8 @@ priv fn bt_find_pane_idx(panes: [BtPaneEntry], id: PaneId) -> Option<u64> {
 priv fn bt_chrome_bar_height(m: BtWinModel) -> f32 {
     if m.is_quick {
         if m.ws.tabs.len() > 1u64 { CH_QUICK_TABBAR_H_PT } else { 0.0 }
-    } else if m.top_inset > 0.0 || m.ws.tabs.len() > 1u64 || m.cfg.dock == .Top {
-        BT_TABBAR_H_PT
     } else {
-        0.0
+        BT_TABBAR_H_PT
     }
 }
 
@@ -555,206 +557,6 @@ priv fn ch_icon_btn_style(mut v: ui.View<BtMsg>, pal: ChPalette, size_pt: f32) -
 priv fn ch_hairline_h(mut v: ui.View<BtMsg>, key: str, pal: ChPalette, alpha: f32) {
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, alpha)) })
     v.rect(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 1.0 } })
-}
-
-priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette) {
-    let btn_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 15.0)
-    v.row("bt_bar_actions", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
-        v.button_box(
-            "new_tab",
-            "+",
-            .Fixed { pt: CH_ICON_BTN_PT },
-            .Fixed { pt: CH_ICON_BTN_PT },
-            btn_st,
-            BtMsg.NewTab,
-        )
-        v.describe(0u8, "New Tab")
-        v.button_box(
-            "open_settings",
-            "\u{2261}",
-            .Fixed { pt: CH_ICON_BTN_PT },
-            .Fixed { pt: CH_ICON_BTN_PT },
-            btn_st,
-            BtMsg.OpenSettings,
-        )
-        v.describe(0u8, "Open Settings")
-    }
-}
-
-priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
-    let tab_count: u64 = m.ws.tabs.len()
-    let left_pad: f32 = if m.top_inset > 0.0 && !m.is_quick {
-        dm_MAC_TRAFFIC_LIGHT_PAD_PT
-    } else {
-        CH_BAR_PAD_PT
-    }
-    let right_pad: f32 = CH_BAR_PAD_PT
-    let wrap_st: ui.StyleId = v.style(ui.Style { clip_children: true })
-    let bar_st: ui.StyleId = v.style(ui.Style {
-        pad: ui.Insets { left: left_pad, top: 0.0, right: right_pad, bottom: 0.0 },
-        clip_children: true,
-    })
-    v.col("bt_bar_wrap", ui.Box { style: wrap_st, w: .Fill, h: .Fixed { pt: bar_h } }) { mut v =>
-        v.row("bt_bar", ui.Box { style: bar_st, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            if tab_count <= 1u64 {
-                let right_total: f32 = right_pad + CH_BAR_ACTIONS_W_PT + bt_dock_bar_width(m)
-                let wide: bool = !std.f32.is_finite(m.win_w) || m.win_w <= 0.0 || m.win_w >= 260.0
-                if wide && left_pad < right_total {
-                    v.spacer("bal_l", .Fixed { pt: right_total - left_pad }, .Fixed { pt: 1.0 })
-                }
-                let raw_label: str = if tab_count == 1u64 {
-                    bt_tab_label(m, m.ws.tabs[0u64], 0u64)
-                } else {
-                    dm_DEFAULT_TITLE.clone()
-                }
-                let shown: str = if m.win_w > 0.0 {
-                    dm_fit_titlebar_label(raw_label, m.win_w)
-                } else {
-                    raw_label
-                }
-                let title_alpha: f32 = if pal.focused { 0.68 } else { 0.42 }
-                let title_st: ui.StyleId = v.style(ui.Style {
-                    color: .Some(ch_fg(pal, title_alpha)),
-                    font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center),
-                    text_align: .Some(.Center),
-                    text_trim: .Cap,
-                })
-                if shown.len() > 0u64 {
-                    v.text_box("bt_title", shown, .Fill, .Hug, title_st)
-                } else {
-                    v.spacer("bt_title_gap", .Fill, .Fixed { pt: 1.0 })
-                }
-                if wide && left_pad > right_total {
-                    v.spacer("bal_r", .Fixed { pt: left_pad - right_total }, .Fixed { pt: 1.0 })
-                }
-            } else {
-                bt_draw_tab_strip(m, pal, left_pad, right_pad, mut v)
-            }
-            if bt_dock_bar_width(m) > 0.0 { bt_draw_dock_row(m, pal, BT_DOCK_SMALL_PT, mut v) }
-            ch_draw_bar_actions(mut v, pal)
-        }
-    }
-}
-
-priv fn bt_draw_tab_strip(
-    m: BtWinModel,
-    pal: ChPalette,
-    left_pad: f32,
-    right_pad: f32,
-    mut v: ui.View<BtMsg>,
-) {
-    let tab_count: u64 = m.ws.tabs.len()
-    let active_fill: f32 = if pal.is_dark { 0.10 } else { 0.08 }
-    let active_hover: f32 = if pal.is_dark { 0.12 } else { 0.10 }
-    let pill_pad: ui.Insets = ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 }
-    let tab_active_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_fg(pal, active_fill)),
-        hover_bg: .Some(ch_fg(pal, active_hover)),
-        border: .Some(ch_fg(pal, 0.14)),
-        border_w: 1.0,
-        radius: 7.0,
-        pad: pill_pad,
-        clip_children: true,
-    })
-    let tab_idle_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(ch_fg(pal, 0.05)),
-        pressed_bg: .Some(ch_fg(pal, 0.08)),
-        border: .Some(ui.Color.clear()),
-        border_w: 1.0,
-        radius: 7.0,
-        pad: pill_pad,
-        clip_children: true,
-    })
-    let lbl_active_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.95)),
-        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Left),
-        text_align: .Some(.Left),
-        text_trim: .Cap,
-    })
-    let lbl_idle_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.56)),
-        font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left),
-        text_align: .Some(.Left),
-        text_trim: .Cap,
-    })
-    let close_active_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(ch_fg(pal, 0.12)),
-        pressed_bg: .Some(ch_fg(pal, 0.18)),
-        color: .Some(ch_fg(pal, 0.55)),
-        hover_color: .Some(ch_fg(pal, 0.95)),
-        radius: 4.0,
-        pad: ui.Insets.zero(),
-        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center),
-        text_align: .Some(.Center),
-        text_trim: .Cap,
-    })
-    let close_idle_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(ch_fg(pal, 0.12)),
-        pressed_bg: .Some(ch_fg(pal, 0.18)),
-        color: .Some(ch_fg(pal, 0.34)),
-        hover_color: .Some(ch_fg(pal, 0.90)),
-        radius: 4.0,
-        pad: ui.Insets.zero(),
-        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center),
-        text_align: .Some(.Center),
-        text_trim: .Cap,
-    })
-    let dot_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_accent(pal, 0.95)),
-        radius: 3.0,
-    })
-    let max_chars: u64 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 {
-        let strip_w: f32 = std.f32.max(80.0, m.win_w - left_pad - right_pad - CH_BAR_ACTIONS_W_PT - bt_dock_bar_width(m) - 12.0)
-        let per_tab: f32 = std.f32.min(CH_TAB_MAX_W_PT, strip_w / tab_count.to_f32())
-        let est: u64 = (std.f32.max(21.0, per_tab - 58.0) / 7.0).to_u64()
-        if est < 3u64 { 3u64 } else if est > 32u64 { 32u64 } else { est }
-    } else {
-        24u64
-    }
-    let strip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
-    v.row("bt_tabs", ui.Box { style: strip_st, w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
-        let i: u64 = 0u64
-        while i < tab_count {
-            let is_active: bool = i == m.ws.active
-            let unread: bool = m.ws.tabs[i].unread && !is_active
-            let raw_label: str = bt_tab_label(m, m.ws.tabs[i], i)
-            let shown_label: str = ch_truncate_utf8(raw_label, max_chars)
-            let pill_st: ui.StyleId = if is_active { tab_active_st } else { tab_idle_st }
-            let pill_box: ui.Box = ui.Box {
-                style: pill_st,
-                w: .Fill,
-                h: .Fixed { pt: CH_TAB_H_PT },
-                max_w: CH_TAB_MAX_W_PT,
-                gap: 6.0,
-                align: .Center,
-            }
-            v.row_ix(i, pill_box) { mut v =>
-                v.on_click(BtMsg.SelectTab(i))
-                v.describe(0u8, raw_label)
-                if unread {
-                    v.rect("tab_dot", ui.Box { style: dot_st, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
-                    v.decorative()
-                }
-                bt_draw_icon(m, mut v, "tab_icon", bt_tab_icon(m, m.ws.tabs[i]), 14.0, bt_ink(pal, if is_active { 0.95 } else { 0.56 }))
-                let lbl_st: ui.StyleId = if is_active { lbl_active_st } else { lbl_idle_st }
-                v.text_box("tab_lbl", shown_label, .Fill, .Hug, lbl_st)
-                let cls_st: ui.StyleId = if is_active { close_active_st } else { close_idle_st }
-                v.button_box(
-                    "tab_close",
-                    "\u{00D7}",
-                    .Fixed { pt: 16.0 },
-                    .Fixed { pt: 16.0 },
-                    cls_st,
-                    BtMsg.CloseTab(i),
-                )
-                v.describe(0u8, "Close Tab")
-            }
-            i += 1u64
-        }
-    }
 }
 
 /// What is going on in a pane besides its program: typing in all of them, or recording.

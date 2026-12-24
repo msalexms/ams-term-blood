@@ -29,7 +29,8 @@ function Menu([double]$x, [double]$y, [string]$name) {
 # The menu of tab `$n` when there are four, and that of the first session in the sidebar.
 # With the keyboard, for a menu that opens upwards.
 function Choose([int]$row) { Keys "{DOWN $($row + 1)}{ENTER}" }
-function Tab-Menu([int]$n) { Menu (8 + 40 + 224 * $n) 19 }
+# The tabs are as wide as their names: these places are in the second and the third one.
+function Tab-Menu([int]$n) { Menu (240, 440)[$n - 1] 19 }
 function Side-Menu { Menu (8 + 100) 395 }
 function Tabs { if (Test-Path "$state\tabs.txt") { [IO.File]::ReadAllText("$state\tabs.txt") } else { '' } }
 function Count-Tabs { ([regex]::Matches((Tabs), "(?m)^[01]\t")).Count }
@@ -76,11 +77,21 @@ try {
     if ($Shots) { Shot 'menus-renamed' }
     $before = Cmds
     Tab-Menu 2; Keys '{ESC}'
-    Click ([int]((8 + 40 + 448) * $s)) ([int](50 * $s)) 'middle'
+    Click ([int](440 * $s)) ([int](50 * $s)) 'middle'
     Check 'the middle button closes a tab' { (Cmds) -eq $before - 1 -and (Count-Tabs) -eq 3 }
     $before = Count-Tabs
     Tab-Menu 2; Pick 0 0
     Check 'a tab is duplicated' { (Count-Tabs) -eq $before + 1 }
+
+    # The mouse over the tabs. The first one is at 54, and the third in the middle of the bar.
+    $before = Tabs
+    Drag ([int](440 * $s)) ([int](50 * $s)) ([int](60 * $s)) ([int](50 * $s))
+    if ($Shots) { Shot 'tabs-sorted' }
+    Check 'a tab is dragged to the start' { (Tabs) -ne $before -and (Count-Tabs) -eq ([regex]::Matches($before, '(?m)^[01]\t')).Count }
+    $before = Count-Tabs
+    Drag ([int](100 * $s)) ([int](50 * $s)) ([int](290 * $s)) ([int](50 * $s))
+    if ($Shots) { Shot 'tabs-joined' }
+    Check 'and into another one they are joined' { (Count-Tabs) -eq $before - 1 }
 
     # The saved sessions of the sidebar: Demo db, and Demo web in the folder Work.
     function Session([string]$name) { $all = Read-Config 'sessions.toml'; ($all -split '\[\[sessions\]\]') -match "name = `"$name`"" -join '' }

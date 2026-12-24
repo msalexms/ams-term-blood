@@ -1,0 +1,43 @@
+namespace amsterm
+
+test "tabs take what their names need, or all the same without room" {
+    let free = bt_spans_of([5u64, 100u64], 40.0, 600.0)
+    assert free[0u64] == (40.0, BT_TAB_REST_PT + 5.0 * BT_TAB_LETTER_PT)
+    assert free[1u64].0 == 40.0 + free[0u64].1 + BT_TAB_GAP_PT && free[1u64].1 == BT_TAB_MAX_PT
+    let tight = bt_spans_of([5u64, 100u64, 3u64], 40.0, 300.0)
+    assert tight[0u64].1 == 96.0 && tight[1u64] == (140.0, 96.0) && tight[2u64] == (240.0, 96.0)
+    assert bt_spans_of([], 40.0, 300.0).is_empty() && bt_spans_of([1u64, 1u64], 0.0, 10.0)[1u64].1 == BT_TAB_MIN_PT
+}
+
+test "where a dragged tab goes" {
+    let spans: Vec<(f32, f32)> = [(0.0, 100.0), (104.0, 100.0), (208.0, 100.0)]
+    assert bt_tab_at(spans.view_of(), 150.0) == .Some(1u64) && bt_tab_at(spans.view_of(), 102.0).is_none()
+    // The middle of another one joins them, and its sides are before and after it.
+    assert bt_tab_drop(spans.view_of(), 0u64, 160.0) == .Some(BtTabDrop.Into(1u64))
+    assert bt_tab_drop(spans.view_of(), 0u64, 195.0) == .Some(BtTabDrop.Before(2u64))
+    assert bt_tab_drop(spans.view_of(), 0u64, 400.0) == .Some(BtTabDrop.Before(3u64))
+    assert bt_tab_drop(spans.view_of(), 2u64, 5.0) == .Some(BtTabDrop.Before(0u64))
+    // Beside itself it stays.
+    assert bt_tab_drop(spans.view_of(), 1u64, 154.0).is_none() && bt_tab_drop(spans.view_of(), 0u64, 110.0).is_none()
+}
+
+test "the menus of the top bar" {
+    let titles: Vec<str> = ["New Tab: Bash", "SSH: web", "New Tab: sh"]
+    let rows: Vec<BtMenuRow> = bt_new_tab_menu(titles.view_of())
+    assert rows.len() == 3u64 && rows[0u64].text == "Bash" && rows[1u64].msg == BtMsg.SideShell(2u64) && rows[2u64].apart
+    let none: Vec<BtPaletteEntry> = []
+    assert bt_layout_menu(1u64, false, false, none.view_of()).len() == 5u64
+    let several: Vec<BtMenuRow> = bt_layout_menu(2u64, true, true, none.view_of())
+    assert several.len() == 8u64 && several[5u64].text == "Back to all the panes" && several[7u64].ticked
+}
+
+test "a tab is joined to another at either side" {
+    let (ws, first) = ly_workspace_new()
+    let second: PaneId = ly_new_tab(mut ws) ?? first
+    let third: PaneId = ly_new_tab(mut ws) ?? first
+    assert second != first && third != second
+    assert ly_join_tabs(mut ws, 0u64, 2u64) && ws.tabs.len() == 2u64 && ws.active == 1u64
+    assert ly_tab_panes(ws.tabs[1u64]) == [third, first]
+    assert ly_join_tabs(mut ws, 1u64, 0u64) && ws.tabs.len() == 1u64 && ly_pane_count(ws.tabs[0u64]) == 3u64
+    assert !ly_join_tabs(mut ws, 0u64, 0u64) && !ly_join_tabs(mut ws, 0u64, 4u64)
+}

@@ -26,13 +26,13 @@ function Start-Server {
 }
 # A venv's python starts another one, so the whole tree goes.
 function Stop-Server { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($server.Id)" | Where-Object Name -like 'python*' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
-
+# Clicks the file panel, `$right` and `$y` points from the top right corner of the window, not counting the gap beside it nor the bar of the tabs.
 # Clicks the file panel, `$right` and `$y` points from the top right corner of the window.
 function Panel([double]$right, [double]$y) {
     Focus
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    Click ($r.R - $r.L - $right * $s) ($y * $s); Start-Sleep -Milliseconds 400
+    Click ($r.R - $r.L - ($right + 12) * $s) (($y + 38) * $s); Start-Sleep -Milliseconds 400
 }
 # A row, counted after the tools and the path; `-Menu` is the button at its end.
 function Row([int]$n, [switch]$Menu) { Panel $(if ($Menu) { 28 } else { 230 }) (136 + 28 * $n) }
@@ -51,7 +51,7 @@ function Test-Link {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     [IO.File]::WriteAllText("$remote\docs\enlace.txt", "uno`ndos`n", $utf8)
     Keys '/docs/enlace.txt:2{ENTER}'; Shot 'link'
-    Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (330 * $s) (137 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
+    Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (330 * $s) (141 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Seconds 3; Keys 'x'; Keys '^s'; Shot 'link-editor'
     Check 'a clicked path of the server is edited there' { [IO.File]::ReadAllText("$remote\docs\enlace.txt") -eq "uno`nxdos`n" }
     Keys '^q'

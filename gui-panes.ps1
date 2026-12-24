@@ -47,12 +47,12 @@ try {
     Palette 'Keyboard Shortcuts'
     Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
     if ($Shots) { Shot 'shortcuts' }
-    Click 826 243; Keys '^%b'
+    Click 826 256; Keys '^%b'
     Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
     if ($Shots) { Shot 'shortcuts-set' }
     Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'
     Check 'and they work at once' { (Read-Config 'config.toml') -match 'backdrop = "#' }
-    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Click 753 243
+    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Click 753 256
     Check 'the original keys come back' { (Read-Config 'config.toml') -notmatch 'random_backdrop' }
     Keys '{ESC}'; Keys '{ESC}'
 

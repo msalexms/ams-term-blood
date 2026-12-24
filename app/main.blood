@@ -1747,6 +1747,11 @@ priv struct BtWin {
     /// The pane being moved with Ctrl+Alt and the mouse.
     moving: Option<PaneId> = .None,
     last_ptr_in_bar: bool = false,
+    /// The tab with the button down over it, where it was pressed, and whether it is being dragged.
+    tab_from: Option<(u64, f32)> = .None,
+    tab_moving: bool = false,
+    /// The tab that was last pressed and when: twice in a row gives it a name.
+    tab_last: Option<(u64, u64)> = .None,
     has_ptr: bool = false,
     pointer_x: f32 = 0.0,
     pointer_y: f32 = 0.0,
@@ -2529,6 +2534,9 @@ priv fn bt_clear_win_pointer_state(mut win: BtWin) needs { ui.WindowHost } {
     win.dragging = false
     win.drag_split = .None
     win.bar_press_active = false
+    win.tab_from = .None
+    win.tab_moving = false
+    win.model.tab_drop = .None
     win.moving = .None
     if win.model.drop_rect is .Some(_) {
         win.model.drop_rect = .None
@@ -3141,7 +3149,7 @@ priv fn bt_open_window(
 ) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let (theme, _, is_dark) = bt_resolve_active_theme(app.cfg, app.theme_override)
     let top_inset: f32 = if is_quick { 0.0 } else { dm_top_inset_pt(app.platform, app.is_headless) }
-    let init_bar_h: f32 = if is_quick { 0.0 } else { (if top_inset > 0.0 || app.cfg.dock == .Top { BT_TABBAR_H_PT } else { 0.0 }) + (if app.cfg.dock == .Floating { BT_FLOAT_H_PT } else { 0.0 }) }
+    let init_bar_h: f32 = if is_quick { 0.0 } else { BT_TABBAR_H_PT + (if app.cfg.dock == .Floating { BT_FLOAT_H_PT } else { 0.0 }) }
     let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
     let sidebar_open: bool = !is_quick && !app.is_headless && app.cfg.sidebar
     let side_w: f32 = (if sidebar_open { app.cfg.sidebar_width } else { 0.0 }) + if app.cfg.dock == .Rail && !is_quick && !app.is_headless { BT_RAIL_W_PT } else { 0.0 }
@@ -3149,7 +3157,7 @@ priv fn bt_open_window(
         // What the cards take: the gaps around them and their edges.
         let gap: f32 = bt_gap_of(app.cfg)
         side_w += gap * (if sidebar_open { 3.0 } else { 2.0 }) + BT_CARD_PAD_PT * 2.0
-        init_bar_h += (if top_inset > 0.0 || app.cfg.dock == .Top { 0.0 } else { gap }) + (if app.cfg.dock == .Floating { 0.0 } else { gap }) + BT_CARD_PAD_PT * 2.0
+        init_bar_h += (if app.cfg.dock == .Floating { 0.0 } else { gap }) + BT_CARD_PAD_PT * 2.0
     }
     let win_w: f32 = cols.to_f32() * defaults.cell_w + (defaults.pad_x + app.cfg.padding_x) * 2.0 + side_w
     let win_h: f32 = rows.to_f32() * defaults.cell_h + (defaults.pad_y + app.cfg.padding_y) * 2.0 + init_bar_h
@@ -3187,6 +3195,7 @@ priv fn bt_open_window(
         sidebar_open,
         home_meta: bt_home_meta(app.sessions.view_of()),
         side_colors: bt_session_colors(app.sessions.view_of()),
+        side_ids: bt_session_ids(app.sessions.view_of()),
         panel_title: "",
         panel_rows: [],
         panel_scroll: 0u64,
@@ -4846,6 +4855,18 @@ priv fn bt_handle_msg(
         .MenuClose => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_hide(mut app.wins[wi].model) },
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
         .TabName(i) => bt_tab_name(mut app, win_id, i),
+        .NewTabMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of())
+            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
+        },
+        .LayoutMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            let at: u64 = app.wins[wi].model.ws.active
+            let some: bool = at < app.wins[wi].model.ws.tabs.len()
+            let panes: u64 = if some { ly_pane_count(app.wins[wi].model.ws.tabs[at]) } else { 0u64 }
+            let zoomed: bool = some && (app.wins[wi].model.ws.tabs[at].zoomed is .Some(_))
+            let rows: Vec<BtMenuRow> = bt_layout_menu(panes, zoomed, app.wins[wi].model.broadcast, app.wins[wi].model.palette_entries.view_of())
+            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
+        },
         .PaneDo(pane, act) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             app.wins[wi].model.head_open = .None
             if ly_active_pane(app.wins[wi].model.ws) != .Some(pane) && ly_focus_pane(mut app.wins[wi].model.ws, pane) {
@@ -5916,6 +5937,10 @@ priv fn bt_handle_host_event(
         if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) {
             app.wins[wi].bar_press_active = true
             app.wins[wi].last_ptr_in_bar = true
+            if py < bar_h && bt_tab_pressed(mut app.wins[wi], px, now_ns) is .Some(i) {
+                bt_tab_name(mut app, win_id, i)
+                return true
+            }
             let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
             app.wins[wi].model.dirty = true
             bt_drain_win_msgs(mut app, win_id, mux, now_ns)
@@ -5981,6 +6006,7 @@ priv fn bt_handle_host_event(
             }
             return true
         }
+        if bt_tab_dragged(mut app.wins[wi], px) { return true }
         if app.wins[wi].pane_drag_active {
             if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                 let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pid)
@@ -6032,6 +6058,10 @@ priv fn bt_handle_host_event(
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
             }
+            return true
+        }
+        if bt_tab_released(mut app.wins[wi], ev) {
+            bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             return true
         }
         if app.wins[wi].bar_press_active {
@@ -7509,6 +7539,12 @@ priv fn bt_session_folders(list: [sessions.Session]) -> Vec<str> {
     out
 }
 
+priv fn bt_session_ids(list: [sessions.Session]) -> Vec<str> {
+    let out: Vec<str> = []
+    for session in list { out.push(session.id.clone()) }
+    out
+}
+
 priv fn bt_session_colors(list: [sessions.Session]) -> Vec<i64> {
     let out = Vec.new<i64>()
     for session in list { out.push(session.color) }
@@ -7871,6 +7907,7 @@ priv fn bt_refresh_targets(mut app: BtApp) {
         app.wins[i].model.home_meta = bt_home_meta(app.sessions.view_of())
         app.wins[i].model.side_folders = bt_session_folders(app.sessions.view_of())
         app.wins[i].model.side_colors = bt_session_colors(app.sessions.view_of())
+        app.wins[i].model.side_ids = bt_session_ids(app.sessions.view_of())
         app.wins[i].model.dirty = true
     }
 }

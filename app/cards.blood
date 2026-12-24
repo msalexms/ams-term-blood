@@ -235,7 +235,8 @@ priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool
 /// What the header calls a terminal: the name of its server, or its own title.
 priv fn bt_head_title(m: BtWinModel, pi: u64) -> str {
     if m.panes[pi].launch is .Some(shell) { if !shell.label.is_empty() { return shell.label.clone() } }
-    if m.panes[pi].title.is_empty() { m.panes[pi].program.clone() } else { m.panes[pi].title.clone() }
+    let title: str = m.panes[pi].title.trim()
+    if title.is_empty() || title == dm_DEFAULT_TITLE { m.panes[pi].program.clone() } else { title.clone() }
 }
 
 priv fn bt_draw_lamp(pal: ChPalette, color: ui.terminal.Srgb, mut v: ui.View<BtMsg>) {
