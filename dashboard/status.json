@@ -1,5 +1,5 @@
 {
- "updated": "24/12/2026 14:22",
+ "updated": "24/12/2026 14:41",
  "components": [
   {
    "name": "ams-core",
@@ -448,7 +448,7 @@
    ]
   },
   {
-   "title": "Librerías independientes (22 repos públicos)",
+   "title": "Librerías independientes (23 repos públicos)",
    "items": [
     {
      "text": "blood-ssh: SSH 2 completo, sin programas externos",
@@ -539,6 +539,10 @@
      "done": true
     },
     {
+     "text": "blood-filedrop: archivos soltados en una ventana",
+     "done": true
+    },
+    {
      "text": "Publicadas en github.com/msalexms",
      "done": true
     },
@@ -601,7 +605,7 @@
    "title": "Linux",
    "items": [
     {
-     "text": "22 librerías pasan sus tests en Linux, con cada cambio",
+     "text": "23 librerías pasan sus tests en Linux, con cada cambio",
      "done": true
     },
     {
@@ -779,7 +783,11 @@
     },
     {
      "text": "Arrastrar archivos desde el Explorador",
-     "done": false
+     "done": true
+    },
+    {
+     "text": "Forma del cursor y reglas del editor por tipo de archivo",
+     "done": true
     },
     {
      "text": "Buscar en el servidor por nombre o contenido",
@@ -869,6 +877,7 @@
   }
  ],
  "log": [
+  "Los archivos se arrastran desde el Explorador: se abren en el editor o suben al servidor. Publicada blood-filedrop. blood-edit 0.8.0: ajuste de línea y reglas por tipo de archivo. 163 tests de la app.",
   "Publicado blood-edit 0.7.0: saltos a errores y avisos, marcas, mapa del archivo y ratón. Ctrl+clic en una ruta del terminal la abre en el editor, en su línea. Los ajustes se buscan por nombre. 160 tests de la app.",
   "Publicada blood-icons. Los botones de la barra van a la izquierda, arriba, flotando u ocultos, y se ve la carga del servidor.",
   "Servidor MCP por HTTP con las 19 herramientas de la versión Rust: 76 comprobaciones con la app abierta.",

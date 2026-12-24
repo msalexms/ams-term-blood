@@ -118,7 +118,7 @@ CHECKLISTS = [
         ("Detección de shells: pwsh, cmd, Git Bash, WSL", True),
         ("Menú para elegir shell al abrir pestaña (paleta)", True),
     ]),
-    ("Librerías independientes (22 repos públicos)", [
+    ("Librerías independientes (23 repos públicos)", [
         ("blood-ssh: SSH 2 completo, sin programas externos", True),
         ("blood-sftp: cliente SFTP sobre cualquier conexión SSH", True),
         ("blood-termstream: ANSI, búfer de salida, filtro de eco", True),
@@ -141,6 +141,7 @@ CHECKLISTS = [
         ("blood-console: el terminal donde corre un programa", True),
         ("blood-credentials: contraseñas guardadas", True),
         ("blood-icons: iconos vectoriales en dos estilos", True),
+        ("blood-filedrop: archivos soltados en una ventana", True),
         ("Publicadas en github.com/msalexms", True),
         ("Instaladas desde GitHub en proyectos aparte, siguiendo su README", True),
     ]),
@@ -158,7 +159,7 @@ CHECKLISTS = [
         ("Volver a probar la app completa con estas librerías", True),
     ]),
     ("Linux", [
-        ("22 librerías pasan sus tests en Linux, con cada cambio", True),
+        ("23 librerías pasan sus tests en Linux, con cada cambio", True),
         ("SSH contra un servidor OpenSSH real en Linux", True),
         ("SFTP sobre nuestro SSH: subir, listar y descargar", True),
         ("Contraseñas guardadas en el Secret Service", True),
@@ -203,7 +204,8 @@ CHECKLISTS = [
         ("Recordar las pestañas al reiniciar", True),
         ("Cambiar los atajos desde Ajustes", True),
         ("Panel de archivos: permisos, favoritos, selección múltiple, cortar y pegar", True),
-        ("Arrastrar archivos desde el Explorador", False),
+        ("Arrastrar archivos desde el Explorador", True),
+        ("Forma del cursor y reglas del editor por tipo de archivo", True),
         ("Buscar en el servidor por nombre o contenido", True),
         ("Una shell por cada distribución de WSL (sin probar con un WSL real)", True),
         ("Duplicar pestaña, cerrar las demás y conectar de nuevo", True),
@@ -229,6 +231,7 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Los archivos se arrastran desde el Explorador: se abren en el editor o suben al servidor. Publicada blood-filedrop. blood-edit 0.8.0: ajuste de línea y reglas por tipo de archivo. 163 tests de la app.",
     "Publicado blood-edit 0.7.0: saltos a errores y avisos, marcas, mapa del archivo y ratón. Ctrl+clic en una ruta del terminal la abre en el editor, en su línea. Los ajustes se buscan por nombre. 160 tests de la app.",
     "Publicada blood-icons. Los botones de la barra van a la izquierda, arriba, flotando u ocultos, y se ve la carga del servidor.",
     "Servidor MCP por HTTP con las 19 herramientas de la versión Rust: 76 comprobaciones con la app abierta.",

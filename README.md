@@ -11,9 +11,9 @@ Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (
 
 La lógica portada vive en librerías independientes, cada una en su propio repositorio, por
 defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`,
-`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console` y `blood-icons`
+`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons` y `blood-filedrop`
 (`blood-update` aún sin usar en la app). La app usa
-`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop` y `blood-icons`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
+`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons` y `blood-filedrop`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
 archivos); Ctrl+Shift+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
@@ -110,3 +110,4 @@ Los tests escriben en `TMPDIR`; `build.ps1` lo apunta a la carpeta temporal de W
 - **MCP por HTTP**: con el acceso encendido, la app sirve `http://127.0.0.1:7878/mcp` como la de Rust, con las mismas 19 herramientas y recursos (MCP 2025-03-26 a 2026-07-28, sin sesiones). Usa `agent_port` y `agent_token` del mismo `settings.toml`; si falta el token, lo crea, y si ese archivo no existe lo guarda en `%APPDATA%\ams-term-blood\mcp-token`. Si el puerto está ocupado usa otro libre. La dirección real y el token están en `%APPDATA%\ams-term-blood\mcp.json` mientras funciona, y **AI Hub > Copy setup over HTTP** copia la configuración. El token hace falta siempre y no caduca: trátalo como una contraseña.
 - `mcp-http-test.py CARPETA` prueba ese servidor con la app compilada: todas las herramientas, token, solo lectura y clientes lentos. Usa un perfil y un servidor SSH de usar y tirar; necesita `asyncssh` y que no toques el equipo un minuto.
 - El botón ≡ de una sesión abre sus archivos en un panel a la derecha; ✕ lo cierra.
+- Los archivos se arrastran desde el Explorador: sobre el panel de un servidor se suben a esa carpeta; en otro sitio se abren en el editor.
