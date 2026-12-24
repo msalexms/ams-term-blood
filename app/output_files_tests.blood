@@ -9,6 +9,12 @@ test "a recording has whole lines without colours" {
     assert termstream.strip_ansi(r.rest.view_of()) == "fo"
 }
 
+test "a recording has the lines ConPTY ends by moving the cursor" {
+    let r = BtRecording { mux_id: 1u64, path: "", rest: std.bytes.Bytes.new() }
+    assert bt_record_take(mut r, std.bytes.of_str("echo x\r\n")) == "echo x\n"
+    assert bt_record_take(mut r, std.bytes.of_str("\x1b[?25lx\x1b[10;1HC:\\>\x1b[?25h")) == "x\n"
+}
+
 test "a line without end is not kept forever" {
     let r = BtRecording { mux_id: 1u64, path: "", rest: std.bytes.Bytes.new() }
     let long = std.bytes.Bytes.new()

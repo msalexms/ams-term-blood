@@ -60,7 +60,7 @@ function Test-Link {
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     Focus; Drop-File "$root\home\soltado $([char]0xF1).txt" ($r.R - $r.L - 150 * $s) (400 * $s); Shot 'dropped-there'
     Check 'a file dropped on the panel is uploaded' { @(Get-ChildItem $remote -Recurse -Filter 'soltado*').Count -eq 1 }
-    function Servers { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-ssh.exe'" | Where-Object CommandLine -match 'shell"? "?r1').Count }
+    function script:Servers { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-ssh.exe'" | Where-Object CommandLine -match 'shell"? "?r1').Count }
     $before = Servers
     Click (400 * $s) (300 * $s); Keys '^+d'; Start-Sleep -Seconds 1; Shot 'split-there'
     Check 'half of a terminal of the server is on the server too' { $before -ge 1 -and (Servers) -eq $before + 1 }
@@ -189,6 +189,7 @@ try {
     Stop-Server; Start-Sleep -Seconds 1; Shot 'dropped'; Start-Server; Start-Sleep -Seconds 9
     Keys 'echo de vuelta{ENTER}'
     Check 'the session comes back when the server does' { (Typed) -match 'echo de vuelta' }
+    Check 'both halves of it' { (Servers) -eq 2 }
     Shot 'back'
     $r = Mcp 'open_ssh_session' @{ saved_id = 'r1'; title = 'Por MCP' }
     $id = ($r.content[0].text | ConvertFrom-Json).id

@@ -6322,6 +6322,9 @@ priv fn bt_apply_mux_events(
                     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { continue }
                     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
                     app.wins[wi].model.panes[pi].watch.output(now_ns)
+                    if app.wins[wi].model.panes[pi].program == "ssh" {
+                        app.wins[wi].model.panes[pi].said_lost = bt_says_lost(app.wins[wi].model.panes[pi].said_lost, bytes.view_of())
+                    }
                     if app.agent_mode != 0u8 {
                         let _ = app.wins[wi].model.panes[pi].output.push(bytes.view_of())
                     }
@@ -6436,12 +6439,21 @@ priv fn bt_copy_shell(shell: winshells.Shell) -> winshells.Shell {
     }
 }
 
+/// Whether an SSH pane ends by saying that the connection was lost, after printing `bytes`. What the
+/// system adds then, such as showing the cursor, is short.
+priv fn bt_says_lost(before: bool, bytes: [u8]) -> bool {
+    let from: u64 = if bytes.len > 1024u64 { bytes.len - 1024u64 } else { 0u64 }
+    std.text.from_utf8_lossy(bytes[from..bytes.len]).contains("ams-term: the connection was lost") || (before && bytes.len < 64u64)
+}
+
 /// Plans the next attempt for an `ssh` pane that ended with `code`; what to tell the user.
 priv fn bt_note_drop(mut pane: BtPaneEntry, enabled: bool, code: i64, now_ns: u64) -> str {
     if pane.program != "ssh" {
         return ""
     }
     let manual: str = "\r\n[press R to connect again]"
+    // Without its word, only a session where somebody typed counts as one that was connected.
+    if pane.said_lost { pane.watch.input() }
     let connected: bool = pane.watch.was_connected(now_ns)
     if !enabled || !sessionwatch.is_drop(code) || (!connected && pane.tries == 0u64) {
         return manual

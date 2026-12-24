@@ -15,8 +15,7 @@ priv struct BtRecording {
 /// The text that can be written now: whole lines, without colours nor other sequences.
 priv fn bt_record_take(mut r: BtRecording, bytes: [u8]) -> str {
     r.rest.push_bytes(bytes)
-    let end: u64 = r.rest.len()
-    while end > 0u64 && r.rest.view_of()[end - 1u64] != '\n' { end -= 1u64 }
+    let end: u64 = termstream.whole_lines(r.rest.view_of())
     if end == 0u64 {
         if r.rest.len() < REC_LINE_MAX { return "" }
         end = r.rest.len()

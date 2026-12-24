@@ -180,6 +180,8 @@ priv struct BtPaneEntry {
     notif_buf: Vec<DmNotifPending>,
     a11y_tracker: DmA11yTracker,
     recording: bool = false,
+    /// The last thing printed was our SSH client saying that it lost a connection that it had.
+    said_lost: bool = false,
     /// The folder that the shell of a server says it is in.
     far_cwd: str = "",
     /// Doesn't get what is typed for all the panes.

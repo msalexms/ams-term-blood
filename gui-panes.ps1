@@ -31,11 +31,12 @@ try {
     Palette 'Split Right'
     Check 'a second terminal beside the first' { (Shells 'cmd.exe') + (Shells 'powershell.exe') + (Shells 'pwsh.exe') -ge 3 }
 
-    # Every pane writes a line in the same file, each in its own shell's way.
+    # The first pane to run it makes one folder and the other, finding it there, makes the second: two
+    # shells of the same kind cannot write in one file at once.
     Palette 'Type in All Panes'
     if ($Shots) { Shot 'typing-in-all' }
-    Keys "cmd /c `"echo both>> $root\both.txt`"{ENTER}"
-    Check 'what is typed goes to both panes' { (Lines "$root\both.txt") -eq 2 }
+    Keys "cmd /c `"md $root\both1 || md $root\both2`"{ENTER}"
+    Check 'what is typed goes to both panes' { (Test-Path "$root\both1") -and (Test-Path "$root\both2") }
     Palette 'Leave This Pane Out'
     if ($Shots) { Shot 'skipped' }
     Palette 'Type in All Panes'
@@ -66,6 +67,7 @@ try {
     if ($Shots) { Shot 'recording' }
     Keys 'echo recorded-line{ENTER}'
     Check 'the output is recorded without control sequences' { $t = Text "$root\rec.log"; $t -match '(?m)^recorded-line' -and $t -notmatch "\x1b" }
+    if ($Shots -and (Test-Path "$root\rec.log")) { Copy-Item "$root\rec.log" "$Shots\rec.log" }
     Palette 'Record This Terminal'
     Keys 'echo not-in-it{ENTER}'; Start-Sleep -Seconds 1
     Check 'stopping the recording stops it' { (Text "$root\rec.log") -notmatch 'not-in-it' }
