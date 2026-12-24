@@ -1,0 +1,135 @@
+namespace amsterm
+
+priv const SCT_OS: ui.terminal.HostPlatform = ui.terminal.HostPlatform.Other
+
+priv fn sct_chord(text: str) -> BtChord {
+    km_parse_chord(text, SCT_OS) ?? BtChord { key: 0i32, ctrl: false, alt: false, shift: false, super_key: false }
+}
+
+/// The keymap after `edits`, checking that the file says the same.
+priv fn sct_after(mut keys: Vec<BtKeybind>, edits: [BtKeyEdit]) -> BtKeymap {
+    let before: BtConfig = cfg_default()
+    before.keys = bt_copy_keys(keys.view_of())
+    let src: str = "# mine\n${cfg_render_toml(before)}"
+    km_apply_edits(mut keys, edits)
+    match cfg_edit_keys(src, edits) {
+        .Ok(text) => {
+            assert text.starts_with("# mine\n")
+            match cfg_parse_toml(text) {
+                .Ok(load) => {
+                    assert load.warnings.is_empty()
+                    let a: BtKeymap = km_build(SCT_OS, load.config.keys.view_of())
+                    let b: BtKeymap = km_build(SCT_OS, keys.view_of())
+                    assert a.bindings.len() == b.bindings.len()
+                    for x in b.bindings { assert km_bound(a, x.chord) is .Some(_) }
+                },
+                .Err(msg) => { assert msg == "" },
+            }
+        },
+        .Err(msg) => { assert msg == "" },
+    }
+    km_build(SCT_OS, keys.view_of())
+}
+
+test "every command of the list has a name that means it" {
+    let km: BtKeymap = km_default(SCT_OS)
+    km.snippet_ids = ["disk"]
+    km.snippet_titles = ["Disk Usage"]
+    let seen = Vec.new<str>()
+    for row in km_rows(SCT_OS, km) {
+        assert !row.name.is_empty()
+        assert !seen.contains(row.name)
+        seen.push(row.name.clone())
+        let texts = Vec.new<str>()
+        let parsed: Option<BtAction> = km_parse_action(row.name, mut texts)
+        if row.action is .Snippet(_) {
+            assert parsed is .Some(.SnippetId(0))
+            assert texts[0u64] == "disk"
+        } else {
+            assert parsed == .Some(row.action)
+        }
+        assert !row.changed
+    }
+}
+
+test "the chords written can be read again" {
+    for b in km_default(SCT_OS).bindings {
+        assert km_chord_text(b.chord, SCT_OS) is .Some(_)
+    }
+    for text in ["ctrl+alt+shift+f12", "ctrl+plus", "alt+page_up", "ctrl+space", "ctrl+backspace", "ctrl+del", "ctrl+esc", "super+.", "ctrl+\\", "ctrl+`"] {
+        assert km_chord_text(sct_chord(text), SCT_OS) == .Some(text.clone())
+    }
+    assert km_can_bind(sct_chord("f5"))
+    assert !km_can_bind(sct_chord("shift+a"))
+    assert !km_can_bind(sct_chord("enter"))
+}
+
+test "giving a command other keys, also those of another one" {
+    let keys = Vec.new<BtKeybind>()
+    let km: BtKeymap = km_build(SCT_OS, keys.view_of())
+    // New Tab gets the keys of Quit.
+    let edits = km_edits_set(SCT_OS, km, keys.view_of(), .NewTab, sct_chord("ctrl+shift+q"))
+    km = sct_after(mut keys, edits.view_of())
+    assert km_chords_of(km, .NewTab) == [sct_chord("ctrl+shift+q")]
+    assert km_chords_of(km, .QuitApp).is_empty()
+    assert km_bound(km, sct_chord("ctrl+shift+t")) == .Some(.Unbound)
+    for row in km_rows(SCT_OS, km) { assert row.changed == (row.action == BtAction.NewTab || row.action == BtAction.QuitApp) }
+    // Its own keys again: nothing is left in the file.
+    let back = km_edits_set(SCT_OS, km, keys.view_of(), .NewTab, sct_chord("ctrl+shift+t"))
+    km = sct_after(mut keys, back.view_of())
+    assert keys.is_empty()
+    assert km_chords_of(km, .QuitApp) == [sct_chord("ctrl+shift+q")]
+}
+
+test "removing the keys of a command and giving them back" {
+    let keys: Vec<BtKeybind> = [
+        BtKeybind { chord: "Ctrl + Shift + T", action: "text:hello" },
+        BtKeybind { chord: "f2", action: "new_tab" },
+        BtKeybind { chord: "f3", action: "text:x" },
+    ]
+    let km: BtKeymap = km_build(SCT_OS, keys.view_of())
+    assert km_chords_of(km, .NewTab) == [sct_chord("f2")]
+    let edits = km_edits_clear(SCT_OS, km, keys.view_of(), .NewTab)
+    km = sct_after(mut keys, edits.view_of())
+    assert km_chords_of(km, .NewTab).is_empty()
+    assert keys.len() == 2u64
+    let back = km_edits_reset(SCT_OS, km, keys.view_of(), .NewTab)
+    km = sct_after(mut keys, back.view_of())
+    assert km_chords_of(km, .NewTab) == [sct_chord("ctrl+shift+t")]
+    assert keys == [BtKeybind { chord: "f3", action: "text:x" }]
+}
+
+test "restoring all keeps the entries that type a text" {
+    let keys: Vec<BtKeybind> = [
+        BtKeybind { chord: "ctrl+shift+t", action: "unbind" },
+        BtKeybind { chord: "shift+enter", action: "text:\\n" },
+        BtKeybind { chord: "f4", action: "copy_to_clipboard" },
+    ]
+    let edits = km_edits_restore(keys.view_of())
+    let _ = sct_after(mut keys, edits.view_of())
+    assert keys == [BtKeybind { chord: "shift+enter", action: "text:\\n" }]
+}
+
+test "keys for a snippet, by its id" {
+    let keys = Vec.new<BtKeybind>()
+    let km: BtKeymap = km_build(SCT_OS, keys.view_of())
+    km.snippet_ids = ["a", "b"]
+    km.snippet_titles = ["First", "Second"]
+    let edits = km_edits_set(SCT_OS, km, keys.view_of(), .Snippet(1), sct_chord("ctrl+alt+k"))
+    assert edits == [BtKeyEdit { chord: "ctrl+alt+k", action: .Some("snippet:b") }]
+    km = sct_after(mut keys, edits.view_of())
+    km.snippet_ids = ["b", "a"]
+    km.snippet_titles = ["Second", "First"]
+    assert km_chords_of(km, .Snippet(0)) == [sct_chord("ctrl+alt+k")]
+    assert km_chords_of(km, .Snippet(1)).is_empty()
+}
+
+test "finding commands by name, group and keys" {
+    let rows: Vec<BtKeyRow> = km_rows(SCT_OS, km_default(SCT_OS))
+    let found: Vec<u64> = km_filter_rows(rows.view_of(), "SPLIT right")
+    assert found.len() == 1u64
+    assert rows[found[0u64]].action == .SplitRight
+    assert km_filter_rows(rows.view_of(), "ctrl+shift+t").len() == 2u64
+    assert km_filter_rows(rows.view_of(), "").len() == rows.len()
+    assert km_filter_rows(rows.view_of(), "nothing like this").is_empty()
+}

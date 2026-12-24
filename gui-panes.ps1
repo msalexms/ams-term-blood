@@ -8,7 +8,7 @@ $Exe = (Resolve-Path $Exe).Path
 
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\ams-term-blood"
-New-Item -ItemType Directory -Force $config, "$root\home\docs", "$root\local" | Out-Null
+New-Item -ItemType Directory -Force $config, "$root\home\docs", "$root\home\Desktop", "$root\local" | Out-Null
 [IO.File]::WriteAllText("$config\welcomed", '9.9.9')
 $old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
 function Open-App {
@@ -20,6 +20,7 @@ function Open-App {
 }
 function Shells([string]$name) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='$name'").Count }
 function Lines([string]$file) { if (Test-Path $file) { @(Get-Content $file).Count } else { 0 } }
+function Text([string]$file) { if (Test-Path $file) { [IO.File]::ReadAllText($file) } else { '' } }
 function Tabs { if (Test-Path "$config\tabs.txt") { [IO.File]::ReadAllText("$config\tabs.txt") } else { '' } }
 
 try {
@@ -33,27 +34,38 @@ try {
     # Every pane writes a line in the same file, each in its own shell's way.
     Palette 'Type in All Panes'
     if ($Shots) { Shot 'typing-in-all' }
-    Keys "echo both>> $root\both.txt{ENTER}"
+    Keys "cmd /c `"echo both>> $root\both.txt`"{ENTER}"
     Check 'what is typed goes to both panes' { (Lines "$root\both.txt") -eq 2 }
     Palette 'Leave This Pane Out'
     if ($Shots) { Shot 'skipped' }
     Palette 'Type in All Panes'
-    Keys "echo one>> $root\one.txt{ENTER}"; Start-Sleep -Seconds 1
+    Keys "cmd /c `"echo one>> $root\one.txt`"{ENTER}"; Start-Sleep -Seconds 1
     Check 'turned off, only the pane with the focus gets it' { (Lines "$root\one.txt") -eq 1 }
 
-    Palette 'Record This Terminal'; Start-Sleep -Seconds 2
-    [Windows.Forms.SendKeys]::SendWait("$root\rec.log{ENTER}"); Start-Sleep -Seconds 1
-    Check 'the recording has its header' { (Test-Path "$root\rec.log") -and (Get-Content -Raw "$root\rec.log") -match '# AMS Term session log' }
+    # New keys for a command, from Settings: the search leaves one row and the mouse presses its button.
+    Keys '^,'; Click 200 266
+    Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
+    if ($Shots) { Shot 'shortcuts' }
+    Click 780 231; Keys '^%b'
+    Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
+    if ($Shots) { Shot 'shortcuts-set' }
+    Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'
+    Check 'and they work at once' { (Read-Config 'config.toml') -match 'backdrop = "#' }
+    Keys '^,'; Click 200 266; Keys 'random backdrop'; Click 707 231
+    Check 'the original keys come back' { (Read-Config 'config.toml') -notmatch 'random_backdrop' }
+    Keys '{ESC}'; Keys '{ESC}'
+
+    Palette 'Record This Terminal'; Answer-Dialog "$root\rec.log"
+    Check 'the recording has its header' { (Test-Path "$root\rec.log") -and (Text "$root\rec.log") -match '# AMS Term session log' }
     if ($Shots) { Shot 'recording' }
     Keys 'echo recorded-line{ENTER}'
-    Check 'the output is recorded without control sequences' { $t = Get-Content -Raw "$root\rec.log"; $t -match '(?m)^recorded-line' -and $t -notmatch "\x1b" }
+    Check 'the output is recorded without control sequences' { $t = Text "$root\rec.log"; $t -match '(?m)^recorded-line' -and $t -notmatch "\x1b" }
     Palette 'Record This Terminal'
     Keys 'echo not-in-it{ENTER}'; Start-Sleep -Seconds 1
-    Check 'stopping the recording stops it' { (Get-Content -Raw "$root\rec.log") -notmatch 'not-in-it' }
+    Check 'stopping the recording stops it' { (Text "$root\rec.log") -notmatch 'not-in-it' }
 
-    Palette 'Save the Output'; Start-Sleep -Seconds 2
-    [Windows.Forms.SendKeys]::SendWait("$root\saved.log{ENTER}")
-    Check 'everything printed is saved' { (Test-Path "$root\saved.log") -and (Get-Content -Raw "$root\saved.log") -match 'not-in-it' }
+    Palette 'Save the Output'; Answer-Dialog "$root\saved.log"
+    Check 'everything printed is saved' { (Test-Path "$root\saved.log") -and (Text "$root\saved.log") -match 'not-in-it' }
 
     Check 'the tabs are written as they change' { (Tabs) -match "`th:500`t" -and (Tabs) -match 'p:cmd\|' }
     $before = Tabs
@@ -61,7 +73,7 @@ try {
     Open-App
     Check 'the tabs and the split come back' { (Tabs) -eq $before -and (Shells 'cmd.exe') -ge 1 }
     if ($Shots) { Shot 'restored' }
-    Keys "echo back> $root\back.txt{ENTER}"
+    Keys "cmd /c `"echo back> $root\back.txt`"{ENTER}"
     Check 'and their terminals work' { (Lines "$root\back.txt") -eq 1 }
 }
 finally {

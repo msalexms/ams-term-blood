@@ -1,0 +1,250 @@
+/// Changing the shortcuts from Settings: what each command is called in `[keys]`, which keys it
+/// has, and what to write in the file so that it has others.
+namespace amsterm
+
+/// A command in the list of shortcuts.
+priv struct BtKeyRow {
+    title: str,
+    group: str,
+    action: BtAction,
+    /// What `[keys]` calls it.
+    name: str,
+    /// The keys it has, for people; empty when it has none.
+    keys: str,
+    changed: bool,
+}
+
+/// The name of `action` in `[keys]`. Empty for what cannot have keys.
+priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
+    match action {
+        .NewTab => "new_tab",
+        .CloseTab => "close_tab",
+        .ClosePane => "close_surface",
+        .CloseWindow => "close_window",
+        .QuitApp => "quit",
+        .NextTab => "next_tab",
+        .PrevTab => "previous_tab",
+        .SelectTab(n) => "goto_tab:${n + 1u64}",
+        .MoveTabLeft => "move_tab:-1",
+        .MoveTabRight => "move_tab:1",
+        .SwapPane(way) => match way {
+            .Left => "swap_split:left",
+            .Right => "swap_split:right",
+            .Up => "swap_split:up",
+            .Down => "swap_split:down",
+        },
+        .PaneToTab => "split_to_tab",
+        .JoinPreviousTab => "join_previous_tab",
+        .SplitRight => "new_split:right",
+        .SplitDown => "new_split:down",
+        .FocusLeft => "goto_split:left",
+        .FocusRight => "goto_split:right",
+        .FocusUp => "goto_split:up",
+        .FocusDown => "goto_split:down",
+        .EqualizeSplits => "equalize_splits",
+        .ToggleZoom => "toggle_split_zoom",
+        .Broadcast => "toggle_broadcast",
+        .BroadcastSkip => "toggle_broadcast_pane",
+        .RecordOutput => "record_output",
+        .SaveOutput => "save_output",
+        .ResizeLeft => "resize_split:left",
+        .ResizeRight => "resize_split:right",
+        .ResizeUp => "resize_split:up",
+        .ResizeDown => "resize_split:down",
+        .NewWindow => "new_window",
+        .ToggleQuickTerminal => "toggle_quick_terminal",
+        .OpenSettings => "open_settings",
+        .OpenPalette => "toggle_command_palette",
+        .OpenFind => "start_search",
+        .Copy => "copy_to_clipboard",
+        .Paste => "paste_from_clipboard",
+        .FontIncrease => "increase_font_size",
+        .FontDecrease => "decrease_font_size",
+        .FontReset => "reset_font_size",
+        .ReloadConfig => "reload_config",
+        .JumpPrevPrompt => "jump_to_prompt:-1",
+        .JumpNextPrompt => "jump_to_prompt:1",
+        .ClearScrollback => "clear_screen",
+        .ToggleSidebar => "toggle_sidebar",
+        .SaveSession => "new_session",
+        .SaveSnippet => "new_snippet",
+        .DeleteSession => "manage_sessions",
+        .ManageSnippets => "manage_snippets",
+        .TrustedServers => "trusted_servers",
+        .ImportSshConfig => "import_ssh_config",
+        .ImportSessions => "import_sessions",
+        .ExportSessions => "export_sessions",
+        .EditFile => "edit_file",
+        .EditBeside => "edit_beside",
+        .OpenTunnel => "open_tunnel",
+        .AiHub => "ai_hub",
+        .RestoreBackup => "restore_backup",
+        .Welcome => "welcome",
+        .WhatsNew => "whats_new",
+        .RandomBackdrop => "random_backdrop",
+        .Snippet(n) => if n < km.snippet_ids.len() { "snippet:${km.snippet_ids[n]}" } else { "" },
+        .Unbound | .SendText(_) | .SnippetId(_) | .NewShell(_) | .Files(_) | .Browse(_) => "",
+    }
+}
+
+/// The names that only this program has; the others are Ghostty's, in `km_parse_action`.
+priv fn km_own_action(lower: str) -> Option<BtAction> {
+    match lower {
+        "new_session" => .Some(.SaveSession),
+        "new_snippet" => .Some(.SaveSnippet),
+        "manage_sessions" => .Some(.DeleteSession),
+        "manage_snippets" => .Some(.ManageSnippets),
+        "trusted_servers" => .Some(.TrustedServers),
+        "import_ssh_config" => .Some(.ImportSshConfig),
+        "import_sessions" => .Some(.ImportSessions),
+        "export_sessions" => .Some(.ExportSessions),
+        "edit_file" => .Some(.EditFile),
+        "edit_beside" => .Some(.EditBeside),
+        "open_tunnel" => .Some(.OpenTunnel),
+        "ai_hub" => .Some(.AiHub),
+        "restore_backup" => .Some(.RestoreBackup),
+        "welcome" => .Some(.Welcome),
+        "whats_new" => .Some(.WhatsNew),
+        "random_backdrop" => .Some(.RandomBackdrop),
+        _ => .None,
+    }
+}
+
+/// Whether `bound`, from the keymap, is the command `action` of the list.
+priv fn km_same_action(km: BtKeymap, bound: BtAction, action: BtAction) -> bool {
+    if bound is .SnippetId(at) && action is .Snippet(n) {
+        return at < km.send_texts.len() && n < km.snippet_ids.len() && km.send_texts[at] == km.snippet_ids[n]
+    }
+    bound == action
+}
+
+/// `chord` as it is written in `[keys]`: `ctrl+shift+t`. `None` for a key that has no name.
+priv fn km_chord_text(chord: BtChord, platform: ui.terminal.HostPlatform) -> Option<str> {
+    let key: str = if chord.key == 43i32 { "plus" } else { std.text.ascii_lower_str(km_format_key_display(chord.key, false)) }
+    let named: str = match key { "pgup" => "page_up", "pgdn" => "page_down", _ => key }
+    let out: str = "${if chord.ctrl { "ctrl+" } else { "" }}${if chord.alt { "alt+" } else { "" }}${if chord.shift { "shift+" } else { "" }}${if chord.super_key { "super+" } else { "" }}$named"
+    if km_parse_chord(out, platform) == .Some(chord) { .Some(out) } else { .None }
+}
+
+/// Whether a command can have these keys: a letter alone is for typing.
+priv fn km_can_bind(chord: BtChord) -> bool {
+    if chord.ctrl || chord.alt || chord.super_key { return true }
+    let name: str = km_format_key_display(chord.key, false)
+    name.len() >= 2u64 && name.byte(0u64) == 'F' && std.text.is_ascii_digit(name.byte(1u64))
+}
+
+/// The chords of `action`, in the order of the keymap.
+priv fn km_chords_of(km: BtKeymap, action: BtAction) -> Vec<BtChord> {
+    let out: Vec<BtChord> = []
+    for b in km.bindings { if km_same_action(km, b.action, action) { out.push(b.chord) } }
+    out
+}
+
+/// The commands that can have keys, in the order of the palette, then the tabs by number.
+priv fn km_rows(platform: ui.terminal.HostPlatform, km: BtKeymap) -> Vec<BtKeyRow> {
+    let base: BtKeymap = km_default(platform)
+    let out: Vec<BtKeyRow> = []
+    let add = Vec.new<(str, str, BtAction)>()
+    for e in km_palette_entries(platform) {
+        if e.theme_idx is .None { add.push((e.title.clone(), e.category.clone(), e.action)) }
+    }
+    add.push(("Command Palette", "View", .OpenPalette))
+    for n in 0u64..9u64 { add.push(("Go to Tab ${n + 1u64}", "Tabs", .SelectTab(n))) }
+    for (title, way) in [("Left", BtAction.ResizeLeft), ("Right", BtAction.ResizeRight), ("Up", BtAction.ResizeUp), ("Down", BtAction.ResizeDown)] {
+        add.push(("Resize Pane $title", "Panes", way))
+    }
+    for n in 0u64..km.snippet_ids.len() { add.push((km.snippet_titles[n].clone(), "Snippets", .Snippet(n))) }
+    for (title, group, action) in add {
+        let now: Vec<BtChord> = km_chords_of(km, action)
+        let keys = Vec.new<str>()
+        for c in now { keys.push(km_format_chord_display(c, platform)) }
+        out.push(BtKeyRow {
+            title: if title.ends_with("...") { title[0u64..title.len() - 3u64].clone() } else { title.clone() },
+            group: group.clone(),
+            action,
+            name: km_action_name(km, action),
+            keys: std.text.join(keys, "  "),
+            changed: now != km_chords_of(base, action),
+        })
+    }
+    out
+}
+
+/// Leaves `keys` as `edits` say; what an entry is written like doesn't matter, only its keys.
+priv fn km_apply_edits(mut keys: Vec<BtKeybind>, edits: [BtKeyEdit]) {
+    for e in edits {
+        let at: u64 = keys.len()
+        while at > 0u64 {
+            at -= 1u64
+            if keys[at].chord == e.chord { let _ = keys.try_remove(at) }
+        }
+        if e.action is .Some(action) { keys.push(BtKeybind { chord: e.chord.clone(), action: action.clone() }) }
+    }
+}
+
+/// Every entry of `keys` for these keys goes away, however it is written.
+priv fn km_drop_entries(keys: [BtKeybind], chord: BtChord, platform: ui.terminal.HostPlatform, mut edits: Vec<BtKeyEdit>) {
+    for k in keys {
+        if km_parse_chord(k.chord, platform) == .Some(chord) { edits.push(BtKeyEdit { chord: k.chord.clone(), action: .None }) }
+    }
+}
+
+/// Takes its keys from a command.
+priv fn km_edits_clear(platform: ui.terminal.HostPlatform, km: BtKeymap, keys: [BtKeybind], action: BtAction) -> Vec<BtKeyEdit> {
+    let edits: Vec<BtKeyEdit> = []
+    let base: BtKeymap = km_default(platform)
+    for chord in km_chords_of(km, action) {
+        km_drop_entries(keys, chord, platform, mut edits)
+        // Without the entry the chord goes back to the command that comes with it: this one, maybe.
+        if km_bound(base, chord) is .Some(own) && km_same_action(km, own, action) {
+            if km_chord_text(chord, platform) is .Some(text) { edits.push(BtKeyEdit { chord: text, action: .Some("unbind") }) }
+        }
+    }
+    edits
+}
+
+/// The command that `chord` has in `km`.
+priv fn km_bound(km: BtKeymap, chord: BtChord) -> Option<BtAction> {
+    for b in km.bindings { if b.chord == chord { return .Some(b.action) } }
+    .None
+}
+
+/// Gives `chord`, and only it, to a command.
+priv fn km_edits_set(platform: ui.terminal.HostPlatform, km: BtKeymap, keys: [BtKeybind], action: BtAction, chord: BtChord) -> Vec<BtKeyEdit> {
+    let edits: Vec<BtKeyEdit> = km_edits_clear(platform, km, keys, action)
+    km_drop_entries(keys, chord, platform, mut edits)
+    let .Some(text) = km_chord_text(chord, platform) else { return [] }
+    let own: bool = km_bound(km_default(platform), chord) == .Some(action)
+    edits.push(BtKeyEdit { chord: text, action: if own { .None } else { .Some(km_action_name(km, action)) } })
+    edits
+}
+
+/// Gives a command the keys it comes with, also when another one had taken them.
+priv fn km_edits_reset(platform: ui.terminal.HostPlatform, km: BtKeymap, keys: [BtKeybind], action: BtAction) -> Vec<BtKeyEdit> {
+    let edits: Vec<BtKeyEdit> = []
+    for chord in km_chords_of(km, action) { km_drop_entries(keys, chord, platform, mut edits) }
+    for chord in km_chords_of(km_default(platform), action) { km_drop_entries(keys, chord, platform, mut edits) }
+    edits
+}
+
+/// Gives every command the keys it comes with. Entries that type a text stay: they are not in the list.
+priv fn km_edits_restore(keys: [BtKeybind]) -> Vec<BtKeyEdit> {
+    let edits: Vec<BtKeyEdit> = []
+    for k in keys {
+        if !km_has_ascii_prefix_ci(k.action.trim_start(), "text:") { edits.push(BtKeyEdit { chord: k.chord.clone(), action: .None }) }
+    }
+    edits
+}
+
+/// The rows that have every word of `query` in the name, the group or the keys.
+priv fn km_filter_rows(rows: [BtKeyRow], query: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let words: Vec<str> = std.text.ascii_lower_str(query).split_whitespace()
+    for i in 0u64..rows.len {
+        let text: str = std.text.ascii_lower_str("${rows[i].title} ${rows[i].group} ${rows[i].keys}")
+        let fits: bool = true
+        for w in words { if !text.contains(w) { fits = false } }
+        if fits { out.push(i) }
+    }
+    out
+}

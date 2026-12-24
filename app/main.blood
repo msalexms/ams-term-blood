@@ -2523,6 +2523,7 @@ priv fn bt_refresh_palette_entries_win(
     km: BtKeymap,
 ) {
     win.model.palette_entries = km_palette_entries_for(platform, km)
+    win.model.key_rows = km_rows(platform, km)
     let query: str = match win.model.overlay {
         .Palette { query: q, .. } => q.clone(),
         _ => "",
@@ -3897,7 +3898,7 @@ priv fn bt_apply_imported_config(
     app.theme_override = .None
     app.keymap = km_build(app.platform, app.cfg.keys.view_of())
     app.keymap.shell_titles = bt_shell_titles(app.shells.view_of())
-    app.keymap.snippet_titles = bt_snippet_titles(app.snippets.view_of())
+    bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
     app.keymap.file_titles = bt_file_titles(app.sessions.view_of())
     bt_refresh_palette_entries_all(mut app)
     bt_apply_config_all(mut app, mux, now_ns, true)
@@ -3938,7 +3939,7 @@ priv fn bt_reload_config(
         app.cfg = move next_cfg
         app.keymap = km_build(app.platform, app.cfg.keys.view_of())
         app.keymap.shell_titles = bt_shell_titles(app.shells.view_of())
-        app.keymap.snippet_titles = bt_snippet_titles(app.snippets.view_of())
+        bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
         app.keymap.file_titles = bt_file_titles(app.sessions.view_of())
         bt_refresh_palette_entries_all(mut app)
         bt_apply_config_all(mut app, mux, now_ns, remeasure)
@@ -4509,6 +4510,15 @@ priv fn bt_exec_action(
                 bt_send_snippet(mut app, win_id, text, app.snippets[idx].send_enter, mux, now_ns)
             }
         }
+        .SnippetId(at) => {
+            for n in 0u64..app.snippets.len() {
+                if at < app.keymap.send_texts.len() && app.snippets[n].id == app.keymap.send_texts[at] {
+                    bt_exec_action(mut app, win_id, .Snippet(n), mux, now_ns)
+                    return
+                }
+            }
+            bt_set_toast(mut app, win_id, "The snippet of these keys is not there any more", now_ns)
+        }
         .Files(idx) => {
             if idx < app.sessions.len() && !bt_files_keep(mut app, win_id) {
                 bt_close_files(mut app)
@@ -4742,6 +4752,7 @@ priv fn bt_handle_msg(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
                 app.wins[wi].model.overlay = BtOverlay.Settings { tab }
+                bt_open_shortcuts(mut app, wi)
                 app.wins[wi].model.dirty = true
             }
         }
@@ -4912,6 +4923,16 @@ priv fn bt_handle_msg(
             bt_persist_field(mut app, win_id, "auto_reconnect", raw, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
+        .KeyAsk(row) => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                app.wins[wi].model.key_asking = if app.wins[wi].model.key_asking == .Some(row) { .None } else { .Some(row) }
+                app.wins[wi].model.key_message = ""
+                app.wins[wi].model.dirty = true
+            }
+        }
+        .KeyClear(row) => bt_key_change(mut app, win_id, row, .Clear, now_ns),
+        .KeyReset(row) => bt_key_change(mut app, win_id, row, .Reset, now_ns),
+        .KeysRestore => bt_key_change(mut app, win_id, 0u64, .Restore, now_ns),
         .PickFontPreset(idx) => {
             if idx < BT_FONT_PRESETS.len() {
                 let fam: str = BT_FONT_PRESETS[idx].clone()
@@ -5280,6 +5301,7 @@ priv fn bt_handle_overlay_event(
         bt_drain_win_msgs(mut app, win_id, mux, now_ns)
         return
     }
+    if bt_shortcuts_event(mut app, win_id, wi, ev, now_ns) { return }
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
         match km_match_event_full(app.keymap, ev, app.platform) {
             .Matched(action) => {
@@ -6891,7 +6913,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     keymap.file_titles = bt_file_titles(remote.view_of())
     keymap.shell_titles = bt_shell_titles(shells.view_of())
     let saved_snippets: Vec<snippets.Snippet> = if is_demo { [] } else { bt_load_snippets() }
-    keymap.snippet_titles = bt_snippet_titles(saved_snippets.view_of())
+    bt_keymap_snippets(mut keymap, saved_snippets.view_of())
     let app: BtApp = BtApp {
         snippets: move saved_snippets,
         sessions: move remote,
@@ -7097,12 +7119,13 @@ priv fn bt_add_saved_sessions(mut shells: Vec<winshells.Shell>, mut remote: Vec<
     }
 }
 
-priv fn bt_snippet_titles(list: [snippets.Snippet]) -> Vec<str> {
-    let out = Vec.new<str>()
+priv fn bt_keymap_snippets(mut km: BtKeymap, list: [snippets.Snippet]) {
+    km.snippet_titles = []
+    km.snippet_ids = []
     for snippet in list {
-        out.push(snippet.name.clone())
+        km.snippet_titles.push(snippet.name.clone())
+        km.snippet_ids.push(snippet.id.clone())
     }
-    out
 }
 
 /// The snippets saved by the Rust ams-term, or its starting set when there is no file.
@@ -7617,7 +7640,7 @@ priv fn bt_backup_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
     let said: str = bt_backup_restore(bt_config_folder(), list[app.delete_pick].0, list[app.delete_pick].1)
     bt_reload_sessions(mut app)
     app.snippets = bt_load_snippets()
-    app.keymap.snippet_titles = bt_snippet_titles(app.snippets.view_of())
+    bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
     bt_show_notice(mut app, win_id, said)
 }
 
@@ -7758,7 +7781,7 @@ priv fn bt_manage_snippet(mut app: BtApp, win_id: u64, step: u8, row: u64) needs
     let why: str = bt_change_snippet(bt_config_file("snippets.toml"), id, change)
     if why.is_empty() {
         app.snippets = bt_load_snippets()
-        app.keymap.snippet_titles = bt_snippet_titles(app.snippets.view_of())
+        bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
     }
     bt_show_notice(mut app, win_id, if why.is_empty() { "Saved changes to ${name}" } else { why })
 }

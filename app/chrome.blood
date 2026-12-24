@@ -133,6 +133,11 @@ priv enum BtMsg {
     ToggleNotifyLong,
     ToggleRestoreTabs,
     ToggleReconnect,
+    /// Waits for the new keys of the command in this row of the shortcuts.
+    KeyAsk(u64),
+    KeyClear(u64),
+    KeyReset(u64),
+    KeysRestore,
     PickFontPreset(u64),
     PickHotkeyPreset(u64),
     ImportGhostty,
@@ -225,6 +230,11 @@ priv struct BtWinModel {
     dirty: bool,
     pending_msgs: Vec<BtMsg>,
     config_is_default: bool = true,
+    /// Settings, Shortcuts: the commands, what is searched, the row waiting for keys and what was done.
+    key_rows: Vec<BtKeyRow> = [],
+    key_query: str = "",
+    key_asking: Option<u64> = .None,
+    key_message: str = "",
 }
 
 /// Compact 8-byte theme snapshot carried across chrome draw helpers.
@@ -1841,89 +1851,6 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             v.text_box("path", m.config_path, .Fill, .Hug, path_st)
         } else {
             v.text_box("path", "Default configuration", .Fill, .Hug, path_st)
-        }
-    }
-}
-
-priv fn ch_draw_keybinding_cell(
-    mut v: ui.View<BtMsg>,
-    key: str,
-    cell_st: ui.StyleId,
-    title_st: ui.StyleId,
-    chip_st: ui.StyleId,
-    entry: BtPaletteEntry,
-) {
-    let cell_box: ui.Box = ui.Box {
-        style: cell_st,
-        w: .Fill,
-        h: .Fixed { pt: 34.0 },
-        gap: 6.0,
-        align: .Center,
-        justify: .SpaceBetween,
-    }
-    v.row(key, cell_box) { mut v =>
-        v.text("title", ch_truncate_utf8(entry.title, 22u64), title_st)
-        v.text("shortcut", entry.shortcut, chip_st)
-    }
-}
-
-priv fn bt_settings_keybindings(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    ch_section_label(mut v, "sec_keys", pal, "SHORTCUTS")
-    let cell_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_fg(pal, 0.03)),
-        border: .Some(ch_fg(pal, 0.08)),
-        border_w: 1.0,
-        radius: 7.0,
-        pad: ui.Insets.xy(10.0, 0.0),
-        clip_children: true,
-    })
-    let title_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.86)),
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
-        text_trim: .Cap,
-    })
-    let chip_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_fg(pal, 0.07)),
-        border: .Some(ch_fg(pal, 0.12)),
-        border_w: 1.0,
-        radius: 5.0,
-        pad: ui.Insets.xy(6.0, 3.0),
-        color: .Some(ch_fg(pal, 0.72)),
-        font: ui.Font.sized(10.5, ui.FACE_MONO),
-        text_trim: .Cap,
-    })
-    v.col("kb_grid", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-        let pending: Option<u64> = Option<u64>.None
-        let row_ix: u64 = 0u64
-        let i: u64 = 0u64
-        let n: u64 = m.palette_entries.len()
-        while i < n {
-            if m.palette_entries[i].shortcut.len() > 0u64 {
-                match pending {
-                    .None => pending = .Some(i),
-                    .Some(left_ix) => {
-                        v.row_ix(row_ix, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                            ch_draw_keybinding_cell(mut v, "l", cell_st, title_st, chip_st, m.palette_entries[left_ix])
-                            ch_draw_keybinding_cell(mut v, "r", cell_st, title_st, chip_st, m.palette_entries[i])
-                        }
-                        pending = .None
-                        row_ix += 1u64
-                    }
-                }
-            }
-            i += 1u64
-        }
-        if pending is .Some(last_ix) {
-            v.row_ix(row_ix, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                ch_draw_keybinding_cell(mut v, "l", cell_st, title_st, chip_st, m.palette_entries[last_ix])
-                v.spacer("r_pad", .Fill, .Fixed { pt: 1.0 })
-            }
-        } else if row_ix == 0u64 {
-            let empty_st: ui.StyleId = v.style(ui.Style {
-                color: .Some(ch_fg(pal, 0.45)),
-                font: ui.Font.sized(12.5, ui.FACE_REGULAR),
-            })
-            v.text("empty", "No shortcuts configured.", empty_st)
         }
     }
 }

@@ -8,6 +8,10 @@ public static class Win {
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
 }
 "@
@@ -18,10 +22,10 @@ function Check([string]$what, [scriptblock]$ok) {
     Write-Host "FAIL  $what" -ForegroundColor Red; $script:failed++
     if ($Shots) { Shot "fail$($script:failed)"; Copy-Item "$config\*.toml" $Shots }
 }
-function Shot([string]$name) {
-    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+function Shot([string]$name, [IntPtr]$h = $app.MainWindowHandle) {
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($h, [ref]$r)
     $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)
-    $dc = $g.GetHdc(); [void][Win]::PrintWindow($app.MainWindowHandle, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+    $dc = $g.GetHdc(); [void][Win]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
     $b.Save("$Shots\$name.png"); $b.Dispose()
 }
 function Focus {
@@ -35,6 +39,14 @@ function Focus {
 function Keys([string]$text) { Focus; [Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 700 }
 # Writes over the field with the focus, and in the next one after a Tab.
 function Fill([string]$text) { Keys '{END}{BACKSPACE 60}'; if ($text) { Keys ($text -replace '([+^%~(){}\[\]])', '{$1}') } }
+# Presses the left button of the mouse at a place of the window, counted as in its pictures.
+function Click([int]$x, [int]$y) {
+    Focus
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+    [void][Win]::SetCursorPos($r.L + $x, $r.T + $y); Start-Sleep -Milliseconds 150
+    [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+}
 function Palette([string]$command) {
     Focus
     foreach ($k in 0x11, 0x10, 0x50) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
@@ -45,3 +57,22 @@ function Palette([string]$command) {
 function Read-Config([string]$name) { if (Test-Path "$config\$name") { [IO.File]::ReadAllText("$config\$name") } else { '' } }
 function Title { $app.Refresh(); $app.MainWindowTitle }
 function Child([string]$name) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='$name'").Count -gt 0 }
+# Writes `$path` in the window of the system that asks for a file, once it is in front.
+function Answer-Dialog([string]$path) {
+    for ($i = 0; $i -lt 60; $i++) {
+        $h = [Win]::GetForegroundWindow(); $class = New-Object Text.StringBuilder 64; $owner = 0
+        [void][Win]::GetClassNameW($h, $class, 64); [void][Win]::GetWindowThreadProcessId($h, [ref]$owner)
+        if ($owner -eq $app.Id -and "$class" -eq '#32770') {
+            Start-Sleep -Milliseconds 700
+            [Windows.Forms.SendKeys]::SendWait('^a' + ($path -replace '([+^%~(){}\[\]])', '{$1}'))
+            Start-Sleep -Milliseconds 700
+            if ($Shots) { Shot 'dialog' $h }
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Milliseconds 700
+            if ($Shots -and [Win]::GetForegroundWindow() -ne $app.MainWindowHandle) { Shot 'dialog-after' ([Win]::GetForegroundWindow()) }
+            return
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    Write-Host '      the window to choose a file did not come to the front'
+}

@@ -1,0 +1,56 @@
+/// The page of Settings where the shortcuts are changed.
+namespace amsterm
+
+priv fn bt_settings_keybindings(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let find_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_fg(pal, 0.05)), border: .Some(ch_fg(pal, 0.12)), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 0.0),
+    })
+    let find_text: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, if m.key_query.is_empty() { 0.42 } else { 0.94 })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), text_trim: .Cap,
+    })
+    v.row("find", ui.Box { style: find_st, w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
+        v.text("query", if m.key_query.is_empty() { "Type to find a command or its keys" } else { m.key_query }, find_text)
+    }
+    let said: str = if m.key_message.is_empty() { "Press the keys of a command to change them. Esc leaves them as they are." } else { m.key_message.clone() }
+    let said_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(if m.key_message.is_empty() { ch_fg(pal, 0.5) } else { ch_fg(pal, 0.95) }), font: ui.Font.sized(11.5, ui.FACE_REGULAR),
+    })
+    v.text("said", said, said_st)
+    let rows: Vec<u64> = km_filter_rows(m.key_rows.view_of(), m.key_query)
+    let groups = Vec.new<str>()
+    for i in rows { if !groups.contains(m.key_rows[i].group) { groups.push(m.key_rows[i].group.clone()) } }
+    for g in 0u64..groups.len() {
+        v.col_ix(g, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            ch_section_label(mut v, "name", pal, std.text.ascii_upper_str(groups[g]))
+            v.col("rows", ch_group_box(mut v, pal)) { mut v =>
+                for i in rows { if m.key_rows[i].group == groups[g] { bt_draw_key_row(m, pal, i, mut v) } }
+            }
+        }
+    }
+    if rows.is_empty() { v.text("none", "No command has that.", find_text) }
+    v.button_box("restore", "Restore All the Original Shortcuts", .Hug, .Fixed { pt: 30.0 }, ch_chip_style(mut v, pal, false), BtMsg.KeysRestore)
+}
+
+priv fn bt_draw_key_row(m: BtWinModel, pal: ChPalette, i: u64, mut v: ui.View<BtMsg>) {
+    let asking: bool = m.key_asking == .Some(i)
+    let title: str = m.key_rows[i].title.clone()
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        let title_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.9)), font: ui.Font.sized(12.5, ui.FACE_REGULAR), text_trim: .Cap })
+        v.text("title", ch_truncate_utf8(title, 40u64), title_st)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        let icon: ui.StyleId = ch_icon_btn_style(mut v, pal, 13.0)
+        if m.key_rows[i].changed {
+            v.button_box("reset", "\u{21BA}", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, icon, BtMsg.KeyReset(i))
+            v.describe(0u8, "Original keys of $title")
+        }
+        let label: str = if asking { "Press the new keys" } else if m.key_rows[i].keys.is_empty() { "Add" } else { m.key_rows[i].keys.clone() }
+        v.button_box("keys", label, .Hug, .Fixed { pt: 24.0 }, ch_chip_style(mut v, pal, asking), BtMsg.KeyAsk(i))
+        v.describe(0u8, "Change the keys of $title")
+        if m.key_rows[i].keys.is_empty() {
+            v.spacer("no_clear", .Fixed { pt: 22.0 }, .Fixed { pt: 1.0 })
+        } else {
+            v.button_box("clear", "\u{00D7}", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, icon, BtMsg.KeyClear(i))
+            v.describe(0u8, "Remove the keys of $title")
+        }
+    }
+}

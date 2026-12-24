@@ -389,6 +389,29 @@ priv fn cfg_apply_edit(src: str, path: str, raw_value: str, as_string: bool) -> 
     }
 }
 
+/// One change of `[keys]`; without an action the entry goes away.
+@derive(Eq, Show)
+priv struct BtKeyEdit { chord: str, action: Option<str> }
+
+/// The text of `config.toml` with `edits` made; the rest stays as it was, comments too.
+priv fn cfg_edit_keys(src: str, edits: [BtKeyEdit]) -> Result<str, str> {
+    let ops: Vec<toml.EditOp> = []
+    for e in edits {
+        let quoted = std.bytes.Bytes.new()
+        toml.write_toml_key_seg(mut quoted, e.chord)
+        let path: str = "keys.${quoted.into_str_lossy()}"
+        match e.action {
+            .Some(action) => ops.push(.Set { path, raw_value: action.clone(), as_string: true }),
+            .None => ops.push(.Del { path, if_exists: true }),
+        }
+    }
+    try { .Ok(toml.edit(src, ops.view_of())?) } catch {
+        toml.EditError.Parse(e) => .Err(cfg_fmt_parse_error(e.line, e.col, e.msg)),
+        toml.EditError.NotFound(p) => .Err("TOML path not found: $p"),
+        toml.EditError.Conflict { path: p, msg } => .Err(cfg_fmt_conflict_error(p, msg)),
+    }
+}
+
 /// Decodes `\r`, `\n`, `\t`, `\e`, `\\`, `\"`, and ASCII `\xHH` (`0x00..=0x7F`) in keybind text.
 /// Invalid escapes and non-ASCII `\x80+` sequences stay literal so the result stays valid UTF-8.
 priv fn cfg_unescape_keybind_text(raw: str) -> str {

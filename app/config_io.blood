@@ -813,38 +813,50 @@ priv fn cio_save_config(mut store: BtConfigStore, cfg: BtConfig) -> Result<(), s
     cio_write_atomic(mut store, rendered, .Loaded)
 }
 
-/// Persists a single field update via `cfg_apply_edit` for a loaded config (preserving user
-/// comments and formatting), or renders `cfg_render_toml(cfg)` when creating a missing default
-/// config. Refuses to overwrite `.Error` configs, externally modified/removed files, or edit errors.
-priv fn cio_save_field(mut store: BtConfigStore, cfg: BtConfig, key_path: str, raw_value: str, as_string: bool) -> Result<(), str> needs { std.sys.Fs } {
+/// Whether the file can be written now: `Ok(true)` when there is none yet. Refuses files with
+/// errors, and those changed or removed since they were read.
+priv fn cio_writable(store: BtConfigStore) -> Result<bool, str> needs { std.sys.Fs } {
     if store.path.is_empty() {
         return .Err("no config path")
     }
     if store.status is BtConfigStatus.Error(_) {
         return .Err("Config has errors; fix config.toml before saving")
     }
-    let disk_missing: bool = match cio_stat_checked(store.path) {
-        .Err(msg) => return .Err(msg),
-        .Present(cur) => {
-            if !store.stamp.exists || cur != store.stamp {
-                return .Err("Config changed on disk; reload before saving")
-            }
-            false
+    match cio_stat_checked(store.path) {
+        .Err(msg) => .Err(msg),
+        .Present(cur) => if !store.stamp.exists || cur != store.stamp {
+            .Err("Config changed on disk; reload before saving")
+        } else {
+            .Ok(false)
         },
-        .Missing => {
-            if store.stamp.exists {
-                return .Err("Config was removed on disk; reload before saving")
-            }
-            true
+        .Missing => if store.stamp.exists {
+            .Err("Config was removed on disk; reload before saving")
+        } else {
+            .Ok(true)
         },
     }
-    let next_text: str = if (store.status is BtConfigStatus.Default) && disk_missing {
+}
+
+/// Persists a single field update via `cfg_apply_edit` for a loaded config (preserving user
+/// comments and formatting), or renders `cfg_render_toml(cfg)` when creating a missing default
+/// config.
+priv fn cio_save_field(mut store: BtConfigStore, cfg: BtConfig, key_path: str, raw_value: str, as_string: bool) -> Result<(), str> needs { std.sys.Fs } {
+    let missing: bool = cio_writable(store)?
+    let next_text: str = if (store.status is BtConfigStatus.Default) && missing {
         cfg_render_toml(cfg)
     } else {
-        match cfg_apply_edit(store.raw, key_path, raw_value, as_string) {
-            .Ok(edited) => edited,
-            .Err(msg) => return .Err(msg),
-        }
+        cfg_apply_edit(store.raw, key_path, raw_value, as_string)?
+    }
+    cio_write_atomic(mut store, next_text, .Loaded)
+}
+
+/// The same for changes of `[keys]`; `cfg` already has them.
+priv fn cio_save_keys(mut store: BtConfigStore, cfg: BtConfig, edits: [BtKeyEdit]) -> Result<(), str> needs { std.sys.Fs } {
+    let missing: bool = cio_writable(store)?
+    let next_text: str = if (store.status is BtConfigStatus.Default) && missing {
+        cfg_render_toml(cfg)
+    } else {
+        cfg_edit_keys(store.raw, edits)?
     }
     cio_write_atomic(mut store, next_text, .Loaded)
 }

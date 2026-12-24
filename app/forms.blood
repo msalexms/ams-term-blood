@@ -383,7 +383,7 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
                 return
             }
             app.snippets = bt_load_snippets()
-            app.keymap.snippet_titles = bt_snippet_titles(app.snippets.view_of())
+            bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
             bt_close_form(mut app, wi)
             bt_set_toast(mut app, win_id, "Snippet saved", now_ns)
         },

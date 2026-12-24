@@ -57,6 +57,8 @@ priv enum BtAction {
     NewShell(u64),
     /// Pastes the saved snippet with this index into the focused pane.
     Snippet(u64),
+    /// The same for the snippet whose id is this text of `BtKeymap.send_texts`.
+    SnippetId(u64),
     ToggleSidebar,
     SaveSession,
     SaveSnippet,
@@ -115,6 +117,8 @@ priv struct BtKeymap {
     shell_titles: Vec<str> = [],
     /// Names of the saved snippets, offered in the palette as `BtAction.Snippet`.
     snippet_titles: Vec<str> = [],
+    /// Their ids, which `[keys]` uses.
+    snippet_ids: Vec<str> = [],
     /// Names of the saved sessions whose files can be browsed (`BtAction.Files`).
     file_titles: Vec<str> = [],
     /// While not empty the palette shows only these rows (`BtAction.Browse`).
@@ -279,6 +283,11 @@ priv fn km_parse_action(raw: str, mut send_texts: Vec<str>) -> Option<BtAction> 
         send_texts.push(cfg_unescape_keybind_text(payload))
         return .Some(BtAction.SendText(idx))
     }
+    if km_has_ascii_prefix_ci(lead, "snippet:") {
+        let idx: u64 = send_texts.len()
+        send_texts.push(lead[8u64..lead.len()].trim().clone())
+        return .Some(BtAction.SnippetId(idx))
+    }
     let lower: str = std.text.ascii_lower_str(lead.trim_end())
     match lower {
         "unbind" => .Some(BtAction.Unbound),
@@ -337,7 +346,7 @@ priv fn km_parse_action(raw: str, mut send_texts: Vec<str>) -> Option<BtAction> 
         "jump_to_prompt:-1" => .Some(BtAction.JumpPrevPrompt),
         "jump_to_prompt:1" | "jump_to_prompt:+1" => .Some(BtAction.JumpNextPrompt),
         "clear_screen" => .Some(BtAction.ClearScrollback),
-        _ => .None,
+        _ => km_own_action(lower),
     }
 }
 
@@ -599,9 +608,24 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .SendText(_)
         | .NewShell(_)
         | .Snippet(_)
+        | .SnippetId(_)
         | .Files(_)
         | .Browse(_) => false,
     }
+}
+
+/// The keys pressed in an `EV_KEY` event, or in an `EV_TEXT` one while only `Alt` is held.
+priv fn km_event_chord(ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> Option<BtChord> {
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    let raw_code: i32 = if ev.kind == ui.engine.EV_KEY {
+        ev.a
+    } else if ev.kind == ui.engine.EV_TEXT && mods.alt && !mods.ctrl && !mods.super_key {
+        ev.b
+    } else {
+        return .None
+    }
+    let key: i32 = km_normalize_host_key(raw_code, mods)?
+    .Some(BtChord { key, ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift, super_key: mods.super_key })
 }
 
 /// Matches a `ui.engine.EV_KEY` host event (or `ui.engine.EV_TEXT` when `Alt` is held without
@@ -612,25 +636,8 @@ priv fn km_match_event_full(
     ev: ui.engine.HostEvent,
     platform: ui.terminal.HostPlatform,
 ) -> BtKeyMatch {
-    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
-    let raw_code: i32 = if ev.kind == ui.engine.EV_KEY {
-        ev.a
-    } else if ev.kind == ui.engine.EV_TEXT && mods.alt && !mods.ctrl && !mods.super_key {
-        ev.b
-    } else {
-        return BtKeyMatch.Unmatched
-    }
-    let .Some(key) = km_normalize_host_key(raw_code, mods) else {
-        return BtKeyMatch.Unmatched
-    }
+    let .Some(want) = km_event_chord(ev, platform) else { return BtKeyMatch.Unmatched }
     let is_repeat: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
-    let want: BtChord = BtChord {
-        key,
-        ctrl: mods.ctrl,
-        alt: mods.alt,
-        shift: mods.shift,
-        super_key: mods.super_key,
-    }
     let i: u64 = 0u64
     let n: u64 = km.bindings.len()
     while i < n {
@@ -913,19 +920,12 @@ priv fn km_format_chord_display(chord: BtChord, platform: ui.terminal.HostPlatfo
 }
 
 priv fn km_find_action_shortcut(
-    bindings: [BtBinding],
+    km: BtKeymap,
     action: BtAction,
     platform: ui.terminal.HostPlatform,
 ) -> str {
-    let i: u64 = 0u64
-    let n: u64 = bindings.len()
-    while i < n {
-        if bindings[i].action == action {
-            return km_format_chord_display(bindings[i].chord, platform)
-        }
-        i += 1u64
-    }
-    ""
+    let chords: Vec<BtChord> = km_chords_of(km, action)
+    if chords.is_empty() { "" } else { km_format_chord_display(chords[0u64], platform) }
 }
 
 /// Returns the command-palette entries for `platform` with each command's `shortcut` populated
@@ -992,7 +992,7 @@ priv fn km_palette_entries_for(
     while i < n {
         let action: BtAction = entries[i].action
         if action != BtAction.Unbound {
-            entries[i].shortcut = km_find_action_shortcut(km.bindings.view_of(), action, platform)
+            entries[i].shortcut = km_find_action_shortcut(km, action, platform)
         }
         i += 1u64
     }
