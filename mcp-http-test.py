@@ -147,7 +147,7 @@ def terminals():
     before = good("list_sessions")
     t = good("open_local_session", shell="cmd", cwd=str(home), title="Agente", cols=100, rows=30)
     sid = t["id"]
-    check("open_local_session", t["kind"]["type"] == "local" and t["title"] and t["status"]["state"] == "connected", t)
+    check("open_local_session", t["kind"]["type"] == "local" and t["title"] == "Agente" and t["status"]["state"] == "connected", t)
     check("... with the size asked", (t["cols"], t["rows"]) == (100, 30), t)
     check("list_sessions has it", any(s["id"] == sid for s in good("list_sessions")) and len(good("list_sessions")) == len(before) + 1)
     r = good("run_command", session_id=sid, command="echo hola-mcp")
@@ -309,9 +309,10 @@ try:
         if app.poll() is not None:
             check("the app is still there", False, app.returncode)
             break
-    leaks = [str(f.relative_to(work)) for f in work.rglob("*") if f.is_file() and f.name not in ("settings.toml", "mcp.json") and token.encode() in f.read_bytes()]
-    check("the token is in no other file", not leaks, leaks)
     stop(app)
+    # What the graphics driver keeps for itself is not ours, and may be locked.
+    leaks = [str(f.relative_to(work)) for f in work.rglob("*") if f.is_file() and "DXCache" not in f.parts and f.name != "settings.toml" and token.encode() in f.read_bytes()]
+    check("the token is in no other file", not leaks, leaks)
 
     before = token
     app = start("read-only")

@@ -177,6 +177,14 @@ priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, 
     }
 }
 
+/// The name of a terminal: that of its tab, when it has one and nothing else is in it.
+priv fn bt_agent_title(app: BtApp, w: u64, p: u64) -> str {
+    for tab in app.wins[w].model.ws.tabs {
+        if tab.nodes.len() == 1u64 && tab.focused == app.wins[w].model.panes[p].id && tab.title is .Some(name) && !name.is_empty() { return name.clone() }
+    }
+    app.wins[w].model.panes[p].title.clone()
+}
+
 priv fn bt_agent_session(app: BtApp, w: u64, p: u64) -> agent.Session {
     let cwd: str = app.wins[w].model.panes[p].cwd.clone()
     let program: str = app.wins[w].model.panes[p].program.clone()
@@ -186,7 +194,7 @@ priv fn bt_agent_session(app: BtApp, w: u64, p: u64) -> agent.Session {
     let local: agent.Kind = .Local { shell: bt_agent_shell(program), command: program.clone(), cwd: if cwd.is_empty() { .None } else { .Some(move cwd) } }
     agent.Session {
         id: "t${app.wins[w].model.panes[p].mux_id}",
-        title: app.wins[w].model.panes[p].title.clone(),
+        title: bt_agent_title(app, w, p),
         kind: match ssh { .Some(kind) => kind.clone(), .None => move local },
         shell_type: bt_agent_shell(program),
         status: if app.wins[w].model.panes[p].running { .Connected } else { .Exited { code: .None } },
