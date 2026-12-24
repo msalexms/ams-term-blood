@@ -23,6 +23,18 @@ priv fn bt_open_form(mut app: BtApp, win_id: u64, move form: BtForm) needs { ui.
     app.wins[wi].model.dirty = true
 }
 
+/// Brings the field with the focus into view, after a key moved it.
+priv fn bt_form_reveal(mut app: BtApp, wi: u64, now_ns: u64) {
+    let (top, bottom) = bt_form_focus_span(app.wins[wi].model.form)
+    let room: f32 = bt_form_room(app.wins[wi].model.win_h)
+    if bt_form_height(app.wins[wi].model.form) <= room { return }
+    let .Some(range) = app.wins[wi].scene.scroll_range(app.wins[wi].model.win_w / 2.0, app.wins[wi].model.win_h / 2.0) else { return }
+    let id = ui.Id { bits: range.key }
+    let at: f32 = app.wins[wi].scene.scroll_of(id)
+    let by: f32 = if top < at { top - at } else if bottom > at + room { bottom - at - room } else { 0.0 }
+    if by != 0.0 && app.wins[wi].scene.eph.scroll_by(id, by, range.most, now_ns) { app.wins[wi].model.dirty = true }
+}
+
 /// Takes the form away; the one it covered comes back.
 priv fn bt_close_form(mut app: BtApp, wi: u64) {
     app.wins[wi].model.form = bt_no_form()
@@ -46,19 +58,90 @@ priv fn bt_form_say(mut app: BtApp, wi: u64, message: str, good: bool, busy: boo
 /// Asks our SSH client about the secret of a session, which only it touches: `set`, `has` or
 /// `delete`. Whether it said yes.
 priv fn bt_secret(what: str, id: str, secret: str) -> bool needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    bt_ssh_says(["secret", what.clone(), id.clone()], if what == "set" { "$secret\n" } else { "" }).trim() == "yes"
+}
+
+/// What our SSH client answers to `args`, giving it `input`. Nothing if it can't be run.
+priv fn bt_ssh_says(args: [str], input: str) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     try {
-        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["secret", what.clone(), id.clone()])?
+        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), args)?
         let said = std.bytes.Bytes.new()
         provide { sftp.Stream.Process(proc) } {
             let _ = try {
-                if what == "set" { sftp.Stream.write_all(std.bytes.of_str("$secret\n"))? }
+                if !input.is_empty() { sftp.Stream.write_all(std.bytes.of_str(input))? }
                 while sftp.Stream.read_some(mut said)? > 0u64 {}
                 true
             } catch { _ => false }
         }
         proc.close()
-        std.text.from_utf8_lossy(said.view_of()).trim() == "yes"
-    } catch { _ => false }
+        std.text.from_utf8_lossy(said.view_of()).clone()
+    } catch { _ => "" }
+}
+
+/// The servers whose key is trusted: name, and type and fingerprint of the key.
+priv fn bt_trusted_list() -> Vec<(str, str)> needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let out: Vec<(str, str)> = []
+    for line in bt_ssh_says(["trusted"], "").split("\n") {
+        let parts: Vec<str> = []
+        for p in line.trim().split("\t") { parts.push(p.clone()) }
+        if parts.len() == 3u64 { out.push((parts[0].clone(), "${parts[1]} ${parts[2]}".trim().clone())) }
+    }
+    out
+}
+
+/// Lists the trusted servers, to forget one.
+priv fn bt_trusted_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    bt_drop_browser(mut app)
+    let list: Vec<(str, str)> = bt_trusted_list()
+    if list.is_empty() {
+        bt_show_notice(mut app, win_id, "No servers yet. The first connection to each one asks about its key, and it is remembered here")
+        return
+    }
+    let rows: Vec<str> = ["Choose a server to forget its key"]
+    for (name, key) in list { rows.push("$name  $key") }
+    bt_manage_show(mut app, win_id, 12u8, move rows)
+}
+
+/// A row of that list, and then of its question.
+priv fn bt_trusted_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let step: u8 = app.delete_step
+    app.delete_step = 0u8
+    if step == 12u8 {
+        let list: Vec<(str, str)> = bt_trusted_list()
+        if row == 0u64 || row > list.len() { return }
+        let (name, _) = list[row - 1u64]
+        app.trusted_pick = name.clone()
+        bt_manage_show(mut app, win_id, 13u8, [
+            "Forget the key of $name?",
+            "No, keep it",
+            "Yes, ask again on the next connection",
+        ])
+        return
+    }
+    if row != 2u64 { return }
+    let name: str = app.trusted_pick.clone()
+    let done: bool = bt_ssh_says(["trusted", "forget", name.clone()], "").trim() == "yes"
+    bt_show_notice(mut app, win_id, if done { "Forgot $name. Its next connection asks about its key" } else { "The trusted servers could not be changed" })
+}
+
+/// Asks for the file of field `i` with the window of the system.
+priv fn bt_form_browse(mut app: BtApp, win_id: u64, i: u64) needs { ui.desktop.Host, std.sys.Env, std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if i >= app.wins[wi].model.form.fields.len() { return }
+    let ssh_dir: str = "${std.sys.Env.var_non_empty("USERPROFILE") ?? ""}\\.ssh"
+    let there: bool = try { std.sys.Fs.exists(ssh_dir)? } catch { _ => false }
+    let picked: Vec<str> = try {
+        ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Private key"), directory: if there { .Some(ssh_dir) } else { .None } })? ?? []
+    } catch { _ => {
+        bt_form_say(mut app, wi, "The window to choose a file could not open. Write the path", false, false)
+        return
+    } }
+    if picked.is_empty() { return }
+    app.wins[wi].model.form.focus = i
+    let key: str = app.wins[wi].model.form.fields[i].key.clone()
+    app.wins[wi].model.form.put(key, picked[0u64])
+    bt_form_changed(mut app.wins[wi].model.form)
+    app.wins[wi].model.dirty = true
 }
 
 /// The private keys in `~/.ssh`: name and path.

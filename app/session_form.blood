@@ -19,6 +19,8 @@ priv fn bt_session_form(s: sessions.Session, is_new: bool, keys: [(str, str)], o
     let user: BtField = bt_field("username", "USERNAME", .Text, if is_new && s.username.is_empty() { "root" } else { s.username.clone() }, "root")
     let port: BtField = bt_field("port", "PORT", .Text, "${s.port}", "22")
     port.beside = true
+    let key_path: BtField = bt_field("key_path", "PRIVATE KEY", .Text, s.key_path, "~/.ssh/id_ed25519")
+    key_path.browse = true
     let star: BtField = bt_field("favorite", "Favorite", .Switch, if s.favorite { "1" } else { "" }, "")
     let kept: str = if has_secret { "Saved. Leave empty to keep it" } else { "Stored securely in Windows Credential Manager" }
     let f = BtForm {
@@ -33,7 +35,7 @@ priv fn bt_session_form(s: sessions.Session, is_new: bool, keys: [(str, str)], o
             port,
             bt_choice("auth", "AUTHENTICATION", if s.auth_method == "agent" { "auto" } else { s.auth_method.clone() }, [("auto", "Auto"), ("password", "Password"), ("key_file", "Private key")]),
             bt_field("password", "PASSWORD", .Secret, "", kept),
-            bt_field("key_path", "PRIVATE KEY", .Text, s.key_path, "~/.ssh/id_ed25519"),
+            key_path,
             key_choice,
             bt_field("passphrase", "KEY PASSPHRASE", .Secret, "", if has_secret { kept } else { "Only if the key is encrypted" }),
             bt_field("jump_host", "JUMP HOST / BASTION", .Text, s.jump_host, "Saved session name, or user@bastion:22"),

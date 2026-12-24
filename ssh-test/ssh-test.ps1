@@ -56,6 +56,8 @@ function Focus {
     if ([Win]::GetForegroundWindow() -ne $h) { throw 'the test window lost focus; stopped without typing' }
 }
 function Keys([string]$text) { Focus; [Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 700 }
+# Writes over the field with the focus, and in the next one after a Tab.
+function Fill([string]$text) { Keys '{END}{BACKSPACE 60}'; if ($text) { Keys ($text -replace '([+^%~(){}\[\]])', '{$1}') } }
 function Palette([string]$command) {
     Focus
     foreach ($k in 0x11, 0x10, 0x50) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
@@ -107,19 +109,17 @@ try {
 
     # The file panel, with the mouse.
     Palette 'Files: Real'; Shot 'connecting'; Start-Sleep -Seconds 2; Shot 'panel'
-    Set-Clipboard 'nueva'
-    Row 0; Row 2
+    Row 0; Row 2; Shot 'new-folder'; Fill 'nueva'; Keys '{ENTER}'
     Check 'the panel makes a folder' { Test-Path "$remote\nueva" }
     [IO.File]::WriteAllText("$root\home\subir.txt", ("linea`n" * 100000), $utf8)
     Set-Clipboard "$root\home\subir.txt"
-    Row 0; Row 1
+    Row 0; Row 1; Keys '{ENTER}'
     Check 'the panel uploads a file' { (Test-Path "$remote\subir.txt") -and (Get-Item "$remote\subir.txt").Length -eq 600000 }
     Start-Sleep -Seconds 1; Shot 'uploaded'
     Row (RowOf 'subir.txt'); Row 2
     Check 'the panel downloads a file' { (Test-Path "$root\home\Downloads\subir.txt") -and (Get-FileHash "$root\home\Downloads\subir.txt").Hash -eq (Get-FileHash "$root\home\subir.txt").Hash }
     Start-Sleep -Seconds 1
-    Set-Clipboard 'otro.txt'
-    Row (RowOf 'subir.txt'); Row 3
+    Row (RowOf 'subir.txt'); Row 3; Fill 'otro.txt'; Keys '{ENTER}'
     Check 'the panel renames a file' { (Test-Path "$remote\otro.txt") -and -not (Test-Path "$remote\subir.txt") }
     Row (RowOf 'otro.txt'); Row 4; Row 1
     Check 'delete asks first' { Test-Path "$remote\otro.txt" }
@@ -163,7 +163,7 @@ try {
     $web = Get-Content "$run\web"
     $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $l.Start(); $free = $l.LocalEndpoint.Port; $l.Stop()
     Set-Clipboard "${free}:localhost:$web"
-    Palette 'Open SSH Tunnel'; Keys '{DOWN}{ENTER}'
+    Palette 'Open SSH Tunnel'; Shot 'tunnel'; Keys '{ENTER}'
     Check 'a page answers through the tunnel' { try { (Invoke-WebRequest "http://127.0.0.1:$free/" -UseBasicParsing -TimeoutSec 3).Content -eq 'via tunnel!' } catch { $false } }
 
     $held = [Net.Sockets.TcpClient]::new('127.0.0.1', $free)
@@ -194,12 +194,33 @@ try {
     Check 'and it is written nowhere' { -not (Get-ChildItem "$root\appdata", "$root\local", "$root\home" -Recurse -File | Select-String -SimpleMatch 'prueba123' -List -ErrorAction SilentlyContinue) }
     Shot 'password'
 
+    # A session made in its form, with its password kept by Windows under an id of its own.
+    Set-Clipboard "clave@127.0.0.1:$port"
+    Palette 'New Session'; Keys '{TAB 3}'; Keys '{RIGHT}'; Keys '{TAB}'; Fill 'prueba123'; Shot 'session-form'
+    Keys '{ENTER}'; Start-Sleep -Seconds 3; Keys 'echo guardada{ENTER}'
+    Check 'a saved password logs in by itself' { (Typed) -match 'echo guardada' }
+
+    # The key of a server is asked about again once it is forgotten.
+    Palette 'Trusted Servers'; Shot 'trusted'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'a trusted server is forgotten' { [IO.File]::ReadAllText("$config\known_hosts.toml") -notmatch "127\.0\.0\.1:$port" }
+    Palette 'SSH: Real'; Start-Sleep -Seconds 2; Shot 'trust'
+    Keys '{ENTER}'; Start-Sleep -Seconds 1
+    Check 'Enter alone does not trust a server' { [IO.File]::ReadAllText("$config\known_hosts.toml") -notmatch "127\.0\.0\.1:$port" }
+    Keys '^{ENTER}'
+    Check 'its key is trusted on purpose' { [IO.File]::ReadAllText("$config\known_hosts.toml") -match "127\.0\.0\.1:$port" }
+    Start-Sleep -Seconds 2; Keys 'echo de confianza{ENTER}'
+    Check 'and the session goes on' { (Typed) -match 'echo de confianza' }
+
     $knownAfter = if (Test-Path $known) { (Get-FileHash $known).Hash }
     Check 'your known_hosts was not touched' { $knownAfter -eq $knownBefore }
 }
 finally {
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
     if ($server) { Stop-Server }
+    # The password saved by the form, and only it: its session is in this profile.
+    if (Test-Path "$config\sessions.toml") {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText("$config\sessions.toml"), 'id = "(bl\d+)"')) { [void](& (Join-Path (Split-Path $Exe) 'ams-term-ssh.exe') secret delete $m.Groups[1].Value) }
+    }
     [Windows.Forms.Cursor]::Position = $mouse
     if ($savedText) { [Windows.Forms.Clipboard]::SetText($savedText) }
     Start-Sleep -Milliseconds 500

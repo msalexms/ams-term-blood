@@ -56,6 +56,7 @@ priv enum BtAction {
     SaveSnippet,
     DeleteSession,
     ManageSnippets,
+    TrustedServers,
     ImportSshConfig,
     ImportSessions,
     ExportSessions,
@@ -559,6 +560,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .SaveSnippet
         | .DeleteSession
         | .ManageSnippets
+        | .TrustedServers
         | .ImportSshConfig
         | .ImportSessions
         | .ExportSessions
@@ -782,14 +784,15 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Equalize Splits", "Panes", .EqualizeSplits, "⌘⇧E", "")
     km_push_palette_cmd(mut out, is_mac, "Toggle Split Zoom", "Panes", .ToggleZoom, "⌘⇧↩", "Ctrl+Shift+Z")
     km_push_palette_cmd(mut out, is_mac, "Toggle Sidebar", "View", .ToggleSidebar, "", "Ctrl+Shift+B")
-    km_push_palette_cmd(mut out, is_mac, "Save SSH Session from Clipboard (user@host:port)", "Config", .SaveSession, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Save Snippet from Clipboard", "Config", .SaveSnippet, "", "")
+    km_push_palette_cmd(mut out, is_mac, "New Session (SSH, local or WSL)...", "Config", .SaveSession, "", "")
+    km_push_palette_cmd(mut out, is_mac, "New Snippet...", "Config", .SaveSnippet, "", "")
     km_push_palette_cmd(mut out, is_mac, "Manage Saved Sessions...", "Config", .DeleteSession, "", "")
     km_push_palette_cmd(mut out, is_mac, "Manage Snippets...", "Config", .ManageSnippets, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Trusted Servers...", "Config", .TrustedServers, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Hosts from ~/.ssh/config", "Config", .ImportSshConfig, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Sessions File...", "Config", .ImportSessions, "", "")
     km_push_palette_cmd(mut out, is_mac, "Export Sessions to Downloads", "Config", .ExportSessions, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel (ports on the clipboard)...", "Config", .OpenTunnel, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "")
     km_push_palette_cmd(mut out, is_mac, "Welcome and Shortcuts", "Config", .Welcome, "", "")
     km_push_palette_cmd(mut out, is_mac, "What's New", "Config", .WhatsNew, "", "")
     km_push_palette_cmd(mut out, is_mac, "Random Backdrop", "View", .RandomBackdrop, "", "")

@@ -141,6 +141,8 @@ priv enum BtMsg {
     ConfirmAccept,
     ConfirmCancel,
     FormFocus(u64),
+    /// Chooses a file for a field.
+    FormBrowse(u64),
     /// Option `1` of field `0`; a switch changes.
     FormChoose(u64, u64),
     FormNext(u64),

@@ -2,9 +2,10 @@
 # Uses a throwaway profile, so your sessions, snippets and files are not touched.
 #   powershell -ExecutionPolicy Bypass -File gui-test.ps1
 # Leave the keyboard alone while it runs (about two minutes). It stops if the window loses focus.
-param([string]$Exe = "$PSScriptRoot\ams-term.exe")
+param([string]$Exe = "$PSScriptRoot\ams-term.exe", [string]$Shots)
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $Exe)) { throw "build first: $Exe not found" }
+$Exe = (Resolve-Path $Exe).Path
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -12,6 +13,9 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
 }
 "@
 
@@ -37,6 +41,13 @@ $script:failed = 0
 function Check([string]$what, [scriptblock]$ok) {
     for ($i = 0; $i -lt 40; $i++) { if (& $ok) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }
     Write-Host "FAIL  $what" -ForegroundColor Red; $script:failed++
+    if ($Shots) { Shot "fail$($script:failed)"; Copy-Item "$config\*.toml" $Shots }
+}
+function Shot([string]$name) {
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+    $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)
+    $dc = $g.GetHdc(); [void][Win]::PrintWindow($app.MainWindowHandle, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+    $b.Save("$Shots\$name.png"); $b.Dispose()
 }
 function Focus {
     $app.Refresh(); $h = $app.MainWindowHandle
@@ -47,6 +58,8 @@ function Focus {
     if ([Win]::GetForegroundWindow() -ne $h) { throw 'the test window lost focus; stopped without typing' }
 }
 function Keys([string]$text) { Focus; [Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 700 }
+# Writes over the field with the focus, and in the next one after a Tab.
+function Fill([string]$text) { Keys '{END}{BACKSPACE 60}'; if ($text) { Keys ($text -replace '([+^%~(){}\[\]])', '{$1}') } }
 function Palette([string]$command) {
     Focus
     foreach ($k in 0x11, 0x10, 0x50) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
@@ -141,20 +154,25 @@ try {
     Check 'closing it leaves the terminal' { -not (Child 'ams-term-edit.exe') -and @(Api Get '/sessions' | ForEach-Object { $_ }).Count -eq $open }
 
     # Manage saved sessions. Row 0 of each list is its header.
-    Set-Clipboard 'Web renamed'
-    Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    # In a form, Enter is the first button and Ctrl+Enter the second: save without connecting.
+    Set-Clipboard 'not an address'
+    Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'; Fill 'Web renamed'; Keys '^{ENTER}'
     Check 'rename' { (Read-Config 'sessions.toml') -match 'name = "Web renamed"' }
 
-    Set-Clipboard 'ana@moved.invalid:2200'
-    Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'
+    Keys '{TAB 3}'; Fill 'moved.invalid'; Keys '{TAB}'; Fill 'ana'; Keys '{TAB}'; Fill '99999'; Keys '^{ENTER}'
+    Check 'a port that does not exist is not saved' { (Read-Config 'sessions.toml') -notmatch '99999|moved' }
+    Fill '2200'; Keys '^{ENTER}'
     Check 'change address' { $t = Read-Config 'sessions.toml'; $t -match 'host = "moved.invalid"' -and $t -match 'port = 2200' -and $t -match 'username = "ana"' }
 
     Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
     Check 'favorite' { (Read-Config 'sessions.toml') -match 'favorite = true' }
 
     Set-Clipboard 'root@new.invalid:2222'
-    Palette 'Save SSH Session'; Keys '{ESC}'
-    Check 'save a session from the clipboard' { (Read-Config 'sessions.toml') -match 'host = "new.invalid"' }
+    Palette 'New Session'; Keys '^{ENTER}'
+    Check 'a new session, filled from the clipboard' { $t = Read-Config 'sessions.toml'; $t -match 'host = "new.invalid"' -and $t -match 'name = "root@new.invalid"' -and $t -match 'port = 2222' }
+    Palette 'New Session'; Fill 'given.up'; Keys '{ESC}'
+    Check 'Esc saves nothing' { (Read-Config 'sessions.toml') -notmatch 'given\.up' }
 
     # "Demo db" is not a favorite, so it is listed after the renamed one.
     Palette 'Manage Saved'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
@@ -164,18 +182,16 @@ try {
     Check 'a backup of sessions.toml is kept' { Test-Path "$config\sessions.toml.bak" }
 
     Set-Clipboard 'Get-ChildItem -Force'
-    Palette 'Save Snippet'; Keys '{ESC}'
+    Palette 'New Snippet'; Keys '{ENTER}'
     Check 'save a snippet, keeping the built-in ones' { $t = Read-Config 'snippets.toml'; $t -match 'Get-ChildItem -Force' -and ([regex]::Matches($t, '\[\[snippets\]\]')).Count -gt 1 }
 
     # Manage snippets: the one just saved is the last of eleven.
     $last = '{DOWN 11}{ENTER}'
-    Set-Clipboard 'Listar todo'
-    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{ENTER}'; Fill 'Listar todo'; Keys '{ENTER}'
     Check 'rename a snippet' { (Read-Config 'snippets.toml') -match 'name = "Listar todo"' }
-    Set-Clipboard 'Get-Date'
-    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{ENTER}'; Keys '{TAB}'; Fill 'Get-Date'; Keys '{ENTER}'
     Check 'change the command of a snippet' { $t = Read-Config 'snippets.toml'; $t -match 'command = "Get-Date"' -and $t -notmatch 'Get-ChildItem -Force' }
-    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN 4}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN 3}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
     Check 'delete a snippet' { $t = Read-Config 'snippets.toml'; $t -notmatch 'Listar todo' -and ([regex]::Matches($t, '\[\[snippets\]\]')).Count -eq 10 }
 
     # Sessions in and out.
@@ -203,11 +219,11 @@ try {
 
     # AI Hub, then an assistant driving a terminal through the MCP server.
     Palette 'AI Hub'; Keys '{DOWN 4}{ENTER}'; Keys '{ESC}'
-    Check 'the AI Hub copies the Claude Code setup' { (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'.command -eq "$PSScriptRoot\ams-term-mcp.exe" }
+    Check 'the AI Hub copies the Claude Code setup' { (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'.command -eq "$(Split-Path $Exe)\ams-term-mcp.exe" }
     function Mcp([string]$tool, $arguments) {
         $call = @{ jsonrpc = '2.0'; id = 1; method = 'tools/call'; params = @{ name = $tool; arguments = $arguments } } | ConvertTo-Json -Compress -Depth 6
         $env:APPDATA = "$root\appdata"
-        try { ($call | & "$PSScriptRoot\ams-term-mcp.exe" | Out-String | ConvertFrom-Json).result } finally { $env:APPDATA = $old.APPDATA }
+        try { ($call | & "$(Split-Path $Exe)\ams-term-mcp.exe" | Out-String | ConvertFrom-Json).result } finally { $env:APPDATA = $old.APPDATA }
     }
     $r = Mcp 'open_local_session' @{ shell = 'cmd'; title = 'From MCP' }
     $mcpId = ($r.content[0].text | ConvertFrom-Json).id
@@ -230,13 +246,12 @@ try {
     Check 'a random backdrop is kept in the settings' { (Get-Content -Raw "$root\appdata\ams-term-blood\config.toml") -match 'backdrop = "#[0-9a-f]{6} #' }
     # A tunnel: the server does not exist, so this checks the command and not the connection.
     Set-Clipboard 'nonsense'
-    Palette 'Open SSH Tunnel'; Keys '{ESC}'
+    Palette 'Open SSH Tunnel'; Keys '{ENTER}'
     Check 'a tunnel without ports is not opened' { (Title) -notlike 'Tunnel*' }
-    Set-Clipboard '18080:db.lan:5432'
-    Palette 'Open SSH Tunnel'; Keys '{DOWN}{ENTER}'
+    Fill '18080'; Keys '{TAB}'; Fill 'db.lan'; Keys '{TAB}'; Fill '5432'; Keys '{ENTER}'
     Check 'a tunnel opens in its own tab' { (Title) -like 'Tunnel 18080 > db.lan:5432*' }
 
-    # A server that accepts, says nothing and hangs up, as a dropped connection does.
+    # A server that accepts, says nothing and hangs up.
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $listener.Start()
     try {
         $port = $listener.LocalEndpoint.Port
@@ -245,27 +260,18 @@ try {
             $false
         }
         Set-Clipboard "demo@127.0.0.1:$port"
-        Palette 'Save SSH Session'; Keys '{ESC}'
-        Palette 'SSH: 127'
+        Palette 'New Session'; Keys '{ENTER}'
         $first = if (Dialed 10) { $listener.AcceptTcpClient() }
-        Check 'a saved session dials its server' { $first }
-        Keys 'x'; Start-Sleep -Seconds 31
+        Check 'Save and connect dials the server' { $first }
+        # It never let anyone in, so there is nothing to bring back; ssh-test.ps1 drops a real session.
         if ($first) { $first.Close() }
-        $again = if (Dialed 10) { $listener.AcceptTcpClient() }
-        Check 'a dropped connection is opened again by itself' { $again }
-        # Nobody typed in this one, so the wait grows: 5 s now.
-        if ($again) { $again.Close() }
-        Start-Sleep -Seconds 2
-        Check 'the second attempt waits longer' { -not $listener.Pending() }
-        $third = if (Dialed 10) { $listener.AcceptTcpClient() }
-        Check 'and is made' { $third }
-        if ($third) { $third.Close() }
-        Start-Sleep -Seconds 2; Keys 'r'
+        Start-Sleep -Seconds 4
+        Check 'a connection that never got in is not retried' { -not $listener.Pending() }
+        Keys 'r'
         $byHand = if (Dialed 5) { $listener.AcceptTcpClient() }
         Check 'R connects again at once' { $byHand }
         if ($byHand) { $byHand.Close() }
-        Start-Sleep -Seconds 4
-        Check 'a session nobody used is not retried' { -not $listener.Pending() }
+        Start-Sleep -Seconds 1
         Keys '{ENTER}'
     } finally { $listener.Stop() }
 
@@ -274,6 +280,12 @@ try {
     Check 'Command Prompt opens' { (Child 'cmd.exe') -and (Title) -eq 'Command Prompt' }
     Keys 'echo marker> made.txt{ENTER}'
     Check 'typing reaches the shell' { @(Get-ChildItem "$root" -Recurse -Filter made.txt).Count -eq 1 }
+
+    # A snippet that asks for a value before it is run.
+    Set-Clipboard 'echo {{word:hola}}> asked.txt'
+    Palette 'New Snippet'; Fill 'Pregunta'; Keys '{TAB 4}'; Keys ' '; Keys '{ENTER}'
+    Palette 'Pregunta'; Fill 'adios'; Keys '{ENTER}'
+    Check 'a snippet asks for its values and runs' { $f = @(Get-ChildItem "$root" -Recurse -Filter asked.txt); $f.Count -eq 1 -and (Get-Content -Raw $f[0].FullName) -match 'adios' }
 }
 finally {
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }

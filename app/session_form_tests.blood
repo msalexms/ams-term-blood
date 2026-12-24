@@ -54,6 +54,17 @@ test "only what goes with the choices is shown" {
     assert s.protocol == "local" && s.shell == "wsl:Ubuntu" && s.name == "WSL (Ubuntu)"
 }
 
+test "the row of the focus is known, to scroll to it" {
+    let f: BtForm = form_for(sessions.Session { id: "x" }, true)
+    f.focus = f.find("folder") ?? 0u64
+    assert bt_form_focus_span(f) == (0.0, BT_FORM_ROW)
+    f.focus = f.find("port") ?? 0u64
+    assert bt_form_focus_span(f) == (BT_FORM_ROW * 3.0, BT_FORM_ROW * 4.0)
+    f.focus = f.find("favorite") ?? 0u64
+    let (_, end) = bt_form_focus_span(f)
+    assert end == bt_form_height(f)
+}
+
 test "keys move the focus, the caret and the choices" {
     let f: BtForm = form_for(sessions.Session { id: "x" }, true)
     assert f.fields[f.focus].key == "host"
@@ -74,6 +85,7 @@ test "keys move the focus, the caret and the choices" {
     let _ = f.press_key(ui.engine.HOST_KEY_LEFT, false, false)
     assert f.text("kind") == "wsl"
     assert f.press_key(ui.engine.HOST_KEY_ENTER, false, false) == BtFormDone.Press(0u64)
+    assert f.press_key(ui.engine.HOST_KEY_ENTER, false, true) == BtFormDone.Press(1u64)
     assert f.press_key(ui.engine.HOST_KEY_ESCAPE, false, false) == BtFormDone.Cancel
 }
 

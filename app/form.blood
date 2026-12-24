@@ -44,6 +44,8 @@ pub struct BtField {
     shown: bool = true,
     /// Beside the previous field instead of under it.
     beside: bool = false,
+    /// It is a path: a button beside it chooses the file.
+    browse: bool = false,
     /// Where the next character goes, in bytes.
     caret: u64 = 0u64,
 }
@@ -61,7 +63,6 @@ pub struct BtForm {
     good: bool = false,
     /// A test is under way.
     busy: bool = false,
-    scroll: f32 = 0.0,
 }
 
 @derive(Copy, Eq, Show)
@@ -177,7 +178,11 @@ pub fn BtForm.type_in(mut f: BtForm, text: str) {
 pub fn BtForm.press_key(mut f: BtForm, key: i32, shift: bool, word: bool) -> BtFormDone {
     if key == ui.engine.HOST_KEY_ESCAPE { return .Cancel }
     // A key is trusted on purpose, not with an Enter that was meant for the terminal.
-    if key == ui.engine.HOST_KEY_ENTER { return if f.purpose is .Trust { .. } && !word { .Nothing } else { .Press(0u64) } }
+    if key == ui.engine.HOST_KEY_ENTER {
+        if f.purpose is .Trust { .. } { return if word { .Press(0u64) } else { .Nothing } }
+        // With Ctrl, the second button: save without connecting.
+        return .Press(if word && f.buttons.len() > 1u64 { 1u64 } else { 0u64 })
+    }
     if key == ui.engine.HOST_KEY_TAB { f.step(shift) }
     if key == ui.engine.HOST_KEY_DOWN { f.step(false) }
     if key == ui.engine.HOST_KEY_UP { f.step(true) }
@@ -257,21 +262,36 @@ priv fn bt_note_lines(text: str) -> u64 {
     n
 }
 
-priv const BT_FORM_ROW: f32 = 60.0
+priv const BT_FORM_ROW: f32 = 62.0
 
-priv fn bt_form_height(f: BtForm) -> f32 {
+priv fn bt_form_height(f: BtForm) -> f32 { bt_form_height_to(f, f.fields.len()) }
+
+/// How far down the row of the field with the focus begins and ends.
+priv fn bt_form_focus_span(f: BtForm) -> (f32, f32) {
+    let i: u64 = f.focus
+    while i > 0u64 && i < f.fields.len() && f.fields[i].beside { i -= 1u64 }
+    (bt_form_height_to(f, i), bt_form_height_to(f, i + 1u64))
+}
+
+/// The height of the fields before `end`.
+priv fn bt_form_height_to(f: BtForm, end: u64) -> f32 {
     let h: f32 = 0.0
-    for d in f.fields {
+    for i in 0u64..f.fields.len() {
+        if i >= end { break }
+        let d: BtField = f.fields[i].clone()
         if !d.shown || d.beside { continue }
         h += if d.kind is .Note { bt_note_lines(d.value).to_f32() * 17.0 + 10.0 } else if d.kind is .Switch { 40.0 } else { BT_FORM_ROW }
     }
     h
 }
 
+/// The most that the fields take of a window this tall.
+priv fn bt_form_room(win_h: f32) -> f32 { std.f32.max(80.0, win_h - 170.0) }
+
 priv fn bt_draw_form(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let scrim_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
     let card_w: f32 = ch_clamp_dim(m.win_w, 520.0)
-    let room: f32 = std.f32.max(80.0, m.win_h - 170.0)
+    let room: f32 = bt_form_room(m.win_h)
     let body_h: f32 = std.f32.min(bt_form_height(f), room)
     v.stack("bt_form_overlay", ui.Box { style: scrim_st, w: .Fill, h: .Fill }) { mut v =>
         let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
@@ -376,7 +396,7 @@ priv fn bt_draw_field(f: BtForm, i: u64, pal: ChPalette, width: f32, mut v: ui.V
     })
     // Two in a row share the width; the letters that fit depend on it.
     let halves: bool = f.fields[i].beside || (i + 1u64 < f.fields.len() && f.fields[i + 1u64].beside && f.fields[i + 1u64].shown)
-    let letters: u64 = ((if halves { width / 2.0 - 6.0 } else { width }) / 7.4).to_u64()
+    let letters: u64 = ((if halves { width / 2.0 - 6.0 } else if f.fields[i].browse { width - 100.0 } else { width }) / 7.4).to_u64()
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
         match f.fields[i].kind {
             .Note => v.text_box("note", f.fields[i].value, .Fill, .Hug, text_st),
@@ -404,7 +424,15 @@ priv fn bt_draw_field(f: BtForm, i: u64, pal: ChPalette, width: f32, mut v: ui.V
             .Text | .Secret => {
                 v.text("label", f.fields[i].label, label_st)
                 let shown: str = if empty && !focused { ch_truncate_utf8(f.fields[i].hint, letters) } else if empty { "|${ch_truncate_utf8(f.fields[i].hint, letters)}" } else { bt_field_shown(f.fields[i], focused, letters) }
-                v.button_box("input", shown, .Fill, .Fixed { pt: 32.0 }, box_st, BtMsg.FormFocus(i))
+                if !f.fields[i].browse {
+                    v.button_box("input", shown, .Fill, .Fixed { pt: 32.0 }, box_st, BtMsg.FormFocus(i))
+                } else {
+                    let browse_st: ui.StyleId = bt_form_button(pal, false, mut v)
+                    v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0 }) { mut v =>
+                        v.button_box("input", shown, .Fill, .Fill, box_st, BtMsg.FormFocus(i))
+                        v.button_box("browse", "Browse\u{2026}", .Hug, .Fill, browse_st, BtMsg.FormBrowse(i))
+                    }
+                }
             },
         }
     }

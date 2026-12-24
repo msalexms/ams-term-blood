@@ -1777,9 +1777,12 @@ priv struct BtApp {
     /// `delete_pick`, 3 confirming its removal. 4, 5 and 6 are the same for snippets.
     /// 7 chooses the session for the tunnel in `tunnel_spec`, 8 is the AI Hub, 9 and 10
     /// choose and confirm a backup.
+    /// 11 is the welcome; 12 and 13 choose and confirm a trusted server to forget.
     delete_step: u8 = 0u8,
     delete_pick: u64 = 0u64,
     tunnel_spec: str = "",
+    /// The trusted server about to be forgotten.
+    trusted_pick: str = "",
     /// The connection being tried from a session's form, at most one.
     tests: Vec<BtTest> = [],
     /// Forms covered by a question about a server's key.
@@ -4440,7 +4443,9 @@ priv fn bt_exec_action(
             }
         }
         .Browse(row) => {
-            if app.delete_step == 11u8 {
+            if app.delete_step >= 12u8 {
+                bt_trusted_row(mut app, win_id, row)
+            } else if app.delete_step == 11u8 {
                 bt_welcome_row(mut app, win_id, row, mux, now_ns)
             } else if app.delete_step >= 9u8 {
                 bt_backup_row(mut app, win_id, row)
@@ -4491,6 +4496,7 @@ priv fn bt_exec_action(
             }
             bt_manage_show(mut app, win_id, 4u8, move rows)
         }
+        .TrustedServers => bt_trusted_show(mut app, win_id),
         .ImportSshConfig => {
             bt_drop_browser(mut app)
             let home: str = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
@@ -4609,6 +4615,7 @@ priv fn bt_handle_msg(
                 }
             }
         }
+        .FormBrowse(i) => bt_form_browse(mut app, win_id, i),
         .FormNext(i) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if i < app.wins[wi].model.form.fields.len() {
@@ -5303,7 +5310,10 @@ priv fn bt_handle_overlay_event(
             let done: BtFormDone = app.wins[wi].model.form.press_key(ev.a, mods.shift, mods.ctrl)
             app.wins[wi].model.dirty = true
             match done {
-                .Nothing => bt_form_changed(mut app.wins[wi].model.form),
+                .Nothing => {
+                    bt_form_changed(mut app.wins[wi].model.form)
+                    bt_form_reveal(mut app, wi, now_ns)
+                },
                 .Cancel => bt_handle_msg(mut app, win_id, BtMsg.FormCancel, mux, now_ns),
                 .Press(n) => bt_handle_msg(mut app, win_id, BtMsg.FormPress(n), mux, now_ns),
             }

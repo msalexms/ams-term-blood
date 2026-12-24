@@ -16,10 +16,13 @@ defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
 archivos); Ctrl+Shift+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
-Rust (`%APPDATA%\amstech\ams-term\config\sessions.toml`, que se abren con el
-`ssh.exe` de Windows. "Save SSH Session from Clipboard" añade `usuario@host:puerto` a ese archivo
-sin tocar lo que ya había (deja una copia `.bak`). También se pueden borrar sesiones (con
-confirmación) y guardar como snippet el comando del portapapeles. Mientras no tengas ajustes
+Rust (`%APPDATA%\amstech\ams-term\config\sessions.toml`), que se abren con `ams-term-ssh.exe`, nuestro
+propio cliente: no usa el `ssh.exe` de Windows. "New Session" y "Manage Saved Sessions" abren el formulario
+de una sesión, con prueba de conexión y sin tocar el resto del archivo (deja una copia `.bak`); si hay
+una dirección `usuario@host:puerto` en el portapapeles, la rellena. Las contraseñas las guarda Windows
+(Administrador de credenciales), en el mismo sitio que la versión Rust. En los formularios, Enter es el botón principal
+y Ctrl+Enter el segundo. La clave de cada servidor nuevo se pregunta una vez; "Trusted Servers" las lista y las olvida.
+Mientras no tengas ajustes
 propios, se usan el tema, la fuente y la copia al seleccionar de la versión Rust. También están los snippets (`snippets.toml`, o los diez de fábrica).
 
 "Edit File (path on the clipboard)" abre ese archivo en una pestaña con `ams-term-edit.exe` (Ctrl+S
@@ -27,12 +30,11 @@ guarda, Ctrl+Q sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una ho
 
 "Files: <sesión>" explora el servidor desde la paleta. Enter en una carpeta la abre; en un archivo
 ofrece editarlo, descargarlo (a Descargas), renombrarlo o borrarlo; en la primera fila, subir un archivo,
-crear una carpeta o borrar la actual. Los nombres y la ruta a subir se toman del portapapeles, y
+crear una carpeta o borrar la actual. Los nombres se escriben en un formulario, y
 todo borrado pide confirmación. Los archivos se
 transfieren en segundo plano, de uno en uno y sin límite de tamaño, con el porcentaje en la cabecera del panel; en la
-primera fila se puede cancelar. La ventana sí espera mientras conecta, lista carpetas o borra. Necesita clave
-o `ssh-agent` (no pide contraseña) y que el servidor ya esté en `known_hosts`: abre antes la sesión
-SSH una vez.
+primera fila se puede cancelar. La ventana sí espera mientras conecta, lista carpetas o borra. Usa la
+contraseña o la clave guardadas en la sesión.
 
 «Edit» abre una copia del archivo (hasta 1 MB) junto al terminal, o en una pestaña si no cabe, y la sube cada vez que guardas, mientras el panel siga
 abierto. Si alguien lo cambió en el servidor, el primer guardado avisa y el segundo lo sobrescribe. Si un guardado no
