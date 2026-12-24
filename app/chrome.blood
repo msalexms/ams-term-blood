@@ -131,6 +131,7 @@ priv enum BtMsg {
     ToggleRestoreTabs,
     ToggleReconnect,
     ToggleServerLoad,
+    ToggleCheckUpdates,
     CycleIcons,
     /// What a command of the palette does.
     Act(BtAction),
@@ -1848,6 +1849,16 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             "Load, memory and disk of Linux servers, at the foot of the sidebar",
             m.cfg.server_load,
             BtMsg.ToggleServerLoad,
+        )
+        ch_hairline_h(mut v, "l6", pal, 0.06)
+        ch_settings_toggle(
+            mut v,
+            "check_updates",
+            pal,
+            "Check for New Versions",
+            "Asks GitHub when the program starts; nothing about you is sent",
+            m.cfg.check_updates,
+            BtMsg.ToggleCheckUpdates,
         )
     }
     ch_section_label(mut v, "sec_hk", pal, "QUICK TERMINAL HOTKEY")

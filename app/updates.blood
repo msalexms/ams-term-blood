@@ -1,0 +1,164 @@
+/// Tells when there is a newer version. `ams-term --check-update` asks GitHub over HTTPS and says
+/// it in one line; the window runs that beside it, so that it never waits for the network.
+/// Nothing about the user or the computer is sent.
+namespace amsterm
+
+priv const BT_UPDATE_OWNER: str = "msalexms"
+priv const BT_UPDATE_REPO: str = "ams-term-blood-releases"
+/// The longest answer that is read from the other process.
+priv const BT_UPDATE_MAX: u64 = 4096u64
+/// How often the window looks whether it has answered.
+priv const BT_UPDATE_WAIT_MS: u64 = 100u64
+
+/// A check under way: whether somebody asked for it, and what it has said so far.
+priv struct BtUpdateCheck {
+    proc: sftp.Process
+    asked: bool
+    said: std.bytes.Bytes
+}
+
+@derive(Eq, Show)
+priv struct BtNewVersion {
+    version: str
+    /// Its web page, and the file for this system; empty when there is none.
+    page: str
+    file: str
+}
+
+@derive(Eq, Show)
+priv enum BtUpdateSaid {
+    Latest,
+    New(BtNewVersion),
+    /// Why it could not be known.
+    Failed(str),
+}
+
+/// The end of the name of the file for this system.
+priv fn bt_update_suffix() -> str { if bt_windows() { "-x64.exe" } else { "-linux-x86_64.tar.gz" } }
+
+/// What GitHub's answer means for somebody who has `current`.
+priv fn bt_update_judge(status: u16, body: str, current: str, suffix: str) -> BtUpdateSaid {
+    if status == 404u16 { return .Failed("there are no published versions") }
+    if status == 403u16 || status == 429u16 { return .Failed("GitHub is getting too many requests, try later") }
+    if status != 200u16 { return .Failed("GitHub answered $status") }
+    let release: update.Release = try { update.parse_release(body)? } catch { _ => return .Failed("GitHub's answer could not be read") }
+    match update.check_update(release, current, suffix) {
+        .Some(found) => .New(BtNewVersion { version: found.version.clone(), page: found.page_url ?? "", file: found.download_url ?? "" }),
+        .None => .Latest,
+    }
+}
+
+/// The line that says it to the window, or to a person.
+priv fn bt_update_line(said: BtUpdateSaid) -> str {
+    match said {
+        .Latest => "latest $VERSION_TRIPLE",
+        .New(n) => "new ${n.version} ${if n.page.is_empty() { "-" } else { n.page }} ${if n.file.is_empty() { "-" } else { n.file }}",
+        .Failed(why) => "failed $why",
+    }
+}
+
+/// Reads that line. Only addresses of GitHub are kept.
+priv fn bt_update_read(text: str) -> BtUpdateSaid {
+    let line: str = text.trim().clone()
+    if line.starts_with("latest ") { return .Latest }
+    if line.starts_with("failed ") { return .Failed(line[7u64..line.len()].clone()) }
+    let parts: Vec<str> = []
+    for part in line.split(" ") { parts.push(part.clone()) }
+    if parts.len() != 4u64 || parts[0u64] != "new" || update.parse_version(parts[1u64]) is .None { return .Failed("the check did not finish") }
+    .New(BtNewVersion {
+        version: parts[1u64].clone(),
+        page: if update.is_github_url(parts[2u64]) { parts[2u64].clone() } else { "" },
+        file: if update.is_github_url(parts[3u64]) { parts[3u64].clone() } else { "" },
+    })
+}
+
+/// `ams-term --check-update`.
+priv fn bt_update_main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio } {
+    let said: BtUpdateSaid = match update.latest_release_url(BT_UPDATE_OWNER, BT_UPDATE_REPO) {
+        .Some(url) => bt_update_fetch(url),
+        .None => .Failed("the address is wrong"),
+    }
+    let wrote: bool = dm_write_stdout(std.text.concat(bt_update_line(said), "\n"))
+    if wrote && !(said is .Failed(_)) { 0u8 } else { 1u8 }
+}
+
+priv fn bt_update_fetch(url: str) -> BtUpdateSaid needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    try {
+        let asked: http.ClientRequest = http.ClientRequest.get(url).with_header("User-Agent", "ams-term-update-check")?.with_header("Accept", "application/vnd.github+json")?
+        let limited: http.ClientRequest = asked.with_timeout(http.ClientTimeout { connect_ms: 10_000u64, headers_ms: 15_000u64, total_ms: 20_000u64, idle_ms: 10_000u64 }).with_max_response_bytes(update.MAX_JSON_BYTES)
+        let got: http.ClientResponse = provide { http.ClientFetch(http.ClientFetchConfig.default()) } { http.Client.execute(limited)? }
+        bt_update_judge(got.status, std.text.from_utf8_lossy(got.body.view_of()), VERSION_TRIPLE, bt_update_suffix())
+    } catch { _ => .Failed("GitHub could not be reached") }
+}
+
+/// Starts a check, unless one is under way. `asked`: somebody wants to know the answer whatever it is.
+priv fn bt_update_ask(mut app: BtApp, win_id: u64, asked: bool, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Process } {
+    if !app.update_check.is_empty() {
+        if asked { app.update_check[0u64].asked = true }
+        return
+    }
+    try {
+        let proc: sftp.Process = sftp.Process.spawn(std.sys.Process.self_path()?, ["--check-update"])?
+        app.update_check.push(BtUpdateCheck { proc, asked, said: std.bytes.Bytes.new() })
+        if asked { bt_set_toast(mut app, win_id, "Looking for a new version...", now_ns) }
+    } catch { _ => if asked { bt_set_toast(mut app, win_id, "The check could not start", now_ns) } }
+}
+
+/// Reads what the check says and tells it once it ends.
+priv fn bt_update_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, sftp.WinPipeSys } {
+    if app.update_check.is_empty() { return }
+    let proc: sftp.Process = app.update_check[0u64].proc
+    let ended: bool = false
+    provide { sftp.Stream.Process(proc) } {
+        for _ in 0u64..4u64 {
+            let ready: bool = try { sftp.Stream.ready()? } catch { _ => { ended = true; false } }
+            if !ready { break }
+            let _ = try { sftp.Stream.read_some(mut app.update_check[0u64].said)? } catch { _ => 0u64 }
+        }
+    }
+    if app.update_check[0u64].said.len() > BT_UPDATE_MAX { ended = true }
+    if !ended { return }
+    proc.close()
+    let asked: bool = app.update_check[0u64].asked
+    let said: BtUpdateSaid = bt_update_read(std.text.from_utf8_lossy(app.update_check[0u64].said.view_of()))
+    app.update_check.truncate(0u64)
+    let win_id: u64 = app.focused_win_id
+    match said {
+        .Latest => if asked { bt_set_toast(mut app, win_id, "You have the latest version, $VERSION_TRIPLE", now_ns) },
+        .Failed(why) => if asked { bt_set_toast(mut app, win_id, "Could not check: $why", now_ns) },
+        .New(found) => {
+            let news: str = "Version ${found.version} is available: Ctrl+K, Check for Updates"
+            app.new_version = .Some(found)
+            if asked { bt_update_show(mut app, win_id) } else { bt_set_toast(mut app, win_id, news, now_ns) }
+        }
+    }
+}
+
+/// Offers the version that was found.
+priv fn bt_update_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
+    let .Some(found) = app.new_version else { return }
+    bt_drop_browser(mut app)
+    bt_manage_show(mut app, win_id, 14u8, ["Version ${found.version} is available, you have $VERSION_TRIPLE", "Download it", "See what changed"])
+}
+
+/// "Check for Updates": shows the version already found, or looks for one.
+priv fn bt_update_command(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Process } {
+    if app.new_version is .Some(_) { bt_update_show(mut app, win_id) } else { bt_update_ask(mut app, win_id, true, now_ns) }
+}
+
+/// What a row of the offer opens in the browser. A version without a file for this system has its page.
+priv fn bt_update_target(found: BtNewVersion, row: u64) -> str {
+    match row {
+        1u64 => if found.file.is_empty() { found.page.clone() } else { found.file.clone() },
+        2u64 => found.page.clone(),
+        _ => "",
+    }
+}
+
+priv fn bt_update_row(mut app: BtApp, win_id: u64, row: u64, now_ns: u64) needs { ui.desktop.Host } {
+    app.delete_step = 0u8
+    let .Some(found) = app.new_version else { return }
+    let url: str = bt_update_target(found, row)
+    if url.is_empty() { return }
+    try { ui.desktop.open_url(url)? } catch { _ => bt_set_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
+}

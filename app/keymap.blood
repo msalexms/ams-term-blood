@@ -87,6 +87,7 @@ priv enum BtAction {
     RestoreBackup,
     Welcome,
     WhatsNew,
+    CheckUpdates,
     RandomBackdrop,
     /// Opens the remote file browser for the saved session with this index.
     Files(u64),
@@ -642,6 +643,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .RestoreBackup
         | .Welcome
         | .WhatsNew
+        | .CheckUpdates
         | .RandomBackdrop
         | .NewWindow
         | .ToggleQuickTerminal
@@ -878,6 +880,7 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "Ctrl+Shift+U")
     km_push_palette_cmd(mut out, is_mac, "Welcome and Shortcuts", "Config", .Welcome, "", "")
     km_push_palette_cmd(mut out, is_mac, "What's New", "Config", .WhatsNew, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Check for Updates", "Config", .CheckUpdates, "", "")
     km_push_palette_cmd(mut out, is_mac, "Random Backdrop", "View", .RandomBackdrop, "", "")
     km_push_palette_cmd(mut out, is_mac, "Restore a Backup...", "Config", .RestoreBackup, "", "")
     km_push_palette_cmd(mut out, is_mac, "AI Hub: agent access and setup...", "Config", .AiHub, "", "Ctrl+Shift+A")

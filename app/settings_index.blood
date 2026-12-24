@@ -19,7 +19,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 32] = [
+priv const BT_SETTINGS: [BtSetting; 33] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons signal soft", tab: .Appearance },
@@ -50,6 +50,7 @@ priv const BT_SETTINGS: [BtSetting; 32] = [
     BtSetting { title: "Open the Tabs of the Last Time", words: "restore session startup", tab: .Behavior },
     BtSetting { title: "Reopen Dropped SSH Connections", words: "reconnect network", tab: .Behavior },
     BtSetting { title: "Show How Busy the Server Is", words: "telemetry load memory disk cpu monitor", tab: .Behavior },
+    BtSetting { title: "Check for New Versions", words: "update upgrade download startup", tab: .Behavior },
     BtSetting { title: "Quick Terminal Hotkey", words: "global drop down quake", tab: .Behavior },
     BtSetting { title: "Keyboard Shortcuts", words: "keys bindings hotkeys rebind", tab: .Keybindings },
 ]

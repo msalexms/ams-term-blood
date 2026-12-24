@@ -1,0 +1,49 @@
+namespace amsterm
+
+priv fn upt_answer(tag: str, draft: str) -> str {
+    let base: str = "https://github.com/msalexms/ams-term-blood-releases/releases"
+    "{\"tag_name\":\"$tag\",\"draft\":$draft,\"prerelease\":false,\"html_url\":\"$base/tag/$tag\",\"body\":\"x\",\"assets\":[{\"name\":\"SHA256SUMS\",\"browser_download_url\":\"$base/download/$tag/SHA256SUMS\"},{\"name\":\"a\",\"browser_download_url\":\"$base/download/$tag/ams-term-blood-setup-x64.exe\"},{\"name\":\"b\",\"browser_download_url\":\"$base/download/$tag/ams-term-blood-linux-x86_64.tar.gz\"}]}"
+}
+
+test "a newer version is offered with the file of each system" {
+    let .New(win) = bt_update_judge(200u16, upt_answer("v0.10.0", "false"), "0.9.0", "-x64.exe") else { assert false; return }
+    assert win.version == "0.10.0" && win.page.ends_with("/tag/v0.10.0") && win.file.ends_with("setup-x64.exe")
+    let .New(lin) = bt_update_judge(200u16, upt_answer("v0.10.0", "false"), "0.9.0", "-linux-x86_64.tar.gz") else { assert false; return }
+    assert lin.file.ends_with("-linux-x86_64.tar.gz")
+}
+
+test "the same, an older or a draft version is not offered" {
+    assert bt_update_judge(200u16, upt_answer("v0.9.0", "false"), "0.9.0", "-x64.exe") == .Latest
+    assert bt_update_judge(200u16, upt_answer("v0.8.0", "false"), "0.9.0", "-x64.exe") == .Latest
+    assert bt_update_judge(200u16, upt_answer("v1.0.0", "true"), "0.9.0", "-x64.exe") == .Latest
+}
+
+test "an answer that is not a release says why" {
+    assert bt_update_judge(404u16, "{}", "0.9.0", "-x64.exe") is .Failed(_)
+    assert bt_update_judge(403u16, "{}", "0.9.0", "-x64.exe") is .Failed(_)
+    assert bt_update_judge(200u16, "not json", "0.9.0", "-x64.exe") is .Failed(_)
+}
+
+test "what the check says is read back the same" {
+    let page: str = "https://github.com/a/b/releases/tag/v2"
+    let all: [BtUpdateSaid; 4] = [
+        .Latest,
+        .Failed("GitHub could not be reached"),
+        .New(BtNewVersion { version: "2.0", page: page.clone(), file: "https://github.com/a/b/c-x64.exe" }),
+        .New(BtNewVersion { version: "2.0", page: page.clone(), file: "" }),
+    ]
+    for one in all { assert bt_update_read("${bt_update_line(one)}\r\n") == one }
+}
+
+test "nothing but addresses of GitHub is taken from the check" {
+    assert bt_update_read("new 2.0 https://evil.example/x file:///etc/passwd") == .New(BtNewVersion { version: "2.0", page: "", file: "" })
+    assert bt_update_read("new nonsense - -") is .Failed(_)
+    assert bt_update_read("") is .Failed(_)
+}
+
+test "the rows of the offer" {
+    let both = BtNewVersion { version: "2.0", page: "p", file: "f" }
+    assert bt_update_target(both, 1u64) == "f" && bt_update_target(both, 2u64) == "p" && bt_update_target(both, 0u64).is_empty()
+    // Without a file for this system, its page.
+    assert bt_update_target(BtNewVersion { version: "2.0", page: "p", file: "" }, 1u64) == "p"
+}

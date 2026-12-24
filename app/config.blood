@@ -61,6 +61,8 @@ priv struct BtConfig {
     notify_long_commands: bool = true,
     /// How busy the server is, at the foot of the sidebar.
     server_load: bool = true,
+    /// Asks GitHub for a newer version when the program starts.
+    check_updates: bool = true,
     /// Where the buttons of the panels are, and how they are drawn.
     dock: BtDock = .Rail,
     icons: icons.Style = .Signal,
@@ -361,6 +363,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "server_load" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.server_load = v
+        },
+        "check_updates" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.check_updates = v
         },
         "files_roomy" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.files_roomy = v
@@ -929,6 +934,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "bell_haptic", cfg.bell_haptic)
     cfg_push_kv_bool(mut out, "notify_long_commands", cfg.notify_long_commands)
     cfg_push_kv_bool(mut out, "server_load", cfg.server_load)
+    cfg_push_kv_bool(mut out, "check_updates", cfg.check_updates)
     cfg_push_kv_str(mut out, "dock", cfg_dock_str(cfg.dock))
     cfg_push_kv_str(mut out, "icons", cfg.icons.name())
     cfg_push_kv_bool(mut out, "restore_tabs", cfg.restore_tabs)

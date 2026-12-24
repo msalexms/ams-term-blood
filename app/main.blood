@@ -1796,7 +1796,8 @@ priv struct BtApp {
     /// `delete_pick`, 3 confirming its removal. 4, 5 and 6 are the same for snippets.
     /// 7 chooses the session for the tunnel in `tunnel_spec`, 8 is the AI Hub, 9 and 10
     /// choose and confirm a backup.
-    /// 11 is the welcome; 12 and 13 choose and confirm a trusted server to forget.
+    /// 11 is the welcome; 12 and 13 choose and confirm a trusted server to forget; 14 offers a
+    /// new version.
     delete_step: u8 = 0u8,
     delete_pick: u64 = 0u64,
     tunnel_spec: str = "",
@@ -1806,6 +1807,9 @@ priv struct BtApp {
     tests: Vec<BtTest> = [],
     /// The program that lists the distributions of WSL while it runs, and what it says.
     distros: Vec<sftp.Process> = [],
+    /// The search for a newer version, at most one, and the version it found.
+    update_check: Vec<BtUpdateCheck> = [],
+    new_version: Option<BtNewVersion> = .None,
     /// When to look at the load of the servers next.
     load_ns: u64 = 0u64,
     distros_said: std.bytes.Bytes = std.bytes.Bytes.new(),
@@ -4644,7 +4648,9 @@ priv fn bt_exec_action(
             }
         }
         .Browse(row) => {
-            if app.delete_step >= 12u8 {
+            if app.delete_step == 14u8 {
+                bt_update_row(mut app, win_id, row, now_ns)
+            } else if app.delete_step >= 12u8 {
                 bt_trusted_row(mut app, win_id, row)
             } else if app.delete_step == 11u8 {
                 bt_welcome_row(mut app, win_id, row, mux, now_ns)
@@ -4687,6 +4693,7 @@ priv fn bt_exec_action(
         .RestoreBackup => bt_backup_show(mut app, win_id),
         .Welcome => bt_welcome_show(mut app, win_id),
         .WhatsNew => bt_news_show(mut app, win_id),
+        .CheckUpdates => bt_update_command(mut app, win_id, now_ns),
         .RandomBackdrop => bt_set_backdrop(mut app, win_id, backdrop.random(now_ns).text(), mux, now_ns),
         .OpenTunnel => bt_choose_tunnel(mut app, win_id),
         .ManageSnippets => {
@@ -5042,6 +5049,10 @@ priv fn bt_handle_msg(
             app.cfg.server_load = !app.cfg.server_load
             app.load_ns = 0u64
             bt_persist_field(mut app, win_id, "server_load", if app.cfg.server_load { "true" } else { "false" }, false, now_ns)
+        }
+        .ToggleCheckUpdates => {
+            app.cfg.check_updates = !app.cfg.check_updates
+            bt_persist_field(mut app, win_id, "check_updates", if app.cfg.check_updates { "true" } else { "false" }, false, now_ns)
         }
         .ToggleRestoreTabs => {
             app.cfg.restore_tabs = !app.cfg.restore_tabs
@@ -6894,6 +6905,7 @@ priv fn bt_run_app_inner(
                 .First => bt_welcome_show(mut app, first_id),
                 .Updated => bt_news_show(mut app, first_id),
             }
+            if app.cfg.check_updates { bt_update_ask(mut app, first_id, false, now0) }
         }
         bt_step_present_window(mut app.wins[wi], now0, false, true)
     }
@@ -6935,6 +6947,7 @@ priv fn bt_run_app_inner(
         if wait_ms > BT_GLOW_FRAME_NS / 1000000u64 && bt_drifts(app) {
             wait_ms = BT_GLOW_FRAME_NS / 1000000u64
         }
+        if !app.update_check.is_empty() && wait_ms > BT_UPDATE_WAIT_MS { wait_ms = BT_UPDATE_WAIT_MS }
         if app.tunnel_check_ns > 0u64 && wait_ms > BT_TUNNEL_CHECK_NS / 1000000u64 {
             wait_ms = BT_TUNNEL_CHECK_NS / 1000000u64
         }
@@ -6997,6 +7010,7 @@ priv fn bt_run_app_inner(
         bt_workspace_turn(mut app, post_ns)
         bt_test_turn(mut app, post_ns)
         bt_distros_turn(mut app)
+        bt_update_turn(mut app, post_ns)
         bt_load_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
@@ -7213,6 +7227,7 @@ priv fn dm_run(parsed: DmArgs) -> u8
     if parsed.show_version {
         return if dm_write_stdout(std.text.concat(VERSION, "\n")) { 0u8 } else { 1u8 }
     }
+    if parsed.check_update { return bt_update_main() }
     let use_full: bool = (parsed.mode is DmMode.Demo)
         || ((parsed.mode is DmMode.Local { .. }) && (parsed.screenshot is .None))
     if use_full {

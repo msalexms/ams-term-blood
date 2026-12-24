@@ -28,6 +28,7 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     cfg.auto_reconnect = theirs.auto_reconnect
     cfg.notify_long_commands = theirs.notify_long_commands
     cfg.server_load = theirs.ssh_telemetry
+    cfg.check_updates = theirs.check_updates
     cfg.unfocused_split_opacity = if theirs.dim_unfocused { bt_round_2(1.0 - ch_clamp_f32(theirs.dim_strength, 0.05, 0.6)) } else { 1.0 }
     cfg.dock = cfg_parse_dock(theirs.dock_mode) ?? cfg.dock
     cfg.icons = if theirs.icon_pack == "apple_cupertino" { .Soft } else { .Signal }

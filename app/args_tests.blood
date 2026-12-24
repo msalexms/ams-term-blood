@@ -515,5 +515,6 @@ test "dm_parse_args handles version, dark/light override, config, dir, headless-
     assert dm_parse_args(["--dir"]).error is .Some(_)
     assert dm_parse_args(["--headless-mode"]).error is .Some(_)
     assert dm_parse_args(["--headless-mode", "nope"]).error is .Some(_)
-    assert VERSION_TRIPLE == "0.1.0" && VERSION == "ams-term (Blood) 0.0.1"
+    assert update.parse_version(VERSION_TRIPLE).is_some() && VERSION == "ams-term (Blood) $VERSION_TRIPLE"
+    assert dm_parse_args(["--check-update"]).check_update && !dm_parse_args(["--check-update", "--bogus"]).check_update
 }

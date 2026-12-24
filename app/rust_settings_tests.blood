@@ -20,6 +20,7 @@ font_size = 16
 scrollback_lines = 50000
 restore_tabs = false
 auto_reconnect = false
+check_updates = false
 notify_long_commands = false
 ssh_telemetry = false
 dim_unfocused = false
@@ -39,7 +40,7 @@ y = 0.7
 size = 0.45
 """)
     assert cfg.font_family == "Consolas" && cfg.font_size == 16.0 && cfg.scrollback_lines == 50000u64
-    assert !cfg.restore_tabs && !cfg.auto_reconnect && !cfg.notify_long_commands && !cfg.server_load
+    assert !cfg.restore_tabs && !cfg.auto_reconnect && !cfg.check_updates && !cfg.notify_long_commands && !cfg.server_load
     assert cfg.unfocused_split_opacity == 1.0 && cfg.dock == .Floating && cfg.icons == .Soft
     assert cfg.backdrop == "#0102ff #ff5014@25,70,45 motion=50"
     assert cfg.files_roomy && cfg.files_mono && cfg.files_font_size == 16.0

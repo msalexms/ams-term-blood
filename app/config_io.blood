@@ -187,6 +187,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         bell_haptic: cfg.bell_haptic,
         notify_long_commands: cfg.notify_long_commands,
         server_load: cfg.server_load,
+        check_updates: cfg.check_updates,
         dock: cfg.dock,
         icons: cfg.icons,
         restore_tabs: cfg.restore_tabs,

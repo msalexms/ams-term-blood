@@ -88,6 +88,7 @@ priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
         .RestoreBackup => "restore_backup",
         .Welcome => "welcome",
         .WhatsNew => "whats_new",
+        .CheckUpdates => "check_updates",
         .RandomBackdrop => "random_backdrop",
         .Snippet(n) => if n < km.snippet_ids.len() { "snippet:${km.snippet_ids[n]}" } else { "" },
         .Unbound | .Setting(_) | .SendText(_) | .SnippetId(_) | .NewShell(_) | .Files(_) | .Browse(_) => "",
@@ -116,6 +117,7 @@ priv fn km_own_action(lower: str) -> Option<BtAction> {
         "restore_backup" => .Some(.RestoreBackup),
         "welcome" => .Some(.Welcome),
         "whats_new" => .Some(.WhatsNew),
+        "check_updates" => .Some(.CheckUpdates),
         "random_backdrop" => .Some(.RandomBackdrop),
         _ => .None,
     }
