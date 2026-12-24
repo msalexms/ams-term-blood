@@ -1,12 +1,13 @@
 namespace amstermssh
 
-priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n       ams-term-ssh trusted [forget HOST:PORT]\n\nID is that of a session saved in ams-term, or user@host:port. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--secret-in       the secret to use is the first line of the standard input\n"
+priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh exec ID COMMAND\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n       ams-term-ssh trusted [forget HOST:PORT]\n\nID is that of a session saved in ams-term, or user@host:port. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--secret-in       the secret to use is the first line of the standard input\n"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, console.ConsoleSys, credentials.WinCredSys, std.tasks.PoolTasks, std.os.Libc } {
         let mode: Mode = match std.sys.Env.arg(0) ?? "" {
             "shell" => .Shell,
             "sftp" => .Files,
+            "exec" => .Command,
             "test" => .Test,
             "tunnel" => .Tunnel,
             "secret" => return secret_work(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? ""),
@@ -139,12 +140,14 @@ priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str
     let forward: Option<tunnel.Forward> = if mode == .Tunnel { tunnel.parse(spec) } else { .None }
     if mode == .Tunnel && forward is .None { fail ssh.SshError.Transport { message: "'$spec' isn't a tunnel: write port:host:port" } }
     let plan = plan_for(id, dir, if file.is_empty() { join_path(dir, "sessions.toml") } else { file.clone() }, secret)?
+    if mode == .Command && spec.is_empty() { fail ssh.SshError.Transport { message: "write the command to run" } }
     // The port here first: without it there is nothing to connect for.
     let door: Option<i32> = if forward is .Some(f) { .Some(listen_on(f)?) } else { .None }
     let first: str = plan.hops[0].host.clone()
     let port: u32 = plan.hops[0].port
     let (cols, rows) = screen.size()
-    let run = new_run(mode, dir, plan, forward, screen.input_is_terminal && mode != .Files && mode != .Test, cols, rows, ask)?
+    let run = new_run(mode, dir, plan, forward, screen.input_is_terminal && mode != .Files && mode != .Command && mode != .Test, cols, rows, ask)?
+    run.command = spec.clone()
     let fd = ssh.dial(first, port, CONNECT_MS)?
     let keys = std.sync.Channel.new<Vec<u8>>(64)
     let ended: std.Result<u8, ssh.SshError> = try work(mut run, fd, door, keys, screen)

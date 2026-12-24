@@ -7388,6 +7388,7 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
         return
     }
     let changed: Option<str> = bt_browser_step(mut app.browsers[0u64])
+    if bt_search_turn(mut app.browsers[0u64], now_ns) { changed = .Some("") }
     bt_files_follow(mut app)
     if !app.browsers[0u64].edits.is_empty() && now_ns >= app.edit_check_ns {
         let edited: Option<str> = .None
@@ -7461,7 +7462,7 @@ priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool needs { std.sys.Clock
 }
 
 priv fn bt_files_busy(app: BtApp) -> bool {
-    !app.browsers.is_empty() && !app.browsers[0u64].jobs.is_empty()
+    !app.browsers.is_empty() && (!app.browsers[0u64].jobs.is_empty() || !app.browsers[0u64].search.is_empty())
 }
 
 priv fn bt_copy_titles(titles: [str]) -> Vec<str> {

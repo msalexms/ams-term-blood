@@ -65,6 +65,11 @@ pub enum BtFileAct {
     Follow,
     Terminal,
     Stop,
+    /// Writing what to search.
+    Search,
+    StopSearch,
+    /// One of the things found.
+    Found(u64),
 }
 
 @derive(Copy, Eq, Show)

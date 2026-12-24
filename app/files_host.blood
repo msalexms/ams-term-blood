@@ -27,7 +27,7 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, act: BtFileAct, mux: view BtMu
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let notice: str = ""
     match act {
-        .Rename | .Modes | .NewFolder | .NewFile | .GoTo => {
+        .Rename | .Modes | .NewFolder | .NewFile | .GoTo | .Search => {
             if bt_file_form(app.browsers[0u64], act) is .Some(form) { bt_open_form(mut app, win_id, form.clone()) }
             return
         },
@@ -96,6 +96,11 @@ priv fn bt_file_form(b: BtBrowser, act: BtFileAct) -> Option<BtForm> {
         .NewFolder => bt_write_form(act, "New folder", "NAME", "", "In ${b.dir}", "Create"),
         .NewFile => bt_write_form(act, "New empty file", "NAME", "", "In ${b.dir}", "Create"),
         .GoTo => bt_write_form(act, "Go to a folder", "FOLDER OF THE SERVER", b.dir, "/var/log", "Go"),
+        .Search => .Some(BtForm {
+            purpose: .File { act }, title: "Search in ${bt_short_path(b.dir, 40u64)}",
+            fields: [bt_field("value", "WHAT", .Text, "", "error"), bt_choice("where", "WHERE", "inside", [("inside", "Inside the files"), ("names", "In the names")])],
+            focus: 0u64, buttons: ["Search"], message: "",
+        }),
         .Rename => if b.target.is_empty() { .None } else { bt_write_form(act, "Rename", "NEW NAME", b.target[0u64].name, "", "Rename") },
         .Modes => if b.target.is_empty() { .None } else { .Some(bt_modes_form(b.target[0u64])) },
         _ => .None,
@@ -132,6 +137,21 @@ priv fn bt_file_form_done(mut b: BtBrowser, act: BtFileAct, f: BtForm) -> str ne
         },
         _ => "",
     }
+}
+
+/// Starts the search that the form asks for. Why it can't, or `""`.
+priv fn bt_search_start(mut app: BtApp, wi: u64, now_ns: u64) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let query: str = app.wins[wi].model.form.text("value").trim().clone()
+    let inside: bool = app.wins[wi].model.form.text("where") != "names"
+    if query.is_empty() { return "Write what to look for" }
+    bt_search_stop(mut app.browsers[0u64])
+    let dir: str = app.browsers[0u64].dir.clone()
+    try {
+        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["exec", app.browsers[0u64].session.clone(), bt_search_command(dir, query, inside), "--ask", bt_ask_dir()])?
+        app.browsers[0u64].search.push(BtSearch { proc, query, dir, inside, began_ns: now_ns, read: std.bytes.Bytes.new() })
+        app.browsers[0u64].view = .Found
+        ""
+    } catch { e => bt_browser_error(e) }
 }
 
 /// The places and the way of listing kept in `files.txt`: one line with the options, and one for

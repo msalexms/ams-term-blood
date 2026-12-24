@@ -1,0 +1,127 @@
+/// Searching in the server from the file panel, by name or inside the files. The server does it
+/// with its own `find` and `grep`, over a connection apart, and what they write is read here.
+namespace amsterm
+
+priv const BT_SEARCH_MOST: u64 = 100u64
+/// A search that takes longer ends with what it has.
+priv const BT_SEARCH_NS: u64 = 20_000_000_000u64
+
+priv struct BtHit {
+    path: str
+    /// 0 when only the name counts.
+    line: u64
+    text: str
+}
+
+/// A search under way.
+priv struct BtSearch {
+    proc: sftp.Process
+    query: str
+    dir: str
+    inside: bool
+    began_ns: u64
+    read: std.bytes.Bytes
+}
+
+/// `text` as one word for a POSIX shell.
+priv fn bt_shell_word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// What the server runs. Folders that are never what one looks for are left out.
+priv fn bt_search_command(dir: str, query: str, inside: bool) -> str {
+    // A folder that starts with `-` would be an option.
+    let from: str = bt_shell_word(if dir.starts_with("/") { dir.clone() } else { "./$dir" })
+    let start: str = "find $from \\( -name .git -o -name node_modules \\) -prune -o"
+    if inside {
+        "$start -type f -size -4096 -exec grep -nIF -e ${bt_shell_word(query)} /dev/null {} + 2>/dev/null | head -n $BT_SEARCH_MOST"
+    } else {
+        "$start -iname ${bt_shell_word("*$query*")} -print 2>/dev/null | head -n $BT_SEARCH_MOST"
+    }
+}
+
+/// One line of the answer: a path, or `path:line:text`.
+priv fn bt_search_hit(raw: str, inside: bool) -> Option<BtHit> {
+    let line: str = raw.trim_end().clone()
+    if !line.starts_with("/") { return .None }
+    if !inside { return .Some(BtHit { path: line, line: 0u64, text: "" }) }
+    // The path can have colons too: the first number between two of them is the line.
+    for i in 0u64..line.len() {
+        if line.byte(i) != ':' { continue }
+        let n: u64 = 0u64
+        let j: u64 = i + 1u64
+        while j < line.len() && line.byte(j) >= '0' && line.byte(j) <= '9' && j - i < 10u64 {
+            n = n * 10u64 + (line.byte(j) - '0').to_u64()
+            j += 1u64
+        }
+        if n > 0u64 && j < line.len() && line.byte(j) == ':' {
+            let clean = std.bytes.Bytes.new()
+            for b in std.bytes.of_str(line[j + 1u64..line.len()].trim()) { clean.push_byte(if b < 32u8 || b == 127u8 { ' ' } else { b }) }
+            return .Some(BtHit { path: line[0u64..i].clone(), line: n, text: ch_truncate_utf8(std.text.from_utf8_lossy(clean.view_of()), 160u64) })
+        }
+    }
+    .None
+}
+
+priv fn bt_search_hits(answer: str, inside: bool) -> Vec<BtHit> {
+    let out = Vec.new<BtHit>()
+    for line in answer.split("\n") {
+        if out.len() >= BT_SEARCH_MOST { break }
+        if bt_search_hit(line, inside) is .Some(h) { out.push(h.clone()) }
+    }
+    out
+}
+
+/// The rows of what was found.
+priv fn bt_found_rows(b: BtBrowser, mut out: Vec<BtFileRow>) {
+    if !b.search.is_empty() {
+        out.push(bt_quiet_row("Searching ${bt_short_path(b.search[0u64].query, 24u64)}..."))
+        out.push(bt_danger_row("Stop searching", .StopSearch))
+        return
+    }
+    out.push(bt_quiet_row(b.found_text))
+    out.push(bt_file_row("Search again...", .Search))
+    out.push(bt_file_row("Back to the list", .List))
+    let base: str = if b.found_in.ends_with("/") { b.found_in.clone() } else { "${b.found_in}/" }
+    for i in 0u64..b.found.len() {
+        let path: str = b.found[i].path.clone()
+        let short: str = if path.starts_with(base) { path[base.len()..path.len()].clone() } else { path }
+        out.push(BtFileRow { text: bt_short_path(short, 32u64), detail: if b.found[i].line > 0u64 { "${b.found[i].line}" } else { "" }, act: .Found(i) })
+        if !b.found[i].text.is_empty() { out.push(bt_quiet_row(ch_truncate_utf8(b.found[i].text, 40u64))) }
+    }
+}
+
+/// Reads what the server has found so far. True when the search ends.
+priv fn bt_search_turn(mut b: BtBrowser, now_ns: u64) -> bool needs { sftp.WinPipeSys } {
+    if b.search.is_empty() { return false }
+    let proc: sftp.Process = b.search[0u64].proc
+    let ended: bool = false
+    provide { sftp.Stream.Process(proc) } {
+        // Not all at once, so that the window goes on.
+        for _ in 0u64..8u64 {
+            let ready: bool = try { sftp.Stream.ready()? } catch { _ => { ended = true; false } }
+            if !ready { break }
+            let got: u64 = try { sftp.Stream.read_some(mut b.search[0u64].read)? } catch { _ => 0u64 }
+            if got == 0u64 { ended = true }
+            if ended { break }
+        }
+    }
+    let late: bool = now_ns > b.search[0u64].began_ns + BT_SEARCH_NS
+    if !ended && !late { return false }
+    let answer: str = std.text.from_utf8_lossy(b.search[0u64].read.view_of())
+    let query: str = bt_short_path(b.search[0u64].query, 20u64)
+    b.found = bt_search_hits(answer, b.search[0u64].inside)
+    b.found_in = b.search[0u64].dir.clone()
+    let why: str = if b.found.is_empty() { proc.diagnostics().replace("ams-term: ", "") } else { "" }
+    let n: u64 = b.found.len()
+    b.found_text = if late { "$n found in 20 seconds: $query" } else if !why.is_empty() { bt_short_path(why, 40u64) } else if n == 0u64 {
+        "Nothing found: $query"
+    } else if n >= BT_SEARCH_MOST { "The first $n: $query" } else { "$n found: $query" }
+    bt_search_stop(mut b)
+    true
+}
+
+priv fn bt_search_stop(mut b: BtBrowser) needs { sftp.WinPipeSys } {
+    while !b.search.is_empty() {
+        b.search[0u64].proc.abort()
+        b.search.truncate(0u64)
+    }
+}

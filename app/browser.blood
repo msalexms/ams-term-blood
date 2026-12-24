@@ -6,7 +6,7 @@
 namespace amsterm
 
 @derive(Copy, Eq, Show)
-priv enum BtBrowserView { Listing, Menu, Here, Places, Options, Info, Confirm }
+priv enum BtBrowserView { Listing, Menu, Here, Places, Options, Info, Confirm, Found }
 
 /// How the listings are shown, kept for all the sessions.
 @derive(Copy, Eq, Show)
@@ -48,6 +48,11 @@ priv struct BtBrowser {
     edits: Vec<BtRemoteEdit>
     /// Whether the user was told that closing the panel ends saving to the server.
     warned: bool
+    /// The search under way, at most one, and what the last one found.
+    search: Vec<BtSearch>
+    found: Vec<BtHit>
+    found_in: str
+    found_text: str
     /// The last folder of the terminal that was followed.
     followed: str
 }
@@ -115,6 +120,8 @@ priv fn bt_browser_rows(b: BtBrowser, notice: str) -> Vec<BtFileRow> needs { std
                 out.push(bt_file_row("Paste ${b.clip.len()} here", .Paste))
                 out.push(bt_file_row("Forget what was cut or copied", .Forget))
             }
+            out.push(bt_file_row("Search...", .Search))
+            if !b.found.is_empty() { out.push(bt_file_row("What the last search found", .Found(BT_SEARCH_MOST))) }
             out.push(bt_file_row("Mark several", .MarkMode))
             out.push(bt_file_row("Mark all", .MarkAll))
             out.push(bt_file_row("Go to the terminal's folder", .Terminal))
@@ -143,6 +150,7 @@ priv fn bt_browser_rows(b: BtBrowser, notice: str) -> Vec<BtFileRow> needs { std
             out.push(bt_file_row("Back to the list", .List))
         },
         .Info => bt_info_rows(b, mut out),
+        .Found => bt_found_rows(b, mut out),
         .Confirm => {
             let inside: bool = b.target.any({ (e: sftp.Entry) -> bool => e.attrs.is_dir() })
             out.push(bt_quiet_row("Delete ${bt_target_text(b)}? There is no undo."))
@@ -335,6 +343,10 @@ priv fn bt_browser_start(move d: BtDial) -> BtBrowser needs { sftp.WinPipeSys, s
         after: "",
         edits: [],
         warned: false,
+        search: Vec.new<BtSearch>(),
+        found: Vec.new<BtHit>(),
+        found_in: "",
+        found_text: "",
         followed: "",
     }
     bt_browser_enter(mut b, home)?
@@ -524,7 +536,18 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
             why
         },
         .Stop => bt_job_stop(mut b),
-        .Nothing | .Edit | .OpenWith | .DownloadTo | .CopyPath | .Rename | .Modes | .NewFolder | .NewFile | .Upload | .UploadFolder | .GoTo | .Terminal => "",
+        .StopSearch => { bt_search_stop(mut b); b.view = .Listing; "Stopped" },
+        .Found(i) => {
+            if i >= b.found.len() { b.view = .Found; return "" }
+            let path: str = b.found[i].path.clone()
+            let why: str = bt_browser_go(mut b, sftp.parent(path))
+            if !why.is_empty() { return why }
+            for e in b.entries { if e.path == path { b.target = [e.clone()] } }
+            if b.target.is_empty() { return "It is not there any more, or it is hidden" }
+            b.view = .Menu
+            if b.found[i].line > 0u64 { "Line ${b.found[i].line}" } else { "" }
+        },
+        .Nothing | .Search | .Edit | .OpenWith | .DownloadTo | .CopyPath | .Rename | .Modes | .NewFolder | .NewFile | .Upload | .UploadFolder | .GoTo | .Terminal => "",
     }
 }
 
@@ -538,6 +561,7 @@ priv fn bt_browser_error(e: sftp.SftpError) -> str {
 
 priv fn bt_browser_close(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
     let _ = bt_job_stop(mut b)
+    bt_search_stop(mut b)
     let _ = bt_edit_sync(mut b, true)
     let proc = b.proc
     proc.close()

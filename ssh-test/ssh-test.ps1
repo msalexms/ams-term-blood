@@ -96,6 +96,12 @@ try {
     Row (RowOf 'otro.txt'); Row 13; Row 2
     Check 'the panel deletes a file' { -not (Test-Path "$remote\otro.txt") }
 
+    # The menu of the folder has "Search..." after the uploads.
+    Tool 'more'; Row 5; Fill "it's"; Shot 'search'; Keys '{ENTER}'
+    Check 'the server is asked to search' { (Test-Path "$run\command.txt") -and [IO.File]::ReadAllText("$run\command.txt").Contains("grep -nIF -e 'it'\''s'") }
+    Start-Sleep -Seconds 1; Shot 'found'; Row 3; Start-Sleep -Milliseconds 500; Shot 'found-file'
+    Tool 'back'
+
     # Editing a file of the server.
     Palette 'Files: Real'; Start-Sleep -Seconds 2
     Row (RowOf 'hola.txt'); Row 1; Start-Sleep -Seconds 1; Shot 'editing'

@@ -1,0 +1,37 @@
+namespace amsterm
+
+/// The shell that Git for Windows brings; the test is skipped without one.
+priv const BT_TEST_SHELL: str = "C:\\Program Files\\Git\\bin\\bash.exe"
+
+priv fn bt_search_here(shell: str, dir: str, query: str, inside: bool) -> Vec<BtHit> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd: std.sys.Command = std.sys.command(shell)
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, bt_search_command(dir, query, inside))
+    bt_search_hits(std.sys.Process.run(cmd)?.stdout, inside)
+}
+
+test "what a server finds, with its own find and grep" {
+    provide { std.sys.Host } {
+        let shell: str = if bt_windows() { BT_TEST_SHELL } else { "/bin/sh" }
+        if !std.sys.Fs.exists(shell)? { return }
+        let dir = std.r#test.TempDir.with_prefix("ams-search")?
+        defer dir.close_quiet()
+        let root: str = dir.path().clone()
+        std.sys.Fs.make_dir_all(bt_under(root, "it's here/node_modules"))?
+        std.sys.write_text(bt_under(root, "it's here/one.txt"), "first\n  it's $(id) here\tnow\n")?
+        std.sys.write_text(bt_under(root, "it's here/node_modules/two.txt"), "it's $(id)\n")?
+        std.sys.write_text(bt_under(root, "ONE.md"), "nothing\n")?
+        let far: str = if bt_windows() { "/${std.text.ascii_lower_str(root[0u64..1u64].clone())}${root[2u64..root.len()].clone().replace("\\", "/")}" } else { root }
+        let inside = bt_search_here(shell, far, "it's $(id)", true)?
+        assert inside.len() == 1u64 && inside[0u64].path == "$far/it's here/one.txt"
+        assert inside[0u64].line == 2u64 && inside[0u64].text == "it's $(id) here now"
+        assert bt_search_here(shell, far, "one", false)?.len() == 2u64
+        assert bt_search_here(shell, far, "-rf", true)?.is_empty()
+    }
+}
+
+test "answers of a search that are not a file are left out" {
+    assert bt_search_hit("/a:b/c:12:text: more", true) is .Some(h) && h.path == "/a:b/c" && h.line == 12u64 && h.text == "text: more"
+    for bad in ["", "grep: /x: denied", "/a/b", "/a/b:x:y", "/a:0:z"] { assert bt_search_hit(bad, true) is .None }
+    assert bt_search_hit("find: denied", false) is .None
+}
