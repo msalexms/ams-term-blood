@@ -47,12 +47,12 @@ try {
     Palette 'Keyboard Shortcuts'
     Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
     if ($Shots) { Shot 'shortcuts' }
-    Click 803 231; Keys '^%b'
+    Click 826 243; Keys '^%b'
     Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
     if ($Shots) { Shot 'shortcuts-set' }
     Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'
     Check 'and they work at once' { (Read-Config 'config.toml') -match 'backdrop = "#' }
-    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Click 730 231
+    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Click 753 243
     Check 'the original keys come back' { (Read-Config 'config.toml') -notmatch 'random_backdrop' }
     Keys '{ESC}'; Keys '{ESC}'
 
@@ -83,6 +83,19 @@ try {
     if ($Shots) { Shot 'restored' }
     Keys "cmd /c `"echo back> $root\back.txt`"{ENTER}"
     Check 'and their terminals work' { (Lines "$root\back.txt") -eq 1 }
+
+    # The header of a pane, by its right end: pointing at the dots shows the buttons.
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
+    $right = $r.R - $r.L - 8 - 12 * $s; $low = $r.B - $r.T - 8 - 12 * $s; $head = 31 + 55 * $s
+    $n = Shells 'cmd.exe'
+    [void][Win]::SetCursorPos($r.L + $right - 18 * $s, $r.T + $head); Start-Sleep -Milliseconds 500
+    if ($Shots) { Shot 'header-open' }
+    Click ($right - 40 * $s) $head
+    Check 'a button of its header splits a pane' { (Shells 'cmd.exe') -eq $n + 1 }
+    $before = Tabs
+    Drag (380 * $s) $head ($right - 100 * $s) ($low - 20 * $s)
+    if ($Shots) { Shot 'header-dragged' }
+    Check 'by its header a pane goes to another place' { (Tabs) -ne $before }
 }
 finally {
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }

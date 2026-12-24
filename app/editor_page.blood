@@ -3,12 +3,14 @@
 namespace amsterm
 
 @derive(Copy, Eq, Show)
-priv enum BtEditorChange { Numbers, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults }
+priv enum BtEditorChange { Numbers, Highlight, Map, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults }
 
 /// What the page shows: the rules, and which of them.
 priv struct BtEditorPage {
     rules: Vec<settings.EditorRule> = [],
     numbers: bool = true,
+    highlight: bool = true,
+    map: bool = true,
     at: u64 = 0u64,
     /// Why the last change was not kept.
     problem: str = "",
@@ -42,7 +44,14 @@ priv fn bt_rules_written(text: str) -> str {
 priv fn bt_editor_changed(text: str, ext: str, change: BtEditorChange) -> Option<str> {
     try {
         let doc: toml.Value = toml.parse(text)?
-        if change == .Numbers { return .Some(toml.set_value_with(text, "editor_line_numbers", if settings.parse(text).editor_line_numbers { "false" } else { "true" }, .V1_0)?) }
+        let now: settings.Settings = settings.parse(text)
+        let switch: Option<(str, bool)> = match change {
+            .Numbers => .Some(("editor_line_numbers", !now.editor_line_numbers)),
+            .Highlight => .Some(("editor_highlight_current_line", !now.editor_highlight_current_line)),
+            .Map => .Some(("editor_show_minimap", !now.editor_show_minimap)),
+            _ => .None,
+        }
+        if switch is .Some(one) { return .Some(toml.set_value_with(text, one.0, "${one.1}", .V1_0)?) }
         if change == .Defaults { return .Some(if doc.get("editor_rules").is_some() { toml.delete_path_with(text, "editor_rules", true, .V1_0)? } else { text.clone() }) }
         let full: str = if doc.get("editor_rules").is_some() { text.clone() } else { bt_rules_written(text) }
         let .Some(at) = bt_rule_place(full, ext) else { return .None }
@@ -63,6 +72,10 @@ priv fn bt_settings_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
     ch_section_label(mut v, "sec_all", pal, "ALL FILES")
     v.col("grp_all", ch_group_box(mut v, pal)) { mut v =>
         ch_settings_toggle(mut v, "numbers", pal, "Line Numbers", "", m.editor.numbers, BtMsg.EditorSet(.Numbers))
+        ch_hairline_h(mut v, "a1", pal, 0.06)
+        ch_settings_toggle(mut v, "highlight", pal, "Highlight the Current Line", "", m.editor.highlight, BtMsg.EditorSet(.Highlight))
+        ch_hairline_h(mut v, "a2", pal, 0.06)
+        ch_settings_toggle(mut v, "map", pal, "Map of the File", "Errors and bookmarks at the right side", m.editor.map, BtMsg.EditorSet(.Map))
     }
     if m.editor.at < m.editor.rules.len() {
         let name: str = bt_rule_name(m.editor.rules[m.editor.at].ext)

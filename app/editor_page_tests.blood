@@ -32,6 +32,8 @@ test "every change of the editor page" {
     assert settings.parse(b).editor_rule_for("Makefile").final_newline
     let .Some(c) = bt_editor_changed(text, "*", .Numbers) else { assert false; return }
     assert !settings.parse(c).editor_line_numbers && settings.parse(c).editor_rules.len() == settings.parse(text).editor_rules.len()
+    let .Some(d) = bt_editor_changed(bt_editor_changed(text, "*", .Highlight) ?? "", "*", .Map) else { assert false; return }
+    assert !settings.parse(d).editor_highlight_current_line && !settings.parse(d).editor_show_minimap && settings.parse(d).editor_line_numbers
     // The width stays where the editor takes it.
     let narrow: str = text.clone()
     for _ in 0u64..20u64 { narrow = bt_editor_changed(narrow, "sql", .Width(-1i32)) ?? "" }

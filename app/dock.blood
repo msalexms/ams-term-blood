@@ -122,8 +122,8 @@ priv fn bt_icon_button(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, icon: ico
 
 priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, side: f32, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if item.active { ch_accent(0.18) } else { ui.Color.clear() }),
-        hover_bg: .Some(if item.active { ch_accent(0.26) } else { ch_fg(pal, 0.10) }),
+        bg: .Some(if item.active { ch_fg(pal, 0.10) } else { ui.Color.clear() }),
+        hover_bg: .Some(ch_fg(pal, if item.active { 0.15 } else { 0.10 })),
         pressed_bg: .Some(ch_fg(pal, 0.16)),
         radius: 7.0,
     })
@@ -135,7 +135,7 @@ priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: 
 }
 
 priv fn bt_draw_rail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.02)), pad: ui.Insets.xy(7.0, 8.0) })
+    let st: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(7.0, 8.0) })
     v.col("bt_rail", ui.Box { style: st, w: .Fixed { pt: BT_RAIL_W_PT }, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
         let n: u64 = 0u64
         for item in bt_dock_items(m) {
@@ -162,7 +162,7 @@ priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.Vie
 priv fn bt_draw_floating(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     v.row("bt_float", ui.Box { w: .Fill, h: .Fixed { pt: BT_FLOAT_H_PT }, align: .Center, justify: .Center }) { mut v =>
         let st: ui.StyleId = v.style(ui.Style {
-            bg: .Some(ch_surface(pal, 0.06, 0.96)),
+            bg: .Some(ch_surface(pal, 0.06, 1.0)),
             border: .Some(ch_fg(pal, 0.14)),
             border_w: 1.0,
             radius: 12.0,

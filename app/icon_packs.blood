@@ -87,6 +87,7 @@ priv fn bt_program_icon(program: str) -> icons.Icon {
         "wsl" => .Wsl,
         "bash" | "sh" | "zsh" | "fish" | "dash" | "ksh" => .Bash,
         "ssh" => .Server,
+        "ams-term-edit" => .Edit,
         _ => .Console,
     }
 }

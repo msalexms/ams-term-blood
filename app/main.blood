@@ -2692,9 +2692,10 @@ priv fn bt_apply_pane_config(
     bold_italic_face: u8,
     metrics: ui.terminal.CellMetrics,
     apply_metrics: bool,
+    quick: bool,
 ) {
     pane.state.set_custom_theme(move bt_clone_theme(theme), theme_kind)
-    pane.state.bg_alpha = bt_pane_bg_alpha(cfg)
+    pane.state.bg_alpha = bt_pane_bg_alpha(cfg, quick)
     pane.state.cursor_blink_enabled = cfg.cursor_blink
     pane.state.copy_on_select = cfg.copy_on_select
     pane.state.set_option_as_alt(cfg.option_as_alt)
@@ -2754,6 +2755,7 @@ priv fn bt_apply_config_to_win(
             bold_italic_face,
             metrics,
             do_measure,
+            win.model.is_quick,
         )
         i += 1u64
     }
@@ -2786,15 +2788,6 @@ priv fn bt_apply_config_all(
     }
 }
 
-priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
-    let bar_h: f32 = bt_chrome_bar_height(m)
-    let w: f32 = std.f32.max(1.0, if std.f32.is_finite(m.win_w) { m.win_w } else { 1.0 })
-    let h: f32 = std.f32.max(1.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }) - bar_h - bt_dock_height(m))
-    if m.win_w != w { return LyRect { x: 0.0, y: bar_h, w, h } }
-    let c: BtColumns = bt_columns(m)
-    LyRect { x: c.work_x, y: bar_h, w: c.work_w, h }
-}
-
 priv fn bt_sync_native_title(mut win: BtWin) needs { ui.WindowHost } {
     let raw: str = if win.model.ws.tabs.len() > 0u64 && win.model.ws.active < win.model.ws.tabs.len() {
         bt_tab_label(win.model, win.model.ws.tabs[win.model.ws.active], win.model.ws.active)
@@ -2817,8 +2810,7 @@ priv fn bt_sync_window_layout(
     immediate: bool,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
-    let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bounds, BT_DIVIDER_PT)
+    let res: LyLayoutResult = bt_cards(app.wins[wi].model)
     let active_pane: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
     let is_multi: bool = res.panes.len() > 1u64
     let dim_val: f32 = if is_multi {
@@ -2830,6 +2822,7 @@ priv fn bt_sync_window_layout(
     let ri: u64 = 0u64
     while ri < res.panes.len() {
         let pr: LyPaneRect = res.panes[ri]
+        let room: LyRect = bt_inside(app.wins[wi].model, pr.pane, pr.rect)
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
         let has_actions: bool = false
         if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(pi) {
@@ -2839,7 +2832,7 @@ priv fn bt_sync_window_layout(
                 app.wins[wi].model.panes[pi].state.dirty = true
             }
             app.wins[wi].model.panes[pi].state.handle_input(
-                ui.terminal.PaneInput.Resize { width_pt: pr.rect.w, height_pt: pr.rect.h },
+                ui.terminal.PaneInput.Resize { width_pt: room.w, height_pt: room.h },
                 now_ns,
                 mut actions,
             )
@@ -3022,7 +3015,7 @@ priv fn bt_spawn_pane(
     let font_size: f32 = ch_clamp_f32(app.cfg.font_size, 6.0, 72.0)
     state.set_metrics(metrics, font_size)
     state.set_custom_theme(move theme, theme_kind)
-    state.bg_alpha = bt_pane_bg_alpha(app.cfg)
+    state.bg_alpha = bt_pane_bg_alpha(app.cfg, app.wins[wi].model.is_quick)
     state.cursor_blink_enabled = app.cfg.cursor_blink
     state.copy_on_select = app.cfg.copy_on_select
     state.set_option_as_alt(app.cfg.option_as_alt)
@@ -3152,6 +3145,12 @@ priv fn bt_open_window(
     let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
     let sidebar_open: bool = !is_quick && !app.is_headless && app.cfg.sidebar
     let side_w: f32 = (if sidebar_open { app.cfg.sidebar_width } else { 0.0 }) + if app.cfg.dock == .Rail && !is_quick && !app.is_headless { BT_RAIL_W_PT } else { 0.0 }
+    if !is_quick {
+        // What the cards take: the gaps around them and their edges.
+        let gap: f32 = bt_gap_of(app.cfg)
+        side_w += gap * (if sidebar_open { 3.0 } else { 2.0 }) + BT_CARD_PAD_PT * 2.0
+        init_bar_h += (if top_inset > 0.0 || app.cfg.dock == .Top { 0.0 } else { gap }) + (if app.cfg.dock == .Floating { 0.0 } else { gap }) + BT_CARD_PAD_PT * 2.0
+    }
     let win_w: f32 = cols.to_f32() * defaults.cell_w + (defaults.pad_x + app.cfg.padding_x) * 2.0 + side_w
     let win_h: f32 = rows.to_f32() * defaults.cell_h + (defaults.pad_y + app.cfg.padding_y) * 2.0 + init_bar_h
     let surface_mode: ui.SurfaceMode = if app.is_headless {
@@ -3258,8 +3257,8 @@ priv fn bt_open_window(
         )
     }
     bt_apply_glass(mut win, app.cfg, is_dark, theme)
-    let pane_h: f32 = std.f32.max(1.0, win.model.win_h - bt_chrome_bar_height(win.model) - bt_dock_height(win.model))
-    let initial_size: vt.GridSize = metrics.grid_for(std.f32.max(1.0, win.model.win_w - bt_sidebar_width(win.model)), pane_h)
+    let first: LyRect = bt_pane_rect_for(win.model, first_pane_id)
+    let initial_size: vt.GridSize = metrics.grid_for(first.w, first.h)
     app.wins.push(move win)
     if !bt_spawn_pane(mut app, win_id, first_pane_id, initial_size, cwd, cmd, allow_cwd_fallback, .None, mux, now_ns) {
         let prev_sync: bool = app.hotkey_needs_sync
@@ -3873,7 +3872,7 @@ priv fn bt_nudge_split(mut ws: LyWorkspace, want_dir: SplitDir, delta: f32) -> b
 /// The edge of a panel goes to `x`, in every window: they share the configuration.
 priv fn bt_drag_edge(mut app: BtApp, win_id: u64, panel: BtPanel, x: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let wide: f32 = bt_edge_to(app.cfg, bt_columns(app.wins[wi].model), panel, x)
+    let wide: f32 = bt_edge_to(app.cfg, bt_columns(app.wins[wi].model), panel, x, bt_gap(app.wins[wi].model))
     if wide == (if panel == BtPanel.Files { app.cfg.files_width } else { app.cfg.sidebar_width }) { return }
     if panel == BtPanel.Files { app.cfg.files_width = wide } else { app.cfg.sidebar_width = wide }
     bt_apply_config_all(mut app, mux, now_ns, false)
@@ -4161,9 +4160,9 @@ priv fn bt_open_tab_in(
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return false }
-    let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
+    let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
-    let size: vt.GridSize = metrics.grid_for(bounds.w, bounds.h)
+    let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, shell, mux, now_ns) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
             let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
@@ -4220,17 +4219,7 @@ priv fn bt_split_with(
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_split(mut app.wins[wi].model.ws, dir) else { return false }
-    let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
-    let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bounds, BT_DIVIDER_PT)
-    let rect: LyRect = bounds
-    let i: u64 = 0u64
-    while i < res.panes.len() {
-        if res.panes[i].pane == new_pane {
-            rect = res.panes[i].rect
-            break
-        }
-        i += 1u64
-    }
+    let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, shell, mux, now_ns) {
@@ -4521,7 +4510,11 @@ priv fn bt_exec_action(
         }
         .Broadcast => bt_toggle_broadcast(mut app, win_id, now_ns),
         .BroadcastSkip => bt_toggle_skip(mut app, win_id, now_ns),
-        .RecordOutput => bt_toggle_recording(mut app, win_id, now_ns),
+        .RecordOutput => {
+            bt_toggle_recording(mut app, win_id, now_ns)
+            // A terminal alone has a header only while it is being recorded.
+            bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        }
         .SaveOutput => bt_save_output(mut app, win_id, now_ns),
         .ResizeLeft => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -4853,6 +4846,13 @@ priv fn bt_handle_msg(
         .MenuClose => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_hide(mut app.wins[wi].model) },
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
         .TabName(i) => bt_tab_name(mut app, win_id, i),
+        .PaneDo(pane, act) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            app.wins[wi].model.head_open = .None
+            if ly_active_pane(app.wins[wi].model.ws) != .Some(pane) && ly_focus_pane(mut app.wins[wi].model.ws, pane) {
+                bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+            }
+            bt_exec_action(mut app, win_id, act, mux, now_ns)
+        },
         .TabNoName(i) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let _ = ly_rename_tab(mut app.wins[wi].model.ws, i, .None)
             app.wins[wi].model.dirty = true
@@ -5054,6 +5054,11 @@ priv fn bt_handle_msg(
         .ToggleFilesMono => {
             app.cfg.files_mono = !app.cfg.files_mono
             bt_persist_field(mut app, win_id, "files_mono", if app.cfg.files_mono { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .StepGap(dir) => {
+            app.cfg.island_gap = bt_round_2(ch_clamp_f32(app.cfg.island_gap + dir.to_f32() * 2.0, BT_GAP_MIN, BT_GAP_MAX))
+            bt_persist_field(mut app, win_id, "island_gap", bt_fmt_f32_toml(app.cfg.island_gap), false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .StepFilesFont(dir) => {
@@ -5384,19 +5389,6 @@ priv fn bt_hit_pane(panes: [LyPaneRect], px: f32, py: f32) -> Option<LyPaneRect>
         i += 1u64
     }
     .None
-}
-
-priv fn bt_pane_rect_for(m: BtWinModel, pane_id: PaneId) -> LyRect {
-    let bounds: LyRect = bt_ws_bounds(m)
-    let res: LyLayoutResult = ly_compute_rects(m.ws, bounds, BT_DIVIDER_PT)
-    let i: u64 = 0u64
-    while i < res.panes.len() {
-        if res.panes[i].pane == pane_id {
-            return res.panes[i].rect
-        }
-        i += 1u64
-    }
-    bounds
 }
 
 priv fn bt_translate_pane_ev(
@@ -5917,7 +5909,7 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
-        if py >= bar_h && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px) is .Some(panel) {
+        if py >= bar_h && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px, bt_gap(app.wins[wi].model)) is .Some(panel) {
             app.wins[wi].edge = .Some(panel)
             return true
         }
@@ -5929,8 +5921,7 @@ priv fn bt_handle_host_event(
             bt_drain_win_msgs(mut app, win_id, mux, now_ns)
             return true
         }
-        let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
-        let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bounds, BT_DIVIDER_PT)
+        let res: LyLayoutResult = bt_cards(app.wins[wi].model)
         if bt_hit_divider(res.dividers.view_of(), px, py) is .Some(div) {
             app.wins[wi].dragging = true
             app.wins[wi].drag_split = .Some(div.split)
@@ -5945,17 +5936,31 @@ priv fn bt_handle_host_event(
                 app.wins[wi].moving = .Some(pr.pane)
                 return true
             }
+            let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
+            if head && bt_msg_under(mut app.wins[wi], px, py) is .Some(.PaneDo(_, _)) {
+                app.wins[wi].bar_press_active = true
+                app.wins[wi].last_ptr_in_bar = true
+                let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
+                app.wins[wi].model.dirty = true
+                bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+                return true
+            }
             let cur_active: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
             if cur_active != .Some(pr.pane) {
                 if ly_focus_pane(mut app.wins[wi].model.ws, pr.pane) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
             }
-            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
-                app.wins[wi2].pane_drag_active = true
+            let .Some(wi2) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
+            if head {
+                // By its header a pane is taken to another place.
+                if res.panes.len() > 1u64 { app.wins[wi2].moving = .Some(pr.pane) }
+                return true
             }
-            let shifted: ui.engine.HostEvent = bt_shift_ev_xy(ev, pr.rect.x, pr.rect.y)
-            bt_forward_ev_to_pane(mut app, win_id, pr.pane, shifted, px - pr.rect.x, py - pr.rect.y, ime_text, mux, now_ns)
+            app.wins[wi2].pane_drag_active = true
+            let at: LyRect = bt_inside(app.wins[wi2].model, pr.pane, pr.rect)
+            let shifted: ui.engine.HostEvent = bt_shift_ev_xy(ev, at.x, at.y)
+            bt_forward_ev_to_pane(mut app, win_id, pr.pane, shifted, px - at.x, py - at.y, ime_text, mux, now_ns)
         }
         return true
     }
@@ -5984,7 +5989,13 @@ priv fn bt_handle_host_event(
             }
             return true
         }
-        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px)
+        let head: Option<(PaneId, bool)> = bt_head_at(app.wins[wi].model, px, py)
+        let open: Option<PaneId> = match head { .Some(one) => if one.1 { .Some(one.0) } else { .None }, .None => .None }
+        if open != app.wins[wi].model.head_open {
+            app.wins[wi].model.head_open = open
+            app.wins[wi].model.dirty = true
+        }
+        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || head.is_some()
         let bar_pressed: bool = app.wins[wi].bar_press_active
         if in_bar || bar_pressed || app.wins[wi].last_ptr_in_bar {
             app.wins[wi].last_ptr_in_bar = in_bar
@@ -5995,11 +6006,11 @@ priv fn bt_handle_host_event(
         if !in_bar && !bar_pressed {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
                 if !app.wins[wi2].bar_press_active && (app.wins[wi2].model.overlay is BtOverlay.None) {
-                    let bounds: LyRect = bt_ws_bounds(app.wins[wi2].model)
-                    let res: LyLayoutResult = ly_compute_rects(app.wins[wi2].model.ws, bounds, BT_DIVIDER_PT)
+                    let res: LyLayoutResult = bt_cards(app.wins[wi2].model)
                     if bt_hit_pane(res.panes.view_of(), px, py) is .Some(pr) {
-                        let shifted: ui.engine.HostEvent = bt_shift_ev_xy(ev, pr.rect.x, pr.rect.y)
-                        bt_forward_ev_to_pane(mut app, win_id, pr.pane, shifted, px - pr.rect.x, py - pr.rect.y, ime_text, mux, now_ns)
+                        let at: LyRect = bt_inside(app.wins[wi2].model, pr.pane, pr.rect)
+                        let shifted: ui.engine.HostEvent = bt_shift_ev_xy(ev, at.x, at.y)
+                        bt_forward_ev_to_pane(mut app, win_id, pr.pane, shifted, px - at.x, py - at.y, ime_text, mux, now_ns)
                     }
                 }
             }
@@ -6057,11 +6068,10 @@ priv fn bt_handle_host_event(
             return true
         }
         if !app.wins[wi].has_ptr || py >= bar_h {
-            let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
-            let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bounds, BT_DIVIDER_PT)
+            let res: LyLayoutResult = bt_cards(app.wins[wi].model)
             let target_opt: Option<LyPaneRect> = if app.wins[wi].has_ptr {
                 match bt_hit_pane(res.panes.view_of(), px, py) {
-                    .Some(pr) => .Some(pr),
+                    .Some(pr) => .Some(LyPaneRect { pane: pr.pane, rect: bt_inside(app.wins[wi].model, pr.pane, pr.rect) }),
                     .None => match ly_active_pane(app.wins[wi].model.ws) {
                         .Some(pid) => .Some(LyPaneRect { pane: pid, rect: bt_pane_rect_for(app.wins[wi].model, pid) }),
                         .None => .None,
@@ -6085,7 +6095,7 @@ priv fn bt_handle_host_event(
 
 /// The pane under the pointer, and the side of it where `moving` would land.
 priv fn bt_drop_at(m: BtWinModel, moving: PaneId, x: f32, y: f32) -> Option<(LyPaneRect, LyDrop)> {
-    let res: LyLayoutResult = ly_compute_rects(m.ws, bt_ws_bounds(m), BT_DIVIDER_PT)
+    let res: LyLayoutResult = bt_cards(m)
     let pr: LyPaneRect = bt_hit_pane(res.panes.view_of(), x, y)?
     if pr.pane == moving { .None } else { .Some((pr, ly_drop_zone(pr.rect, x, y))) }
 }
@@ -6102,18 +6112,17 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
             want_cursor = ui.PointerCursor.ResizeNS
         }
     } else if win.edge is .Some(_) || ((win.model.overlay is BtOverlay.None) && !win.pane_drag_active && win.has_ptr
-        && win.pointer_y >= bt_chrome_bar_height(win.model) && bt_edge_at(win.model.cfg, bt_columns(win.model), win.pointer_x) is .Some(_))
+        && win.pointer_y >= bt_chrome_bar_height(win.model) && bt_edge_at(win.model.cfg, bt_columns(win.model), win.pointer_x, bt_gap(win.model)) is .Some(_))
     {
         want_kind = 1u8
         want_cursor = ui.PointerCursor.ResizeEW
     } else if win.model.overlay is BtOverlay.None {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
-        if !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x)) {
+        if !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x) || bt_head_at(win.model, win.pointer_x, win.pointer_y).is_some()) {
             want_kind = 0u8
             want_cursor = ui.PointerCursor.Default
         } else {
-            let bounds: LyRect = bt_ws_bounds(win.model)
-            let res: LyLayoutResult = ly_compute_rects(win.model.ws, bounds, BT_DIVIDER_PT)
+            let res: LyLayoutResult = bt_cards(win.model)
             let hit_div: Option<LyDivider> = if !win.pane_drag_active && win.has_ptr {
                 bt_hit_divider(res.dividers.view_of(), win.pointer_x, win.pointer_y)
             } else {
@@ -7813,8 +7822,8 @@ priv fn bt_ssh_target(session: sessions.Session, program: str) -> Option<winshel
 
 /// How `path` is edited, by the rules for its kind of file in the settings shared with the Rust
 /// ams-term, or by the same built-in ones.
-priv fn bt_editor_args(path: str, line: u64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
-    let args: Vec<str> = bt_editor_rule_args(settings.parse(bt_editor_text(bt_editor_file()) ?? ""), path, line)
+priv fn bt_editor_args(line_color: str, path: str, line: u64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let args: Vec<str> = bt_editor_rule_args(settings.parse(bt_editor_text(bt_editor_file()) ?? ""), line_color, path, line)
     let own: str = bt_own_dir()
     if !own.is_empty() { try { args.insert(0u64, "--positions=${bt_under(own, "editor-places.txt")}")? } catch { _ => {} } }
     try { args.insert(0u64, "--sync=${bt_editor_sync()}")? } catch { _ => {} }
@@ -7832,7 +7841,8 @@ priv fn bt_editor_sync_reset() needs { std.sys.Env, std.sys.Fs } {
     } catch { _ => {} }
 }
 
-priv fn bt_editor_rule_args(s: settings.Settings, path: str, line: u64) -> Vec<str> {
+/// `line_color` is `RRGGBB`, for the line of the cursor.
+priv fn bt_editor_rule_args(s: settings.Settings, line_color: str, path: str, line: u64) -> Vec<str> {
     let at: u64 = 0u64
     for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1u64 } }
     let rule: settings.EditorRule = s.editor_rule_for(path[at..path.len()].clone())
@@ -7845,6 +7855,8 @@ priv fn bt_editor_rule_args(s: settings.Settings, path: str, line: u64) -> Vec<s
     if rule.trim_trailing_ws { out.push("--trim") }
     if rule.final_newline { out.push("--final-newline") }
     if !s.editor_line_numbers { out.push("--no-numbers") }
+    if !s.editor_show_minimap { out.push("--no-map") }
+    if s.editor_highlight_current_line { out.push("--line-color=$line_color") }
     out.push(path.clone())
     out
 }
@@ -8204,6 +8216,13 @@ priv fn bt_open_editor(mut app: BtApp, win_id: u64, path: str, beside: bool, mux
     bt_open_editor_at(mut app, win_id, path, 0u64, beside, mux, now_ns)
 }
 
+/// The colour behind the line of the cursor, `RRGGBB`: a little of the text over the background.
+priv fn bt_line_color(app: BtApp, win_id: u64) -> str {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return "202020" }
+    let c: ui.terminal.Srgb = bt_blend(app.wins[wi].model.theme.bg, app.wins[wi].model.theme.fg, 0.07)
+    settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
+}
+
 /// The same, with the cursor on `line`; 0 for the start.
 priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(program) = bt_companion("ams-term-edit") else {
@@ -8211,7 +8230,7 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         return
     }
     // A one-off launch target: it is not offered in the palette or the sidebar.
-    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: bt_editor_args(path, line) })
+    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: bt_editor_args(bt_line_color(app, win_id), path, line) })
     let editor: Option<u64> = .Some(app.shells.len() - 1u64)
     let room: bool = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)

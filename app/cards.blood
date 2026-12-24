@@ -1,0 +1,275 @@
+/// The cards that the window is made of, over the backdrop: every terminal, the panels and Home.
+/// How far from each other they are, where the terminal is inside its card, and how they look.
+namespace amsterm
+
+priv const BT_CARD_RADIUS: f32 = 16.0
+priv const BT_GAP_MIN: f32 = 4.0
+priv const BT_GAP_MAX: f32 = 24.0
+/// The header of a terminal, and how tall a card has to be to have one.
+priv const BT_HEAD_PT: f32 = 34.0
+priv const BT_HEAD_MIN_CARD_PT: f32 = 64.0
+/// Between the edge of a card and its terminal, which has a padding of its own.
+priv const BT_CARD_PAD_PT: f32 = 4.0
+/// The buttons of a header.
+priv const BT_HEAD_BTN_PT: f32 = 20.0
+priv const BT_HEAD_BTN_STEP: f32 = 22.0
+priv const BT_HEAD_SIDE_PT: f32 = 8.0
+
+/// The colours of the window for its theme. The ones of the Rust ams-term dress the whole window;
+/// the others only say the colours of a terminal, so the rest comes from those.
+priv fn bt_palette_of(m: BtWinModel) -> ChPalette {
+    let own: ChPalette = bt_plain_palette(m.theme, m.is_dark)
+    own.focused = m.is_focused
+    own.mark = m.setting_mark
+    let .Some(i) = bt_theme_index(m.cfg.theme) else { return own }
+    if i < BT_FIRST_AMS_THEME { return own }
+    let t: settings.Theme = settings.theme(bt_ams_theme_name(i))
+    // Not while the system's light or dark theme is being followed instead.
+    if bt_ams_rgb(t.bg_terminal) != m.theme.bg { return own }
+    ChPalette {
+        bg: bt_ams_rgb(t.bg_panel),
+        fg: bt_ams_rgb(t.fg_primary),
+        back: bt_ams_rgb(t.bg_rail),
+        screen: bt_ams_rgb(t.bg_terminal),
+        line: bt_ams_rgb(t.border),
+        accent: bt_ams_rgb(t.accent),
+        on_accent: bt_ams_rgb(t.on_accent()),
+        ok: bt_ams_rgb(t.status_ok),
+        warn: bt_ams_rgb(t.status_warn),
+        danger: bt_ams_rgb(t.status_err),
+        is_dark: t.is_dark_ui,
+        focused: m.is_focused,
+        mark: m.setting_mark,
+    }
+}
+
+priv fn bt_plain_palette(theme: ui.terminal.Theme, is_dark: bool) -> ChPalette {
+    ChPalette {
+        bg: theme.bg,
+        fg: theme.fg,
+        back: bt_blend(theme.bg, ui.terminal.Srgb { r: 0u8, g: 0u8, b: 0u8 }, if is_dark { 0.4 } else { 0.07 }),
+        screen: theme.bg,
+        line: bt_blend(theme.bg, theme.fg, if is_dark { 0.12 } else { 0.16 }),
+        accent: CH_ACCENT,
+        on_accent: ui.terminal.Srgb { r: 255u8, g: 255u8, b: 255u8 },
+        ok: CH_GREEN,
+        warn: CH_AMBER,
+        danger: CH_ACCENT,
+        is_dark,
+        focused: true,
+    }
+}
+
+/// `a` moved a part `t` of the way to `b`.
+priv fn bt_blend(a: ui.terminal.Srgb, b: ui.terminal.Srgb, t: f32) -> ui.terminal.Srgb {
+    ui.terminal.Srgb { r: bt_blend_part(a.r, b.r, t), g: bt_blend_part(a.g, b.g, t), b: bt_blend_part(a.b, b.b, t) }
+}
+
+priv fn bt_blend_part(a: u8, b: u8, t: f32) -> u8 { (a.to_f32() + (b.to_f32() - a.to_f32()) * t + 0.5).to_u32().to_u8() }
+
+/// How far apart the cards are. The quick terminal has none.
+priv fn bt_gap(m: BtWinModel) -> f32 { if m.is_quick { 0.0 } else { bt_gap_of(m.cfg) } }
+
+priv fn bt_gap_of(cfg: BtConfig) -> f32 { ch_clamp_f32(cfg.island_gap, BT_GAP_MIN, BT_GAP_MAX) }
+
+/// What there is between two terminals.
+priv fn bt_split_gap(m: BtWinModel) -> f32 { if m.is_quick { BT_DIVIDER_PT } else { bt_gap(m) } }
+
+/// The room for the terminals.
+priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
+    let gap: f32 = bt_gap(m)
+    let bar: f32 = bt_chrome_bar_height(m)
+    let dock: f32 = bt_dock_height(m)
+    let top: f32 = if bar > 0.0 { bar } else { gap }
+    let low: f32 = if dock > 0.0 { dock } else { gap }
+    let win_h: f32 = if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }
+    let c: BtColumns = bt_columns(m)
+    LyRect { x: c.work_x, y: top, w: c.work_w, h: std.f32.max(1.0, win_h - top - low) }
+}
+
+/// Where the card of each terminal is.
+priv fn bt_cards(m: BtWinModel) -> LyLayoutResult { ly_compute_rects(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }
+
+/// Whether the terminal's card has a header. A terminal alone has none, since its tab already says
+/// all of it, unless it is being recorded.
+priv fn bt_has_head(m: BtWinModel, pane: PaneId, card_h: f32) -> bool {
+    if m.is_quick || card_h <= BT_HEAD_MIN_CARD_PT || m.ws.active >= m.ws.tabs.len() { return false }
+    if ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 { return true }
+    match bt_find_pane_idx(m.panes.view_of(), pane) { .Some(i) => m.panes[i].recording, .None => false }
+}
+
+/// Where the terminal is in its card.
+priv fn bt_inside(m: BtWinModel, pane: PaneId, card: LyRect) -> LyRect {
+    if m.is_quick { return card }
+    let top: f32 = if bt_has_head(m, pane, card.h) { BT_HEAD_PT } else { BT_CARD_PAD_PT }
+    LyRect {
+        x: card.x + BT_CARD_PAD_PT,
+        y: card.y + top,
+        w: std.f32.max(1.0, card.w - BT_CARD_PAD_PT * 2.0),
+        h: std.f32.max(1.0, card.h - top - BT_CARD_PAD_PT),
+    }
+}
+
+/// Where the terminal `pane` of the tab in front is.
+priv fn bt_pane_rect_for(m: BtWinModel, pane: PaneId) -> LyRect {
+    for pr in bt_cards(m).panes { if pr.pane == pane { return bt_inside(m, pane, pr.rect) } }
+    bt_inside(m, pane, bt_ws_bounds(m))
+}
+
+/// The terminal whose header is under a point, and whether the point is over its buttons. They are
+/// folded into one until that one is pointed at.
+priv fn bt_head_at(m: BtWinModel, x: f32, y: f32) -> Option<(PaneId, bool)> {
+    for pr in bt_cards(m).panes {
+        let r: LyRect = pr.rect
+        if x < r.x || x > r.x + r.w || y < r.y || y >= r.y + BT_HEAD_PT || !bt_has_head(m, pr.pane, r.h) { continue }
+        let shown: u64 = if m.head_open == .Some(pr.pane) { bt_head_buttons(m).len() } else { 1u64 }
+        let from: f32 = r.x + r.w - BT_HEAD_SIDE_PT - shown.to_f32() * BT_HEAD_BTN_STEP - 4.0
+        return .Some((pr.pane, x >= from))
+    }
+    .None
+}
+
+priv struct BtHeadButton { icon: icons.Icon, label: str, act: BtAction }
+
+/// The buttons of a header, from left to right.
+priv fn bt_head_buttons(m: BtWinModel) -> Vec<BtHeadButton> {
+    let out: Vec<BtHeadButton> = []
+    if m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 {
+        let zoomed: bool = m.ws.tabs[m.ws.active].zoomed is .Some(_)
+        out.push(BtHeadButton { icon: .Pane, label: if zoomed { "Back to all the panes" } else { "Only this pane" }, act: .ToggleZoom })
+    }
+    out.push(BtHeadButton { icon: .SplitRight, label: "Split right", act: .SplitRight })
+    out.push(BtHeadButton { icon: .SplitDown, label: "Split down", act: .SplitDown })
+    out.push(BtHeadButton { icon: .Close, label: "Close pane", act: .ClosePane })
+    out
+}
+
+/// How a card looks: it stays solid whatever the window lets through.
+priv fn ch_card_style(mut v: ui.View<BtMsg>, pal: ChPalette, bg: ui.terminal.Srgb, edge: ui.Color, edge_w: f32, pad: ui.Insets) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(ui.terminal.srgb_to_ui(bg, 1.0)),
+        border: .Some(edge),
+        border_w: edge_w,
+        radius: BT_CARD_RADIUS,
+        pad,
+        clip_children: true,
+        shadow_blur: 28.0,
+        shadow_dy: 10.0,
+        shadow_alpha: if pal.is_dark { 0.65 } else { 0.2 },
+    })
+}
+
+/// The style of the sidebar and the file panel.
+priv fn bt_panel_style(mut v: ui.View<BtMsg>, pal: ChPalette) -> ui.StyleId {
+    ch_card_style(mut v, pal, pal.bg, ui.terminal.srgb_to_ui(pal.line, 1.0), 1.0, ui.Insets.xy(8.0, 8.0))
+}
+
+/// The card of terminal `pi`, `w` x `h`, with its header.
+priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let pane: PaneId = m.panes[pi].id
+    let several: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
+    let front: bool = ly_active_pane(m.ws) == .Some(pane)
+    let typing: bool = m.broadcast && several && !m.panes[pi].skips_typing
+    let edge: ui.Color = if typing {
+        ui.terminal.srgb_to_ui(pal.warn, 1.0)
+    } else if front && several {
+        ui.Color.over_srgb(ui.terminal.srgb_to_ui(pal.line, 1.0), ch_accent(pal, 1.0), 0.30)
+    } else {
+        ui.terminal.srgb_to_ui(pal.line, 1.0)
+    }
+    let head: bool = bt_has_head(m, pane, h)
+    let pad: ui.Insets = ui.Insets { left: 0.0, top: if head { 0.0 } else { BT_CARD_PAD_PT }, right: 0.0, bottom: BT_CARD_PAD_PT }
+    let card: ui.StyleId = ch_card_style(mut v, pal, pal.screen, edge, if typing { 2.0 } else { 1.0 }, pad)
+    v.col("card", ui.Box { style: card, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        if head { bt_draw_head(m, pal, pi, w, front, several, mut v) }
+        let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(BT_CARD_PAD_PT, 0.0), clip_children: true })
+        v.col("screen", ui.Box { style: side, w: .Fill, h: .Fill }) { mut v => ui.terminal.view_pane(m.panes[pi].state, mut v) }
+    }
+}
+
+priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool, several: bool, mut v: ui.View<BtMsg>) {
+    let pane: PaneId = m.panes[pi].id
+    let mark: str = bt_pane_mark(m.broadcast, if several { 2u64 } else { 1u64 }, m.panes[pi].skips_typing, m.panes[pi].recording)
+    let shown: Vec<BtHeadButton> = if m.head_open == .Some(pane) { bt_head_buttons(m) } else { [] }
+    let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 0.0, right: BT_HEAD_SIDE_PT, bottom: 0.0 }, clip_children: true })
+    v.stack("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_HEAD_PT } }) { mut v =>
+        if several {
+            let top_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 0.0 } })
+            v.col("grip_at", ui.Box { style: top_st, w: .Fill, h: .Fill, align: .Center, justify: .Start }) { mut v =>
+                v.decorative()
+                let grip_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.14)), radius: 2.0 })
+                v.rect("grip", ui.Box { style: grip_st, w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 4.0 } })
+                v.decorative()
+            }
+        }
+        v.col("head_col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                bt_draw_lamp(pal, if m.panes[pi].running && !m.panes[pi].exited_banner { pal.ok } else { pal.danger }, mut v)
+                bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[pi].program), 15.0, bt_ink(pal, if front { 0.7 } else { 0.5 }))
+                let title_st: ui.StyleId = v.style(ui.Style {
+                    color: .Some(ch_fg(pal, if front { 0.96 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Left), text_align: .Some(.Left), text_trim: .Cap,
+                })
+                let used: f32 = 86.0 + std.num.max(1u64, shown.len()).to_f32() * BT_HEAD_BTN_STEP + bt_letters(mark).to_f32() * 7.5
+                v.text_box("title", ch_truncate_utf8(bt_head_title(m, pi), std.f32.max(4.0, (w - used) / 6.8).to_u32().to_u64()), .Fill, .Hug, title_st)
+                if !mark.is_empty() { bt_draw_mark(pal, mark, pane, m.panes[pi].skips_typing, several && m.broadcast, mut v) }
+                if shown.is_empty() {
+                    bt_draw_dots(pal, front, mut v)
+                } else {
+                    v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: BT_HEAD_BTN_STEP - BT_HEAD_BTN_PT, align: .Center }) { mut v =>
+                        let btn_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), pressed_bg: .Some(ch_fg(pal, 0.18)), radius: 7.0 })
+                        for n in 0u64..shown.len() {
+                            v.row_ix(n, ui.Box { style: btn_st, w: .Fixed { pt: BT_HEAD_BTN_PT }, h: .Fixed { pt: BT_HEAD_BTN_PT }, align: .Center, justify: .Center }) { mut v =>
+                                v.on_click(BtMsg.PaneDo(pane, shown[n].act))
+                                v.describe(0u8, shown[n].label)
+                                bt_draw_icon(m, mut v, "icon", shown[n].icon, 13.0, bt_ink(pal, 0.75))
+                            }
+                        }
+                    }
+                }
+            }
+            ch_hairline_h(mut v, "under", pal, 0.08)
+        }
+    }
+}
+
+/// What the header calls a terminal: the name of its server, or its own title.
+priv fn bt_head_title(m: BtWinModel, pi: u64) -> str {
+    if m.panes[pi].launch is .Some(shell) { if !shell.label.is_empty() { return shell.label.clone() } }
+    if m.panes[pi].title.is_empty() { m.panes[pi].program.clone() } else { m.panes[pi].title.clone() }
+}
+
+priv fn bt_draw_lamp(pal: ChPalette, color: ui.terminal.Srgb, mut v: ui.View<BtMsg>) {
+    let halo: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(color, 0.18)), radius: 5.0 })
+    v.row("lamp", ui.Box { style: halo, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center }) { mut v =>
+        let light: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(color, 1.0)), radius: 3.0 })
+        v.rect("light", ui.Box { style: light, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
+    }
+}
+
+priv fn bt_draw_dots(pal: ChPalette, front: bool, mut v: ui.View<BtMsg>) {
+    v.row("dots", ui.Box { w: .Fixed { pt: BT_HEAD_BTN_PT }, h: .Fixed { pt: BT_HEAD_BTN_PT }, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, if front { 0.6 } else { 0.4 })), radius: 1.5 })
+        for n in 0u64..3u64 { v.row_ix(n, ui.Box { style: dot, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 3.0 } }) { mut v => } }
+    }
+}
+
+/// What is going on in the pane. While typing goes to all of them, a click leaves it out or back in.
+priv fn bt_draw_mark(pal: ChPalette, mark: str, pane: PaneId, skips: bool, switches: bool, mut v: ui.View<BtMsg>) {
+    let ink: ui.terminal.Srgb = if skips { pal.fg } else { pal.warn }
+    let pill: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ui.terminal.srgb_to_ui(ink, 0.18)),
+        hover_bg: .Some(ui.terminal.srgb_to_ui(ink, if switches { 0.28 } else { 0.18 })),
+        border: .Some(ui.terminal.srgb_to_ui(ink, 0.7)),
+        border_w: 1.0,
+        radius: 5.0,
+        pad: ui.Insets.xy(7.0, 3.0),
+    })
+    v.row("mark", ui.Box { style: pill, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+        if switches {
+            v.on_click(BtMsg.PaneDo(pane, .BroadcastSkip))
+            v.describe(0u8, if skips { "Type in this pane too" } else { "Leave this pane out" })
+        }
+        let text: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), font: ui.Font.sized(9.5, ui.FACE_SEMIBOLD), text_trim: .Cap })
+        v.text("lbl", mark, text)
+    }
+}

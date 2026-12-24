@@ -37,6 +37,7 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     cfg.sidebar_right = theirs.sessions_right
     cfg.files_left = theirs.files_left
     cfg.files_outer = theirs.files_outer
+    cfg.island_gap = ch_clamp_f32(theirs.island_gap, BT_GAP_MIN, BT_GAP_MAX)
     cfg.backdrop = bt_rust_backdrop(theirs)
     cfg.files_roomy = theirs.explorer_comfortable
     cfg.files_mono = theirs.explorer_mono_names

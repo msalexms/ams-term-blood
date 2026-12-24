@@ -44,6 +44,9 @@ priv const BT_THEME_NAMES: [str; 36] = [
     "AMS Cupertino Silver",
 ]
 
+/// Where the themes of the Rust ams-term start, in the order of `settings.theme_names()`.
+priv const BT_FIRST_AMS_THEME: u64 = 15u64
+
 /// Whether each entry of `BT_THEME_NAMES` (same index) is a dark palette.
 priv const BT_THEME_IS_DARK: [bool; 16] = [
     true,  // Blood Dark
@@ -399,10 +402,10 @@ priv fn bt_theme_or_default(name: str, kind: ui.terminal.ThemeKind) -> ui.termin
     }
 }
 
-/// The Rust theme listed at `idx`, past the built-in ones (`MonoIce` is built in at 15).
+/// The Rust theme listed at `idx`, from `BT_FIRST_AMS_THEME` on.
 priv fn bt_ams_theme_name(idx: u64) -> settings.ThemeName {
     let names: Vec<settings.ThemeName> = settings.theme_names()
-    names[idx - BT_THEME_IS_DARK.len() + 1u64]
+    names[idx - BT_FIRST_AMS_THEME]
 }
 
 priv fn bt_ams_rgb(c: settings.Rgb) -> ui.terminal.Srgb {

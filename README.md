@@ -29,7 +29,7 @@ Los atajos de fábrica también son los suyos: Ctrl+K comandos, Ctrl+T y Ctrl+W 
  También están los snippets (`snippets.toml`, o los diez de fábrica).
 
 "Edit File (path on the clipboard)" abre ese archivo en una pestaña con `ams-term-edit.exe` (Ctrl+S
-guarda, Ctrl+Q o Ctrl+W sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). Los archivos de más de 10 MB se abren solo para leer. F6 mueve juntos por hora los logs abiertos. Sus reglas para cada tipo de archivo están en Ajustes, «Editor». «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
+guarda, Ctrl+Q o Ctrl+W sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). F4 enseña un CSV como tabla, F5 ordena un JSON, Ctrl+/ comenta y Alt+↑/↓ mueve líneas. Los archivos de más de 10 MB se editan por partes. F6 mueve juntos por hora los logs abiertos. Sus reglas para cada tipo de archivo están en Ajustes, «Editor». «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
 
 "Files: <sesión>" explora el servidor desde la paleta. Enter en una carpeta la abre; en un archivo
 ofrece editarlo, descargarlo (a Descargas), renombrarlo o borrarlo; en la primera fila, subir un archivo,

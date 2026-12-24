@@ -20,7 +20,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 43] = [
+priv const BT_SETTINGS: [BtSetting; 46] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
@@ -34,6 +34,7 @@ priv const BT_SETTINGS: [BtSetting; 43] = [
     BtSetting { title: "Sidebar on the Right", words: "panels sessions side left columns order", tab: .Appearance },
     BtSetting { title: "Files on the Left", words: "panels explorer sftp side right columns order", tab: .Appearance },
     BtSetting { title: "Files at the Edge", words: "panels explorer sftp sidebar outer columns order", tab: .Appearance },
+    BtSetting { title: "Space Between Panels", words: "gap islands cards panes separation margin", tab: .Appearance },
     BtSetting { title: "Font Family", words: "typeface letter", tab: .Typography },
     BtSetting { title: "Font Size", words: "zoom letter text bigger smaller", tab: .Typography },
     BtSetting { title: "Line Height", words: "spacing", tab: .Typography },
@@ -58,6 +59,8 @@ priv const BT_SETTINGS: [BtSetting; 43] = [
     BtSetting { title: "Check for New Versions", words: "update upgrade download startup", tab: .Behavior },
     BtSetting { title: "Quick Terminal Hotkey", words: "global drop down quake", tab: .Behavior },
     BtSetting { title: "Line Numbers", words: "editor gutter", tab: .Editor },
+    BtSetting { title: "Highlight the Current Line", words: "editor cursor row", tab: .Editor },
+    BtSetting { title: "Map of the File", words: "editor minimap errors bookmarks column", tab: .Editor },
     BtSetting { title: "Indent with Spaces", words: "editor tabs rules language", tab: .Editor },
     BtSetting { title: "Indent Width", words: "editor tab size columns", tab: .Editor },
     BtSetting { title: "Keep the Indentation on Enter", words: "editor auto indent", tab: .Editor },

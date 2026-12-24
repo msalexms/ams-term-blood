@@ -205,6 +205,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         files_width: cfg.files_width,
         files_left: cfg.files_left,
         files_outer: cfg.files_outer,
+        island_gap: cfg.island_gap,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
         keys,
     }

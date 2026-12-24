@@ -1,5 +1,12 @@
 # Changes
 
+## 0.4.0
+
+- Every terminal and panel is a card of its own over the backdrop, as in the Rust ams-term. The space between them is in Settings.
+- With several terminals, each has a header: its state, its name and buttons to split, close or show only that one. Drag it to take the terminal to another place.
+- The whole window takes the colours of the theme, not only the terminal.
+- The editor shows CSV files as tables (F4), lays out JSON (F5), comments (Ctrl+/) and moves lines (Alt+Up and Alt+Down), and changes files of more than 10 MB by parts. The line of the cursor stands out.
+
 ## 0.3.0
 
 - The right mouse button pastes, or copies what is selected. With Shift, or with "Right Click Pastes" off in Settings, it opens a menu. Tabs, saved sessions and the file panel have theirs too.

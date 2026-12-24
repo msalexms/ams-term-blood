@@ -130,11 +130,7 @@ priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
 
 priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
     let width: f32 = bt_side_panel_width(m)
-    let panel_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_fg(pal, 0.012)),
-        pad: ui.Insets.xy(8.0, 8.0),
-        clip_children: true,
-    })
+    let panel_st: ui.StyleId = bt_panel_style(mut v, pal)
     let head_st: ui.StyleId = v.style(ui.Style {
         color: .Some(ch_fg(pal, 0.45)),
         font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),

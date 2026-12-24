@@ -132,6 +132,7 @@ priv enum BtMsg {
     ToggleFilesOuter,
     ToggleFilesMono,
     StepFilesFont(i32),
+    StepGap(i32),
     ToggleConfirmClose,
     ToggleBellVisual,
     ToggleBellHaptic,
@@ -171,6 +172,8 @@ priv enum BtMsg {
     TabDo(u64, BtAction),
     TabName(u64),
     TabNoName(u64),
+    /// A button in the header of a pane: it gets the focus first.
+    PaneDo(PaneId, BtAction),
     /// Something done with a saved session.
     Saved(u64, BtSavedDo),
 }
@@ -209,6 +212,8 @@ priv struct BtPaneEntry {
 priv struct BtWinModel {
     /// Where a pane being dragged would land, in window points.
     drop_rect: Option<LyRect>,
+    /// The pane whose header shows all its buttons, because the pointer is over them.
+    head_open: Option<PaneId> = .None,
     /// The glow being changed in Settings.
     glow_pick: u64,
     /// The setting that was looked for, plus one; 0 for none.
@@ -278,11 +283,24 @@ priv struct BtWinModel {
     key_message: str = "",
 }
 
-/// Compact 8-byte theme snapshot carried across chrome draw helpers.
+/// The colours of the window, carried across the drawing helpers; see `bt_palette_of`.
 @derive(Copy)
 priv struct ChPalette {
+    /// Of the panels and what opens over the window, and of the text on them.
     bg: ui.terminal.Srgb,
     fg: ui.terminal.Srgb,
+    /// Behind everything, without a backdrop.
+    back: ui.terminal.Srgb,
+    /// Of the terminals, and of Home.
+    screen: ui.terminal.Srgb,
+    /// The edge of a card.
+    line: ui.terminal.Srgb,
+    accent: ui.terminal.Srgb,
+    /// Text over the accent.
+    on_accent: ui.terminal.Srgb,
+    ok: ui.terminal.Srgb,
+    warn: ui.terminal.Srgb,
+    danger: ui.terminal.Srgb,
     is_dark: bool,
     focused: bool,
     /// The setting that was looked for; see `bt_is_marked`.
@@ -321,7 +339,9 @@ priv fn bt_effective_bg_alpha(cfg: BtConfig) -> f32 {
 }
 
 /// How solid the terminals are: a backdrop shows through them.
-priv fn bt_pane_bg_alpha(cfg: BtConfig) -> f32 {
+priv fn bt_pane_bg_alpha(cfg: BtConfig, quick: bool) -> f32 {
+    // The card behind it already has the colour.
+    if !quick { return 0.0 }
     if bt_backdrop(cfg.backdrop).is_some() { 0.55 } else { bt_effective_bg_alpha(cfg) }
 }
 
@@ -384,8 +404,13 @@ priv fn ch_fg(pal: ChPalette, a: f32) -> ui.Color {
     ui.terminal.srgb_to_ui(pal.fg, a)
 }
 
-priv fn ch_accent(a: f32) -> ui.Color {
-    ui.terminal.srgb_to_ui(CH_ACCENT, a)
+priv fn ch_accent(pal: ChPalette, a: f32) -> ui.Color {
+    ui.terminal.srgb_to_ui(pal.accent, a)
+}
+
+/// For what went wrong or can't be undone.
+priv fn ch_danger(pal: ChPalette, a: f32) -> ui.Color {
+    ui.terminal.srgb_to_ui(pal.danger, a)
 }
 
 priv fn ch_surface(pal: ChPalette, lift: f32, a: f32) -> ui.Color {
@@ -564,12 +589,7 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
         CH_BAR_PAD_PT
     }
     let right_pad: f32 = CH_BAR_PAD_PT
-    let wrap_bg: ui.Color = if tab_count > 1u64 {
-        ch_fg(pal, if pal.is_dark { 0.025 } else { 0.02 })
-    } else {
-        ui.Color.clear()
-    }
-    let wrap_st: ui.StyleId = v.style(ui.Style { bg: .Some(wrap_bg), clip_children: true })
+    let wrap_st: ui.StyleId = v.style(ui.Style { clip_children: true })
     let bar_st: ui.StyleId = v.style(ui.Style {
         pad: ui.Insets { left: left_pad, top: 0.0, right: right_pad, bottom: 0.0 },
         clip_children: true,
@@ -613,7 +633,6 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
             if bt_dock_bar_width(m) > 0.0 { bt_draw_dock_row(m, pal, BT_DOCK_SMALL_PT, mut v) }
             ch_draw_bar_actions(mut v, pal)
         }
-        ch_hairline_h(mut v, "bt_bar_line", pal, 0.08)
     }
 }
 
@@ -684,7 +703,7 @@ priv fn bt_draw_tab_strip(
         text_trim: .Cap,
     })
     let dot_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_accent(0.95)),
+        bg: .Some(ch_accent(pal, 0.95)),
         radius: 3.0,
     })
     let max_chars: u64 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 {
@@ -744,40 +763,6 @@ priv fn bt_pane_mark(broadcast: bool, panes: u64, skips: bool, recording: bool) 
     if !recording { typing } else if typing.is_empty() { "REC" } else { "REC   $typing" }
 }
 
-priv fn bt_draw_marked_pane(m: BtWinModel, pal: ChPalette, pi: u64, mut v: ui.View<BtMsg>) {
-    let panes: u64 = if m.ws.active < m.ws.tabs.len() { ly_tab_panes(m.ws.tabs[m.ws.active]).len() } else { 0u64 }
-    let mark: str = bt_pane_mark(m.broadcast, panes, m.panes[pi].skips_typing, m.panes[pi].recording)
-    if mark.is_empty() {
-        ui.terminal.view_pane(m.panes[pi].state, mut v)
-        return
-    }
-    let warn: ui.Color = ui.Color.srgb(240, 158, 41, 1.0)
-    v.stack("bt_marks", ui.Box.fill()) { mut v =>
-        ui.terminal.view_pane(m.panes[pi].state, mut v)
-        let on: bool = mark.ends_with("ALL")
-        let edge: ui.StyleId = v.style(ui.Style {
-            border: if on { .Some(warn) } else { .None },
-            border_w: if on { 2.0 } else { 0.0 },
-            pad: ui.Insets { left: 0.0, top: 8.0, right: 14.0, bottom: 0.0 },
-        })
-        v.col("bt_mark_edge", ui.Box { style: edge, w: .Fill, h: .Fill, align: .End, justify: .Start }) { mut v =>
-            v.decorative()
-            let pill: ui.StyleId = v.style(ui.Style {
-                bg: .Some(ui.Color.over_srgb(ch_bg(pal, 0.92), warn, 0.16)),
-                border: .Some(warn),
-                border_w: 1.0,
-                radius: 6.0,
-                pad: ui.Insets.xy(7.0, 3.0),
-            })
-            v.row("bt_mark_pill", ui.Box { style: pill, w: .Hug, h: .Hug, align: .Center }) { mut v =>
-                v.decorative()
-                let text: ui.StyleId = v.style(ui.Style { color: .Some(warn), font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD), text_trim: .Cap })
-                v.text("lbl", mark, text)
-            }
-        }
-    }
-}
-
 priv fn bt_draw_split_node(
     m: BtWinModel,
     pal: ChPalette,
@@ -791,24 +776,22 @@ priv fn bt_draw_split_node(
     if depth > CH_MAX_SPLIT_DEPTH || node_idx >= nodes.len() {
         return
     }
-    let clip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
     let w_sz: ui.Sizing = if depth == 0u64 { .Fill } else { .Fixed { pt: w_pt } }
     let h_sz: ui.Sizing = if depth == 0u64 { .Fill } else { .Fixed { pt: h_pt } }
     match nodes[node_idx] {
         LyNode.Leaf { pane } => {
-            v.col_ix(ly_pane_raw(pane), ui.Box { style: clip_st, w: w_sz, h: h_sz }) { mut v =>
-                if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) { bt_draw_marked_pane(m, pal, pi, mut v) }
-            }
+            v.col_ix(ly_pane_raw(pane), ui.Box { w: w_sz, h: h_sz }) { mut v => bt_draw_pane(m, pal, pane, w_pt, h_pt, mut v) }
         }
         LyNode.Split { id, dir, ratio, first, second } => {
             let split_key: u64 = ly_split_raw(id).wrapping_add(CH_SPLIT_KEY_OFFSET)
-            let div_alpha: f32 = if pal.is_dark { 0.18 } else { 0.16 }
+            // Between cards there is only the backdrop.
+            let div_alpha: f32 = if !m.is_quick { 0.0 } else if pal.is_dark { 0.18 } else { 0.16 }
             let div_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, div_alpha)) })
-            let div_px: f32 = if BT_DIVIDER_PT > 0.0 { BT_DIVIDER_PT } else { 0.0 }
+            let div_px: f32 = bt_split_gap(m)
             match dir {
                 SplitDir.Horizontal => {
                     let sp: LySpanSplit = ly_split_span(w_pt, ratio, div_px)
-                    v.row_ix(split_key, ui.Box { style: clip_st, w: w_sz, h: h_sz }) { mut v =>
+                    v.row_ix(split_key, ui.Box { w: w_sz, h: h_sz }) { mut v =>
                         bt_draw_split_node(m, pal, nodes, first, sp.first_len, h_pt, depth + 1u64, mut v)
                         v.rect("div", ui.Box { style: div_st, w: .Fixed { pt: sp.div_len }, h: .Fill })
                         bt_draw_split_node(m, pal, nodes, second, sp.second_len, h_pt, depth + 1u64, mut v)
@@ -816,7 +799,7 @@ priv fn bt_draw_split_node(
                 }
                 SplitDir.Vertical => {
                     let sp: LySpanSplit = ly_split_span(h_pt, ratio, div_px)
-                    v.col_ix(split_key, ui.Box { style: clip_st, w: w_sz, h: h_sz }) { mut v =>
+                    v.col_ix(split_key, ui.Box { w: w_sz, h: h_sz }) { mut v =>
                         bt_draw_split_node(m, pal, nodes, first, w_pt, sp.first_len, depth + 1u64, mut v)
                         v.rect("div", ui.Box { style: div_st, w: .Fill, h: .Fixed { pt: sp.div_len } })
                         bt_draw_split_node(m, pal, nodes, second, w_pt, sp.second_len, depth + 1u64, mut v)
@@ -825,6 +808,17 @@ priv fn bt_draw_split_node(
             }
         }
     }
+}
+
+/// A terminal: in its card, or filling its place in the quick terminal.
+priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return }
+    if !m.is_quick {
+        bt_draw_card(m, pal, pi, w, h, mut v)
+        return
+    }
+    let clip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
+    v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v => ui.terminal.view_pane(m.panes[pi].state, mut v) }
 }
 
 priv fn bt_draw_workspace(
@@ -841,9 +835,7 @@ priv fn bt_draw_workspace(
     if m.ws.tabs[active].zoomed is .Some(zp) {
         if ly_find_pane_in_tab(m.ws.tabs[active], zp) is .Some(_) {
             v.stack("bt_zoom_stack", ui.Box.fill()) { mut v =>
-                v.col_ix(ly_pane_raw(zp), ui.Box.fill()) { mut v =>
-                    if bt_find_pane_idx(m.panes.view_of(), zp) is .Some(pi) { bt_draw_marked_pane(m, pal, pi, mut v) }
-                }
+                v.col_ix(ly_pane_raw(zp), ui.Box.fill()) { mut v => bt_draw_pane(m, pal, zp, avail_w, avail_h, mut v) }
                 let wrap_st: ui.StyleId = v.style(ui.Style {
                     pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 10.0 },
                 })
@@ -856,10 +848,10 @@ priv fn bt_draw_workspace(
                 }
                 v.col("bt_zoom_wrap", wrap_box) { mut v =>
                     v.decorative()
-                    let pill_bg: ui.Color = ui.Color.over_srgb(ch_bg(pal, 0.90), ch_accent(1.0), 0.18)
+                    let pill_bg: ui.Color = ui.Color.over_srgb(ch_bg(pal, 0.90), ch_accent(pal, 1.0), 0.18)
                     let pill_st: ui.StyleId = v.style(ui.Style {
                         bg: .Some(pill_bg),
-                        border: .Some(ch_accent(0.50)),
+                        border: .Some(ch_accent(pal, 0.50)),
                         border_w: 1.0,
                         radius: 6.0,
                         pad: ui.Insets.xy(7.0, 3.0),
@@ -867,7 +859,7 @@ priv fn bt_draw_workspace(
                     v.row("bt_zoom_pill", ui.Box { style: pill_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
                         v.decorative()
                         let txt_st: ui.StyleId = v.style(ui.Style {
-                            color: .Some(ch_accent(0.96)),
+                            color: .Some(ch_accent(pal, 0.96)),
                             font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),
                             text_trim: .Cap,
                         })
@@ -889,9 +881,9 @@ priv fn ch_draw_toast_pill(
     is_error: bool,
     message: str,
 ) {
-    let border_col: ui.Color = if is_error { ch_accent(0.58) } else { ch_fg(pal, 0.16) }
+    let border_col: ui.Color = if is_error { ch_danger(pal, 0.58) } else { ch_fg(pal, 0.16) }
     let bg_col: ui.Color = if is_error {
-        ui.Color.with_alpha(ui.Color.over_srgb(ch_surface(pal, 0.05, 1.0), ch_accent(1.0), 0.14), 1.0)
+        ui.Color.with_alpha(ui.Color.over_srgb(ch_surface(pal, 0.05, 1.0), ch_danger(pal, 1.0), 0.14), 1.0)
     } else {
         ch_surface(pal, 0.05, 1.0)
     }
@@ -919,7 +911,7 @@ priv fn ch_draw_toast_pill(
     v.row(key, pill_box) { mut v =>
         v.decorative()
         if is_error {
-            let dot_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(0.95)), radius: 3.5 })
+            let dot_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_danger(pal, 0.95)), radius: 3.5 })
             v.rect("dot", ui.Box { style: dot_st, w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 } })
             v.decorative()
         }
@@ -1056,7 +1048,7 @@ priv fn bt_draw_palette(
                 overlay: true,
                 blocks_input: true,
                 frost: 0.65,
-                bg: .Some(ch_surface(pal, 0.04, if pal.is_dark { 0.94 } else { 0.96 })),
+                bg: .Some(ch_surface(pal, 0.04, 1.0)),
                 border: .Some(ch_fg(pal, if pal.is_dark { 0.15 } else { 0.16 })),
                 border_w: 1.0,
                 radius: 14.0,
@@ -1077,13 +1069,13 @@ priv fn bt_draw_palette(
                 }
                 v.row("search", search_box) { mut v =>
                     let glyph_st: ui.StyleId = v.style(ui.Style {
-                        color: .Some(ch_accent(0.95)),
+                        color: .Some(ch_accent(pal, 0.95)),
                         font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD),
                         text_trim: .Cap,
                     })
                     v.text("glyph", ">", glyph_st)
                     let caret_st: ui.StyleId = v.style(ui.Style {
-                        bg: .Some(ch_accent(0.95)),
+                        bg: .Some(ch_accent(pal, 0.95)),
                         radius: 1.0,
                     })
                     let qwrap_st: ui.StyleId = v.style(ui.Style { clip_children: true })
@@ -1120,8 +1112,8 @@ priv fn bt_draw_palette(
                     pad: ui.Insets.all(6.0),
                 }
                 let row_sel_st: ui.StyleId = v.style(ui.Style {
-                    bg: .Some(ch_accent(0.18)),
-                    border: .Some(ch_accent(0.45)),
+                    bg: .Some(ch_accent(pal, 0.18)),
+                    border: .Some(ch_accent(pal, 0.45)),
                     border_w: 1.0,
                     radius: 8.0,
                     pad: ui.Insets.xy(10.0, 0.0),
@@ -1158,8 +1150,8 @@ priv fn bt_draw_palette(
                     text_trim: .Cap,
                 })
                 let k_sel_st: ui.StyleId = v.style(ui.Style {
-                    bg: .Some(ch_accent(0.24)),
-                    border: .Some(ch_accent(0.40)),
+                    bg: .Some(ch_accent(pal, 0.24)),
+                    border: .Some(ch_accent(pal, 0.40)),
                     border_w: 1.0,
                     radius: 5.0,
                     pad: ui.Insets { left: 6.0, top: 2.0, right: 6.0, bottom: 2.0 },
@@ -1266,7 +1258,7 @@ priv fn ch_fmt_palette_count(shown: u64, total: u64) -> str {
 
 priv fn ch_section_label(mut v: ui.View<BtMsg>, key: str, pal: ChPalette, title: str) {
     let st: ui.StyleId = v.style(ui.Style {
-        color: .Some(if bt_is_marked(pal.mark, title) { ch_accent(1.0) } else { ch_fg(pal, 0.46) }),
+        color: .Some(if bt_is_marked(pal.mark, title) { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.46) }),
         font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD),
         text_trim: .Cap,
         pad: ui.Insets { left: 2.0, top: 2.0, right: 0.0, bottom: 0.0 },
@@ -1288,7 +1280,7 @@ priv fn ch_group_box(mut v: ui.View<BtMsg>, pal: ChPalette) -> ui.Box {
 priv fn ch_row_labels(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, sub: str) {
     v.col("labels", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
         let lbl_st: ui.StyleId = v.style(ui.Style {
-            color: .Some(if bt_is_marked(pal.mark, label) { ch_accent(1.0) } else { ch_fg(pal, 0.92) }),
+            color: .Some(if bt_is_marked(pal.mark, label) { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.92) }),
             font: ui.Font.sized(13.0, ui.FACE_MEDIUM),
         })
         v.text("lbl", label, lbl_st)
@@ -1323,9 +1315,9 @@ priv fn ch_settings_toggle(
         ch_row_labels(mut v, pal, label, sub)
         let track_st: ui.StyleId = if on {
             v.style(ui.Style {
-                bg: .Some(ch_accent(0.94)),
-                hover_bg: .Some(ch_accent(1.0)),
-                border: .Some(ch_accent(1.0)),
+                bg: .Some(ch_accent(pal, 0.94)),
+                hover_bg: .Some(ch_accent(pal, 1.0)),
+                border: .Some(ch_accent(pal, 1.0)),
                 border_w: 1.0,
                 radius: 11.0,
                 pad: ui.Insets.all(2.0),
@@ -1458,9 +1450,9 @@ priv fn ch_settings_cycle(
 priv fn ch_chip_style(mut v: ui.View<BtMsg>, pal: ChPalette, selected: bool) -> ui.StyleId {
     if selected {
         v.style(ui.Style {
-            bg: .Some(ch_accent(0.16)),
-            hover_bg: .Some(ch_accent(0.22)),
-            border: .Some(ch_accent(0.70)),
+            bg: .Some(ch_accent(pal, 0.16)),
+            hover_bg: .Some(ch_accent(pal, 0.22)),
+            border: .Some(ch_accent(pal, 0.70)),
             border_w: 1.0,
             radius: 8.0,
             pad: ui.Insets.xy(10.0, 0.0),
@@ -1498,9 +1490,9 @@ priv fn bt_settings_appearance(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtM
 priv fn bt_settings_themes(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     ch_section_label(mut v, "sec_theme", pal, "THEME")
     let card_sel_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_accent(0.12)),
-        hover_bg: .Some(ch_accent(0.16)),
-        border: .Some(ch_accent(0.85)),
+        bg: .Some(ch_accent(pal, 0.12)),
+        hover_bg: .Some(ch_accent(pal, 0.16)),
+        border: .Some(ch_accent(pal, 0.85)),
         border_w: 1.5,
         radius: 9.0,
         pad: ui.Insets.all(7.0),
@@ -1654,6 +1646,8 @@ priv fn bt_settings_panels(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
         ch_settings_toggle(mut v, "files_left", pal, "Files on the Left", "", m.cfg.files_left, BtMsg.ToggleFilesLeft)
         ch_hairline_h(mut v, "l2", pal, 0.06)
         ch_settings_toggle(mut v, "files_outer", pal, "Files at the Edge", "With the sidebar at the same side", m.cfg.files_outer, BtMsg.ToggleFilesOuter)
+        ch_hairline_h(mut v, "l3", pal, 0.06)
+        ch_settings_stepper(mut v, "gap", pal, "Space Between Panels", "", ch_fmt_pt(bt_gap_of(m.cfg)), BtMsg.StepGap(-1i32), BtMsg.StepGap(1i32))
     }
     ch_section_label(mut v, "sec_files", pal, "FILE PANEL")
     v.col("grp_files", ch_group_box(mut v, pal)) { mut v =>
@@ -1977,13 +1971,13 @@ priv fn ch_draw_settings_status_pill(m: BtWinModel, pal: ChPalette, mut v: ui.Vi
     let has_warn: bool = !has_err && m.config_warn_count > 0u64
     let is_default: bool = !has_err && !has_warn && m.config_is_default
     let tone: ui.terminal.Srgb = if has_err {
-        CH_ACCENT
+        pal.danger
     } else if has_warn {
-        CH_AMBER
+        pal.warn
     } else if is_default {
         pal.fg
     } else {
-        CH_GREEN
+        pal.ok
     }
     let label: str = if has_err {
         "Error"
@@ -2044,7 +2038,7 @@ priv fn bt_draw_settings(
                 overlay: true,
                 blocks_input: true,
                 frost: 0.65,
-                bg: .Some(ch_surface(pal, 0.035, if pal.is_dark { 0.94 } else { 0.96 })),
+                bg: .Some(ch_surface(pal, 0.035, 1.0)),
                 border: .Some(ch_fg(pal, if pal.is_dark { 0.15 } else { 0.16 })),
                 border_w: 1.0,
                 radius: 16.0,
@@ -2079,9 +2073,9 @@ priv fn bt_draw_settings(
                     v.text("ver", std.text.concat("v", VERSION_TRIPLE), ver_st)
                     v.spacer("brand_gap", .Fixed { pt: 1.0 }, .Fixed { pt: 12.0 })
                     let nav_sel_st: ui.StyleId = v.style(ui.Style {
-                        bg: .Some(ch_accent(0.18)),
-                        hover_bg: .Some(ch_accent(0.22)),
-                        border: .Some(ch_accent(0.38)),
+                        bg: .Some(ch_accent(pal, 0.18)),
+                        hover_bg: .Some(ch_accent(pal, 0.22)),
+                        border: .Some(ch_accent(pal, 0.38)),
                         border_w: 1.0,
                         radius: 7.0,
                         pad: ui.Insets.xy(10.0, 0.0),
@@ -2286,7 +2280,7 @@ priv fn bt_draw_confirm(
                 overlay: true,
                 blocks_input: true,
                 frost: 0.65,
-                bg: .Some(ch_surface(pal, 0.04, if pal.is_dark { 0.94 } else { 0.96 })),
+                bg: .Some(ch_surface(pal, 0.04, 1.0)),
                 border: .Some(ch_fg(pal, if pal.is_dark { 0.15 } else { 0.16 })),
                 border_w: 1.0,
                 radius: 14.0,
@@ -2323,14 +2317,14 @@ priv fn bt_draw_confirm(
                     text_trim: .Cap,
                 })
                 let accept_st: ui.StyleId = v.style(ui.Style {
-                    bg: .Some(ch_accent(0.92)),
-                    hover_bg: .Some(ch_accent(1.0)),
-                    pressed_bg: .Some(ui.Color.srgb(198u8, 44u8, 54u8, 1.0)),
-                    border: .Some(ch_accent(1.0)),
+                    bg: .Some(ch_accent(pal, 0.92)),
+                    hover_bg: .Some(ch_accent(pal, 1.0)),
+                    pressed_bg: .Some(ch_accent(pal, 0.75)),
+                    border: .Some(ch_accent(pal, 1.0)),
                     border_w: 1.0,
                     radius: 7.0,
                     pad: ui.Insets.xy(14.0, 0.0),
-                    color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.98)),
+                    color: .Some(ui.terminal.srgb_to_ui(pal.on_accent, 0.98)),
                     font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Center),
                     text_align: .Some(.Center),
                     text_trim: .Cap,
@@ -2365,51 +2359,55 @@ priv fn bt_draw_panels(m: BtWinModel, pal: ChPalette, height: f32, left: bool, m
 }
 
 priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
-    let pal: ChPalette = ChPalette {
-        bg: m.theme.bg,
-        fg: m.theme.fg,
-        is_dark: m.is_dark,
-        focused: m.is_focused,
-        mark: m.setting_mark,
-    }
+    let pal: ChPalette = bt_palette_of(m)
     let bar_h: f32 = bt_chrome_bar_height(m)
     let avail_w: f32 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 { m.win_w } else { 0.0 }
-    let avail_h: f32 = if std.f32.is_finite(m.win_h) && m.win_h > bar_h { std.f32.max(0.0, m.win_h - bar_h - bt_dock_height(m)) } else { 0.0 }
+    let room: LyRect = bt_ws_bounds(m)
+    let gap: f32 = bt_gap(m)
     let root_alpha: f32 = bt_effective_bg_alpha(m.cfg)
     let glows: Option<backdrop.Backdrop> = bt_backdrop(m.cfg.backdrop)
     let root_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if glows.is_some() { ui.Color.clear() } else { ch_bg(pal, root_alpha) }),
+        bg: .Some(if glows.is_some() { ui.Color.clear() } else { ui.terminal.srgb_to_ui(if m.is_quick { pal.screen } else { pal.back }, root_alpha) }),
         clip_children: true,
     })
     v.stack("bt_root", ui.Box { style: root_st, w: .Fill, h: .Fill }) { mut v =>
         if glows is .Some(b) {
-            bt_draw_backdrop(b, pal, avail_w, avail_h + bar_h + bt_dock_height(m), root_alpha, mut v)
+            bt_draw_backdrop(b, pal, avail_w, std.f32.max(1.0, m.win_h), root_alpha, mut v)
         }
         v.col("bt_main", ui.Box.fill()) { mut v =>
             if bar_h > 0.0 {
                 bt_draw_tab_bar(m, pal, bar_h, mut v)
             }
-            v.row("bt_body", ui.Box.fill()) { mut v =>
+            let body_st: ui.StyleId = v.style(ui.Style {
+                pad: ui.Insets {
+                    left: if bt_rail_width(m) > 0.0 { 0.0 } else { gap },
+                    top: if bar_h > 0.0 { 0.0 } else { gap },
+                    right: gap,
+                    bottom: if bt_dock_height(m) > 0.0 { 0.0 } else { gap },
+                },
+            })
+            v.row("bt_body", ui.Box { style: body_st, w: .Fill, h: .Fill, gap }) { mut v =>
             if bt_rail_width(m) > 0.0 { bt_draw_rail(m, pal, mut v) }
-            bt_draw_panels(m, pal, avail_h, true, mut v)
+            bt_draw_panels(m, pal, room.h, true, mut v)
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
                 // The page lets the backdrop through, so the terminals can't be under it.
-                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, bt_columns(m).work_w, avail_h, mut v) }
+                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, room.w, room.h, mut v) }
                 if m.overlay is .Home { query, selected } {
                     bt_draw_home(m, pal, query, selected, mut v)
                 }
                 if m.bell_flash {
                     let bell_st: ui.StyleId = v.style(ui.Style {
-                        bg: .Some(ch_accent(0.08)),
-                        border: .Some(ch_accent(0.45)),
+                        bg: .Some(ch_accent(pal, 0.08)),
+                        border: .Some(ch_accent(pal, 0.45)),
                         border_w: 2.0,
+                        radius: if m.is_quick { 0.0 } else { BT_CARD_RADIUS },
                     })
                     v.col("bt_bell_flash", ui.Box { style: bell_st, w: .Fill, h: .Fill }) { mut v =>
                         v.decorative()
                     }
                 }
             }
-            bt_draw_panels(m, pal, avail_h, false, mut v)
+            bt_draw_panels(m, pal, room.h, false, mut v)
             }
             if bt_dock_height(m) > 0.0 { bt_draw_floating(m, pal, mut v) }
         }
@@ -2417,7 +2415,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             let pad_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
             v.col("bt_drop", ui.Box { style: pad_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
                 v.decorative()
-                let drop_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(0.22)), border: .Some(ch_accent(0.8)), border_w: 2.0 })
+                let drop_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 0.22)), border: .Some(ch_accent(pal, 0.8)), border_w: 2.0, radius: if m.is_quick { 0.0 } else { BT_CARD_RADIUS } })
                 v.rect("to", ui.Box { style: drop_st, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } })
                 v.decorative()
             }

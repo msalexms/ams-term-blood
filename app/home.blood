@@ -103,10 +103,17 @@ priv fn bt_home_rows(titles: [str], meta: [str], query: str) -> Vec<BtHomeRow> {
 }
 
 priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, mut v: ui.View<BtMsg>) {
+    let flat: bool = m.is_quick
     let page_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_bg(pal, if bt_backdrop(m.cfg.backdrop).is_some() { 0.3 } else { 1.0 })),
+        bg: .Some(ui.terminal.srgb_to_ui(pal.screen, 1.0)),
+        border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)),
+        border_w: if flat { 0.0 } else { 1.0 },
+        radius: if flat { 0.0 } else { BT_CARD_RADIUS },
         blocks_input: true,
         clip_children: true,
+        shadow_blur: 28.0,
+        shadow_dy: 10.0,
+        shadow_alpha: if flat { 0.0 } else if pal.is_dark { 0.65 } else { 0.2 },
     })
     let title_st: ui.StyleId = v.style(ui.Style {
         color: .Some(ch_fg(pal, 0.96)),
@@ -145,8 +152,8 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
         clip_children: true,
     })
     let sel_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_accent(0.18)),
-        border: .Some(ch_accent(0.45)),
+        bg: .Some(ch_accent(pal, 0.18)),
+        border: .Some(ch_accent(pal, 0.45)),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 0.0),

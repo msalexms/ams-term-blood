@@ -105,7 +105,7 @@ priv fn bt_files_fit(wanted: bool, win_w: f32, side_w: f32, width: f32) -> f32 {
 }
 
 priv fn bt_files_width(m: BtWinModel) -> f32 {
-    bt_files_fit(!m.panel_rows.is_empty() && !m.is_quick, m.win_w, bt_sidebar_width(m), m.cfg.files_width)
+    bt_files_fit(!m.panel_rows.is_empty() && !m.is_quick, m.win_w, bt_sidebar_width(m) + bt_gap(m) * 3.0, m.cfg.files_width)
 }
 
 priv fn bt_files_scroll(mut m: BtWinModel, down: bool) {
@@ -120,11 +120,7 @@ priv fn bt_files_scroll(mut m: BtWinModel, down: bool) {
 }
 
 priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
-    let panel_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_fg(pal, 0.012)),
-        pad: ui.Insets.xy(8.0, 8.0),
-        clip_children: true,
-    })
+    let panel_st: ui.StyleId = bt_panel_style(mut v, pal)
     let head_st: ui.StyleId = v.style(ui.Style {
         color: .Some(ch_fg(pal, 0.45)),
         font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),
@@ -179,7 +175,7 @@ priv fn bt_files_text(pal: ChPalette, look: BtFileLook, size: f32, mono: bool, m
         .Plain => ch_fg(pal, 0.82),
         .Folder => ch_fg(pal, 0.96),
         .Quiet => ch_fg(pal, 0.5),
-        .Danger => ch_accent(1.0),
+        .Danger => ch_danger(pal, 1.0),
     }
     v.style(ui.Style {
         bg: .Some(ui.Color.clear()),

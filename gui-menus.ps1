@@ -56,8 +56,8 @@ try {
         Click ([int]($mid * $s)) ([int]($low * $s) + $top) 'right'; Keys '{ENTER}'
         Check 'the right button pastes' { Test-Path "$root\home\right.txt" }
         # The first line of the terminal: some letters of it are selected with the left button.
-        $y = [int](54 * $s) + $top
-        Drag ([int](285 * $s)) $y ([int](365 * $s)) $y
+        $y = [int](58 * $s) + $top
+        Drag ([int](305 * $s)) $y ([int](385 * $s)) $y
         Click ([int]($mid * $s)) ([int]($low * $s) + $top) 'right'
         Check 'with a selection it copies' { 'Microsoft Windows'.Contains([Windows.Forms.Clipboard]::GetText()) -and [Windows.Forms.Clipboard]::GetText() }
     }
@@ -96,7 +96,7 @@ try {
 
     # The sidebar is made wider by its edge, and goes to the other side.
     function State-Config { [IO.File]::ReadAllText("$state\config.toml") }
-    Drag ([int]((8 + 256) * $s)) ([int](300 * $s)) ([int]((8 + 316) * $s)) ([int](300 * $s))
+    Drag ([int]((8 + 274) * $s)) ([int](300 * $s)) ([int]((8 + 334) * $s)) ([int](300 * $s))
     Check 'the edge of the sidebar is dragged' { (State-Config) -match 'sidebar_width = 270' }
     if ($Shots) { Shot 'panels-wide' }
     Palette 'Sidebar on the Right'

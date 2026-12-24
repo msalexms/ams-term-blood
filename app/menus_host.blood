@@ -139,7 +139,7 @@ priv fn bt_files_right(b: BtBrowser, msg: BtMsg) -> Option<BtFileAct> {
 /// A click on a terminal. A program that uses the mouse gets it, unless Shift is down.
 priv fn bt_clicked_pane(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bt_ws_bounds(app.wins[wi].model), BT_DIVIDER_PT)
+    let res: LyLayoutResult = bt_cards(app.wins[wi].model)
     let .Some(pr) = bt_hit_pane(res.panes.view_of(), x, y) else { return }
     if ly_active_pane(app.wins[wi].model.ws) != .Some(pr.pane) && ly_focus_pane(mut app.wins[wi].model.ws, pr.pane) {
         bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -147,12 +147,14 @@ priv fn bt_clicked_pane(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) else { return }
     if !(app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.None) { return }
     let right: bool = click.button == clicks.Button.Right
-    if !click.shift && !(app.wins[wi].model.panes[pi].state.term.modes().mouse_tracking is vt.MouseTracking.None) {
-        bt_click_program(mut app, win_id, wi, pi, right, click.ctrl, x - pr.rect.x, y - pr.rect.y, mux, now_ns)
+    let at: LyRect = bt_inside(app.wins[wi].model, pr.pane, pr.rect)
+    let head: bool = bt_head_at(app.wins[wi].model, x, y).is_some()
+    if !head && !click.shift && !(app.wins[wi].model.panes[pi].state.term.modes().mouse_tracking is vt.MouseTracking.None) {
+        bt_click_program(mut app, win_id, wi, pi, right, click.ctrl, x - at.x, y - at.y, mux, now_ns)
         return
     }
     if !right { return }
-    if app.cfg.right_click_paste && !click.shift {
+    if !head && app.cfg.right_click_paste && !click.shift {
         if app.wins[wi].model.panes[pi].state.selection is .Some(_) {
             bt_copy_and_clear(mut app, win_id, wi, pi, mux, now_ns)
         } else {

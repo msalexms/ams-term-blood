@@ -92,6 +92,8 @@ priv struct BtConfig {
     files_width: f32 = 300.0,
     files_left: bool = false,
     files_outer: bool = false,
+    /// How far apart the panels and the terminals are.
+    island_gap: f32 = 12.0,
     quick_terminal_hotkey: str = "",
     keys: Vec<BtKeybind> = [],
 }
@@ -411,6 +413,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "files_outer" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.files_outer = v
+        },
+        "island_gap" => if cfg_parse_toml_f32(val, key, 4.0, 24.0, mut warnings) is .Some(v) {
+            cfg.island_gap = v
         },
         "cursor_style" => match val {
             .Str(s) => match cfg_parse_cursor(s) {
@@ -988,6 +993,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_f32(mut out, "files_width", cfg.files_width)
     cfg_push_kv_bool(mut out, "files_left", cfg.files_left)
     cfg_push_kv_bool(mut out, "files_outer", cfg.files_outer)
+    cfg_push_kv_f32(mut out, "island_gap", cfg.island_gap)
     cfg_push_kv_str(mut out, "quick_terminal_hotkey", cfg.quick_terminal_hotkey)
     if cfg.keys.len() > 0u64 {
         out.push_str("\n[keys]\n")

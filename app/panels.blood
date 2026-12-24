@@ -19,27 +19,30 @@ priv struct BtColumns {
     work_w: f32,
 }
 
-/// The columns of a window `win_w` wide whose rail takes `rail`; panels of `sessions` and `files`.
-priv fn bt_columns_of(cfg: BtConfig, win_w: f32, rail: f32, sessions: f32, files: f32) -> BtColumns {
-    let left: f32 = rail
-    let right: f32 = win_w
+/// The columns of a window `win_w` wide whose rail takes `rail`; panels of `sessions` and `files`,
+/// with `gap` around each.
+priv fn bt_columns_of(cfg: BtConfig, win_w: f32, rail: f32, sessions: f32, files: f32, gap: f32) -> BtColumns {
+    let left: f32 = rail + gap
+    let right: f32 = win_w - gap
+    let files_step: f32 = if files > 0.0 { files + gap } else { 0.0 }
+    let sessions_step: f32 = if sessions > 0.0 { sessions + gap } else { 0.0 }
     let sessions_x: f32 = 0.0
     let files_x: f32 = 0.0
     // From the edges inwards.
     for turn in 0u64..2u64 {
         if (turn == 0u64) == cfg.files_outer {
             files_x = if cfg.files_left { left } else { right - files }
-            if cfg.files_left { left += files } else { right -= files }
+            if cfg.files_left { left += files_step } else { right -= files_step }
         } else {
             sessions_x = if cfg.sidebar_right { right - sessions } else { left }
-            if cfg.sidebar_right { right -= sessions } else { left += sessions }
+            if cfg.sidebar_right { right -= sessions_step } else { left += sessions_step }
         }
     }
     BtColumns { sessions_x, sessions_w: sessions, files_x, files_w: files, work_x: left, work_w: std.f32.max(1.0, right - left) }
 }
 
 priv fn bt_columns(m: BtWinModel) -> BtColumns {
-    bt_columns_of(m.cfg, m.win_w, bt_rail_width(m), bt_side_panel_width(m), bt_files_width(m))
+    bt_columns_of(m.cfg, m.win_w, bt_rail_width(m), bt_side_panel_width(m), bt_files_width(m), bt_gap(m))
 }
 
 priv fn bt_over_sessions(c: BtColumns, x: f32) -> bool { c.sessions_w > 0.0 && x >= c.sessions_x && x < c.sessions_x + c.sessions_w }
@@ -51,16 +54,18 @@ priv fn bt_over_side(m: BtWinModel, px: f32) -> bool {
     px < c.work_x || px >= c.work_x + c.work_w
 }
 
-/// The panel whose inner edge is at `x`.
-priv fn bt_edge_at(cfg: BtConfig, c: BtColumns, x: f32) -> Option<BtPanel> {
-    if c.files_w > 0.0 && std.f32.abs(x - if cfg.files_left { c.files_x + c.files_w } else { c.files_x }) <= BT_EDGE_PT { return .Some(.Files) }
-    if c.sessions_w > 0.0 && std.f32.abs(x - if cfg.sidebar_right { c.sessions_x } else { c.sessions_x + c.sessions_w }) <= BT_EDGE_PT { return .Some(.Sessions) }
+/// The panel whose inner edge is at `x`: anywhere in the gap beside it.
+priv fn bt_edge_at(cfg: BtConfig, c: BtColumns, x: f32, gap: f32) -> Option<BtPanel> {
+    let near: f32 = std.f32.max(BT_EDGE_PT, gap / 2.0 + 1.0)
+    let half: f32 = gap / 2.0
+    if c.files_w > 0.0 && std.f32.abs(x - if cfg.files_left { c.files_x + c.files_w + half } else { c.files_x - half }) <= near { return .Some(.Files) }
+    if c.sessions_w > 0.0 && std.f32.abs(x - if cfg.sidebar_right { c.sessions_x - half } else { c.sessions_x + c.sessions_w + half }) <= near { return .Some(.Sessions) }
     .None
 }
 
-/// How wide a panel is with its edge taken to `x`.
-priv fn bt_edge_to(cfg: BtConfig, c: BtColumns, panel: BtPanel, x: f32) -> f32 {
-    let wide: f32 = match panel {
+/// How wide a panel is with the middle of the gap beside it taken to `x`.
+priv fn bt_edge_to(cfg: BtConfig, c: BtColumns, panel: BtPanel, x: f32, gap: f32) -> f32 {
+    let wide: f32 = -gap / 2.0 + match panel {
         .Files => if cfg.files_left { x - c.files_x } else { c.files_x + c.files_w - x },
         .Sessions => if cfg.sidebar_right { c.sessions_x + c.sessions_w - x } else { x - c.sessions_x },
     }

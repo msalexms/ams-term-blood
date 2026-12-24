@@ -305,7 +305,7 @@ priv fn bt_draw_form(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<Bt
                 overlay: true,
                 blocks_input: true,
                 frost: 0.65,
-                bg: .Some(ch_surface(pal, 0.04, if pal.is_dark { 0.95 } else { 0.97 })),
+                bg: .Some(ch_surface(pal, 0.04, 1.0)),
                 border: .Some(ch_fg(pal, 0.15)),
                 border_w: 1.0,
                 radius: 14.0,
@@ -334,7 +334,7 @@ priv fn bt_draw_form(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<Bt
                     }
                 }
                 if !f.message.is_empty() {
-                    let msg_st: ui.StyleId = v.style(ui.Style { color: .Some(if f.good || f.busy { ch_fg(pal, 0.85) } else { ch_accent(1.0) }), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+                    let msg_st: ui.StyleId = v.style(ui.Style { color: .Some(if f.good || f.busy { ch_fg(pal, 0.85) } else { ch_danger(pal, 1.0) }), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
                     v.text_box("message", f.message, .Fill, .Hug, msg_st)
                 }
                 v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End }) { mut v =>
@@ -356,13 +356,13 @@ priv fn bt_draw_form(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<Bt
 
 priv fn bt_form_button(pal: ChPalette, main: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
     v.style(ui.Style {
-        bg: .Some(if main { ch_accent(0.92) } else { ch_fg(pal, 0.08) }),
-        hover_bg: .Some(if main { ch_accent(1.0) } else { ch_fg(pal, 0.13) }),
-        border: .Some(if main { ch_accent(1.0) } else { ch_fg(pal, 0.12) }),
+        bg: .Some(if main { ch_accent(pal, 0.92) } else { ch_fg(pal, 0.08) }),
+        hover_bg: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.13) }),
+        border: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.12) }),
         border_w: 1.0,
         radius: 7.0,
         pad: ui.Insets.xy(14.0, 0.0),
-        color: .Some(if main { ui.Color.srgb(255u8, 255u8, 255u8, 0.98) } else { ch_fg(pal, 0.90) }),
+        color: .Some(if main { ui.terminal.srgb_to_ui(pal.on_accent, 0.98) } else { ch_fg(pal, 0.90) }),
         font: ui.Font.aligned(12.5, if main { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center),
         text_align: .Some(.Center),
         text_trim: .Cap,
@@ -377,7 +377,7 @@ priv fn bt_draw_field(f: BtForm, i: u64, pal: ChPalette, width: f32, mut v: ui.V
     let box_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(ch_surface(pal, 0.05, 1.0)),
         hover_bg: .Some(ch_fg(pal, 0.08)),
-        border: .Some(if focused { ch_accent(0.8) } else { ch_fg(pal, 0.16) }),
+        border: .Some(if focused { ch_accent(pal, 0.8) } else { ch_fg(pal, 0.16) }),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 0.0),
@@ -387,8 +387,8 @@ priv fn bt_draw_field(f: BtForm, i: u64, pal: ChPalette, width: f32, mut v: ui.V
         clip_children: true,
     })
     let chosen_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_accent(0.22)),
-        border: .Some(ch_accent(if focused { 0.9 } else { 0.5 })),
+        bg: .Some(ch_accent(pal, 0.22)),
+        border: .Some(ch_accent(pal, if focused { 0.9 } else { 0.5 })),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 0.0),

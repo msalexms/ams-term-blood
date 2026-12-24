@@ -141,6 +141,7 @@ test "cfg_clone deep-copies all fields independently" {
         files_width: 400.0,
         files_left: true,
         files_outer: true,
+        island_gap: 20.0,
         quick_terminal_hotkey: "ctrl+grave",
         keys: [BtKeybind { chord: "f1", action: "toggle_fullscreen" }],
     }

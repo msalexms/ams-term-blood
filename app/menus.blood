@@ -195,7 +195,7 @@ priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, pal: ChPalette, m
     if row.apart {
         v.col_ix(1000u64 + n, ui.Box { w: .Fill, h: .Fixed { pt: BT_MENU_LINE_PT }, justify: .Center }) { mut v => ch_hairline_h(mut v, "line", pal, 0.16) }
     }
-    let ink: ui.Color = if row.danger { ch_accent(1.0) } else { ch_fg(pal, 0.92) }
+    let ink: ui.Color = if row.danger { ch_danger(pal, 1.0) } else { ch_fg(pal, 0.92) }
     let row_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if chosen { ch_fg(pal, 0.12) } else { ui.Color.clear() }),
         hover_bg: .Some(ch_fg(pal, 0.10)),
