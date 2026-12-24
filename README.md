@@ -5,6 +5,7 @@ Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (
 | Carpeta | Contenido |
 | --- | --- |
 | `app/` | La aplicación. Parte de `apps/bterm` de Blood (MIT, ver `app/LICENSE-blood`): no es un port del `ams-app` en Rust |
+| `ssh/` | `ams-term-ssh.exe`: nuestro cliente SSH, con `blood-ssh`: terminal, archivos, comandos y túneles |
 | `mcp/` | `ams-term-mcp.exe`: servidor MCP (stdio): sesiones y snippets guardados y, si lo permites, los terminales abiertos |
 | `dashboard/` | Panel de avance (`gen.py` genera `status.json`) |
 

@@ -150,6 +150,8 @@ try {
     Palette 'SSH: Real'
     Keys 'echo desde la app{ENTER}'
     Check 'typing reaches the server' { (Typed) -match 'echo desde la app' }
+    Check 'the connection of the terminal also brings how busy the server is' { $f = "$root\local\ams-term-blood\ask\load-r1.txt"; (Test-Path $f) -and [IO.File]::ReadAllText($f) -match 'L 1.25' }
+    Start-Sleep -Seconds 3; Shot 'load'
     # Only a connection that lasted is opened again by itself.
     Start-Sleep -Seconds 31
     Stop-Server; Start-Sleep -Seconds 1; Shot 'dropped'; Start-Server; Start-Sleep -Seconds 9

@@ -1,5 +1,5 @@
 {
- "updated": "24/12/2026 12:57",
+ "updated": "24/12/2026 13:52",
  "components": [
   {
    "name": "ams-core",
@@ -182,13 +182,13 @@
     {
      "name": "main",
      "lines": 601,
-     "state": "curso",
+     "state": "hecho",
      "note": "ams-term-mcp: sesiones, snippets y terminales (abrir, leer, escribir, ejecutar, esperar). También abre sesiones SSH guardadas y mueve archivos por SFTP."
     },
     {
      "name": "mcp",
      "lines": 272,
-     "state": "curso",
+     "state": "hecho",
      "note": "Librería blood-mcp (protocolo y herramientas)."
     },
     {
@@ -658,7 +658,7 @@
      "done": true
     },
     {
-     "text": "Tests de la app: 107 de 107",
+     "text": "Tests de la app: 153 de 153",
      "done": true
     },
     {
@@ -770,12 +770,28 @@
      "done": true
     },
     {
-     "text": "Panel de archivos: permisos, favoritos, selección múltiple y arrastrar",
+     "text": "Panel de archivos: permisos, favoritos, selección múltiple, cortar y pegar",
+     "done": true
+    },
+    {
+     "text": "Arrastrar archivos desde el Explorador",
      "done": false
     },
     {
+     "text": "Buscar en el servidor por nombre o contenido",
+     "done": true
+    },
+    {
+     "text": "Una shell por cada distribución de WSL (sin probar con un WSL real)",
+     "done": true
+    },
+    {
+     "text": "Duplicar pestaña, cerrar las demás y conectar de nuevo",
+     "done": true
+    },
+    {
      "text": "MCP por HTTP y sus 19 herramientas",
-     "done": false
+     "done": true
     },
     {
      "text": "Estilos de iconos y posición de la barra",
@@ -833,6 +849,9 @@
   }
  ],
  "log": [
+  "Servidor MCP por HTTP con las 19 herramientas de la versión Rust: 76 comprobaciones con la app abierta.",
+  "Publicada blood-sftp 0.9.0: lanzar procesos también en Linux. 44 tests en Windows y 44 en Linux.",
+  "Panel de archivos nuevo, buscar en el servidor, distribuciones de WSL y duplicar pestañas.",
   "Los atajos se cambian desde Ajustes, con buscador. 114 tests y 13 comprobaciones nuevas en la ventana real.",
   "Escribir en varios terminales, grabar la salida y recordar las pestañas: probado en la ventana real.",
   "Publicado blood-edit 0.6.0: el editor también funciona en Linux.",

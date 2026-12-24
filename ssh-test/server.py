@@ -17,6 +17,11 @@ root.mkdir(parents=True, exist_ok=True)
 
 async def shell(process):
     if process.command:
+        if "/proc/loadavg" in process.command:
+            process.stdout.write("L 1.25\nMemTotal: 1000 kB\nMemAvailable: 400 kB\nU 5.0\nD 91%\n.\n")
+            await process.stdin.read()
+            process.exit(0)
+            return
         # What the server would find: the command itself is tested with a real shell elsewhere.
         (base / "command.txt").write_text(process.command, encoding="utf8")
         if process.command.startswith("find "):
