@@ -1,0 +1,126 @@
+/// What it takes to open a session: the servers on the way and how to get into each.
+namespace amstermssh
+
+/// One server on the way.
+struct Hop {
+    host: str
+    port: u32
+    user: str
+    /// Its name in `known_hosts.toml` and the key kept there.
+    name: str
+    kept: str
+    login: ssh.Login
+    /// The text of a key that needs its passphrase from the person.
+    locked: str
+    locked_path: str
+    /// What was wrong with the keys, to say it if nothing else works.
+    notes: str
+    /// Times that a password has been asked for here.
+    asked: u64
+    said_methods: bool
+}
+
+struct Plan {
+    session: sessions.Session
+    hops: Vec<Hop>
+}
+
+/// ams-term's folder, the same one as the Rust program's.
+fn config_dir() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return "${std.sys.Env.var_non_empty("APPDATA") ?? "."}\\amstech\\ams-term\\config" }
+    let base: str = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"
+    "$base/ams-term"
+}
+
+fn home_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? ""
+}
+
+/// The password or passphrase saved with a session, or nothing.
+fn saved_secret(id: str) -> str needs { credentials.WinCredSys } {
+    if id.is_empty() { return "" }
+    try { credentials.get("ams-term", id)? ?? "" } catch { _ => "" }
+}
+
+/// Reads the sessions and prepares the way to the one called `id`. Why not, as an error.
+fn plan_for(id: str, dir: str) -> Plan needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
+    let text = try { std.sys.Fs.read_text(join_path(dir, "sessions.toml"))? } catch { _ => fail ssh.SshError.Transport { message: "the saved sessions can't be read" } }
+    let list = try { sessions.parse(text)? } catch { sessions.Invalid { message } => fail ssh.SshError.Transport { message: "sessions.toml: $message" } }
+    let found: Option<sessions.Session> = .None
+    for s in list { if s.id == id { found = .Some(s.clone()) } }
+    let .Some(session) = found else { fail ssh.SshError.Transport { message: "there is no session $id" } }
+    if session.protocol != "ssh" { fail ssh.SshError.Transport { message: "${session.name} isn't an SSH session" } }
+    let .Some(chain) = sessions.jump_chain(session, list.view_of()) else { fail ssh.SshError.Transport { message: "the jump host '${session.jump_host}' isn't a saved session or an address, or it goes in circles" } }
+    let known: str = read_or_empty(trusted_path(dir))
+    let hops = Vec.new<Hop>()
+    for one in chain { hops.push(hop_for(one, known)?) }
+    hops.push(hop_for(session, known)?)
+    Plan { session, hops }
+}
+
+priv fn hop_for(s: sessions.Session, known: str) -> Hop needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
+    let host: str = s.host.trim().clone()
+    if s.port < 1 || s.port > 65535 { fail ssh.SshError.Transport { message: "bad port ${s.port}" } }
+    let user: str = if s.username.trim().is_empty() { "root" } else { s.username.trim().clone() }
+    let port: u32 = s.port.to_u32()
+    let name = trusted_name(host, port)
+    let hop = Hop { host, port, user, name, kept: trusted_key(known, name), login: ssh.Login.new(user, Vec.new<ssh.Way>()), locked: "", locked_path: "", notes: "", asked: 0, said_methods: false }
+    let secret = saved_secret(s.id)
+    if s.auth_method == "password" {
+        hop.offer_password(secret)
+        hop.offer_file(s.key_path, secret)
+    } else if s.auth_method == "key_file" {
+        hop.offer_file(s.key_path, secret)
+        hop.offer_defaults()
+    } else {
+        hop.offer_file(s.key_path, secret)
+        hop.offer_password(secret)
+        hop.offer_defaults()
+    }
+    hop
+}
+
+fn Hop.offer_password(mut h: Hop, password: str) { if !password.is_empty() { h.login.add(ssh.Way.Password { password: password.clone() }) } }
+
+/// `~` at the start is the person's folder.
+fn full_path(path: str) -> str needs { std.sys.Env } {
+    let p = path.trim()
+    if p == "~" || p.starts_with("~/") || p.starts_with("~\\") { "${home_dir()}${p[1..p.len()]}" } else { p.clone() }
+}
+
+fn Hop.offer_file(mut h: Hop, path: str, passphrase: str) needs { std.sys.Env, std.sys.Fs } {
+    if path.trim().is_empty() { return }
+    let whole = full_path(path)
+    let text = try { std.sys.Fs.read_text(whole)? } catch { _ => {
+        h.notes = "the key $whole can't be read"
+        return
+    } }
+    h.offer_key(text, whole, passphrase)
+}
+
+fn Hop.offer_key(mut h: Hop, text: str, path: str, passphrase: str) {
+    try { h.login.add(ssh.Way.Key { key: ssh.PrivateKey.parse(text, passphrase)? }) } catch {
+        ssh.SshError.Passphrase { .. } => {
+            h.locked = text.clone()
+            h.locked_path = path.clone()
+            h.notes = if passphrase.is_empty() { "the key $path needs its passphrase" } else { "the passphrase saved for $path isn't right" }
+        },
+        ssh.SshError.Key { message } => h.notes = "$path: $message",
+        _ => h.notes = "$path can't be used",
+    }
+}
+
+/// The usual keys, those without a passphrase.
+fn Hop.offer_defaults(mut h: Hop) needs { std.sys.Env, std.sys.Fs } {
+    for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
+        let path = join_path(join_path(home_dir(), ".ssh"), name)
+        let text = read_or_empty(path)
+        if text.is_empty() { continue }
+        let _ = try {
+            h.login.add(ssh.Way.Key { key: ssh.PrivateKey.parse(text, "")? })
+            true
+        } catch { _ => false }
+    }
+}
+
+fn join_path(dir: str, name: str) -> str { if std.os.target() is .Windows { "$dir\\$name" } else { "$dir/$name" } }

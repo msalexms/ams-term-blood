@@ -1,0 +1,89 @@
+/// `known_hosts.toml`, shared with the Rust ams-term: `"host:port" = "ssh-ed25519 AAAA..."`.
+namespace amstermssh
+
+/// The name of a server in that file.
+fn trusted_name(host: str, port: u32) -> str { "${std.text.ascii_lower_str(host.trim())}:$port" }
+
+/// The name and the value of a line of the file.
+fn trusted_entry(raw: str) -> Option<(str, str)> {
+    let line = raw.trim()
+    if line.is_empty() || line.starts_with("#") || line.starts_with("[") { return .None }
+    let at: u64 = 0
+    let quoted = Vec.new<str>()
+    // Either half may be in double or single quotes, and the name in none.
+    while at < line.len() && quoted.len() < 2 {
+        let c = line[at..at + 1]
+        if c == "\"" || c == "'" {
+            let from: u64 = at + 1
+            let end: u64 = from
+            while end < line.len() && line[end..end + 1] != c { end += 1 }
+            if end >= line.len() { return .None }
+            quoted.push(line[from..end].clone())
+            at = end + 1
+        } else if quoted.is_empty() && c != "=" && c != " " {
+            let from: u64 = at
+            while at < line.len() && line[at..at + 1] != "=" && line[at..at + 1] != " " { at += 1 }
+            quoted.push(line[from..at].clone())
+        } else {
+            at += 1
+        }
+    }
+    if quoted.len() == 2 { .Some((quoted[0].clone(), quoted[1].clone())) } else { .None }
+}
+
+/// The key kept for a server, or nothing.
+fn trusted_key(text: str, name: str) -> str {
+    for raw in text.split("\n") {
+        if trusted_entry(raw) is .Some((host, key)) { if host == name { return key } }
+    }
+    ""
+}
+
+/// The text of the file with this key for the server, in the place of the one there was.
+fn trusted_with(text: str, name: str, key: str) -> str {
+    let out: str = ""
+    let line: str = "\"$name\" = \"$key\""
+    let done: bool = false
+    for raw in text.split("\n") {
+        if raw.trim().is_empty() { continue }
+        let same: bool = if trusted_entry(raw) is .Some((host, _)) { host == name } else { false }
+        if !same {
+            out.push(raw.trim())
+            out.push("\n")
+        } else if !done {
+            done = true
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    if !done {
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+/// Whether what is kept, a key or its fingerprint, is this key.
+fn trusted_is(kept: str, key: ssh.PublicKey) -> bool {
+    if kept.trim() == key.fingerprint() { return true }
+    try { ssh.PublicKey.parse_line(kept)?.blob == key.blob } catch { _ => false }
+}
+
+fn trusted_path(dir: str) -> str { join_path(dir, "known_hosts.toml") }
+
+fn read_or_empty(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path)? } catch { _ => "" } }
+
+/// Keeps the key of a server. The file is replaced in one step, so another program never reads
+/// half of it.
+fn trust_forever(dir: str, name: str, key: ssh.PublicKey) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let path = trusted_path(dir)
+    let fresh: str = "$path.${std.sys.Clock.now()}.tmp"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        // Read again: another connection may have added its own since.
+        let before: str = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+        std.sys.Fs.write(fresh, std.bytes.of_str(trusted_with(before, name, key.line())))?
+        std.sys.Fs.rename(fresh, path)?
+        true
+    } catch { _ => false }
+}

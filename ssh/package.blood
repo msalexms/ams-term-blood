@@ -1,0 +1,15 @@
+/// `ams-term-ssh`: opens the saved SSH sessions of ams-term, as a terminal, for files or as a
+/// tunnel. The protocol is the `ssh` library's own; no other program is started.
+Package {
+    name: "amstermssh"
+    src: "."
+    entry: "amstermssh.main"
+    deps: [
+        Dep { name: "ssh" }
+        Dep { name: "console", allow_ffi: true }
+        Dep { name: "credentials", allow_ffi: true }
+        Dep { name: "sessions" }
+        Dep { name: "tunnel" }
+    ]
+    ffi: Ffi {}
+}

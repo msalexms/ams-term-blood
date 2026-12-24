@@ -1,0 +1,141 @@
+/// The programs that use a tunnel, each one with its channel.
+namespace amstermssh
+
+/// Takes a program that has just connected.
+fn Run.welcome(mut r: Run, listener: i32, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { ssh.SshError } {
+    let door = std.os.from_raw(listener)
+    let came: Option<i32> = try {
+        let fd = std.sys.Net.accept_nonblocking(door)?
+        Option.Some(std.os.into_raw(move fd))
+    } catch { _ => .None }
+    let _ = std.os.into_raw(move door)
+    let .Some(raw) = came else { return }
+    let .Some(f) = r.forward.clone() else { return }
+    if !r.ready {
+        shut(raw)
+        return
+    }
+    let id: u32 = r.route.clients[r.route.last()].open_direct(f.host, f.port.to_u32(), "127.0.0.1", 0)?
+    r.visitors.push(Visitor { channel: id, fd: raw, open: false, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 0 })
+    let i: u64 = r.visitors.len() - 1
+    watch(raw, id, mut poller, true)
+    r.visitors[i].watching = 1
+}
+
+priv fn shut(raw: i32) needs { std.sys.Net } {
+    let _ = try {
+        std.sys.Net.close(std.os.from_raw(raw))?
+        true
+    } catch { _ => false }
+}
+
+priv fn token(id: u32) -> std.sys.Token { std.sys.Token { raw: VISITORS + id.to_u64() } }
+
+priv fn watch(raw: i32, id: u32, mut poller: std.sys.Poller, read: bool) needs { std.sys.Poll } {
+    let interest = if read { std.sys.Interest.of(.Readable) } else { std.sys.Interest.empty() }
+    let _ = try {
+        std.sys.Poll.register(mut poller, raw, token(id), interest)?
+        true
+    } catch { _ => false }
+}
+
+priv fn Run.visitor(r: Run, id: u32) -> Option<u64> {
+    for i in 0..r.visitors.len() { if r.visitors[i].channel == id { return .Some(i) } }
+    .None
+}
+
+/// Takes what a program has sent.
+fn Run.read_visitor(mut r: Run, id: u32, mut input: std.bytes.Bytes) needs { std.sys.Net, std.sys.Random } fails { ssh.SshError } {
+    let .Some(i) = r.visitor(id) else { return }
+    if r.visitors[i].ended || r.visitors[i].watching & 1 == 0 { return }
+    let last: u64 = r.route.last()
+    let fd = std.os.from_raw(r.visitors[i].fd)
+    input.clear()
+    // `.None`: nothing yet. 0: it won't send more.
+    let got: Option<u64> = try { Option.Some(std.sys.Net.recv_upto(fd, mut input, 65536)?) } catch {
+        e => if e.kind is .WouldBlock || e.is_interrupted() { Option.None } else { Option.Some(0u64) },
+    }
+    let _ = std.os.into_raw(move fd)
+    let .Some(n) = got else { return }
+    if n > 0 {
+        r.route.clients[last].send(id, input.view_of())?
+    } else {
+        r.visitors[i].ended = true
+        r.route.clients[last].finish(id)?
+    }
+}
+
+fn Run.to_visitor(mut r: Run, id: u32, bytes: [u8]) { if r.visitor(id) is .Some(i) { r.visitors[i].outbox.push_bytes(bytes) } }
+
+fn Run.visitor_opened(mut r: Run, id: u32) { if r.visitor(id) is .Some(i) { r.visitors[i].open = true } }
+
+fn Run.visitor_finished(mut r: Run, id: u32) { if r.visitor(id) is .Some(i) { r.visitors[i].finished = true } }
+
+/// The channel is gone: what is left still goes to the program.
+fn Run.visitor_closed(mut r: Run, id: u32) {
+    if r.visitor(id) is .Some(i) {
+        r.visitors[i].finished = true
+        r.visitors[i].ended = true
+        r.visitors[i].open = false
+    }
+}
+
+/// Gives each program what the server sent, and lets go of those that have finished.
+fn Run.serve_visitors(mut r: Run, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { ssh.SshError } {
+    let last: u64 = r.route.last()
+    let i: u64 = 0
+    while i < r.visitors.len() {
+        let id: u32 = r.visitors[i].channel
+        let raw: i32 = r.visitors[i].fd
+        let fd = std.os.from_raw(raw)
+        let gone: bool = false
+        let from: u64 = 0
+        while from < r.visitors[i].outbox.len() && !gone {
+            let sent: Option<u64> = try { Option.Some(std.sys.Net.send_from(fd, r.visitors[i].outbox, from)?) } catch {
+                e => {
+                    if !(e.kind is .WouldBlock) && !e.is_interrupted() { gone = true }
+                    Option.None
+                },
+            }
+            let .Some(n) = sent else { break }
+            from += n
+        }
+        r.visitors[i].outbox.consume(from)
+        let empty: bool = r.visitors[i].outbox.is_empty()
+        let half: bool = r.visitors[i].finished && empty && !gone
+        if half && !r.visitors[i].ended {
+            let _ = try {
+                std.sys.Net.shutdown_write(fd)?
+                true
+            } catch { _ => false }
+        }
+        let _ = std.os.into_raw(move fd)
+        if gone || (half && r.visitors[i].ended) {
+            let _ = try {
+                std.sys.Poll.deregister(mut poller, raw)?
+                true
+            } catch { _ => false }
+            shut(raw)
+            r.route.clients[last].close(id)?
+            let end: u64 = r.visitors.len() - 1
+            r.visitors.swap(i, end)
+            r.visitors.truncate(end)
+            continue
+        }
+        // A program that doesn't read holds back the server, and the other way round.
+        r.route.clients[last].hold(id, r.visitors[i].outbox.len() > ENOUGH)?
+        let watching: u64 = if !r.visitors[i].ended && r.route.waiting(id) < ENOUGH { 1 } else { 0 }
+        if !empty { watching += 2 }
+        if watching != r.visitors[i].watching {
+            r.visitors[i].watching = watching
+            let interest = std.sys.Interest.empty()
+            if watching & 1 == 1 { interest = interest.with(.Readable) }
+            if watching & 2 == 2 { interest = interest.with(.Writable) }
+            let _ = try {
+                std.sys.Poll.modify(mut poller, raw, token(id), interest)?
+                true
+            } catch { _ => false }
+        }
+        i += 1
+    }
+}

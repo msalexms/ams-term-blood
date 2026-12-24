@@ -1,0 +1,142 @@
+namespace amstermssh
+
+priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh tunnel ID [address:]port:host:port\n\nID is that of a session saved in ams-term.\n"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, console.ConsoleSys, credentials.WinCredSys, std.tasks.PoolTasks, std.os.Libc } {
+        let mode: Mode = match std.sys.Env.arg(0) ?? "" {
+            "shell" => .Shell,
+            "sftp" => .Files,
+            "test" => .Test,
+            "tunnel" => .Tunnel,
+            _ => {
+                show(USAGE)
+                return 2
+            },
+        }
+        let screen = if mode == .Shell || mode == .Tunnel { console.Console.enter() } else { console.Console.look() }
+        let code: u8 = try { connect(mode, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "", screen)? } catch { e => {
+            tell("ams-term: ${why_of(e)}")
+            // Different from what a program would give, as with ssh.
+            255u8
+        } }
+        screen.leave()
+        std.os.exit(code)
+        code
+    }
+}
+
+fn why_of(e: ssh.SshError) -> str {
+    match e {
+        .Protocol { message } | .HostKey { message } | .Key { message } | .Transport { message } => message.clone(),
+        .NoCommon { what } => "no algorithm in common, $what",
+        .Passphrase { wrong } => if wrong { "that isn't the key's passphrase" } else { "the key needs its passphrase" },
+        .Disconnected { message, .. } => "the server ended the connection: $message",
+    }
+}
+
+priv fn connect(mode: Mode, id: str, spec: str, screen: console.Console) -> u8
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys }
+    fails { ssh.SshError } {
+    let dir = config_dir()
+    let forward: Option<tunnel.Forward> = if mode == .Tunnel { tunnel.parse(spec) } else { .None }
+    if mode == .Tunnel && forward is .None { fail ssh.SshError.Transport { message: "'$spec' isn't a tunnel: write port:host:port" } }
+    let plan = plan_for(id, dir)?
+    // The port here first: without it there is nothing to connect for.
+    let door: Option<i32> = if forward is .Some(f) { .Some(listen_on(f)?) } else { .None }
+    let first: str = plan.hops[0].host.clone()
+    let port: u32 = plan.hops[0].port
+    let (cols, rows) = screen.size()
+    let run = new_run(mode, dir, plan, forward, screen.input_is_terminal && mode != .Files && mode != .Test, cols, rows, std.sys.Env.var_non_empty("AMS_TERM_ASK") ?? "")?
+    let fd = ssh.dial(first, port, CONNECT_MS)?
+    let keys = std.sync.Channel.new<Vec<u8>>(64)
+    let ended: std.Result<u8, ssh.SshError> = try work(mut run, fd, door, keys, screen)
+    // Only reached when it couldn't start: `work` ends the program.
+    std.sync.Channel.release<Vec<u8>>(move keys)
+    let _ = try {
+        std.sys.Net.close(move fd)?
+        true
+    } catch { _ => false }
+    match move ended {
+        .Ok(code) => code,
+        .Err(e) => fail e,
+    }
+}
+
+/// The connection, the port and the keys, all waited for in one place.
+priv fn watch_all(fd: std.os.Fd, door: Option<i32>) -> (std.sys.Poller, std.sys.Waker) needs { std.sys.Net, std.sys.Poll } fails { ssh.SshError } {
+    net_step(try std.sys.Net.set_nonblocking(fd, true))?
+    let poller = net_step(try std.sys.Poll.open())?
+    net_step(try std.sys.Poll.register_fd(mut poller, std.os.Fd.borrow(fd), std.sys.Token { raw: SOCKET }, std.sys.Interest.of(.Readable)))?
+    if door is .Some(raw) { net_step(try std.sys.Poll.register(mut poller, raw, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable)))? }
+    let waker = net_step(try poller.waker(std.sys.WAKE_TOKEN))?
+    (move poller, move waker)
+}
+
+/// Reads the keys in a task of its own, runs the connection and ends the program. It doesn't wait
+/// for that task, which may be in the middle of a read.
+priv fn work(mut run: Run, fd: std.os.Fd, door: Option<i32>, keys: std.sync.Channel<Vec<u8>>, screen: console.Console) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys }
+    fails { ssh.SshError } {
+    let (poller, waker) = watch_all(fd, door)?
+    let code: u8 = scope {
+        let reader = fork { read_keys(screen, keys, waker.share()) }
+        let code: u8 = try { run.go(fd, door, mut poller, keys, screen)? } catch { e => {
+            tell("ams-term: ${why_of(e)}")
+            255u8
+        } }
+        screen.leave()
+        std.os.exit(code)
+        reader.join()
+        code
+    }
+    waker.release()
+    code
+}
+
+priv fn net_step<T: ?Discard>(move r: std.Result<T, std.sys.IoError>) -> T fails { ssh.SshError } {
+    match move r {
+        .Ok(v) => v,
+        .Err(e) => fail ssh.SshError.Transport { message: "the network can't be used: ${e.kind.message()}" },
+    }
+}
+
+priv fn read_keys(screen: console.Console, keys: std.sync.Channel<Vec<u8>>, move waker: std.sys.Waker) needs { console.ConsoleSys, std.sys.Stdio, std.sys.Poll } {
+    let into = std.bytes.Bytes.new()
+    let source = screen
+    let open: bool = true
+    while open {
+        into.clear()
+        open = source.read(1000, mut into)
+        if into.len() > 0 { let _ = keys.send(into.view_of().to_vec()) }
+        if !open { keys.close() }
+        if into.len() > 0 || !open { waker.wake() }
+    }
+    waker.release()
+}
+
+/// Opens the port of a tunnel on this computer.
+priv fn listen_on(f: tunnel.Forward) -> i32 needs { std.sys.Net, std.sys.Dns } fails { ssh.SshError } {
+    let host: str = if f.bind == "*" { "0.0.0.0" } else { f.bind.replace("[", "").replace("]", "") }
+    let addresses = try { std.sys.Dns.resolve(host)? } catch { _ => Vec.new<str>() }
+    let why: str = "there is no address $host here"
+    for text in addresses {
+        let ip = try { std.sys.IpAddr.parse(text)? } catch { _ => continue }
+        let door: Option<i32> = try {
+            let raw: i32 = std.os.into_raw(std.sys.Net.listen(std.sys.SocketAddr.from_ip(ip, f.local_port), std.sys.ListenOptions {})?)
+            let fd = std.os.from_raw(raw)
+            let quick: bool = try {
+                std.sys.Net.set_nonblocking(fd, true)?
+                true
+            } catch { _ => false }
+            let _ = std.os.into_raw(move fd)
+            if !quick { why = "it can't be waited for" }
+            if quick { Option.Some(raw) } else { Option.None }
+        } catch { std.sys.IoError { kind, .. } => {
+            why = kind.message()
+            Option.None
+        } }
+        if door is .Some(raw) { return raw }
+    }
+    fail ssh.SshError.Transport { message: "port ${f.local_port} can't be opened here: $why" }
+}

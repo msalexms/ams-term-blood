@@ -1,0 +1,14 @@
+namespace amstermssh
+
+test "known_hosts.toml keeps what it had" {
+    let text: str = "# mine\n\"a:22\" = \"ssh-ed25519 AAAA\"\n\"[::1]:2222\" = 'SHA256:x'\nplain = \"y\"\n"
+    assert trusted_key(text, "a:22") == "ssh-ed25519 AAAA"
+    assert trusted_key(text, "[::1]:2222") == "SHA256:x"
+    assert trusted_key(text, "plain") == "y" && trusted_key(text, "b:22") == ""
+    let more = trusted_with(text, "b:22", "k")
+    assert more == "$text\"b:22\" = \"k\"\n"
+    assert trusted_key(trusted_with(more, "a:22", "new"), "a:22") == "new"
+    assert trusted_key(trusted_with(more, "a:22", "new"), "[::1]:2222") == "SHA256:x"
+    assert trusted_with("", "h:22", "k") == "\"h:22\" = \"k\"\n"
+    assert trusted_name(" Web.LAN ", 22) == "web.lan:22"
+}
