@@ -43,15 +43,15 @@ try {
     Check 'turned off, only the pane with the focus gets it' { (Lines "$root\one.txt") -eq 1 }
 
     # New keys for a command, from Settings: the search leaves one row and the mouse presses its button.
-    Keys '^,'; Click 200 266
+    Keys '^,'; Click 223 266
     Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
     if ($Shots) { Shot 'shortcuts' }
-    Click 780 231; Keys '^%b'
+    Click 803 231; Keys '^%b'
     Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
     if ($Shots) { Shot 'shortcuts-set' }
     Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'
     Check 'and they work at once' { (Read-Config 'config.toml') -match 'backdrop = "#' }
-    Keys '^,'; Click 200 266; Keys 'random backdrop'; Click 707 231
+    Keys '^,'; Click 223 266; Keys 'random backdrop'; Click 730 231
     Check 'the original keys come back' { (Read-Config 'config.toml') -notmatch 'random_backdrop' }
     Keys '{ESC}'; Keys '{ESC}'
 

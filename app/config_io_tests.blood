@@ -123,6 +123,8 @@ test "cfg_clone deep-copies all fields independently" {
         bell_haptic: false,
         notify_long_commands: false,
         server_load: false,
+        dock: BtDock.Floating,
+        icons: icons.Style.Soft,
         restore_tabs: false,
         auto_reconnect: false,
         backdrop: "lava",

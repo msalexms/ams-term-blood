@@ -103,9 +103,12 @@ priv fn bt_session_color(n: i64) -> Option<ui.Color> {
     }
 }
 
-priv fn bt_sidebar_width(m: BtWinModel) -> f32 {
+priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
     if m.sidebar_open && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_SIDEBAR_W_PT } else { 0.0 }
 }
+
+/// All that is at the left of the terminals.
+priv fn bt_sidebar_width(m: BtWinModel) -> f32 { bt_rail_width(m) + bt_side_panel_width(m) }
 
 /// Scrolls the sidebar by one row, staying within the list.
 priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
@@ -121,7 +124,7 @@ priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
 }
 
 priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
-    let width: f32 = bt_sidebar_width(m)
+    let width: f32 = bt_side_panel_width(m)
     let panel_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(ch_fg(pal, 0.012)),
         pad: ui.Insets.xy(8.0, 8.0),

@@ -101,3 +101,20 @@ priv fn bt_front_session(m: BtWinModel) -> Option<str> {
     let .Some(shell) = m.panes[pi].launch else { return .None }
     if shell.id.starts_with("ssh:") { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None }
 }
+
+/// Opens the file panel for the server of the terminal in front, or closes it.
+priv fn bt_files_here(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if !app.wins[wi].model.panel_rows.is_empty() {
+        bt_handle_msg(mut app, win_id, BtMsg.FilesClose, mux, now_ns)
+        return
+    }
+    let front: str = bt_front_session(app.wins[wi].model) ?? ""
+    for i in 0u64..app.sessions.len() {
+        if app.sessions[i].id == front {
+            bt_exec_action(mut app, win_id, BtAction.Files(i), mux, now_ns)
+            return
+        }
+    }
+    bt_set_toast(mut app, win_id, "The terminal in front is not a saved SSH session", now_ns)
+}

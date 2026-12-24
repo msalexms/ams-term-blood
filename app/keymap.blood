@@ -23,6 +23,9 @@ priv enum BtAction {
     /// Another tab with what the terminal in front runs.
     DuplicateTab,
     CloseOtherTabs,
+    /// Opens or closes the file panel, for the server of the terminal in front.
+    FilesHere,
+    CycleDock,
     /// Connects the SSH session in front again.
     Reconnect,
     SplitRight,
@@ -327,6 +330,8 @@ priv fn km_parse_action(raw: str, mut send_texts: Vec<str>) -> Option<BtAction> 
         "split_to_tab" => .Some(BtAction.PaneToTab),
         "join_previous_tab" => .Some(BtAction.JoinPreviousTab),
         "duplicate_tab" => .Some(BtAction.DuplicateTab),
+        "toggle_files" => .Some(BtAction.FilesHere),
+        "cycle_dock" => .Some(BtAction.CycleDock),
         "close_other_tabs" => .Some(BtAction.CloseOtherTabs),
         "reconnect" => .Some(BtAction.Reconnect),
         "equalize_splits" => .Some(BtAction.EqualizeSplits),
@@ -580,6 +585,8 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .PaneToTab
         | .JoinPreviousTab
         | .DuplicateTab
+        | .FilesHere
+        | .CycleDock
         | .CloseOtherTabs
         | .Reconnect
         | .SplitRight
@@ -801,6 +808,8 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Move Tab Left", "Tabs", .MoveTabLeft, "", "")
     km_push_palette_cmd(mut out, is_mac, "Move Tab Right", "Tabs", .MoveTabRight, "", "")
     km_push_palette_cmd(mut out, is_mac, "Duplicate Tab", "Tabs", .DuplicateTab, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Files of This Server", "SSH", .FilesHere, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Move the Buttons: Rail, Tab Bar, Floating, Hidden", "View", .CycleDock, "", "")
     km_push_palette_cmd(mut out, is_mac, "Close Other Tabs", "Tabs", .CloseOtherTabs, "", "")
     km_push_palette_cmd(mut out, is_mac, "Connect Again", "Tabs", .Reconnect, "", "")
 

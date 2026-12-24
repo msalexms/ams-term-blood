@@ -8,8 +8,12 @@ priv const LOAD_COMMAND: str = "[ -r /proc/loadavg ] || exit 0; while :; do awk 
 priv const LOAD_MOST: u64 = 4096
 
 /// Asks for it, once the terminal is open. A server that refuses only leaves it unknown.
-fn Run.watch_load(mut r: Run) needs { std.sys.Random } fails { ssh.SshError } {
+fn Run.watch_load(mut r: Run) needs { std.sys.Random, std.sys.Fs } fails { ssh.SshError } {
     if r.load_file.is_empty() { return }
+    // The folder is made by the first question about a server, and there may have been none.
+    let cut: u64 = 0
+    for i in 0..r.load_file.len() { if r.load_file.byte(i) == '/' || r.load_file.byte(i) == '\\' { cut = i } }
+    if cut > 0 { try { std.sys.Fs.make_dir_all(r.load_file[0..cut].clone())? } catch { _ => return } }
     let last: u64 = r.route.last()
     let id: u32 = r.route.clients[last].open_session()?
     r.route.clients[last].exec(id, LOAD_COMMAND)?

@@ -393,7 +393,7 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
 }
 
 /// The server at the end has let us in.
-priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { ssh.SshError } {
+priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Fs } fails { ssh.SshError } {
     r.ready = true
     r.pinged = std.sys.Clock.now()
     let last: u64 = r.route.last()

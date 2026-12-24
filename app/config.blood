@@ -26,6 +26,10 @@ priv struct BtKeybind {
     action: str,
 }
 
+/// Where the buttons of the panels are.
+@derive(Copy, Eq, Show)
+priv enum BtDock { Rail, Top, Floating, Hidden }
+
 @derive(Eq, Show)
 priv struct BtConfig {
     theme: str = "AMS Mono Ice",
@@ -50,6 +54,9 @@ priv struct BtConfig {
     notify_long_commands: bool = true,
     /// How busy the server is, at the foot of the sidebar.
     server_load: bool = true,
+    /// Where the buttons of the panels are, and how they are drawn.
+    dock: BtDock = .Rail,
+    icons: icons.Style = .Signal,
     /// Opens the tabs of the last time.
     restore_tabs: bool = true,
     auto_reconnect: bool = true,
@@ -160,6 +167,18 @@ priv fn cfg_parse_option_as_alt(raw: str) -> Option<vt.OptionAsAlt> {
     } else {
         .None
     }
+}
+
+priv const CFG_DOCKS: [(str, BtDock); 4] = [("rail", BtDock.Rail), ("top", BtDock.Top), ("floating", BtDock.Floating), ("hidden", BtDock.Hidden)]
+
+priv fn cfg_parse_dock(raw: str) -> Option<BtDock> {
+    for one in CFG_DOCKS { if raw.eq_ignore_ascii_case(one.0) { return .Some(one.1) } }
+    .None
+}
+
+priv fn cfg_dock_str(dock: BtDock) -> str {
+    for one in CFG_DOCKS { if one.1 == dock { return one.0.clone() } }
+    ""
 }
 
 priv fn cfg_parse_clipboard_policy(raw: str) -> Option<BtClipboardPolicy> {
@@ -313,6 +332,20 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "server_load" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.server_load = v
+        },
+        "dock" => match val {
+            .Str(s) => match cfg_parse_dock(s) {
+                .Some(dock) => cfg.dock = dock,
+                .None => warnings.push("invalid value for dock: expected rail, top, floating, or hidden"),
+            },
+            _ => warnings.push("invalid value for dock: expected string"),
+        },
+        "icons" => match val {
+            .Str(s) => match icons.Style.parse(s.ascii_lower_str()) {
+                .Some(style) => cfg.icons = style,
+                .None => warnings.push("invalid value for icons: expected signal or soft"),
+            },
+            _ => warnings.push("invalid value for icons: expected string"),
         },
         "notify_long_commands" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.notify_long_commands = v
@@ -846,6 +879,8 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "bell_haptic", cfg.bell_haptic)
     cfg_push_kv_bool(mut out, "notify_long_commands", cfg.notify_long_commands)
     cfg_push_kv_bool(mut out, "server_load", cfg.server_load)
+    cfg_push_kv_str(mut out, "dock", cfg_dock_str(cfg.dock))
+    cfg_push_kv_str(mut out, "icons", cfg.icons.name())
     cfg_push_kv_bool(mut out, "restore_tabs", cfg.restore_tabs)
     cfg_push_kv_bool(mut out, "auto_reconnect", cfg.auto_reconnect)
     cfg_push_kv_str(mut out, "backdrop", cfg.backdrop)

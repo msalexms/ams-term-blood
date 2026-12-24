@@ -1,0 +1,169 @@
+/// The buttons of the panels and the settings, where the user wants them: a rail on the left, the
+/// tab bar, a floating bar below, or nowhere. The icons come from the `icons` library.
+namespace amsterm
+
+priv const BT_RAIL_W_PT: f32 = 46.0
+priv const BT_FLOAT_H_PT: f32 = 52.0
+priv const BT_DOCK_BTN_PT: f32 = 32.0
+/// The buttons in the tab bar.
+priv const BT_DOCK_SMALL_PT: f32 = 26.0
+
+priv struct BtDockItem {
+    icon: icons.Icon,
+    label: str,
+    act: BtAction,
+    active: bool = false,
+    /// It starts another group.
+    apart: bool = false,
+}
+
+priv fn bt_dock_items(m: BtWinModel) -> Vec<BtDockItem> {
+    let out: Vec<BtDockItem> = [BtDockItem { icon: .Server, label: "Sidebar", act: .ToggleSidebar, active: m.sidebar_open }]
+    let files: bool = !m.panel_rows.is_empty()
+    let on_server: bool = match ly_active_pane(m.ws) {
+        .Some(id) => match bt_find_pane_idx(m.panes.view_of(), id) { .Some(i) => m.panes[i].program == "ssh", .None => false },
+        .None => false,
+    }
+    if files || on_server {
+        out.push(BtDockItem { icon: .RemoteFolder, label: "Files of this server", act: .FilesHere, active: files })
+    }
+    out.push(BtDockItem { icon: .Snippets, label: "Snippets", act: .ManageSnippets })
+    out.push(BtDockItem { icon: .Tunnel, label: "Open an SSH tunnel", act: .OpenTunnel })
+    out.push(BtDockItem { icon: .Robot, label: "AI Hub", act: .AiHub, active: m.agent_mode > 0u8 })
+    let panes: u64 = if m.ws.active < m.ws.tabs.len() { ly_pane_count(m.ws.tabs[m.ws.active]) } else { 0u64 }
+    let apart: bool = panes > 1u64 || m.broadcast
+    if apart {
+        out.push(BtDockItem { icon: .Broadcast, label: "Type in every pane", act: .Broadcast, active: m.broadcast, apart: true })
+    }
+    out.push(BtDockItem { icon: .Settings, label: "Settings", act: .OpenSettings, apart: !apart })
+    out
+}
+
+/// What the rail takes from the left of the window.
+priv fn bt_rail_width(m: BtWinModel) -> f32 {
+    if m.cfg.dock == .Rail && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_RAIL_W_PT } else { 0.0 }
+}
+
+/// What the floating bar takes from its foot: the terminals never go under it.
+priv fn bt_dock_height(m: BtWinModel) -> f32 {
+    if m.cfg.dock == .Floating && !m.is_quick && m.win_h > 260.0 { BT_FLOAT_H_PT } else { 0.0 }
+}
+
+/// What the buttons take in the tab bar.
+priv fn bt_dock_bar_width(m: BtWinModel) -> f32 {
+    if m.cfg.dock != .Top || m.is_quick || m.win_w <= BT_SIDEBAR_W_PT * 2.0 { return 0.0 }
+    bt_dock_items(m).len().to_f32() * (BT_DOCK_SMALL_PT + 2.0) + 12.0
+}
+
+/// Paints `icon` in a square of `size`.
+priv fn bt_draw_icon(mut v: ui.View<BtMsg>, key: str, icon: icons.Icon, style: icons.Style, size: f32, ink: ui.Color) {
+    let k: f32 = size / icons.GRID
+    let width: f32 = style.stroke(size)
+    v.canvas_static(key, ui.Size { w: size, h: size }, { (mut c: ui.canvas.Ctx) -> () =>
+        for part in icon.parts(style) {
+            let own: ui.Color = match part.ink { .Some(rgb) => bt_rgb(rgb), .None => ink }
+            let edge: Vec<icons.Point> = part.outline()
+            let first: ui.canvas.Pt = ui.canvas.Pt.new(edge[0u64].x * k, edge[0u64].y * k)
+            if part.filled() {
+                let mx: f32 = 0.0
+                let my: f32 = 0.0
+                for p in edge {
+                    mx += p.x
+                    my += p.y
+                }
+                let middle: ui.canvas.Pt = ui.canvas.Pt.new(mx * k / edge.len().to_f32(), my * k / edge.len().to_f32())
+                let last: ui.canvas.Pt = first
+                for i in 1u64..edge.len() {
+                    let next: ui.canvas.Pt = ui.canvas.Pt.new(edge[i].x * k, edge[i].y * k)
+                    c.tri_solid(middle, last, next, own, 0u32)
+                    last = next
+                }
+            } else {
+                let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width, ink: own, caps: ui.CAP_ROUND }
+                let last: ui.canvas.Pt = first
+                for i in 1u64..edge.len() {
+                    let next: ui.canvas.Pt = ui.canvas.Pt.new(edge[i].x * k, edge[i].y * k)
+                    c.line(last, next, pen)
+                    last = next
+                }
+            }
+        }
+    })
+    v.decorative()
+}
+
+priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, side: f32, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if item.active { ch_accent(0.18) } else { ui.Color.clear() }),
+        hover_bg: .Some(if item.active { ch_accent(0.26) } else { ch_fg(pal, 0.10) }),
+        pressed_bg: .Some(ch_fg(pal, 0.16)),
+        radius: 7.0,
+    })
+    // Lines cross each other, so their colour can't let anything through.
+    let ink: ui.Color = ui.Color.over_srgb(ch_bg(pal, 1.0), ch_fg(pal, 1.0), if item.active { 0.98 } else { 0.66 })
+    v.row_ix(n, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(BtMsg.Act(item.act))
+        v.describe(0u8, item.label)
+        bt_draw_icon(mut v, "icon", item.icon, m.cfg.icons, side * 0.6, ink)
+    }
+}
+
+priv fn bt_draw_rail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.02)), pad: ui.Insets.xy(7.0, 8.0) })
+    v.col("bt_rail", ui.Box { style: st, w: .Fixed { pt: BT_RAIL_W_PT }, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+        let n: u64 = 0u64
+        for item in bt_dock_items(m) {
+            if item.apart { ch_hairline_h(mut v, "apart", pal, 0.14) }
+            bt_draw_dock_button(m, pal, item, n, BT_DOCK_BTN_PT, mut v)
+            n += 1u64
+        }
+    }
+}
+
+/// The same in one line, for the tab bar and the floating bar.
+priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.View<BtMsg>) {
+    let line: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.18)) })
+    v.row("bt_dock_row", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        let n: u64 = 0u64
+        for item in bt_dock_items(m) {
+            if item.apart { v.spacer_styled("apart", .Fixed { pt: 1.0 }, .Fixed { pt: side * 0.6 }, line) }
+            bt_draw_dock_button(m, pal, item, n, side, mut v)
+            n += 1u64
+        }
+    }
+}
+
+priv fn bt_draw_floating(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.row("bt_float", ui.Box { w: .Fill, h: .Fixed { pt: BT_FLOAT_H_PT }, align: .Center, justify: .Center }) { mut v =>
+        let st: ui.StyleId = v.style(ui.Style {
+            bg: .Some(ch_surface(pal, 0.06, 0.96)),
+            border: .Some(ch_fg(pal, 0.14)),
+            border_w: 1.0,
+            radius: 12.0,
+            pad: ui.Insets.xy(6.0, 4.0),
+            shadow_blur: 14.0,
+            shadow_dy: 4.0,
+            shadow_alpha: 0.32,
+        })
+        v.row("pill", ui.Box { style: st, w: .Hug, h: .Hug, align: .Center }) { mut v => bt_draw_dock_row(m, pal, BT_DOCK_BTN_PT, mut v) }
+    }
+}
+
+priv fn bt_settings_dock(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    ch_section_label(mut v, "sec_dock", pal, "BUTTONS")
+    let box: ui.Box = ch_group_box(mut v, pal)
+    v.col("grp_dock", box) { mut v =>
+        ch_settings_cycle(mut v, "dock", pal, "Where They Are", "Sidebar, files, snippets, tunnels, AI Hub and settings", bt_dock_label(m.cfg.dock), BtMsg.Act(.CycleDock))
+        ch_hairline_h(mut v, "dock_line", pal, 0.06)
+        ch_settings_cycle(mut v, "icons", pal, "Icon Style", "", if m.cfg.icons == .Soft { "Soft" } else { "Signal" }, BtMsg.CycleIcons)
+    }
+}
+
+priv fn bt_dock_label(dock: BtDock) -> str {
+    match dock { .Rail => "Left rail", .Top => "Tab bar", .Floating => "Floating", .Hidden => "Hidden" }
+}
+
+/// Each one after the other, as in the Rust ams-term.
+priv fn bt_dock_next(dock: BtDock) -> BtDock {
+    match dock { .Floating => .Top, .Top => .Rail, .Rail => .Hidden, .Hidden => .Floating }
+}

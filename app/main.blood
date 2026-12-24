@@ -2777,7 +2777,7 @@ priv fn bt_apply_config_all(
 priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
     let bar_h: f32 = bt_chrome_bar_height(m)
     let w: f32 = std.f32.max(1.0, if std.f32.is_finite(m.win_w) { m.win_w } else { 1.0 })
-    let h: f32 = std.f32.max(1.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }) - bar_h)
+    let h: f32 = std.f32.max(1.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }) - bar_h - bt_dock_height(m))
     let side_w: f32 = bt_sidebar_width(m)
     LyRect { x: side_w, y: bar_h, w: std.f32.max(1.0, w - side_w - bt_files_width(m)), h }
 }
@@ -3134,10 +3134,10 @@ priv fn bt_open_window(
 ) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let (theme, _, is_dark) = bt_resolve_active_theme(app.cfg, app.theme_override)
     let top_inset: f32 = if is_quick { 0.0 } else { dm_top_inset_pt(app.platform, app.is_headless) }
-    let init_bar_h: f32 = if !is_quick && top_inset > 0.0 { BT_TABBAR_H_PT } else { 0.0 }
+    let init_bar_h: f32 = if is_quick { 0.0 } else { (if top_inset > 0.0 || app.cfg.dock == .Top { BT_TABBAR_H_PT } else { 0.0 }) + (if app.cfg.dock == .Floating { BT_FLOAT_H_PT } else { 0.0 }) }
     let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
     let sidebar_open: bool = !is_quick && !app.is_headless
-    let side_w: f32 = if sidebar_open { BT_SIDEBAR_W_PT } else { 0.0 }
+    let side_w: f32 = if !sidebar_open { 0.0 } else if app.cfg.dock == .Rail { BT_SIDEBAR_W_PT + BT_RAIL_W_PT } else { BT_SIDEBAR_W_PT }
     let win_w: f32 = cols.to_f32() * defaults.cell_w + (defaults.pad_x + app.cfg.padding_x) * 2.0 + side_w
     let win_h: f32 = rows.to_f32() * defaults.cell_h + (defaults.pad_y + app.cfg.padding_y) * 2.0 + init_bar_h
     let surface_mode: ui.SurfaceMode = if app.is_headless {
@@ -3243,7 +3243,7 @@ priv fn bt_open_window(
         )
     }
     bt_apply_glass(mut win, app.cfg, is_dark, theme)
-    let pane_h: f32 = std.f32.max(1.0, win.model.win_h - bt_chrome_bar_height(win.model))
+    let pane_h: f32 = std.f32.max(1.0, win.model.win_h - bt_chrome_bar_height(win.model) - bt_dock_height(win.model))
     let initial_size: vt.GridSize = metrics.grid_for(std.f32.max(1.0, win.model.win_w - bt_sidebar_width(win.model)), pane_h)
     app.wins.push(move win)
     if !bt_spawn_pane(mut app, win_id, first_pane_id, initial_size, cwd, cmd, allow_cwd_fallback, .None, mux, now_ns) {
@@ -4424,6 +4424,13 @@ priv fn bt_exec_action(
             }
         }
         .DuplicateTab => bt_duplicate_tab(mut app, win_id, mux, now_ns),
+        .CycleDock => {
+            app.cfg.dock = bt_dock_next(app.cfg.dock)
+            bt_persist_field(mut app, win_id, "dock", cfg_dock_str(app.cfg.dock), true, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+            bt_set_toast(mut app, win_id, "Buttons: ${bt_dock_label(app.cfg.dock)}", now_ns)
+        }
+        .FilesHere => bt_files_here(mut app, win_id, mux, now_ns),
         .CloseOtherTabs => bt_close_other_tabs(mut app, win_id, mux, now_ns),
         .Reconnect => {
             let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -4771,6 +4778,12 @@ priv fn bt_handle_msg(
         .FormCancel => bt_form_cancel(mut app, win_id),
         .Files(act) => bt_files_act(mut app, win_id, act, mux, now_ns),
         .SideAgent => bt_hub_show(mut app, win_id),
+        .Act(action) => bt_exec_action(mut app, win_id, action, mux, now_ns),
+        .CycleIcons => {
+            app.cfg.icons = if app.cfg.icons == .Signal { .Soft } else { .Signal }
+            bt_persist_field(mut app, win_id, "icons", app.cfg.icons.name(), true, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
         .SideFiles(idx) => bt_exec_action(mut app, win_id, BtAction.Files(idx), mux, now_ns),
         .SideEdit => bt_exec_action(mut app, win_id, BtAction.EditFile, mux, now_ns),
         .SideManage => bt_exec_action(mut app, win_id, BtAction.DeleteSession, mux, now_ns),
