@@ -1,5 +1,5 @@
 {
- "updated": "24/12/2026 01:28",
+ "updated": "24/12/2026 10:23",
  "components": [
   {
    "name": "ams-core",
@@ -448,7 +448,7 @@
    ]
   },
   {
-   "title": "Librerías independientes (18 repos locales)",
+   "title": "Librerías independientes (18 repos públicos)",
    "items": [
     {
      "text": "blood-sftp: cliente SFTP sobre OpenSSH",
@@ -523,8 +523,12 @@
      "done": true
     },
     {
-     "text": "Publicadas en GitHub",
-     "done": false
+     "text": "Publicadas en github.com/msalexms",
+     "done": true
+    },
+    {
+     "text": "Instaladas desde GitHub en proyectos aparte, siguiendo su README",
+     "done": true
     }
    ]
   },
@@ -752,6 +756,7 @@
   }
  ],
  "log": [
+  "Publicadas las 18 librerías en GitHub, con README, licencia y versión. Probadas instalándolas desde fuera.",
   "Probada la app entera con las librerías nuevas: 93 tests, 61 comprobaciones de la ventana y 26 contra un servidor SSH real.",
   "MCP completo para servidores, Include y Match en ssh_config, túneles -R y -D, y HTTP troceado. Todo guardado en git.",
   "Leídas las normas de SFTP, MCP, JSON-RPC, HTTP, ssh_config y terminal; corregido lo que no se cumplía, con tests, en seis librerías.",

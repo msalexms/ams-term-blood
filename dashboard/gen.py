@@ -116,7 +116,7 @@ CHECKLISTS = [
         ("Detección de shells: pwsh, cmd, Git Bash, WSL", True),
         ("Menú para elegir shell al abrir pestaña (paleta)", True),
     ]),
-    ("Librerías independientes (18 repos locales)", [
+    ("Librerías independientes (18 repos públicos)", [
         ("blood-sftp: cliente SFTP sobre OpenSSH", True),
         ("blood-termstream: ANSI, búfer de salida, filtro de eco", True),
         ("blood-snippets: comandos con parámetros", True),
@@ -135,7 +135,8 @@ CHECKLISTS = [
         ("blood-sessionwatch: comandos largos y reconexión", True),
         ("blood-filesearch: buscar en archivos enormes", True),
         ("blood-backdrop: fondos de color", True),
-        ("Publicadas en GitHub", False),
+        ("Publicadas en github.com/msalexms", True),
+        ("Instaladas desde GitHub en proyectos aparte, siguiendo su README", True),
     ]),
     ("Cumplir cada estándar, leído de su documento", [
         ("SFTP versión 3 (draft-ietf-secsh-filexfer-02)", True),
@@ -197,6 +198,7 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Publicadas las 18 librerías en GitHub, con README, licencia y versión. Probadas instalándolas desde fuera.",
     "Probada la app entera con las librerías nuevas: 93 tests, 61 comprobaciones de la ventana y 26 contra un servidor SSH real.",
     "MCP completo para servidores, Include y Match en ssh_config, túneles -R y -D, y HTTP troceado. Todo guardado en git.",
     "Leídas las normas de SFTP, MCP, JSON-RPC, HTTP, ssh_config y terminal; corregido lo que no se cumplía, con tests, en seis librerías.",
