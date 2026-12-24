@@ -342,7 +342,7 @@ priv fn bt_mcp_dial(mut app: BtApp, args: std.json.Value, mux: view BtMux, now_n
 
 /// Starts the process that does file tool `name` on the server of terminal `w`, `p`.
 priv fn bt_mcp_file(app: BtApp, w: u64, p: u64, name: str, args: std.json.Value) -> BtMcpFile needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BtMcpWrong } {
-    let .Some(program) = bt_companion("ams-term-mcp") else { fail BtMcpWrong { message: "ams-term-mcp.exe was not found next to ams-term" } }
+    let .Some(program) = bt_companion("ams-term-mcp") else { fail BtMcpWrong { message: "${bt_program_file("ams-term-mcp")} was not found next to ams-term" } }
     let launch: Option<winshells.Shell> = app.wins[w].model.panes[p].launch.clone()
     let from: str = match launch { .Some(shell) => bt_mcp_word(shell.args.view_of(), "--sessions"), .None => "" }
     let secret: str = match bt_mcp_seen(app, app.wins[w].model.panes[p].mux_id) { .Some(i) => app.mcp.seen[i].secret.clone(), .None => "" }

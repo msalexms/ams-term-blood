@@ -133,6 +133,7 @@ priv enum BtMsg {
     ToggleNotifyLong,
     ToggleRestoreTabs,
     ToggleReconnect,
+    ToggleServerLoad,
     /// Waits for the new keys of the command in this row of the shortcuts.
     KeyAsk(u64),
     KeyClear(u64),
@@ -204,6 +205,11 @@ priv struct BtWinModel {
     panel_scroll: u64,
     /// The folder of each saved session.
     side_folders: Vec<str>,
+    /// The colour of each session, 0 for none.
+    side_colors: Vec<i64> = [],
+    /// How busy the server of the terminal in front is; empty when it isn't known.
+    load_text: str = "",
+    load_warn: bool = false,
     /// 0 off, 1 read only, 2 full: what AI agents may do.
     agent_mode: u8,
     side_scroll: u64,
@@ -1803,6 +1809,16 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             "Up to three attempts; passwords are asked for again",
             m.cfg.auto_reconnect,
             BtMsg.ToggleReconnect,
+        )
+        ch_hairline_h(mut v, "l5", pal, 0.06)
+        ch_settings_toggle(
+            mut v,
+            "server_load",
+            pal,
+            "Show How Busy the Server Is",
+            "Load, memory and disk of Linux servers, at the foot of the sidebar",
+            m.cfg.server_load,
+            BtMsg.ToggleServerLoad,
         )
     }
     ch_section_label(mut v, "sec_hk", pal, "QUICK TERMINAL HOTKEY")

@@ -4,10 +4,9 @@ priv const NO_ARGS: str = "{\"type\":\"object\",\"properties\":{}}"
 
 /// The text of a file in ams-term's config folder, `.None` when it doesn't exist.
 priv fn config_text(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { mcp.ToolError } {
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    let path: str = "$appdata\\amstech\\ams-term\\config\\$name"
+    let path: str = config_file(name)
     try {
-        if appdata.is_empty() || !std.sys.Fs.exists(path)? {
+        if path.is_empty() || !std.sys.Fs.exists(path)? {
             .None
         } else {
             .Some(std.sys.Fs.read_text(path)?)

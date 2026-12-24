@@ -86,6 +86,23 @@ priv fn bt_side_rows(titles: [str], folders: [str]) -> Vec<BtSideRow> {
     out
 }
 
+priv fn bt_rgb(n: u32) -> ui.Color {
+    ui.terminal.srgb_to_ui(ui.terminal.Srgb { r: (n >> 16u32).to_u8(), g: ((n >> 8u32) & 255u32).to_u8(), b: (n & 255u32).to_u8() }, 1.0)
+}
+
+/// The colour that a session is marked with, the same ones as in the Rust ams-term.
+priv fn bt_session_color(n: i64) -> Option<ui.Color> {
+    match n {
+        1i64 => .Some(bt_rgb(0xE54B4Bu32)),
+        2i64 => .Some(bt_rgb(0xF08A24u32)),
+        3i64 => .Some(bt_rgb(0xE8C53Au32)),
+        4i64 => .Some(bt_rgb(0x4CB85Cu32)),
+        5i64 => .Some(bt_rgb(0x4A90E2u32)),
+        6i64 => .Some(bt_rgb(0x9B6BDFu32)),
+        _ => .None,
+    }
+}
+
 priv fn bt_sidebar_width(m: BtWinModel) -> f32 {
     if m.sidebar_open && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_SIDEBAR_W_PT } else { 0.0 }
 }
@@ -129,7 +146,7 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
     })
     let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 12.0)
     let rows: Vec<BtSideRow> = bt_side_rows(m.side_titles.view_of(), m.side_folders.view_of())
-    let fits: u64 = (std.f32.max(0.0, height - 16.0) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
+    let fits: u64 = (std.f32.max(0.0, height - 16.0 - if m.load_text.is_empty() { 0.0 } else { BT_SIDE_ROW_PT + 2.0 }) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
     v.col("bt_sidebar", ui.Box { style: panel_st, w: .Fixed { pt: width }, h: .Fill, gap: 2.0 }) { mut v =>
         for n in m.side_scroll..rows.len() {
             if n - m.side_scroll >= fits {
@@ -146,12 +163,26 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
                         v.button_box("open", ch_truncate_utf8(label, 26u64), .Fill, .Fill, row_st, BtMsg.SideShell(shell))
                     }
                     .Session(shell, files, label) => {
+                        if files < m.side_colors.len() { if bt_session_color(m.side_colors[files]) is .Some(color) {
+                            let dot: ui.StyleId = v.style(ui.Style { bg: .Some(color), radius: 3.0 })
+                            v.row("dot", ui.Box { style: dot, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } }) { mut v => }
+                        } }
                         v.button_box("open", ch_truncate_utf8(label, 22u64), .Fill, .Fill, row_st, BtMsg.SideShell(shell))
                         v.button_box("files", "\u{2261}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.SideFiles(files))
                         v.describe(0u8, "Browse files")
                     }
                 }
             }
+        }
+        if !m.load_text.is_empty() {
+            let foot_st: ui.StyleId = v.style(ui.Style {
+                color: .Some(if m.load_warn { bt_rgb(0xF08A24u32) } else { ch_fg(pal, 0.55) }),
+                font: ui.Font.sized(10.0, ui.FACE_REGULAR),
+                pad: ui.Insets.xy(6.0, 0.0),
+                text_trim: .Cap,
+            })
+            v.spacer("foot_gap", .Fill, .Fill)
+            v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v => v.text("load", m.load_text, foot_st) }
         }
     }
 }

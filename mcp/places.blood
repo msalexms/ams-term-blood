@@ -1,0 +1,24 @@
+/// The folders that ams-term shares with this program. They have to be the ones of the app's own
+/// `places.blood`.
+namespace amstermmcp
+
+/// Where programs keep their settings, `""` if nobody says. Outside Windows it is the folder of the
+/// XDG specification, which ignores a relative one.
+priv fn settings_base() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return std.sys.Env.var_non_empty("APPDATA") ?? "" }
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(dir) { if dir.starts_with("/") { return dir.clone() } }
+    let home: str = std.sys.Env.var_non_empty("HOME") ?? ""
+    if home.is_empty() { "" } else { "$home/.config" }
+}
+
+/// `name` in the folder of the sessions and snippets, `""` when there is no such folder.
+priv fn config_file(name: str) -> str needs { std.sys.Env } {
+    let base: str = settings_base()
+    if base.is_empty() { "" } else if std.os.target() is .Windows { "$base\\amstech\\ams-term\\config\\$name" } else { "$base/ams-term/$name" }
+}
+
+/// Where the app says how to reach it.
+priv fn runtime_file() -> str needs { std.sys.Env } {
+    let base: str = settings_base()
+    if std.os.target() is .Windows { "$base\\ams-term-blood\\runtime.json" } else { "$base/ams-term-blood/runtime.json" }
+}

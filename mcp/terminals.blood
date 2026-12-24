@@ -103,8 +103,7 @@ priv fn call_terminal(name: str, text: str) -> Option<str> needs { std.sys.Env, 
 }
 
 priv fn api(method: str, path: str, body: str, timeout_ms: u64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock } fails { mcp.ToolError } {
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    let published: str = try { std.sys.Fs.read_text("$appdata\\ams-term-blood\\runtime.json")? } catch {
+    let published: str = try { std.sys.Fs.read_text(runtime_file())? } catch {
         _ => fail mcp.ToolError { message: OFF.clone() },
     }
     let .Some(runtime) = agent.parse_runtime(published) else { fail mcp.ToolError { message: OFF.clone() } }

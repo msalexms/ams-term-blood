@@ -20,6 +20,11 @@ priv enum BtAction {
     SwapPane(NavDir),
     PaneToTab,
     JoinPreviousTab,
+    /// Another tab with what the terminal in front runs.
+    DuplicateTab,
+    CloseOtherTabs,
+    /// Connects the SSH session in front again.
+    Reconnect,
     SplitRight,
     SplitDown,
     FocusLeft,
@@ -321,6 +326,9 @@ priv fn km_parse_action(raw: str, mut send_texts: Vec<str>) -> Option<BtAction> 
         "swap_split:down" => .Some(BtAction.SwapPane(.Down)),
         "split_to_tab" => .Some(BtAction.PaneToTab),
         "join_previous_tab" => .Some(BtAction.JoinPreviousTab),
+        "duplicate_tab" => .Some(BtAction.DuplicateTab),
+        "close_other_tabs" => .Some(BtAction.CloseOtherTabs),
+        "reconnect" => .Some(BtAction.Reconnect),
         "equalize_splits" => .Some(BtAction.EqualizeSplits),
         "toggle_split_zoom" => .Some(BtAction.ToggleZoom),
         "toggle_broadcast" => .Some(BtAction.Broadcast),
@@ -571,6 +579,9 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .SwapPane(_)
         | .PaneToTab
         | .JoinPreviousTab
+        | .DuplicateTab
+        | .CloseOtherTabs
+        | .Reconnect
         | .SplitRight
         | .SplitDown
         | .EqualizeSplits
@@ -789,6 +800,9 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Previous Tab", "Tabs", .PrevTab, "⌘⇧[", "Ctrl+Shift+Tab")
     km_push_palette_cmd(mut out, is_mac, "Move Tab Left", "Tabs", .MoveTabLeft, "", "")
     km_push_palette_cmd(mut out, is_mac, "Move Tab Right", "Tabs", .MoveTabRight, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Duplicate Tab", "Tabs", .DuplicateTab, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Close Other Tabs", "Tabs", .CloseOtherTabs, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Connect Again", "Tabs", .Reconnect, "", "")
 
     km_push_palette_cmd(mut out, is_mac, "Split Right", "Panes", .SplitRight, "⌘D", "Ctrl+Shift+O")
     km_push_palette_cmd(mut out, is_mac, "Split Down", "Panes", .SplitDown, "⌘⇧D", "Ctrl+Shift+E")
@@ -1046,6 +1060,24 @@ priv fn km_entry_matches_query(entry: BtPaletteEntry, query: str) -> bool {
     true
 }
 
+/// Whether the letters of each word of `query` come in that order in the title, the first of them
+/// at the start of a word: `ntab` finds "New Tab". Shorter words would find nearly everything.
+priv fn km_entry_resembles(entry: BtPaletteEntry, query: str) -> bool {
+    for word in query.split(" ") {
+        if word.is_empty() { continue }
+        if word.len() < 3u64 && !km_contains_ascii_ci(entry.title, word, 0u64, word.len()) { return false }
+        let n: u64 = 0u64
+        for i in 0u64..entry.title.len() {
+            if n == word.len() { break }
+            if std.text.ascii_lower(entry.title.byte(i)) != std.text.ascii_lower(word.byte(n)) { continue }
+            if n == 0u64 && i > 0u64 && std.text.is_ascii_alnum(entry.title.byte(i - 1u64)) { continue }
+            n += 1u64
+        }
+        if n < word.len() { return false }
+    }
+    true
+}
+
 /// Filters `entries` with an ASCII case-insensitive multi-token substring match across each
 /// entry's `title` and `category`. Every whitespace-separated token must match at least one of
 /// the two fields; an empty or whitespace-only query returns every index in order.
@@ -1058,6 +1090,10 @@ priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
             hits.push(i)
         }
         i += 1u64
+    }
+    // What only resembles it goes after what says it.
+    for k in 0u64..n {
+        if !hits.contains(k) && km_entry_resembles(entries[k], query) { hits.push(k) }
     }
     hits
 }

@@ -28,8 +28,9 @@ struct Plan {
 /// ams-term's folder, the same one as the Rust program's.
 fn config_dir() -> str needs { std.sys.Env } {
     if std.os.target() is .Windows { return "${std.sys.Env.var_non_empty("APPDATA") ?? "."}\\amstech\\ams-term\\config" }
-    let base: str = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"
-    "$base/ams-term"
+    // A relative one is to be ignored, says the XDG specification.
+    if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(dir) { if dir.starts_with("/") { return "$dir/ams-term" } }
+    "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config/ams-term"
 }
 
 fn home_dir() -> str needs { std.sys.Env } {
