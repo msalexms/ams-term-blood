@@ -86,6 +86,8 @@ priv enum BtOverlay {
     Settings { tab: BtSettingsTab },
     Confirm { kind: BtConfirmKind, running_count: u64, title: str },
     Home { query: str, selected: u64 },
+    /// What is being filled is `BtWinModel.form`.
+    Form,
 }
 
 @derive(Copy, Eq, Show)
@@ -138,6 +140,12 @@ priv enum BtMsg {
     PalettePick(u64),
     ConfirmAccept,
     ConfirmCancel,
+    FormFocus(u64),
+    /// Option `1` of field `0`; a switch changes.
+    FormChoose(u64, u64),
+    FormNext(u64),
+    FormPress(u64),
+    FormCancel,
 }
 
 priv struct BtPaneEntry {
@@ -196,6 +204,7 @@ priv struct BtWinModel {
     home: str,
     platform: ui.terminal.HostPlatform,
     overlay: BtOverlay,
+    form: BtForm,
     palette_entries: Vec<BtPaletteEntry>,
     palette_filtered: Vec<u64>,
     config_error: str,
@@ -2309,6 +2318,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .None => {}
             .Home { .. } => {}
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
+            .Form => bt_draw_form(m, m.form, pal, mut v),
             .Settings { tab } => bt_draw_settings(m, pal, tab, mut v),
             .Confirm { kind, running_count, title } => {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)

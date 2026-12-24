@@ -1,0 +1,411 @@
+/// A form over the window: fields to type in, choices, switches and buttons. What a form is for
+/// lives in `BtFormFor`; this file knows how it is filled and drawn, not what it does.
+namespace amsterm
+
+/// What to do with a form when a button is pressed.
+@derive(Eq, Show)
+pub enum BtFormFor {
+    None,
+    /// A saved session, or a new one when `id` is empty.
+    Session { id: str },
+    /// Whether to trust a server's key; `file` is the question's, without its ending.
+    Trust { file: str },
+    /// A tunnel through the chosen session.
+    Tunnel,
+    /// The values that snippet number `n` asks for.
+    Snippet { n: u64 },
+    SnippetEdit { id: str },
+    /// What row `row` of the file panel needs: a name, or a file of this computer.
+    FileRow { row: u64 },
+}
+
+@derive(Eq, Show)
+pub enum BtFieldKind {
+    Text,
+    /// Never drawn.
+    Secret,
+    /// One of `options`; `value` is the chosen one's.
+    Choice,
+    /// `value` is "1" or "".
+    Switch,
+    /// Only to read.
+    Note,
+}
+
+pub struct BtField {
+    key: str,
+    label: str,
+    kind: BtFieldKind,
+    value: str,
+    /// Shown while there is nothing typed.
+    hint: str = "",
+    /// Value and label of each option.
+    options: Vec<(str, str)> = [],
+    shown: bool = true,
+    /// Beside the previous field instead of under it.
+    beside: bool = false,
+    /// Where the next character goes, in bytes.
+    caret: u64 = 0u64,
+}
+
+pub struct BtForm {
+    purpose: BtFormFor,
+    title: str,
+    fields: Vec<BtField>,
+    /// The field that takes what is typed.
+    focus: u64,
+    /// The first one is what Enter does.
+    buttons: Vec<str>,
+    message: str,
+    /// The message is good news.
+    good: bool = false,
+    /// A test is under way.
+    busy: bool = false,
+    scroll: f32 = 0.0,
+}
+
+@derive(Copy, Eq, Show)
+pub enum BtFormDone { Nothing, Cancel, Press(u64) }
+
+priv fn bt_no_form() -> BtForm { BtForm { purpose: .None, title: "", fields: [], focus: 0u64, buttons: [], message: "" } }
+
+priv fn bt_field(key: str, label: str, move kind: BtFieldKind, value: str, hint: str) -> BtField {
+    BtField { key: key.clone(), label: label.clone(), kind, value: value.clone(), hint: hint.clone(), caret: value.len() }
+}
+
+priv fn bt_choice(key: str, label: str, value: str, options: [(str, str)]) -> BtField {
+    let list = Vec.new<(str, str)>()
+    for (v, l) in options { list.push((v.clone(), l.clone())) }
+    BtField { key: key.clone(), label: label.clone(), kind: .Choice, value: value.clone(), options: list }
+}
+
+pub fn BtForm.find(f: BtForm, key: str) -> Option<u64> {
+    for i in 0u64..f.fields.len() { if f.fields[i].key == key { return .Some(i) } }
+    .None
+}
+
+pub fn BtForm.text(f: BtForm, key: str) -> str {
+    match f.find(key) { .Some(i) => f.fields[i].value.clone(), .None => "" }
+}
+
+pub fn BtForm.on(f: BtForm, key: str) -> bool { f.text(key) == "1" }
+
+pub fn BtForm.show(mut f: BtForm, key: str, shown: bool) {
+    if f.find(key) is .Some(i) { f.fields[i].shown = shown }
+}
+
+pub fn BtForm.put(mut f: BtForm, key: str, value: str) {
+    if f.find(key) is .Some(i) {
+        f.fields[i].value = value.clone()
+        f.fields[i].caret = value.len()
+    }
+}
+
+pub fn BtForm.takes_focus(f: BtForm, i: u64) -> bool { f.fields[i].shown && !(f.fields[i].kind is .Note) }
+
+/// The first field that can be filled gets the focus.
+pub fn BtForm.settle(mut f: BtForm) {
+    if f.focus < f.fields.len() && f.takes_focus(f.focus) { return }
+    f.focus = 0u64
+    while f.focus < f.fields.len() && !f.takes_focus(f.focus) { f.focus += 1u64 }
+}
+
+pub fn BtForm.step(mut f: BtForm, back: bool) {
+    let n: u64 = f.fields.len()
+    if n == 0u64 { return }
+    let at: u64 = f.focus
+    for _ in 0u64..n {
+        at = if back { if at == 0u64 { n - 1u64 } else { at - 1u64 } } else if at + 1u64 >= n { 0u64 } else { at + 1u64 }
+        if f.takes_focus(at) {
+            f.focus = at
+            f.fields[at].caret = f.fields[at].value.len()
+            return
+        }
+    }
+}
+
+/// The option `by` places further on, going round.
+pub fn BtField.turn(mut d: BtField, back: bool) {
+    let n: u64 = d.options.len()
+    if n == 0u64 { return }
+    let at: u64 = 0u64
+    for i in 0u64..n {
+        let (value, _) = d.options[i]
+        if value == d.value { at = i }
+    }
+    at = if back { if at == 0u64 { n - 1u64 } else { at - 1u64 } } else if at + 1u64 >= n { 0u64 } else { at + 1u64 }
+    let (value, _) = d.options[at]
+    d.value = value.clone()
+}
+
+priv fn bt_caret_back(text: str, at: u64) -> u64 {
+    if at == 0u64 { return 0u64 }
+    let i: u64 = at - 1u64
+    while i > 0u64 && text.byte(i) & 0xC0u8 == 0x80u8 { i -= 1u64 }
+    i
+}
+
+priv fn bt_caret_on(text: str, at: u64) -> u64 {
+    if at >= text.len() { return text.len() }
+    let i: u64 = at + 1u64
+    while i < text.len() && text.byte(i) & 0xC0u8 == 0x80u8 { i += 1u64 }
+    i
+}
+
+/// Types `text` where the caret is. Only its first line: a field has one.
+pub fn BtForm.type_in(mut f: BtForm, text: str) {
+    if f.focus >= f.fields.len() || !(f.fields[f.focus].kind is .Text | .Secret) { return }
+    let line = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(text) {
+        if b == 10u8 || b == 13u8 {
+            if line.is_empty() { continue }
+            break
+        }
+        if b >= 32u8 && b != 127u8 { line.push_byte(b) }
+    }
+    let added: str = std.text.from_utf8_lossy(line.view_of())
+    let i: u64 = f.focus
+    let old: str = f.fields[i].value.clone()
+    let at: u64 = f.fields[i].caret
+    if old.len() + added.len() > 4096u64 { return }
+    f.fields[i].value = "${old[0u64..at]}$added${old[at..old.len()]}"
+    f.fields[i].caret = at + added.len()
+    f.message = ""
+}
+
+/// Does what a key asks for. `word` is Ctrl held: whole words.
+pub fn BtForm.press_key(mut f: BtForm, key: i32, shift: bool, word: bool) -> BtFormDone {
+    if key == ui.engine.HOST_KEY_ESCAPE { return .Cancel }
+    // A key is trusted on purpose, not with an Enter that was meant for the terminal.
+    if key == ui.engine.HOST_KEY_ENTER { return if f.purpose is .Trust { .. } && !word { .Nothing } else { .Press(0u64) } }
+    if key == ui.engine.HOST_KEY_TAB { f.step(shift) }
+    if key == ui.engine.HOST_KEY_DOWN { f.step(false) }
+    if key == ui.engine.HOST_KEY_UP { f.step(true) }
+    if f.focus >= f.fields.len() { return .Nothing }
+    let i: u64 = f.focus
+    let left: bool = key == ui.engine.HOST_KEY_LEFT
+    let right: bool = key == ui.engine.HOST_KEY_RIGHT
+    match f.fields[i].kind {
+        .Choice => { if left || right || key == ui.engine.HOST_KEY_SPACE { f.fields[i].turn(left) } },
+        .Switch => { if left || right || key == ui.engine.HOST_KEY_SPACE { f.fields[i].value = if f.fields[i].value == "1" { "" } else { "1" } } },
+        .Note => {},
+        .Text | .Secret => {
+            let text: str = f.fields[i].value.clone()
+            let at: u64 = f.fields[i].caret
+            if key == ui.engine.HOST_KEY_SPACE {
+                f.type_in(" ")
+            } else if key == ui.engine.HOST_KEY_HOME {
+                f.fields[i].caret = 0u64
+            } else if key == ui.engine.HOST_KEY_END {
+                f.fields[i].caret = text.len()
+            } else if left || key == ui.engine.HOST_KEY_BACKSPACE {
+                let to: u64 = bt_caret_back(text, at)
+                if word { while to > 0u64 && !(text.byte(to) != 32u8 && text.byte(to - 1u64) == 32u8) { to -= 1u64 } }
+                if !left {
+                    f.fields[i].value = "${text[0u64..to]}${text[at..text.len()]}"
+                    f.message = ""
+                }
+                f.fields[i].caret = to
+            } else if right || key == ui.engine.HOST_KEY_DELETE {
+                let to: u64 = bt_caret_on(text, at)
+                if word { while to < text.len() && !(text.byte(to) != 32u8 && text.byte(to - 1u64) == 32u8) { to += 1u64 } }
+                if right {
+                    f.fields[i].caret = to
+                } else {
+                    f.fields[i].value = "${text[0u64..at]}${text[to..text.len()]}"
+                    f.message = ""
+                }
+            }
+        },
+    }
+    .Nothing
+}
+
+priv fn bt_letters(text: str) -> u64 {
+    let n: u64 = 0u64
+    for i in 0u64..text.len() { if text.byte(i) & 0xC0u8 != 0x80u8 { n += 1u64 } }
+    n
+}
+
+/// What a field looks like while `focused`: the caret is a bar, and a long text shows its end.
+priv fn bt_field_shown(d: BtField, focused: bool, room: u64) -> str {
+    let before: str = d.value[0u64..d.caret].clone()
+    let after: str = d.value[d.caret..d.value.len()].clone()
+    if d.kind is .Secret {
+        before = "\u{2022}".repeat(bt_letters(before))
+        after = "\u{2022}".repeat(bt_letters(after))
+    }
+    if !focused { return ch_truncate_utf8("$before$after", room) }
+    let long: u64 = bt_letters(before)
+    if long + 1u64 > room {
+        let skip: u64 = long + 1u64 - room
+        let i: u64 = 0u64
+        while skip > 0u64 {
+            i = bt_caret_on(before, i)
+            skip -= 1u64
+        }
+        before = before[i..before.len()].clone()
+        return "$before|"
+    }
+    "$before|${ch_truncate_utf8(after, room - long)}"
+}
+
+/// The lines a note takes, more or less: the card needs a height before the text is laid out.
+priv fn bt_note_lines(text: str) -> u64 {
+    let n: u64 = 0u64
+    for line in text.split("\n") { n += 1u64 + bt_letters(line) / 66u64 }
+    n
+}
+
+priv const BT_FORM_ROW: f32 = 60.0
+
+priv fn bt_form_height(f: BtForm) -> f32 {
+    let h: f32 = 0.0
+    for d in f.fields {
+        if !d.shown || d.beside { continue }
+        h += if d.kind is .Note { bt_note_lines(d.value).to_f32() * 17.0 + 10.0 } else if d.kind is .Switch { 40.0 } else { BT_FORM_ROW }
+    }
+    h
+}
+
+priv fn bt_draw_form(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let scrim_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
+    let card_w: f32 = ch_clamp_dim(m.win_w, 520.0)
+    let room: f32 = std.f32.max(80.0, m.win_h - 170.0)
+    let body_h: f32 = std.f32.min(bt_form_height(f), room)
+    v.stack("bt_form_overlay", ui.Box { style: scrim_st, w: .Fill, h: .Fill }) { mut v =>
+        let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        // What is written is only lost on purpose: a click outside does nothing.
+        v.rect("backdrop", ui.Box { style: clear_st, w: .Fill, h: .Fill })
+        v.decorative()
+        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let card_st: ui.StyleId = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                frost: 0.65,
+                bg: .Some(ch_surface(pal, 0.04, if pal.is_dark { 0.95 } else { 0.97 })),
+                border: .Some(ch_fg(pal, 0.15)),
+                border_w: 1.0,
+                radius: 14.0,
+                pad: ui.Insets.all(20.0),
+                clip_children: true,
+                shadow_blur: 28.0,
+                shadow_dy: 10.0,
+                shadow_alpha: 0.45,
+            })
+            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: card_w }, h: .Hug, gap: 12.0 }) { mut v =>
+                v.describe_dialog()
+                v.describe(0u8, f.title)
+                let title_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.96)), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+                v.text("title", f.title, title_st)
+                v.scroll("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 0.0 }) { mut v =>
+                    for i in 0u64..f.fields.len() {
+                        if !f.fields[i].shown || f.fields[i].beside { continue }
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                            bt_draw_field(f, i, pal, card_w - 40.0, mut v)
+                            let k: u64 = i + 1u64
+                            while k < f.fields.len() && f.fields[k].beside {
+                                if f.fields[k].shown { bt_draw_field(f, k, pal, card_w - 40.0, mut v) }
+                                k += 1u64
+                            }
+                        }
+                    }
+                }
+                if !f.message.is_empty() {
+                    let msg_st: ui.StyleId = v.style(ui.Style { color: .Some(if f.good || f.busy { ch_fg(pal, 0.85) } else { ch_accent(1.0) }), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+                    v.text_box("message", f.message, .Fill, .Hug, msg_st)
+                }
+                v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                    let plain_st: ui.StyleId = bt_form_button(pal, false, mut v)
+                    let main_st: ui.StyleId = bt_form_button(pal, true, mut v)
+                    v.button_box("cancel", "Cancel", .Hug, .Fixed { pt: 30.0 }, plain_st, BtMsg.FormCancel)
+                    // The first one goes last: where the main action is expected.
+                    for n in 0u64..f.buttons.len() {
+                        let b: u64 = f.buttons.len() - 1u64 - n
+                        v.row_ix(b, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                            v.button_box("press", f.buttons[b], .Hug, .Fixed { pt: 30.0 }, if b == 0u64 { main_st } else { plain_st }, BtMsg.FormPress(b))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn bt_form_button(pal: ChPalette, main: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if main { ch_accent(0.92) } else { ch_fg(pal, 0.08) }),
+        hover_bg: .Some(if main { ch_accent(1.0) } else { ch_fg(pal, 0.13) }),
+        border: .Some(if main { ch_accent(1.0) } else { ch_fg(pal, 0.12) }),
+        border_w: 1.0,
+        radius: 7.0,
+        pad: ui.Insets.xy(14.0, 0.0),
+        color: .Some(if main { ui.Color.srgb(255u8, 255u8, 255u8, 0.98) } else { ch_fg(pal, 0.90) }),
+        font: ui.Font.aligned(12.5, if main { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center),
+        text_align: .Some(.Center),
+        text_trim: .Cap,
+    })
+}
+
+priv fn bt_draw_field(f: BtForm, i: u64, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let focused: bool = i == f.focus
+    let label_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.45)), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD), text_trim: .Cap })
+    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.72)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let empty: bool = f.fields[i].value.is_empty()
+    let box_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_surface(pal, 0.05, 1.0)),
+        hover_bg: .Some(ch_fg(pal, 0.08)),
+        border: .Some(if focused { ch_accent(0.8) } else { ch_fg(pal, 0.16) }),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 0.0),
+        color: .Some(ch_fg(pal, if empty && !focused { 0.38 } else { 0.96 })),
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
+        text_trim: .Cap,
+        clip_children: true,
+    })
+    let chosen_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_accent(0.22)),
+        border: .Some(ch_accent(if focused { 0.9 } else { 0.5 })),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.xy(10.0, 0.0),
+        color: .Some(ch_fg(pal, 0.98)),
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD),
+        text_trim: .Cap,
+    })
+    // Two in a row share the width; the letters that fit depend on it.
+    let halves: bool = f.fields[i].beside || (i + 1u64 < f.fields.len() && f.fields[i + 1u64].beside && f.fields[i + 1u64].shown)
+    let letters: u64 = ((if halves { width / 2.0 - 6.0 } else { width }) / 7.4).to_u64()
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
+        match f.fields[i].kind {
+            .Note => v.text_box("note", f.fields[i].value, .Fill, .Hug, text_st),
+            .Switch => {
+                v.button_box("switch", "${if f.fields[i].value == "1" { "\u{2713}" } else { "\u{2013}" }}  ${f.fields[i].label}", .Fill, .Fixed { pt: 30.0 }, if f.fields[i].value == "1" { chosen_st } else { box_st }, BtMsg.FormChoose(i, 0u64))
+            },
+            .Choice => {
+                v.text("label", f.fields[i].label, label_st)
+                v.row("options", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0 }) { mut v =>
+                    if f.fields[i].options.len() <= 5u64 {
+                        for n in 0u64..f.fields[i].options.len() {
+                            let (value, name) = f.fields[i].options[n]
+                            v.row_ix(n, ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                                v.button_box("option", name, .Hug, .Fill, if value == f.fields[i].value { chosen_st } else { box_st }, BtMsg.FormChoose(i, n))
+                            }
+                        }
+                    } else {
+                        // Too many to see at once: each click, or the arrows, shows the next.
+                        let name: str = f.fields[i].value.clone()
+                        for (value, label) in f.fields[i].options { if value == f.fields[i].value { name = label.clone() } }
+                        v.button_box("one", "\u{2039}  ${ch_truncate_utf8(name, letters)}  \u{203A}", .Fill, .Fill, box_st, BtMsg.FormNext(i))
+                    }
+                }
+            },
+            .Text | .Secret => {
+                v.text("label", f.fields[i].label, label_st)
+                let shown: str = if empty && !focused { ch_truncate_utf8(f.fields[i].hint, letters) } else if empty { "|${ch_truncate_utf8(f.fields[i].hint, letters)}" } else { bt_field_shown(f.fields[i], focused, letters) }
+                v.button_box("input", shown, .Fill, .Fixed { pt: 32.0 }, box_st, BtMsg.FormFocus(i))
+            },
+        }
+    }
+}

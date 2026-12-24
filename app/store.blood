@@ -18,6 +18,21 @@ priv fn bt_append_session(path: str, session: sessions.Session) -> str needs { s
     }
 }
 
+/// Writes session `s` in the `sessions.toml` at `path`, new or changed, keeping a backup. `""` on
+/// success.
+priv fn bt_put_session(path: str, s: sessions.Session) -> str needs { std.sys.Fs } {
+    try {
+        let old: str = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+        let new: str = sessions.put(old, s)?
+        if !old.is_empty() { std.sys.Fs.write("$path.bak", std.bytes.of_str(old))? }
+        std.sys.Fs.write(path, std.bytes.of_str(new))?
+        ""
+    } catch {
+        sessions.Invalid { message } => "sessions.toml was not changed: $message",
+        _ => "sessions.toml could not be read or written",
+    }
+}
+
 priv enum BtSessionChange {
     Rename(str),
     /// A new `user@host:port`.
@@ -66,6 +81,21 @@ priv fn bt_append_snippet(path: str, move snippet: snippets.Snippet) -> str need
         ""
     } catch {
         snippets.Invalid { .. } => "snippets.toml was not changed: it can't be extended safely",
+        _ => "snippets.toml could not be read or written",
+    }
+}
+
+/// The same for a snippet.
+priv fn bt_put_snippet(path: str, move snippet: snippets.Snippet) -> str needs { std.sys.Fs } {
+    try {
+        let old: str = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { snippets.Store.default_seeded().to_toml() }
+        let store: snippets.Store = snippets.Store.from_toml(old)?
+        store.upsert(move snippet)
+        std.sys.Fs.write("$path.bak", std.bytes.of_str(old))?
+        std.sys.Fs.write(path, std.bytes.of_str(store.to_toml()))?
+        ""
+    } catch {
+        snippets.Invalid { message } => "snippets.toml was not changed: $message",
         _ => "snippets.toml could not be read or written",
     }
 }

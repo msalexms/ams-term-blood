@@ -1,0 +1,194 @@
+/// The form of a saved session: its fields, what they become and why they can't be saved.
+namespace amsterm
+
+/// The fields for `s`. `keys` are the private keys found in `~/.ssh`, name and path; `others` the
+/// names of the other SSH sessions, which can be the way to this one.
+priv fn bt_session_form(s: sessions.Session, is_new: bool, keys: [(str, str)], others: [str], has_secret: bool) -> BtForm {
+    let kind: str = if s.protocol != "local" { "ssh" } else if s.shell.starts_with("wsl") { "wsl" } else { "local" }
+    let key_choice: BtField = bt_choice("found", "FOUND IN ~/.SSH", "", keys)
+    for (_, path) in keys { if path == s.key_path { key_choice.value = path.clone() } }
+    key_choice.options = [("", "None")]
+    for (name, path) in keys { key_choice.options.push((path.clone(), name.clone())) }
+    let way: BtField = bt_choice("bastion", "SAVED BASTIONS", "", [("", "Direct")])
+    for name in others {
+        way.options.push((name.clone(), name.clone()))
+        if name == s.jump_host { way.value = name.clone() }
+    }
+    let folder: BtField = bt_field("folder", "FOLDER", .Text, s.folder, "No folder")
+    folder.beside = true
+    let user: BtField = bt_field("username", "USERNAME", .Text, if is_new && s.username.is_empty() { "root" } else { s.username.clone() }, "root")
+    let port: BtField = bt_field("port", "PORT", .Text, "${s.port}", "22")
+    port.beside = true
+    let star: BtField = bt_field("favorite", "Favorite", .Switch, if s.favorite { "1" } else { "" }, "")
+    let kept: str = if has_secret { "Saved. Leave empty to keep it" } else { "Stored securely in Windows Credential Manager" }
+    let f = BtForm {
+        purpose: .Session { id: s.id.clone() },
+        title: if is_new { "New session" } else { "Edit ${s.name}" },
+        fields: [
+            bt_field("name", "NAME", .Text, if is_new { "" } else { s.name.clone() }, "Optional"),
+            folder,
+            bt_choice("kind", "TYPE", kind, [("ssh", "SSH"), ("local", "Local shell"), ("wsl", "WSL")]),
+            bt_field("host", "HOST", .Text, s.host, "IP address or name"),
+            user,
+            port,
+            bt_choice("auth", "AUTHENTICATION", if s.auth_method == "agent" { "auto" } else { s.auth_method.clone() }, [("auto", "Auto"), ("password", "Password"), ("key_file", "Private key")]),
+            bt_field("password", "PASSWORD", .Secret, "", kept),
+            bt_field("key_path", "PRIVATE KEY", .Text, s.key_path, "~/.ssh/id_ed25519"),
+            key_choice,
+            bt_field("passphrase", "KEY PASSPHRASE", .Secret, "", if has_secret { kept } else { "Only if the key is encrypted" }),
+            bt_field("jump_host", "JUMP HOST / BASTION", .Text, s.jump_host, "Saved session name, or user@bastion:22"),
+            way,
+            bt_field("agent", "Forward my SSH agent to this server", .Switch, if s.agent_forwarding { "1" } else { "" }, ""),
+            bt_choice("shell", "SHELL", if s.shell.is_empty() || kind == "wsl" { "powershell" } else { s.shell.clone() }, [("powershell", "PowerShell"), ("pwsh", "PowerShell 7"), ("cmd", "Command Prompt"), ("bash", "Git Bash")]),
+            bt_field("distro", "DISTRIBUTION", .Text, if s.shell.starts_with("wsl:") { s.shell[4u64..s.shell.len()].clone() } else { "" }, "The default one"),
+            bt_field("cwd", "STARTING FOLDER", .Text, s.cwd, "Optional path"),
+            bt_field("startup", "COMMAND ON CONNECTING", .Text, s.startup_command, "Optional, such as: tmux attach"),
+            bt_choice("color", "COLOR", "${s.color}", [("0", "None"), ("1", "Red"), ("2", "Orange"), ("3", "Yellow"), ("4", "Green"), ("5", "Blue"), ("6", "Purple")]),
+            star,
+        ],
+        focus: if is_new { 3u64 } else { 0u64 },
+        buttons: ["Save & connect", "Save", "Test connection"],
+        message: "",
+    }
+    bt_form_changed(mut f)
+    f
+}
+
+/// Shows what goes with the choices, after a change in the field with the focus.
+priv fn bt_form_changed(mut f: BtForm) {
+    if !(f.purpose is .Session { .. }) || f.focus >= f.fields.len() { return }
+    let touched: str = f.fields[f.focus].key.clone()
+    if touched == "found" && !f.text("found").is_empty() {
+        f.put("key_path", f.text("found"))
+        if f.text("auth") != "key_file" { f.put("auth", "key_file") }
+    }
+    if touched == "bastion" { f.put("jump_host", f.text("bastion")) }
+    for (typed, list) in [("key_path", "found"), ("jump_host", "bastion")] {
+        if touched != typed { continue }
+        let now: str = f.text(typed)
+        let same: str = ""
+        if f.find(list) is .Some(i) { for (value, _) in f.fields[i].options { if value == now { same = value.clone() } } }
+        f.put(list, same)
+    }
+    let kind: str = f.text("kind")
+    let remote: bool = kind == "ssh"
+    let by_key: bool = f.text("auth") == "key_file"
+    for key in ["host", "username", "port", "auth", "key_path", "jump_host", "agent"] { f.show(key, remote) }
+    f.show("password", remote && !by_key)
+    f.show("passphrase", remote && by_key)
+    for list in ["found", "bastion"] {
+        let some: bool = match f.find(list) { .Some(i) => f.fields[i].options.len() > 1u64, .None => false }
+        f.show(list, remote && some)
+    }
+    f.show("shell", kind == "local")
+    f.show("distro", kind == "wsl")
+    f.show("cwd", !remote)
+    f.buttons = if remote { ["Save & connect", "Save", "Test connection"] } else { ["Save & open", "Save"] }
+}
+
+/// The session written in the form, over the one there was. As an error, what to say.
+priv fn bt_session_of(f: BtForm, before: sessions.Session) -> std.Result<sessions.Session, str> {
+    let s: sessions.Session = before.clone()
+    let kind: str = f.text("kind")
+    s.name = f.text("name").trim().clone()
+    s.folder = f.text("folder").trim().clone()
+    s.startup_command = f.text("startup").trim().clone()
+    s.favorite = f.on("favorite")
+    s.color = bt_number(f.text("color")) ?? 0i64
+    if kind != "ssh" {
+        s.protocol = "local"
+        s.cwd = f.text("cwd").trim().clone()
+        let distro: str = f.text("distro").trim().clone()
+        s.shell = if kind == "local" { f.text("shell") } else if distro.is_empty() || distro == "default" { "wsl" } else { "wsl:$distro" }
+        if s.name.is_empty() { s.name = if kind == "wsl" { if distro.is_empty() { "WSL" } else { "WSL ($distro)" } } else { s.shell.clone() } }
+        return .Ok(s)
+    }
+    s.protocol = "ssh"
+    s.shell = ""
+    s.cwd = ""
+    s.host = f.text("host").trim().clone()
+    s.username = f.text("username").trim().clone()
+    s.auth_method = f.text("auth")
+    s.key_path = f.text("key_path").trim().clone()
+    s.jump_host = f.text("jump_host").trim().clone()
+    s.agent_forwarding = f.on("agent")
+    let port: str = f.text("port").trim().clone()
+    s.port = if port.is_empty() { 22i64 } else { bt_number(port) ?? 0i64 }
+    if s.host.is_empty() { return .Err("Remote host is required") }
+    for i in 0u64..s.host.len() { if s.host.byte(i) <= 32u8 { return .Err("Remote host can't contain spaces") } }
+    if s.port < 1i64 || s.port > 65535i64 { return .Err("Port must be a number between 1 and 65535") }
+    if s.username.is_empty() { return .Err("Username is required") }
+    if s.auth_method == "key_file" && s.key_path.is_empty() { return .Err("Choose a private key file, or switch authentication to Auto or Password") }
+    if s.name.is_empty() { s.name = "${s.username}@${s.host}" }
+    .Ok(s)
+}
+
+priv fn bt_number(text: str) -> Option<i64> {
+    if text.is_empty() || text.len() > 9u64 { return .None }
+    let n: i64 = 0i64
+    for i in 0u64..text.len() {
+        let b: u8 = text.byte(i)
+        if b < 48u8 || b > 57u8 { return .None }
+        n = n * 10i64 + (b - 48u8).to_i64()
+    }
+    .Some(n)
+}
+
+/// How to open a saved local session with `shell`, in its folder and running its command first.
+priv fn bt_local_args(shell: str, usual: [str], cwd: str, command: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if shell.starts_with("wsl") {
+        if shell.len() > 4u64 { 
+            out.push("-d")
+            out.push(shell[4u64..shell.len()].clone())
+        }
+        if !cwd.is_empty() {
+            out.push("--cd")
+            out.push(cwd.clone())
+        }
+        // The login shell goes on after the command.
+        if !command.is_empty() { for a in ["--", "sh", "-lc", "$command; exec \"$${SHELL:-sh}\" -l"] { out.push(a.clone()) } }
+        return out
+    }
+    for a in usual { out.push(a.clone()) }
+    if cwd.is_empty() && command.is_empty() { return out }
+    if shell == "cmd" {
+        let go: str = if cwd.is_empty() { "" } else { "cd /d \"$cwd\"" }
+        out.push("/K")
+        out.push(if go.is_empty() { command.clone() } else if command.is_empty() { go } else { "$go & $command" })
+    } else if shell == "bash" {
+        let go: str = if cwd.is_empty() { "" } else { "cd '${cwd.replace("'", "'\\''")}'; " }
+        let first: str = if command.is_empty() { "" } else { "$command; " }
+        out = ["-lc", "$go${first}exec bash -li"]
+    } else {
+        let go: str = if cwd.is_empty() { "" } else { "Set-Location -LiteralPath '${cwd.replace("'", "''")}'; " }
+        for a in ["-NoExit", "-Command", "$go$command"] { out.push(a.clone()) }
+    }
+    out
+}
+
+/// What a question about a server's key says: the lines that `ams-term-ssh` left.
+priv fn bt_trust_form(file: str, text: str) -> Option<BtForm> {
+    let lines: Vec<str> = []
+    for line in text.split("\n") { lines.push(line.clone()) }
+    if lines.len() < 6u64 { return .None }
+    let changed: bool = lines[0u64] == "changed"
+    let server: str = "${lines[1u64]}:${lines[2u64]}"
+    let key: str = "${lines[3u64]} key\n${lines[4u64]}"
+    .Some(BtForm {
+        purpose: .Trust { file: file.clone() },
+        title: if changed { "The key of this server has CHANGED" } else { "First time connecting to this server" },
+        fields: [
+            bt_field("server", "", .Note, server, ""),
+            bt_field("key", "", .Note, if changed { "Now: $key\nBefore: ${lines[5u64]}" } else { key }, ""),
+            bt_field("advice", "", .Note, if changed {
+                "Somebody could be in the middle, listening. Go on only if you know that the server was reinstalled or its keys were changed."
+            } else {
+                "Check that this fingerprint is the server's. It will be remembered, and you will be told if it changes. Ctrl+Enter accepts it."
+            }, ""),
+        ],
+        focus: 0u64,
+        buttons: [if changed { "Trust the new key" } else { "Trust and connect" }],
+        message: "",
+    })
+}

@@ -1,0 +1,106 @@
+namespace amsterm
+
+priv fn form_for(s: sessions.Session, is_new: bool) -> BtForm {
+    bt_session_form(s, is_new, [("id_ed25519", "C:\\k\\id_ed25519")], ["Bastion"], false)
+}
+
+priv fn why(f: BtForm) -> str {
+    match bt_session_of(f, sessions.Session { id: "x" }) { .Ok(_) => "", .Err(e) => e.clone() }
+}
+
+test "a session comes back from its form as it was" {
+    let s = sessions.Session { id: "x", name: "Web", folder: "Work", host: "h.net", port: 2200i64, username: "ana", auth_method: "key_file", key_path: "C:\\k\\id_ed25519", jump_host: "Bastion", agent_forwarding: true, startup_command: "tmux a", favorite: true, color: 4i64 }
+    let f: BtForm = form_for(s, false)
+    let back = match bt_session_of(f, s) { .Ok(v) => v.clone(), .Err(_) => sessions.Session {} }
+    assert back.name == s.name && back.folder == s.folder && back.host == s.host && back.port == s.port && back.username == s.username
+    assert back.auth_method == s.auth_method && back.key_path == s.key_path && back.jump_host == s.jump_host
+    assert back.agent_forwarding && back.favorite && back.color == 4i64 && back.startup_command == "tmux a"
+    assert f.text("found") == "C:\\k\\id_ed25519" && f.text("bastion") == "Bastion"
+}
+
+test "what can't be saved is said" {
+    let f: BtForm = form_for(sessions.Session { id: "x" }, true)
+    assert why(f) == "Remote host is required"
+    f.put("host", "a b")
+    assert why(f).contains("spaces")
+    f.put("host", "h")
+    assert why(f).is_empty()
+    f.put("port", "70000")
+    assert why(f).contains("Port")
+    f.put("port", "")
+    f.put("username", " ")
+    assert why(f).contains("Username")
+    f.put("username", "u")
+    f.put("auth", "key_file")
+    assert why(f).contains("private key")
+}
+
+fn form_shows(f: BtForm, key: str) -> bool { match f.find(key) { .Some(i) => f.fields[i].shown, .None => false } }
+
+test "only what goes with the choices is shown" {
+    let f: BtForm = form_for(sessions.Session { id: "x" }, true)
+    assert form_shows(f, "host") && form_shows(f, "password") && !form_shows(f, "passphrase") && !form_shows(f, "shell")
+    f.focus = f.find("found") ?? 0u64
+    f.put("found", "C:\\k\\id_ed25519")
+    bt_form_changed(mut f)
+    assert f.text("auth") == "key_file" && f.text("key_path") == "C:\\k\\id_ed25519"
+    let secret: u64 = f.find("passphrase") ?? 0u64
+    assert f.fields[secret].shown
+    f.put("kind", "wsl")
+    f.put("distro", "Ubuntu")
+    bt_form_changed(mut f)
+    assert !f.fields[secret].shown && f.buttons.len() == 2u64
+    let s = match bt_session_of(f, sessions.Session { id: "x" }) { .Ok(v) => v.clone(), .Err(_) => sessions.Session {} }
+    assert s.protocol == "local" && s.shell == "wsl:Ubuntu" && s.name == "WSL (Ubuntu)"
+}
+
+test "keys move the focus, the caret and the choices" {
+    let f: BtForm = form_for(sessions.Session { id: "x" }, true)
+    assert f.fields[f.focus].key == "host"
+    f.type_in("sérver.net\r\nmore")
+    assert f.text("host") == "sérver.net"
+    for _ in 0u64..8u64 { let _ = f.press_key(ui.engine.HOST_KEY_LEFT, false, false) }
+    let _ = f.press_key(ui.engine.HOST_KEY_BACKSPACE, false, false)
+    f.type_in("e")
+    assert f.text("host") == "server.net"
+    let _ = f.press_key(ui.engine.HOST_KEY_HOME, false, false)
+    let _ = f.press_key(ui.engine.HOST_KEY_DELETE, false, false)
+    assert f.text("host") == "erver.net"
+    let _ = f.press_key(ui.engine.HOST_KEY_TAB, false, false)
+    assert f.fields[f.focus].key == "username"
+    let _ = f.press_key(ui.engine.HOST_KEY_TAB, true, false)
+    assert f.fields[f.focus].key == "host"
+    f.focus = f.find("kind") ?? 0u64
+    let _ = f.press_key(ui.engine.HOST_KEY_LEFT, false, false)
+    assert f.text("kind") == "wsl"
+    assert f.press_key(ui.engine.HOST_KEY_ENTER, false, false) == BtFormDone.Press(0u64)
+    assert f.press_key(ui.engine.HOST_KEY_ESCAPE, false, false) == BtFormDone.Cancel
+}
+
+test "a secret is never drawn" {
+    let d: BtField = bt_field("p", "P", .Secret, "clavé", "")
+    assert !bt_field_shown(d, true, 40u64).contains("c") && bt_letters(bt_field_shown(d, true, 40u64)) == 6u64
+    let long: BtField = bt_field("t", "T", .Text, "abcdefghij", "")
+    assert bt_field_shown(long, true, 5u64) == "ghij|"
+}
+
+test "a server's key is only trusted on purpose" {
+    let asked: Option<BtForm> = bt_trust_form("f", "changed\nh.net\n22\nssh-ed25519\nSHA256:new\nSHA256:old\n")
+    let .Some(f) = asked else {
+        assert false
+        return
+    }
+    assert f.title.contains("CHANGED") && f.text("key").contains("SHA256:old")
+    assert f.press_key(ui.engine.HOST_KEY_ENTER, false, false) == BtFormDone.Nothing
+    assert f.press_key(ui.engine.HOST_KEY_ENTER, false, true) == BtFormDone.Press(0u64)
+    assert bt_trust_form("f", "unknown\n").is_none()
+}
+
+test "a saved local session opens in its folder" {
+    let ps: Vec<str> = bt_local_args("powershell", ["-NoLogo"], "C:\\it's", "dir")
+    assert ps.len() == 4u64 && ps[3u64] == "Set-Location -LiteralPath 'C:\\it''s'; dir"
+    assert bt_local_args("cmd", [], "C:\\a b", "")[1u64] == "cd /d \"C:\\a b\""
+    let w: Vec<str> = bt_local_args("wsl:Ubuntu", [], "~", "")
+    assert w.len() == 4u64 && w[1u64] == "Ubuntu" && w[3u64] == "~"
+    assert bt_local_args("pwsh", ["-NoLogo"], "", "").len() == 1u64
+}

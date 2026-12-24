@@ -106,7 +106,9 @@ priv fn bt_program_stem(path: str) -> str {
     }
     let tail: str = path[cut..path.len()].clone()
     let name: str = tail.ascii_lower_str().clone()
-    if name.ends_with(".exe") { name[0u64..name.len() - 4u64].clone() } else { name }
+    let name: str = if name.ends_with(".exe") { name[0u64..name.len() - 4u64].clone() } else { name }
+    // Our SSH client is an `ssh` like any other for the rest.
+    if name == "ams-term-ssh" { "ssh" } else { name }
 }
 
 /// What an agent is told it is typing into, so it writes commands that shell understands.

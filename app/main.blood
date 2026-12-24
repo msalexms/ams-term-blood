@@ -1780,6 +1780,12 @@ priv struct BtApp {
     delete_step: u8 = 0u8,
     delete_pick: u64 = 0u64,
     tunnel_spec: str = "",
+    /// The connection being tried from a session's form, at most one.
+    tests: Vec<BtTest> = [],
+    /// Forms covered by a question about a server's key.
+    under: Vec<BtForm> = [],
+    /// When to look next for those questions.
+    ask_ns: u64 = 0u64,
     icon_set: bool = false,
     /// When the backdrop moves next.
     drift_ns: u64 = 0u64,
@@ -3147,6 +3153,7 @@ priv fn bt_open_window(
         home: app.home.clone(),
         platform: app.platform,
         overlay: BtOverlay.None,
+        form: bt_no_form(),
         palette_entries: move entries,
         palette_filtered: move filtered,
         config_error: "",
@@ -4381,6 +4388,9 @@ priv fn bt_exec_action(
                         bt_palette_append(mut app.wins[wi], clip)
                     } else if app.wins[wi].model.overlay is BtOverlay.Home { .. } {
                         bt_home_edit(mut app.wins[wi], clip, false)
+                    } else if app.wins[wi].model.overlay is BtOverlay.Form {
+                        app.wins[wi].model.form.type_in(clip)
+                        app.wins[wi].model.dirty = true
                     } else if app.wins[wi].model.overlay is BtOverlay.None {
                         bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Paste(clip), mux, now_ns)
                     }
@@ -4405,22 +4415,12 @@ priv fn bt_exec_action(
         }
         .Snippet(idx) => {
             if idx < app.snippets.len() {
-                // Defaults are filled in; a command still missing a value is left unsent to edit.
-                let text: str = snippets.render(app.snippets[idx].command, Map.new())
-                let enter: bool = app.snippets[idx].send_enter && snippets.params(text).len() == 0u64
-                bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Paste(text), mux, now_ns)
-                if enter {
-                    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                        if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
-                            if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
-                                let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
-                                let payload: std.bytes.Bytes = std.bytes.Bytes.new()
-                                payload.push_str("\r")
-                                bt_send_pty_bytes(mut app, mux_id, move payload, mux)
-                            }
-                        }
-                    }
+                if snippets.params(app.snippets[idx].command).len() > 0u64 {
+                    bt_ask_values(mut app, win_id, idx)
+                    return
                 }
+                let text: str = snippets.render(app.snippets[idx].command, Map.new())
+                bt_send_snippet(mut app, win_id, text, app.snippets[idx].send_enter, mux, now_ns)
             }
         }
         .Files(idx) => {
@@ -4461,8 +4461,8 @@ priv fn bt_exec_action(
                 bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             }
         }
-        .SaveSession => bt_save_session(mut app, win_id),
-        .SaveSnippet => bt_save_snippet(mut app, win_id),
+        .SaveSession => bt_edit_session(mut app, win_id, .None),
+        .SaveSnippet => bt_edit_snippet(mut app, win_id, .None),
         .EditFile => bt_edit_file(mut app, win_id, false, mux, now_ns),
         .EditBeside => bt_edit_file(mut app, win_id, true, mux, now_ns),
         .DeleteSession => {
@@ -4588,12 +4588,49 @@ priv fn bt_handle_msg(
             bt_close_files(mut app)
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
         }
+        .FormFocus(i) => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                if i < app.wins[wi].model.form.fields.len() { app.wins[wi].model.form.focus = i }
+                app.wins[wi].model.dirty = true
+            }
+        }
+        .FormChoose(i, n) => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                if i < app.wins[wi].model.form.fields.len() {
+                    app.wins[wi].model.form.focus = i
+                    if app.wins[wi].model.form.fields[i].kind is .Switch {
+                        let _ = app.wins[wi].model.form.press_key(ui.engine.HOST_KEY_SPACE, false, false)
+                    } else if n < app.wins[wi].model.form.fields[i].options.len() {
+                        let (value, _) = app.wins[wi].model.form.fields[i].options[n]
+                        app.wins[wi].model.form.fields[i].value = value.clone()
+                    }
+                    bt_form_changed(mut app.wins[wi].model.form)
+                    app.wins[wi].model.dirty = true
+                }
+            }
+        }
+        .FormNext(i) => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                if i < app.wins[wi].model.form.fields.len() {
+                    app.wins[wi].model.form.focus = i
+                    app.wins[wi].model.form.fields[i].turn(false)
+                    bt_form_changed(mut app.wins[wi].model.form)
+                    app.wins[wi].model.dirty = true
+                }
+            }
+        }
+        .FormPress(n) => bt_form_press(mut app, win_id, n, mux, now_ns),
+        .FormCancel => bt_form_cancel(mut app, win_id),
         .FilesRow(row) => {
             if !app.browsers.is_empty() {
                 let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                     app.wins[wi].sh.clipboard_read() ?? ""
                 } else {
                     ""
+                }
+                if bt_file_form(app, row, clipboard) is .Some(form) {
+                    bt_open_form(mut app, win_id, form.clone())
+                    return
                 }
                 let notice: str = bt_browser_pick(mut app.browsers[0u64], row, clipboard, bt_downloads_dir(), bt_edit_folder())
                 bt_show_files(mut app, win_id, notice)
@@ -5155,7 +5192,7 @@ priv fn bt_handle_overlay_event(
                         return
                     }
                     .Paste => {
-                        if (app.wins[wi].model.overlay is BtOverlay.Palette { .. }) || (app.wins[wi].model.overlay is BtOverlay.Home { .. }) {
+                        if !(app.wins[wi].model.overlay is BtOverlay.Settings { .. } | BtOverlay.Confirm { .. }) {
                             bt_exec_action(mut app, win_id, BtAction.Paste, mux, now_ns)
                             return
                         }
@@ -5258,6 +5295,18 @@ priv fn bt_handle_overlay_event(
             } else if no_chord && ev.a == ui.engine.HOST_KEY_SPACE {
                 bt_home_edit(mut app.wins[wi], " ", false)
             }
+        } else if app.wins[wi].model.overlay is BtOverlay.Form {
+            let again: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
+            if again && ev.a == ui.engine.HOST_KEY_ENTER { return }
+            if mods.alt || mods.super_key { return }
+            if mods.ctrl && ev.a == ui.engine.HOST_KEY_SPACE { return }
+            let done: BtFormDone = app.wins[wi].model.form.press_key(ev.a, mods.shift, mods.ctrl)
+            app.wins[wi].model.dirty = true
+            match done {
+                .Nothing => bt_form_changed(mut app.wins[wi].model.form),
+                .Cancel => bt_handle_msg(mut app, win_id, BtMsg.FormCancel, mux, now_ns),
+                .Press(n) => bt_handle_msg(mut app, win_id, BtMsg.FormPress(n), mux, now_ns),
+            }
         } else if app.wins[wi].model.overlay is BtOverlay.Settings { .. } {
             if ev.a == ui.engine.HOST_KEY_ESCAPE {
                 app.wins[wi].model.overlay = BtOverlay.None
@@ -5272,7 +5321,7 @@ priv fn bt_handle_overlay_event(
         }
         return
     }
-    if ev.kind == ui.engine.EV_TEXT && ((app.wins[wi].model.overlay is BtOverlay.Palette { .. }) || (app.wins[wi].model.overlay is BtOverlay.Home { .. })) {
+    if ev.kind == ui.engine.EV_TEXT && ((app.wins[wi].model.overlay is BtOverlay.Palette { .. }) || (app.wins[wi].model.overlay is BtOverlay.Home { .. }) || (app.wins[wi].model.overlay is BtOverlay.Form)) {
         let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
         if !mods.ctrl && !mods.super_key
             && ev.b >= 32i32 && ev.b != 127i32
@@ -5283,6 +5332,10 @@ priv fn bt_handle_overlay_event(
             let typed: str = std.text.from_scalar(ev.b.to_u32())
             if app.wins[wi].model.overlay is BtOverlay.Home { .. } {
                 bt_home_edit(mut app.wins[wi], typed, false)
+            } else if app.wins[wi].model.overlay is BtOverlay.Form {
+                // The space comes as a key too, where it also changes a switch.
+                if typed != " " { app.wins[wi].model.form.type_in(typed) }
+                app.wins[wi].model.dirty = true
             } else {
                 bt_palette_append(mut app.wins[wi], typed)
             }
@@ -5291,6 +5344,10 @@ priv fn bt_handle_overlay_event(
     }
     if ev.kind == ui.engine.EV_COMMIT && (app.wins[wi].model.overlay is BtOverlay.Palette { .. }) && ime_text.len() > 0u64 {
         bt_palette_append(mut app.wins[wi], ime_text)
+    }
+    if ev.kind == ui.engine.EV_COMMIT && (app.wins[wi].model.overlay is BtOverlay.Form) && ime_text.len() > 0u64 {
+        app.wins[wi].model.form.type_in(ime_text)
+        app.wins[wi].model.dirty = true
     }
     if ev.kind == ui.engine.EV_COMMIT && (app.wins[wi].model.overlay is BtOverlay.Home { .. }) && ime_text.len() > 0u64 {
         bt_home_edit(mut app.wins[wi], ime_text, false)
@@ -6239,12 +6296,7 @@ priv fn bt_count_tunnels(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, tun
             }
             app.tunnel_check_ns = now_ns + BT_TUNNEL_CHECK_NS
             let label: str = shell.label.clone()
-            let spec: str = ""
-            for i in 1u64..shell.args.len() {
-                if shell.args[i - 1u64] == "-L" {
-                    spec = shell.args[i].clone()
-                }
-            }
+            let spec: str = if shell.args.len() > 2u64 { shell.args[2u64].clone() } else { "" }
             let .Some(forward) = tunnel.parse(spec) else { continue }
             let next: str = bt_tunnel_title(label, forward.connections() ?? 0u64)
             for t in 0u64..app.wins[wi].model.ws.tabs.len() {
@@ -6296,6 +6348,11 @@ priv fn bt_watch_panes(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.
     for item in due {
         bt_reopen_pane(mut app, item.0, item.1, mux, now_ns)
     }
+}
+
+priv fn bt_any_ssh(app: BtApp) -> bool {
+    for w in app.wins { for p in w.model.panes { if p.program == "ssh" && p.running { return true } } }
+    false
 }
 
 priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
@@ -6559,7 +6616,9 @@ priv fn bt_run_app_inner(
         if app.tunnel_check_ns > 0u64 && wait_ms > BT_TUNNEL_CHECK_NS / 1000000u64 {
             wait_ms = BT_TUNNEL_CHECK_NS / 1000000u64
         }
-        if !app.dials.is_empty() && wait_ms > BT_AGENT_WAIT_MS {
+        // An SSH terminal may have a question about its server's key.
+        if wait_ms > 300u64 && bt_any_ssh(app) { wait_ms = 300u64 }
+        if (!app.dials.is_empty() || !app.tests.is_empty()) && wait_ms > BT_AGENT_WAIT_MS {
             wait_ms = BT_AGENT_WAIT_MS
         }
         if bt_files_busy(app) && wait_ms > BT_TRANSFER_WAIT_MS {
@@ -6612,6 +6671,8 @@ priv fn bt_run_app_inner(
         bt_tick_windows(mut app, mux, post_ns)
         bt_watch_panes(mut app, mux, post_ns)
         bt_count_tunnels(mut app, post_ns)
+        bt_test_turn(mut app, post_ns)
+        bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
         if !app.icon_set {
             app.icon_set = bt_set_icon()
@@ -6885,9 +6946,20 @@ priv fn bt_local_mode(shells: [winshells.Shell], shell: Option<u64>, command: st
     DmMode.Local { command: command.clone() }
 }
 
+/// The launch target of a saved local session: one of the shells found here, in its folder.
+priv fn bt_local_target(s: sessions.Session, shells: [winshells.Shell]) -> Option<winshells.Shell> {
+    let wanted: str = if s.shell.starts_with("wsl") { "wsl" } else if s.shell == "bash" { "git-bash" } else { s.shell.clone() }
+    for shell in shells {
+        if shell.id == wanted || (wanted.is_empty() && shell.id == "powershell") {
+            return .Some(winshells.Shell { id: "ssh:${s.id}", label: s.name.clone(), program: shell.program.clone(), args: bt_local_args(s.shell, shell.args.view_of(), s.cwd, s.startup_command) })
+        }
+    }
+    .None
+}
+
 /// Appends the SSH sessions saved by the Rust ams-term as launch targets, favourites first.
 /// The file is only read; a missing or unreadable one adds nothing.
-priv fn bt_add_saved_sessions(mut shells: Vec<winshells.Shell>, mut remote: Vec<sessions.Session>) needs { std.sys.Env, std.sys.Fs, std.Log } {
+priv fn bt_add_saved_sessions(mut shells: Vec<winshells.Shell>, mut remote: Vec<sessions.Session>) needs { std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
     let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
     if appdata.is_empty() {
         return
@@ -6902,14 +6974,13 @@ priv fn bt_add_saved_sessions(mut shells: Vec<winshells.Shell>, mut remote: Vec<
             []
         }
     }
-    let root: str = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
-    let program: str = "${root}\\System32\\OpenSSH\\ssh.exe"
+    let program: str = bt_ssh_program()
     for favorite in [true, false] {
         for session in saved {
             if session.favorite != favorite {
                 continue
             }
-            if bt_ssh_target(session, program) is .Some(shell) {
+            if (if session.protocol == "local" { bt_local_target(session, shells.view_of()) } else { bt_ssh_target(session, program) }) is .Some(shell) {
                 shells.push(move shell)
                 remote.push(session.clone())
             }
@@ -7035,9 +7106,14 @@ priv fn bt_home_pick(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now
     match rows[row].hit {
         .Shell(idx) => bt_exec_new_tab(mut app, win_id, .Some(idx), mux, now_ns),
         .Address(address) => {
-            let root: str = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
             let .Some(session) = sessions.from_address(address, "home") else { return }
-            let .Some(shell) = bt_ssh_target(session, "${root}\\System32\\OpenSSH\\ssh.exe") else { return }
+            // It isn't saved, so the address itself says where.
+            let shell = winshells.Shell {
+                id: "ssh:home",
+                label: session.name.clone(),
+                program: bt_ssh_program(),
+                args: ["shell", "${if session.username.is_empty() { "root" } else { session.username.clone() }}@${session.host}:${session.port}", "--ask", bt_ask_dir()],
+            }
             // A one-off launch target: it is not saved.
             app.shells.push(move shell)
             bt_exec_new_tab(mut app, win_id, .Some(app.shells.len() - 1u64), mux, now_ns)
@@ -7095,10 +7171,9 @@ priv fn bt_drop_browser(mut app: BtApp) {
 }
 
 /// Starts connecting to saved session `idx`. Returns why it failed, or `""`.
-priv fn bt_connect_browser(mut app: BtApp, idx: u64, win_id: u64) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs } {
-    let .Some(target) = sessions.target(app.sessions[idx]) else { return "This session cannot be browsed" }
+priv fn bt_connect_browser(mut app: BtApp, idx: u64, win_id: u64) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     try {
-        let proc: sftp.Process = sftp.Process.ssh_with(target.options.view_of(), target.destination)?
+        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["sftp", app.sessions[idx].id.clone(), "--ask", bt_ask_dir()])?
         try {
             app.dials.push(bt_dial(proc, win_id)?)
             ""
@@ -7260,53 +7335,25 @@ priv fn bt_copy_titles(titles: [str]) -> Vec<str> {
     out
 }
 
-/// The launch target that opens `session` with `ssh`, if it is one `ssh` can open.
-priv fn bt_ssh_target(session: sessions.Session, program: str) -> Option<winshells.Shell> {
-    let .Some(args) = sessions.ssh_args(session) else { return .None }
+/// Our own SSH client.
+priv fn bt_ssh_program() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    bt_companion("ams-term-ssh.exe") ?? "ams-term-ssh.exe"
+}
+
+/// Where the connections ask whether to trust a server's key, for this window to show it.
+priv fn bt_ask_dir() -> str needs { std.sys.Env } {
+    "${std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "."}\\ams-term-blood\\ask"
+}
+
+/// The launch target that opens `session`, if it is an SSH one.
+priv fn bt_ssh_target(session: sessions.Session, program: str) -> Option<winshells.Shell> needs { std.sys.Env } {
+    if session.protocol != "ssh" || session.host.trim().is_empty() { return .None }
     .Some(winshells.Shell {
         id: "ssh:${session.id}",
         label: session.name.clone(),
         program: program.clone(),
-        args: move args,
+        args: ["shell", session.id.clone(), "--ask", bt_ask_dir()],
     })
-}
-
-/// Saves the address on the clipboard as a session and offers it at once.
-priv fn bt_save_session(mut app: BtApp, win_id: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        app.wins[wi].sh.clipboard_read() ?? ""
-    } else {
-        ""
-    }
-    bt_drop_browser(mut app)
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    let parsed: Option<sessions.Session> = sessions.from_address(clipboard, "bl${std.sys.Clock.now()}")
-    let notice: str = match move parsed {
-        .None => "Copy an address first: user@host or user@host:port",
-        .Some(session) => {
-            let folder: str = "${appdata}\\amstech\\ams-term\\config"
-            let why: str = if appdata.is_empty() {
-                "APPDATA is not set"
-            } else {
-                // Missing on a machine that never ran the Rust app; a failure shows on writing.
-                try { std.sys.Fs.make_dir_all(folder)? } catch { _ => {} }
-                bt_append_session("${folder}\\sessions.toml", session)
-            }
-            if why.is_empty() {
-                let root: str = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
-                if bt_ssh_target(session, "${root}\\System32\\OpenSSH\\ssh.exe") is .Some(shell) {
-                    app.shells.push(move shell)
-                    app.sessions.push(session.clone())
-                }
-                bt_refresh_targets(mut app)
-                "Saved ${session.name}. Close ams-term (Rust) before saving, or it may overwrite it."
-            } else {
-                why
-            }
-        }
-    }
-    // Shown as a one-row palette: there is nothing to browse.
-    bt_show_notice(mut app, win_id, notice)
 }
 
 /// Until this app has its own config file, take the look chosen in the Rust ams-term.
@@ -7439,7 +7486,7 @@ priv fn bt_backup_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost, std.s
 }
 
 /// Step 9 chooses the copy, step 10 confirms.
-priv fn bt_backup_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log } {
+priv fn bt_backup_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
     let step: u8 = app.delete_step
     app.delete_step = 0u8
     let list: Vec<(str, str)> = bt_backup_list(bt_config_folder())
@@ -7466,7 +7513,7 @@ priv fn bt_backup_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
 }
 
 /// Reads `sessions.toml` again, for the palette, Home and every sidebar.
-priv fn bt_reload_sessions(mut app: BtApp) needs { std.sys.Env, std.sys.Fs, std.Log } {
+priv fn bt_reload_sessions(mut app: BtApp) needs { std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
     app.shells.retain { x => !x.id.starts_with("ssh:") }
     app.sessions.retain { _ => false }
     bt_add_saved_sessions(mut app.shells, mut app.sessions)
@@ -7482,7 +7529,7 @@ priv fn bt_config_file(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
 
 /// A row of the "manage sessions" palette. Row 0 is always a header. Step 1 chooses a session,
 /// step 2 what to do with it, step 3 confirms deleting it.
-priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.Log } {
+priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process, std.sys.Clock } {
     let step: u8 = app.delete_step
     app.delete_step = 0u8
     if step >= 4u8 {
@@ -7498,8 +7545,8 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
         let star: str = if app.sessions[app.delete_pick].favorite { "Remove from favorites" } else { "Add to favorites" }
         bt_manage_show(mut app, win_id, 2u8, [
             session_name,
-            "Rename to the name on the clipboard",
-            "Change address to the one on the clipboard",
+            "Edit...",
+            "Make a copy",
             star.clone(),
             "Delete...",
             "Cancel",
@@ -7512,20 +7559,20 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
     let id: str = app.sessions[app.delete_pick].id.clone()
     let name: str = app.sessions[app.delete_pick].name.clone()
     let favorite: bool = app.sessions[app.delete_pick].favorite
-    let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        bt_browser_clip(app.wins[wi].sh.clipboard_read() ?? "")
-    } else {
-        ""
-    }
     let change: BtSessionChange = if step == 2u8 {
         if row == 1u64 {
-            if clipboard.is_empty() {
-                bt_show_notice(mut app, win_id, "Copy the new name first")
-                return
-            }
-            BtSessionChange.Rename(clipboard.clone())
+            let pick: u64 = app.delete_pick
+            bt_edit_session(mut app, win_id, .Some(pick))
+            return
         } else if row == 2u64 {
-            BtSessionChange.Address(clipboard.clone())
+            // Without its password, which stays with the first one.
+            let copy: sessions.Session = app.sessions[app.delete_pick].clone()
+            copy.id = "bl${std.sys.Clock.now()}"
+            copy.name = "$name (copy)"
+            let why: str = bt_put_session(bt_config_file("sessions.toml"), copy)
+            bt_reload_sessions(mut app)
+            bt_show_notice(mut app, win_id, if why.is_empty() { "Saved $name (copy)" } else { why })
+            return
         } else if row == 3u64 {
             BtSessionChange.Favorite(!favorite)
         } else if row == 4u64 {
@@ -7544,6 +7591,8 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
         return
     }
     let why: str = bt_change_session(bt_config_file("sessions.toml"), id, change)
+    // Its password goes with it.
+    if why.is_empty() && change is .Delete { let _ = bt_secret("delete", id, "") }
     if why.is_empty() {
         bt_reload_sessions(mut app)
     }
@@ -7551,7 +7600,7 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
 }
 
 /// The same three steps for snippets: 4 chooses, 5 acts, 6 confirms deleting.
-priv fn bt_manage_snippet(mut app: BtApp, win_id: u64, step: u8, row: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log } {
+priv fn bt_manage_snippet(mut app: BtApp, win_id: u64, step: u8, row: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Clock, sftp.WinPipeSys } {
     if step == 4u8 {
         if row == 0u64 || row > app.snippets.len() {
             return
@@ -7568,29 +7617,21 @@ priv fn bt_manage_snippet(mut app: BtApp, win_id: u64, step: u8, row: u64) needs
         let run: str = if enter { "Paste only, without running it" } else { "Run it as soon as it is pasted" }
         bt_manage_show(mut app, win_id, 5u8, [
             name.clone(),
-            "Rename to the name on the clipboard",
-            "Change command to the one on the clipboard",
+            "Edit...",
             run.clone(),
             "Delete...",
             "Cancel",
         ])
         return
     }
-    let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        (app.wins[wi].sh.clipboard_read() ?? "").trim().clone()
-    } else {
-        ""
-    }
     let change: BtSnippetChange = if step == 5u8 {
-        if row == 1u64 || row == 2u64 {
-            if clipboard.is_empty() || clipboard.contains("\n") {
-                bt_show_notice(mut app, win_id, if row == 1u64 { "Copy the new name first" } else { "Copy a one-line command first" })
-                return
-            }
-            if row == 1u64 { BtSnippetChange.Rename(clipboard.clone()) } else { BtSnippetChange.Command(clipboard.clone()) }
-        } else if row == 3u64 {
+        if row == 1u64 {
+            let pick: u64 = app.delete_pick
+            bt_edit_snippet(mut app, win_id, .Some(pick))
+            return
+        } else if row == 2u64 {
             BtSnippetChange.SendEnter(!enter)
-        } else if row == 4u64 {
+        } else if row == 3u64 {
             bt_manage_show(mut app, win_id, 6u8, [
                 "Delete ${bt_short_path(name, 18u64)}? (backup kept)",
                 "No, keep it",
@@ -7619,36 +7660,6 @@ priv fn bt_manage_show(mut app: BtApp, win_id: u64, step: u8, move rows: Vec<str
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         bt_open_palette(mut app.wins[wi], app.keymap)
     }
-}
-
-/// Saves the command on the clipboard as a snippet and offers it at once.
-priv fn bt_save_snippet(mut app: BtApp, win_id: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.Log } {
-    let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        app.wins[wi].sh.clipboard_read() ?? ""
-    } else {
-        ""
-    }
-    bt_drop_browser(mut app)
-    let command: str = clipboard.trim().clone()
-    if command.is_empty() || command.contains("\n") {
-        bt_show_notice(mut app, win_id, "Copy a one-line command first")
-        return
-    }
-    let name: str = ch_truncate_utf8(command, 40u64)
-    let snippet = snippets.Snippet {
-        id: "bl${std.sys.Clock.now()}",
-        name: name.clone(),
-        category: "Saved",
-        command: command.clone(),
-        send_enter: false,
-        description: "",
-    }
-    let why: str = bt_append_snippet(bt_config_file("snippets.toml"), move snippet)
-    if why.is_empty() {
-        app.snippets = bt_load_snippets()
-        app.keymap.snippet_titles = bt_snippet_titles(app.snippets.view_of())
-    }
-    bt_show_notice(mut app, win_id, if why.is_empty() { "Saved snippet ${name}" } else { why })
 }
 
 /// `name`, a program of ours: beside this program, else where `install.ps1` puts it.
@@ -7744,30 +7755,6 @@ priv fn bt_pick_show(mut app: BtApp, win_id: u64, dir: str, notice: str) needs {
     }
 }
 
-/// Offers the sessions to open the tunnel written on the clipboard through.
-priv fn bt_choose_tunnel(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
-    let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        app.wins[wi].sh.clipboard_read() ?? ""
-    } else {
-        ""
-    }
-    bt_drop_browser(mut app)
-    let .Some(forward) = tunnel.parse(clipboard) else {
-        bt_show_notice(mut app, win_id, "Copy the ports first: 8080:80 for the server itself, or 8080:db.lan:5432 for a machine behind it")
-        return
-    }
-    if app.sessions.is_empty() {
-        bt_show_notice(mut app, win_id, "Save an SSH session first")
-        return
-    }
-    app.tunnel_spec = forward.spec()
-    let rows: Vec<str> = ["${forward.local_port} to ${bt_short_path(forward.host, 16u64)}:${forward.port} through:"]
-    for session in app.sessions {
-        rows.push(session.name.clone())
-    }
-    bt_manage_show(mut app, win_id, 7u8, move rows)
-}
-
 /// Opens the tunnel in a tab of its own: a password can be typed there, errors show, and closing
 /// it ends the tunnel.
 priv fn bt_open_tunnel(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
@@ -7776,11 +7763,8 @@ priv fn bt_open_tunnel(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, n
         return
     }
     let .Some(forward) = tunnel.parse(app.tunnel_spec) else { return }
-    let .Some(target) = sessions.target(app.sessions[row - 1u64]) else { return }
-    let .Some(args) = tunnel.ssh_args(forward, target.options.view_of(), target.destination) else { return }
-    let root: str = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
     let label: str = "Tunnel ${forward.local_port} > ${bt_short_path(forward.host, 16u64)}:${forward.port}"
-    app.shells.push(winshells.Shell { id: "tunnel", label, program: "${root}\\System32\\OpenSSH\\ssh.exe", args: move args })
+    app.shells.push(winshells.Shell { id: "tunnel", label, program: bt_ssh_program(), args: ["tunnel", app.sessions[row - 1u64].id.clone(), forward.spec(), "--ask", bt_ask_dir()] })
     bt_leave_home(mut app, win_id)
     bt_exec_new_tab(mut app, win_id, .Some(app.shells.len() - 1u64), mux, now_ns)
     try { let _ = app.shells.pop()? } catch { _ => {} }

@@ -1,0 +1,468 @@
+/// What the forms do: sessions, snippets, tunnels, names in the file panel, and the questions about
+/// the keys of servers.
+namespace amsterm
+
+/// A connection being tried from the form of a session.
+priv struct BtTest {
+    proc: sftp.Process,
+    who: str,
+    began_ns: u64,
+}
+
+/// How often the questions of `ams-term-ssh` are looked for.
+priv const BT_ASK_NS: u64 = 300000000u64
+/// A question that nobody waits for any more.
+priv const BT_ASK_OLD_NS: u64 = 600000000000u64
+
+priv fn bt_open_form(mut app: BtApp, win_id: u64, move form: BtForm) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    bt_clear_pending_clipboard_if_overlay(mut app, wi)
+    form.settle()
+    app.wins[wi].model.form = move form
+    app.wins[wi].model.overlay = BtOverlay.Form
+    app.wins[wi].model.dirty = true
+}
+
+/// Takes the form away; the one it covered comes back.
+priv fn bt_close_form(mut app: BtApp, wi: u64) {
+    app.wins[wi].model.form = bt_no_form()
+    app.wins[wi].model.overlay = BtOverlay.None
+    app.wins[wi].model.dirty = true
+    if !app.under.is_empty() {
+        try {
+            app.wins[wi].model.form = app.under.pop()?
+            app.wins[wi].model.overlay = BtOverlay.Form
+        } catch { _ => {} }
+    }
+}
+
+priv fn bt_form_say(mut app: BtApp, wi: u64, message: str, good: bool, busy: bool) {
+    app.wins[wi].model.form.message = message.clone()
+    app.wins[wi].model.form.good = good
+    app.wins[wi].model.form.busy = busy
+    app.wins[wi].model.dirty = true
+}
+
+/// Asks our SSH client about the secret of a session, which only it touches: `set`, `has` or
+/// `delete`. Whether it said yes.
+priv fn bt_secret(what: str, id: str, secret: str) -> bool needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    try {
+        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["secret", what.clone(), id.clone()])?
+        let said = std.bytes.Bytes.new()
+        provide { sftp.Stream.Process(proc) } {
+            let _ = try {
+                if what == "set" { sftp.Stream.write_all(std.bytes.of_str("$secret\n"))? }
+                while sftp.Stream.read_some(mut said)? > 0u64 {}
+                true
+            } catch { _ => false }
+        }
+        proc.close()
+        std.text.from_utf8_lossy(said.view_of()).trim() == "yes"
+    } catch { _ => false }
+}
+
+/// The private keys in `~/.ssh`: name and path.
+priv fn bt_found_keys() -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    let dir: str = "${std.sys.Env.var_non_empty("USERPROFILE") ?? ""}\\.ssh"
+    let list: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => return out }
+    for e in list {
+        let name: str = e.name.clone()
+        if name.ends_with(".pub") || name.starts_with("known_hosts") || name == "config" || name.starts_with("authorized_keys") { continue }
+        let path: str = "$dir\\$name"
+        let start: str = try { std.sys.Fs.read_text(path)? } catch { _ => continue }
+        if start.starts_with("-----BEGIN") && start.contains("PRIVATE KEY-----") { out.push((name, path)) }
+        if out.len() >= 12u64 { break }
+    }
+    out
+}
+
+/// Opens the form of session `idx`, or of a new one. An address on the clipboard fills the new one.
+priv fn bt_edit_session(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    bt_drop_browser(mut app)
+    let s: sessions.Session = sessions.Session { id: "bl${std.sys.Clock.now()}" }
+    if idx is .Some(i) {
+        if i >= app.sessions.len() { return }
+        s = app.sessions[i].clone()
+    } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        let clip: str = app.wins[wi].sh.clipboard_read() ?? ""
+        // Any word reads as a host, so only what looks like an address counts.
+        if clip.len() < 256u64 && clip.contains("@") {
+            if sessions.from_address(clip, s.id) is .Some(found) { s = found.clone() }
+        }
+    }
+    let others: Vec<str> = []
+    for o in app.sessions { if o.id != s.id && o.protocol == "ssh" { others.push(o.name.clone()) } }
+    let has: bool = idx.is_some() && bt_secret("has", s.id, "")
+    bt_open_form(mut app, win_id, bt_session_form(s, idx.is_none(), bt_found_keys().view_of(), others.view_of(), has))
+}
+
+/// What the form for session `id` says, checked. As an error, what is wrong.
+priv fn bt_form_session(app: BtApp, wi: u64, id: str) -> std.Result<sessions.Session, str> needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let before: sessions.Session = sessions.Session { id: id.clone() }
+    for s in app.sessions { if s.id == id { before = s.clone() } }
+    let s: sessions.Session = match bt_session_of(app.wins[wi].model.form, before) {
+        .Ok(v) => v.clone(),
+        .Err(why) => return .Err(why.clone()),
+    }
+    if s.protocol == "local" { return .Ok(s) }
+    if s.auth_method == "key_file" {
+        let path: str = s.key_path.clone()
+        if path.starts_with("~") { path = "${std.sys.Env.var_non_empty("USERPROFILE") ?? ""}${path[1u64..path.len()]}" }
+        if !bt_is_file(path) { return .Err("Key file not found: ${s.key_path}") }
+    }
+    if s.auth_method == "password" && app.wins[wi].model.form.text("password").is_empty() && !bt_secret("has", id, "") {
+        return .Err("Enter a password, or switch authentication to Auto or Private key")
+    }
+    .Ok(s)
+}
+
+priv fn bt_form_secret(f: BtForm) -> str { if f.text("auth") == "key_file" { f.text("passphrase") } else { f.text("password") } }
+
+/// Tries the session in the form, saving nothing.
+priv fn bt_test_start(mut app: BtApp, wi: u64, s: sessions.Session) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    bt_test_stop(mut app)
+    let secret: str = bt_form_secret(app.wins[wi].model.form)
+    // The client reads the sessions from a file: a copy with this one as it is in the form.
+    let draft: str = "${bt_ask_dir()}\\draft-${std.sys.Clock.now()}.toml"
+    let why: str = try {
+        std.sys.Fs.make_dir_all(bt_ask_dir())?
+        let old: str = try { std.sys.Fs.read_text(bt_config_file("sessions.toml"))? } catch { _ => "" }
+        std.sys.Fs.write(draft, std.bytes.of_str(sessions.put(old, s)?))?
+        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["test", s.id.clone(), "--sessions", draft, "--secret-in", "--ask", bt_ask_dir()])?
+        provide { sftp.Stream.Process(proc) } { sftp.Stream.write_all(std.bytes.of_str("$secret\n"))? }
+        app.tests.push(BtTest { proc, who: "${s.username}@${s.host}", began_ns: std.sys.Clock.now() })
+        ""
+    } catch {
+        sessions.Invalid { message } => message.clone(),
+        _ => "The test could not start",
+    }
+    if why.is_empty() { bt_form_say(mut app, wi, "Connecting...", true, true) } else { bt_form_say(mut app, wi, why, false, false) }
+}
+
+priv fn bt_test_stop(mut app: BtApp) needs { sftp.WinPipeSys } {
+    while !app.tests.is_empty() {
+        app.tests[0u64].proc.abort()
+        app.tests.truncate(0u64)
+    }
+}
+
+/// Shows how the test ended.
+priv fn bt_test_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Env } {
+    if app.tests.is_empty() { return }
+    let proc: sftp.Process = app.tests[0u64].proc
+    let said: str = try {
+        provide { sftp.Stream.Process(proc) } {
+            if !sftp.Stream.ready()? { return }
+            let text = std.bytes.Bytes.new()
+            let _ = sftp.Stream.read_some(mut text)?
+            std.text.from_utf8_lossy(text.view_of()).trim().clone()
+        }
+    } catch { _ => "" }
+    let good: bool = said == "ok"
+    let ms: u64 = (now_ns - app.tests[0u64].began_ns) / 1000000u64
+    let who: str = app.tests[0u64].who.clone()
+    let why: str = if good { "" } else { proc.diagnostics().replace("ams-term: ", "") }
+    proc.close()
+    app.tests.truncate(0u64)
+    let _ = try {
+        for e in std.sys.Fs.list(bt_ask_dir())? { if e.name.starts_with("draft-") { std.sys.Fs.remove("${bt_ask_dir()}\\${e.name}")? } }
+        true
+    } catch { _ => false }
+    let message: str = if good { "Connected as $who in $ms ms" } else if why.is_empty() { "$who: the connection failed" } else { why }
+    for i in 0u64..app.under.len() {
+        if app.under[i].busy {
+            app.under[i].message = message.clone()
+            app.under[i].good = good
+            app.under[i].busy = false
+        }
+    }
+    for wi in 0u64..app.wins.len() { if app.wins[wi].model.form.busy { bt_form_say(mut app, wi, message, good, false) } }
+}
+
+/// Shows the questions that the connections leave about the keys of servers, one at a time.
+priv fn bt_ask_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+    if now_ns < app.ask_ns { return }
+    app.ask_ns = now_ns + BT_ASK_NS
+    let dir: str = bt_ask_dir()
+    for wi in 0u64..app.wins.len() {
+        let file: str = match app.wins[wi].model.form.purpose { .Trust { file } => file.clone(), _ => "" }
+        if file.is_empty() { continue }
+        // Answered in the terminal, or its connection ended.
+        let waits: bool = try { std.sys.Fs.exists("$file.ask")? } catch { _ => false }
+        if !waits { bt_close_form(mut app, wi) }
+        return
+    }
+    let list: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => return }
+    for e in list {
+        if !e.name.ends_with(".ask") { continue }
+        let file: str = "$dir\\${e.name[0u64..e.name.len() - 4u64]}"
+        let asked: Option<i64> = bt_ask_time(e.name)
+        let old: bool = match asked { .Some(t) => t.to_u64() > now_ns + BT_ASK_OLD_NS || now_ns > t.to_u64() + BT_ASK_OLD_NS, .None => true }
+        let answered: bool = try { std.sys.Fs.exists("$file.yes")? || std.sys.Fs.exists("$file.no")? } catch { _ => false }
+        if old || answered {
+            if old { for end in ["ask", "yes", "no"] { let _ = try { std.sys.Fs.remove("$file.$end")?; true } catch { _ => false } } }
+            continue
+        }
+        let text: str = try { std.sys.Fs.read_text("$file.ask")? } catch { _ => continue }
+        let .Some(form) = bt_trust_form(file, text) else { continue }
+        let win_id: u64 = if bt_find_win_idx(app.wins.view_of(), app.focused_win_id).is_some() { app.focused_win_id } else { app.wins[0u64].model.win_id }
+        let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        // Whatever was being filled waits under it.
+        if app.wins[wi].model.overlay is BtOverlay.Form { app.under.push(std.mem.replace(mut app.wins[wi].model.form, bt_no_form())) }
+        bt_open_form(mut app, win_id, form.clone())
+        return
+    }
+}
+
+/// When a question was asked: the number before the dash in its name, in nanoseconds.
+priv fn bt_ask_time(name: str) -> Option<i64> {
+    let n: i64 = 0i64
+    let i: u64 = 0u64
+    while i < name.len() && name.byte(i) >= 48u8 && name.byte(i) <= 57u8 && i < 18u64 {
+        n = n * 10i64 + (name.byte(i) - 48u8).to_i64()
+        i += 1u64
+    }
+    if i == 0u64 || i >= name.len() || name.byte(i) != 45u8 { .None } else { .Some(n) }
+}
+
+priv fn bt_form_cancel(mut app: BtApp, win_id: u64) needs { sftp.WinPipeSys, std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.form.purpose is .Trust { file } {
+        let _ = try { std.sys.Fs.write("$file.no", std.bytes.of_str(""))?; true } catch { _ => false }
+    }
+    if app.wins[wi].model.form.busy { bt_test_stop(mut app) }
+    bt_close_form(mut app, wi)
+}
+
+/// Button `n` of the form.
+priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.form.busy && n != 0u64 { return }
+    let purpose: BtFormFor = app.wins[wi].model.form.purpose.clone()
+    match purpose {
+        .None => {},
+        .Trust { file } => {
+            let done: bool = try { std.sys.Fs.write("$file.yes", std.bytes.of_str(""))?; true } catch { _ => false }
+            if done { bt_close_form(mut app, wi) } else { bt_form_say(mut app, wi, "The answer could not be given", false, false) }
+        },
+        .Session { id } => {
+            let s: sessions.Session = match bt_form_session(app, wi, id) {
+                .Ok(v) => v.clone(),
+                .Err(why) => {
+                    bt_form_say(mut app, wi, why, false, false)
+                    return
+                },
+            }
+            if n == 2u64 {
+                bt_test_start(mut app, wi, s)
+                return
+            }
+            bt_test_stop(mut app)
+            let why: str = bt_put_session(bt_config_file("sessions.toml"), s)
+            let secret: str = bt_form_secret(app.wins[wi].model.form)
+            if why.is_empty() && !secret.is_empty() && !bt_secret("set", s.id, secret) { why = "The session is saved, but Windows did not keep the password" }
+            bt_reload_sessions(mut app)
+            if !why.is_empty() {
+                bt_form_say(mut app, wi, why, false, false)
+                return
+            }
+            bt_close_form(mut app, wi)
+            if n == 1u64 {
+                bt_set_toast(mut app, win_id, "Session saved", now_ns)
+                return
+            }
+            for i in 0u64..app.shells.len() {
+                if app.shells[i].id == "ssh:${s.id}" {
+                    bt_exec_action(mut app, win_id, BtAction.NewShell(i), mux, now_ns)
+                    return
+                }
+            }
+        },
+        .SnippetEdit { id } => {
+            let command: str = app.wins[wi].model.form.text("command").trim().clone()
+            if command.is_empty() {
+                bt_form_say(mut app, wi, "Write the command", false, false)
+                return
+            }
+            let name: str = app.wins[wi].model.form.text("name").trim().clone()
+            let kept = snippets.Snippet {
+                id: id.clone(),
+                name: if name.is_empty() { ch_truncate_utf8(command, 40u64) } else { name },
+                category: app.wins[wi].model.form.text("category").trim().clone(),
+                command,
+                send_enter: app.wins[wi].model.form.on("run"),
+                description: app.wins[wi].model.form.text("description").trim().clone(),
+            }
+            let why: str = bt_put_snippet(bt_config_file("snippets.toml"), move kept)
+            if !why.is_empty() {
+                bt_form_say(mut app, wi, why, false, false)
+                return
+            }
+            app.snippets = bt_load_snippets()
+            app.keymap.snippet_titles = bt_snippet_titles(app.snippets.view_of())
+            bt_close_form(mut app, wi)
+            bt_set_toast(mut app, win_id, "Snippet saved", now_ns)
+        },
+        .Snippet { n: at } => {
+            if at >= app.snippets.len() { return }
+            let values: Map<str, str> = Map.new()
+            for p in snippets.params(app.snippets[at].command) { values.insert(p.name.clone(), app.wins[wi].model.form.text(p.name)) }
+            let text: str = snippets.render(app.snippets[at].command, values)
+            let enter: bool = n == 0u64
+            bt_close_form(mut app, wi)
+            bt_send_snippet(mut app, win_id, text, enter, mux, now_ns)
+        },
+        .Tunnel => {
+            let f: BtForm = app.wins[wi].model.form.clone()
+            let spec: str = "${f.text("local").trim()}:${f.text("host").trim()}:${f.text("port").trim()}"
+            if tunnel.parse(spec).is_none() {
+                bt_form_say(mut app, wi, "Write two ports between 1 and 65535, and the machine behind the server", false, false)
+                return
+            }
+            for i in 0u64..app.sessions.len() {
+                if app.sessions[i].id == f.text("session") {
+                    app.tunnel_spec = spec.clone()
+                    bt_close_form(mut app, wi)
+                    bt_open_tunnel(mut app, win_id, i + 1u64, mux, now_ns)
+                    return
+                }
+            }
+        },
+        .FileRow { row } => {
+            let typed: str = app.wins[wi].model.form.text("value")
+            if app.browsers.is_empty() {
+                bt_close_form(mut app, wi)
+                return
+            }
+            let before: str = app.wins[wi].model.form.text("before")
+            if typed.trim().is_empty() || typed == before {
+                bt_form_say(mut app, wi, if typed.trim().is_empty() { "Write it first" } else { "It has that name already" }, false, false)
+                return
+            }
+            bt_close_form(mut app, wi)
+            let notice: str = bt_browser_pick(mut app.browsers[0u64], row, typed, bt_downloads_dir(), bt_edit_folder())
+            bt_show_files(mut app, win_id, notice)
+        },
+    }
+}
+
+/// A form with one thing to write, that remembers what it began with.
+priv fn bt_file_row_form(row: u64, title: str, label: str, value: str, hint: str, button: str) -> Option<BtForm> {
+    let hidden: BtField = bt_field("before", "", .Note, value, "")
+    hidden.shown = false
+    .Some(BtForm { purpose: .FileRow { row }, title: title.clone(), fields: [bt_field("value", label, .Text, value, hint), hidden], focus: 0u64, buttons: [button.clone()], message: "" })
+}
+
+/// The form for a row of the file panel that needs something written, if it is one of those.
+priv fn bt_file_form(app: BtApp, row: u64, clipboard: str) -> Option<BtForm> needs { std.sys.Fs } {
+    if app.browsers.is_empty() { return .None }
+    match app.browsers[0u64].view {
+        .File(i) => { if row == 3u64 && i < app.browsers[0u64].entries.len() { return bt_file_row_form(row, "Rename", "NEW NAME", app.browsers[0u64].entries[i].name, "", "Rename") } },
+        .Folder => {
+            if row == 2u64 { return bt_file_row_form(row, "New folder", "NAME", "", "In ${app.browsers[0u64].dir}", "Create") }
+            if row == 1u64 {
+                let path: str = bt_browser_clip(clipboard)
+                let f: Option<BtForm> = bt_file_row_form(row, "Upload a file", "FILE OF THIS COMPUTER", "", "C:\\folder\\file.txt", "Upload")
+                if f is .Some(form) {
+                    let g: BtForm = form.clone()
+                    if bt_is_file(path) { g.put("value", path) }
+                    return .Some(g)
+                }
+            }
+        },
+        _ => {},
+    }
+    .None
+}
+
+/// Opens the form for a snippet: `.None` for a new one, which takes a command from the clipboard.
+priv fn bt_edit_snippet(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Clock } {
+    bt_drop_browser(mut app)
+    let s = snippets.Snippet { id: "bl${std.sys.Clock.now()}", name: "", category: "Saved", command: "", send_enter: false, description: "" }
+    if idx is .Some(i) {
+        if i >= app.snippets.len() { return }
+        s = app.snippets[i].clone()
+    } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        let clip: str = (app.wins[wi].sh.clipboard_read() ?? "").trim().clone()
+        if clip.len() < 1024u64 && !clip.contains("\n") { s.command = clip }
+    }
+    bt_open_form(mut app, win_id, BtForm {
+        purpose: .SnippetEdit { id: s.id.clone() },
+        title: if idx.is_some() { "Edit ${s.name}" } else { "New snippet" },
+        fields: [
+            bt_field("name", "NAME", .Text, s.name, "The command itself"),
+            bt_field("command", "COMMAND", .Text, s.command, "systemctl restart {{service:nginx}}"),
+            bt_field("category", "CATEGORY", .Text, s.category, ""),
+            bt_field("description", "DESCRIPTION", .Text, s.description, "Optional"),
+            bt_field("run", "Run it as soon as it is pasted", .Switch, if s.send_enter { "1" } else { "" }, ""),
+            bt_field("help", "", .Note, "{{name}} asks for a value each time; {{name:usual}} offers one.", ""),
+        ],
+        focus: 0u64,
+        buttons: ["Save"],
+        message: "",
+    })
+}
+
+/// Asks for the values of snippet `n`.
+priv fn bt_ask_values(mut app: BtApp, win_id: u64, n: u64) needs { ui.WindowHost } {
+    let fields: Vec<BtField> = []
+    for p in snippets.params(app.snippets[n].command) { fields.push(bt_field(p.name, p.name, .Text, p.default_value ?? "", "")) }
+    fields.push(bt_field("command shown", "", .Note, ch_truncate_utf8(app.snippets[n].command, 300u64), ""))
+    let run: bool = app.snippets[n].send_enter
+    bt_open_form(mut app, win_id, BtForm {
+        purpose: .Snippet { n },
+        title: app.snippets[n].name.clone(),
+        fields,
+        focus: 0u64,
+        buttons: if run { ["Run", "Paste only"] } else { ["Paste and run", "Paste only"] },
+        message: "",
+    })
+}
+
+/// Types a finished snippet in the terminal with the focus.
+priv fn bt_send_snippet(mut app: BtApp, win_id: u64, text: str, enter: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Paste(text.clone()), mux, now_ns)
+    if !enter { return }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
+    let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+    let payload: std.bytes.Bytes = std.bytes.Bytes.new()
+    payload.push_str("\r")
+    bt_send_pty_bytes(mut app, mux_id, move payload, mux)
+}
+
+/// Asks for the tunnel to open. One written on the clipboard, such as 8080:db.lan:5432, fills it.
+priv fn bt_choose_tunnel(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
+    bt_drop_browser(mut app)
+    let options: Vec<(str, str)> = []
+    for s in app.sessions { if s.protocol == "ssh" { options.push((s.id.clone(), s.name.clone())) } }
+    if options.is_empty() {
+        bt_show_notice(mut app, win_id, "Save an SSH session first")
+        return
+    }
+    let clip: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].sh.clipboard_read() ?? "" } else { "" }
+    let (here, host, port) = ("", "localhost", "")
+    if tunnel.parse(clip) is .Some(f) {
+        here = "${f.local_port}"
+        host = f.host.clone()
+        port = "${f.port}"
+    }
+    let (first, _) = options[0u64]
+    let there: BtField = bt_field("port", "ITS PORT", .Text, port, "5432")
+    there.beside = true
+    bt_open_form(mut app, win_id, BtForm {
+        purpose: .Tunnel,
+        title: "Open an SSH tunnel",
+        fields: [
+            bt_choice("session", "THROUGH", first, options.view_of()),
+            bt_field("local", "PORT OF THIS COMPUTER", .Text, here, "8080"),
+            bt_field("host", "MACHINE, SEEN FROM THE SERVER", .Text, host, "localhost is the server itself"),
+            there,
+        ],
+        focus: 1u64,
+        buttons: ["Open tunnel"],
+        message: "",
+    })
+}
