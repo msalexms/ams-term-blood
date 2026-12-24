@@ -56,7 +56,7 @@ priv extern service BtIconSys {
 
 /// Opens a file with the program that the system has for it.
 priv fn bt_open_outside(path: str) -> bool needs { BtIconSys, std.sys.Process } {
-    if !bt_windows() {
+    if std.os.target() != .Windows {
         let cmd: std.sys.Command = std.sys.command("xdg-open")
         std.sys.arg(mut cmd, path.clone())
         return try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
@@ -66,7 +66,7 @@ priv fn bt_open_outside(path: str) -> bool needs { BtIconSys, std.sys.Process } 
 
 /// Whether it is done: there must be a window in front. It holds for the ones opened later.
 priv fn bt_set_icon() -> bool needs { BtIconSys } {
-    if !bt_windows() { return true }
+    if std.os.target() != .Windows { return true }
     let window: u64 = BtIconSys.active_window()
     if window == 0u64 {
         return false

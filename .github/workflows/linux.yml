@@ -25,7 +25,9 @@ jobs:
         run: python3 build.py check
       - name: Test
         if: "!cancelled()"
-        run: python3 build.py test
+        run: |
+          sudo apt-get install -yqq --no-install-recommends openssh-sftp-server
+          python3 build.py test
       - name: Build
         id: build
         if: "!cancelled()"

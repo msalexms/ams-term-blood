@@ -1,7 +1,7 @@
 namespace amsterm
 
 /// The OpenSSH server Git for Windows ships; the test is skipped without it.
-priv const BT_SFTP_SERVER: str = "C:\\Program Files\\Git\\usr\\lib\\ssh\\sftp-server.exe"
+priv fn bt_sftp_server() -> str { if std.os.target() is .Windows { "C:\\Program Files\\Git\\usr\\lib\\ssh\\sftp-server.exe" } else { "/usr/lib/openssh/sftp-server" } }
 
 /// Runs the work under way to its end and returns what is said then.
 priv fn bt_browser_wait(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs } {
@@ -30,7 +30,7 @@ priv fn bt_names(b: BtBrowser) -> str {
 }
 
 priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
-    let b = bt_browser_start(bt_dial(sftp.Process.spawn(BT_SFTP_SERVER, [])?, 1u64)?)?
+    let b = bt_browser_start(bt_dial(sftp.Process.spawn(bt_sftp_server(), [])?, 1u64)?)?
     let home: str = b.dir.clone()
     assert bt_browser_go(mut b, remote) == ""
     // Folders come first.
@@ -57,10 +57,10 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     assert bt_browser_change(mut b, .Folder(sftp.join(b.dir, "up"))) == ""
     assert bt_press(mut b, "up/", false, local) == ""
     let here: str = b.dir.clone()
-    assert bt_browser_upload(mut b, ["$local\\note.txt", "$local\\big.bin"]) == ""
+    assert bt_browser_upload(mut b, ["$local/note.txt", "$local/big.bin"]) == ""
     assert bt_browser_wait(mut b) == "Uploaded 2 items"
     assert bt_names(b) == "big.bin note.txt"
-    assert bt_browser_upload(mut b, ["$local\\big.bin"]) == ""
+    assert bt_browser_upload(mut b, ["$local/big.bin"]) == ""
     let _ = bt_browser_step(mut b)
     assert bt_press(mut b, "Stop it", false, local) == "Stopped"
     let _ = bt_browser_wait(mut b)
@@ -135,8 +135,8 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     let _ = bt_browser_go(mut b, here)
 
     // Editing: the saved copy goes back; one changed on the server needs a second save.
-    assert bt_edit_fetch(mut b, 0u64, "${local}\\edit") == ""
-    assert bt_edit_fetch(mut b, 0u64, "${local}\\other") == "It is already open"
+    assert bt_edit_fetch(mut b, 0u64, "${local}/edit") == ""
+    assert bt_edit_fetch(mut b, 0u64, "${local}/other") == "It is already open"
     let copy: str = b.edits[0u64].local.clone()
     let target: str = b.edits[0u64].remote.clone()
     assert bt_edit_sync(mut b, true).is_none()
@@ -162,7 +162,7 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     }
     bt_edit_drop(mut b, 0u64)
     assert b.edits.is_empty()
-    assert !std.sys.Fs.exists("${local}\\edit")?
+    assert !std.sys.Fs.exists("${local}/edit")?
 
     // Deleting asks first.
     let _ = bt_browser_do(mut b, .Up, local)
@@ -233,25 +233,25 @@ test "sizes of files for people" {
 
 test "browser lists a real sftp-server, opens folders and downloads without overwriting" {
     provide { sftp.WinPipeSys, std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
-        if std.sys.Fs.exists(BT_SFTP_SERVER)? {
-            let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
-            let dir: str = "${temp}\\amsterm-browser-${std.sys.Clock.now()}"
-            let source: str = "${dir}\\remote"
-            let local: str = "${dir}\\local"
-            std.sys.Fs.make_dir_all("${source}\\docs")?
+        if std.sys.Fs.exists(bt_sftp_server())? {
+            let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+            let dir: str = "${temp}/amsterm-browser-${std.sys.Clock.now()}"
+            let source: str = "${dir}/remote"
+            let local: str = "${dir}/local"
+            std.sys.Fs.make_dir_all("${source}/docs")?
             std.sys.Fs.make_dir_all(local)?
-            std.sys.Fs.write("${source}\\note.txt", std.bytes.of_str("hello"))?
+            std.sys.Fs.write("${source}/note.txt", std.bytes.of_str("hello"))?
             let big = std.bytes.Bytes.new()
             for i in 0u64..700000u64 {
                 big.push_byte((i % 253u64).to_u8())
             }
-            std.sys.Fs.write("${local}\\big.bin", big.view_of().to_vec())?
+            std.sys.Fs.write("${local}/big.bin", big.view_of().to_vec())?
             // The MSYS server names `C:\x` as `/c/x`.
             let unix: str = source.replace("\\", "/")
             let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
             bt_browser_exercise("/${drive}${unix[2u64..unix.len()]}", local)?
-            assert std.sys.Fs.read_text("${local}\\note copy.txt")? == "hello"
-            let sent: Vec<u8> = std.sys.Fs.read("${source}\\docs\\big.bin")?
+            assert std.sys.Fs.read_text("${local}/note copy.txt")? == "hello"
+            let sent: Vec<u8> = std.sys.Fs.read("${source}/docs/big.bin")?
             assert std.bytes.eq(sent, big.view_of())
             // note.txt, its copy and big.bin: no `.part` left.
             assert std.sys.Fs.list(local)?.len() == 3u64
@@ -274,8 +274,8 @@ test "sidebar rows group shells and sessions and keep the session order" {
 
 test "saving a session adds to sessions.toml, keeps a backup and leaves a broken file alone" {
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
-        let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
-        let path: str = "${temp}\\amsterm-sessions-${std.sys.Clock.now()}.toml"
+        let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let path: str = "${temp}/amsterm-sessions-${std.sys.Clock.now()}.toml"
         let .Some(session) = sessions.from_address("root@example.com:2200", "t1") else {
             assert false
             return
@@ -294,8 +294,8 @@ test "saving a session adds to sessions.toml, keeps a backup and leaves a broken
 
 test "saving a snippet keeps the defaults and removing a session removes only that one" {
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
-        let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
-        let stamp: str = "${temp}\\amsterm-store-${std.sys.Clock.now()}"
+        let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let stamp: str = "${temp}/amsterm-store-${std.sys.Clock.now()}"
         let snippet_path: str = "${stamp}-snippets.toml"
         let snippet = snippets.Snippet { id: "x", name: "n", category: "Saved", command: "ls", send_enter: false, description: "" }
         assert bt_append_snippet(snippet_path, move snippet) == ""
@@ -325,14 +325,14 @@ test "the local file picker lists folders first and walks up to the drive root" 
     assert bt_local_parent_in(false, "/home") == "/"
     assert bt_local_parent_in(false, "/") == "/"
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
-        let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
-        let dir: str = "${temp}\\amsterm-pick-${std.sys.Clock.now()}"
-        std.sys.Fs.make_dir_all("${dir}\\zeta")?
-        std.sys.Fs.write("${dir}\\b.txt", std.bytes.of_str("x"))?
-        std.sys.Fs.write("${dir}\\a.txt", std.bytes.of_str("x"))?
+        let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let dir: str = "${temp}/amsterm-pick-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all("${dir}/zeta")?
+        std.sys.Fs.write("${dir}/b.txt", std.bytes.of_str("x"))?
+        std.sys.Fs.write("${dir}/a.txt", std.bytes.of_str("x"))?
         let names = bt_local_names(dir)?
         assert names.len() == 3u64
-        assert names[0u64] == "zeta\\"
+        assert names[0u64] == (if bt_windows() { "zeta\\" } else { "zeta/" })
         assert names[1u64] == "a.txt"
         std.sys.Fs.remove_tree(dir)?
     }
@@ -340,10 +340,10 @@ test "the local file picker lists folders first and walks up to the drive root" 
 
 test "snippets change one at a time and sessions go out and come back" {
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
-        let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
-        let dir: str = "${temp}\\amsterm-exchange-${std.sys.Clock.now()}"
+        let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let dir: str = "${temp}/amsterm-exchange-${std.sys.Clock.now()}"
         std.sys.Fs.make_dir_all(dir)?
-        let path: str = "${dir}\\snippets.toml"
+        let path: str = "${dir}/snippets.toml"
         let id: str = "default-disk-usage"
         assert bt_change_snippet(path, id, .Rename("Disk")) == ""
         assert bt_change_snippet(path, id, .Command("df")) == ""
@@ -358,9 +358,9 @@ test "snippets change one at a time and sessions go out and come back" {
 
         let hosts = sessions.parse_ssh_config("Host one\n User me\nHost two\n HostName 2.2.2.2\n", dir)
         assert bt_export_sessions(dir, hosts.view_of()).starts_with("Exported 2 sessions")
-        let saved: str = "${dir}\\sessions.toml"
-        assert bt_import_file(saved, "${dir}\\ams-term-sessions.json", 7u64) == "Imported 2 of 2 sessions"
-        assert bt_import_file(saved, "${dir}\\ams-term-sessions.json", 8u64).starts_with("Nothing new")
+        let saved: str = "${dir}/sessions.toml"
+        assert bt_import_file(saved, "${dir}/ams-term-sessions.json", 7u64) == "Imported 2 of 2 sessions"
+        assert bt_import_file(saved, "${dir}/ams-term-sessions.json", 8u64).starts_with("Nothing new")
         assert bt_import_file(saved, path, 9u64).starts_with("Not imported")
         assert sessions.parse(std.sys.Fs.read_text(saved)?)?.len() == 2u64
         std.sys.Fs.remove_tree(dir)?
@@ -369,21 +369,21 @@ test "snippets change one at a time and sessions go out and come back" {
 
 test "the configuration is copied once a day and a copy can be restored" {
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
-        let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
-        let dir: str = "${temp}\\amsterm-backup-${std.sys.Clock.now()}"
+        let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let dir: str = "${temp}/amsterm-backup-${std.sys.Clock.now()}"
         std.sys.Fs.make_dir_all(dir)?
-        std.sys.Fs.write("${dir}\\sessions.toml", std.bytes.of_str("first"))?
-        std.sys.Fs.write("${dir}\\settings.toml", std.bytes.of_str("agent_token = \"secret\"\n"))?
+        std.sys.Fs.write("${dir}/sessions.toml", std.bytes.of_str("first"))?
+        std.sys.Fs.write("${dir}/settings.toml", std.bytes.of_str("agent_token = \"secret\"\n"))?
         bt_backup_today(dir)
-        std.sys.Fs.write("${dir}\\sessions.toml", std.bytes.of_str("second"))?
+        std.sys.Fs.write("${dir}/sessions.toml", std.bytes.of_str("second"))?
         bt_backup_today(dir)
         let list = bt_backup_list(dir)
         assert list.len() == 1u64
-        let kept: str = std.sys.Fs.read_text("${dir}\\backups\\${list[0u64].0}\\settings.toml")?
+        let kept: str = std.sys.Fs.read_text("${dir}/backups/${list[0u64].0}/settings.toml")?
         assert !kept.contains("secret")
         assert bt_backup_restore(dir, list[0u64].0, list[0u64].1).starts_with("Restored")
-        assert std.sys.Fs.read_text("${dir}\\sessions.toml")? == "first"
-        assert std.sys.Fs.read_text("${dir}\\sessions.toml.before-restore")? == "second"
+        assert std.sys.Fs.read_text("${dir}/sessions.toml")? == "first"
+        assert std.sys.Fs.read_text("${dir}/sessions.toml.before-restore")? == "second"
         std.sys.Fs.remove_tree(dir)?
     }
 }
