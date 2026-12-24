@@ -20,3 +20,19 @@ test "settings, shared sessions and lost files have their folder" {
         }
     }
 }
+
+test "a file with secrets is replaced whole, and on Linux only its owner reads it" {
+    provide { std.sys.Host } {
+        let base: str = std.sys.Env.var_non_empty(if bt_windows() { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+        let dir: str = bt_under(base, "ams-term-private-${std.sys.Clock.now()}")
+        std.sys.Fs.make_dir_all(dir)?
+        defer { try { std.sys.Fs.remove_tree(dir)? } catch { _ => {} } }
+        let file: str = bt_under(dir, "x.json")
+        assert bt_keep_private(file, "one, longer")
+        assert bt_keep_private(file, "two")
+        assert std.sys.Fs.read_text(file)? == "two"
+        assert std.sys.Fs.list(dir)?.len() == 1u64
+        if !bt_windows() { assert std.sys.Fs.stat(file)?.mode & 0o777 == 0o600 }
+        assert !bt_keep_private(bt_under(dir, "none/x.json"), "three")
+    }
+}

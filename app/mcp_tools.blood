@@ -15,6 +15,8 @@ priv const BT_MCP_ORPHAN_NS: u64 = 300000000000u64
 priv const BT_MCP_RECENT_NS: u64 = 5000000000u64
 /// How soon the loop comes back while clients are being served.
 priv const BT_MCP_WAIT_MS: u64 = 10u64
+/// What `ams-term-ssh shell --secret-in` says when it is ready for the password.
+priv const BT_MCP_ASKS: str = "password?"
 /// The end of the output that a regular expression looks at.
 priv const BT_MCP_LOOK: u64 = 262144u64
 
@@ -48,6 +50,8 @@ priv struct BtMcpJob {
     /// When the terminal first said something, for `opening`.
     spoke_ms: u64 = 0u64,
     opening: bool = false,
+    /// The password for `opening`, until the client asks for it.
+    secret: str = "",
     runs: Vec<agent.Exec> = [],
     waits: Vec<agent.Wait> = [],
     patterns: Vec<regex.Matcher> = [],
@@ -92,30 +96,15 @@ priv fn bt_mcp_identity(settings_file: str, own: str, fresh: str) -> (u16, str) 
     if !exists {
         let kept: str = try { std.sys.Fs.read_text(own)?.trim().clone() } catch { _ => "" }
         if !kept.is_empty() { return (bt_mcp_settings("").0, move kept) }
-        let _ = bt_mcp_keep(own, fresh)
+        let _ = bt_keep_private(own, fresh)
         return (bt_mcp_settings("").0, fresh.clone())
     }
     let text: str = try { std.sys.Fs.read_text(settings_file)? } catch { _ => return (bt_mcp_settings("").0, fresh.clone()) }
     let found: (u16, str) = bt_mcp_settings(text)
     if !found.1.is_empty() { return found }
     // One that can't be understood is left alone.
-    if bt_mcp_with_token(text, fresh) is .Some(made) { let _ = bt_mcp_keep(settings_file, made) }
+    if bt_mcp_with_token(text, fresh) is .Some(made) { let _ = bt_keep_private(settings_file, made) }
     (found.0, fresh.clone())
-}
-
-/// Writes the whole of `file` or nothing.
-priv fn bt_mcp_keep(file: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let part: str = "$file.${std.sys.Clock.now()}.part"
-    try {
-        std.sys.Fs.write(part, std.bytes.of_str(text))?
-        std.sys.Fs.rename(part, file)?
-        true
-    } catch {
-        _ => {
-            try { std.sys.Fs.remove(part)? } catch { _ => {} }
-            false
-        }
-    }
 }
 
 /// Listens and publishes where. The rest of the agent access works without this, so a failure is
@@ -133,7 +122,9 @@ priv fn bt_mcp_begin(mut app: BtApp, now_ns: u64) needs { std.sys.Net, std.sys.F
         app.mcp.token = token.clone()
         app.mcp_servers.push(move server)
         let started: str = std.time.format_rfc3339(std.sys.Clock.wall())
-        std.sys.Fs.write(bt_under(bt_own_dir(), "mcp.json"), std.bytes.of_str(agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)))?
+        if !bt_keep_private(bt_under(bt_own_dir(), "mcp.json"), agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)) {
+            bt_agent_log(mut app, "MCP: its address could not be written", now_ns)
+        }
     } catch { _ => bt_agent_log(mut app, "MCP over HTTP could not start", now_ns) }
 }
 
@@ -324,10 +315,7 @@ priv fn bt_mcp_dial(mut app: BtApp, args: std.json.Value, mux: view BtMux, now_n
         app.mcp.seen[i].used_ns = now_ns
     }
     if !route.secret.is_empty() {
-        let line = std.bytes.Bytes.new()
-        line.push_str("${route.secret}\n")
-        bt_send_pty_bytes(mut app, mux_id, move line, mux)
-        // If the app connects again by itself, nobody will write that line: it has to ask.
+        // If the app connects again by itself, nobody will write the password: it has to ask.
         if app.wins[w].model.panes[p].launch is .Some(launch) {
             let plain: winshells.Shell = launch.clone()
             plain.args.retain { word => word != "--secret-in" }
@@ -337,7 +325,7 @@ priv fn bt_mcp_dial(mut app: BtApp, args: std.json.Value, mux: view BtMux, now_n
     if bt_mcp_num(args, "cols") is .Some(cols) && bt_mcp_num(args, "rows") is .Some(rows) {
         if cols >= 1u64 && cols <= 1000u64 && rows >= 1u64 && rows <= 1000u64 { bt_mcp_resize(mut app, w, p, cols, rows, mux, now_ns) }
     }
-    .Wait { job: BtMcpJob { mux_id, opening: true, began_ms: now_ns / 1000000u64 } }
+    .Wait { job: BtMcpJob { mux_id, opening: true, secret: route.secret.clone(), began_ms: now_ns / 1000000u64 } }
 }
 
 /// Starts the process that does file tool `name` on the server of terminal `w`, `p`.
@@ -604,12 +592,20 @@ priv fn bt_mcp_job_turn(mut app: BtApp, mut job: BtMcpJob, mux: view BtMux, now_
     if !running {
         let said: Vec<str> = []
         for line in app.wins[w].model.panes[p].output.tail_text(2048u64, true).replace("\r", "").split("\n") {
-            if !line.trim().is_empty() { said.push(line.replace("ams-term: ", "").trim().clone()) }
+            if !line.trim().is_empty() && line.trim() != BT_MCP_ASKS { said.push(line.replace("ams-term: ", "").trim().clone()) }
         }
         bt_mcp_shut(mut app, w, p, mux, now_ns)
         return .Some(bt_mcp_failed("Failed to open SSH session: ${if said.is_empty() { "the connection ended" } else { std.text.join(said, " ") }}"))
     }
-    if job.spoke_ms == 0u64 && !app.wins[w].model.panes[p].output.tail_text(4096u64, true).trim().is_empty() { job.spoke_ms = now_ms }
+    let words: str = app.wins[w].model.panes[p].output.tail_text(4096u64, true)
+    if !job.secret.is_empty() && words.contains(BT_MCP_ASKS) {
+        // Only now has the client stopped the terminal from showing what is typed.
+        let line = std.bytes.Bytes.new()
+        line.push_str("${job.secret}\n")
+        job.secret = ""
+        bt_send_pty_bytes(mut app, job.mux_id, move line, mux)
+    }
+    if job.spoke_ms == 0u64 && !words.replace(BT_MCP_ASKS, "").trim().is_empty() { job.spoke_ms = now_ms }
     if (job.spoke_ms > 0u64 && now_ms - job.spoke_ms >= BT_MCP_SETTLE_MS) || now_ms - job.began_ms >= BT_MCP_OPEN_MS {
         return .Some(bt_mcp_ok(agent.session_response(bt_agent_session(app, w, p)).body))
     }

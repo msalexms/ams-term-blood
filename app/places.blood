@@ -49,3 +49,23 @@ priv fn bt_scratch_dir() -> str needs { std.sys.Env } {
 
 /// The file of a program of ours.
 priv fn bt_program_file(name: str) -> str { if bt_windows() { "$name.exe" } else { name.clone() } }
+
+/// Writes the whole of `file` or nothing. Only its owner may read it: it has secrets. On Windows the
+/// folder of the user already sees to that.
+priv fn bt_keep_private(file: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let part: str = "$file.${std.sys.Clock.now()}.part"
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(part), std.sys.OpenHow.CreateNew, 0o600)?
+        let written: bool = try {
+            std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+            true
+        } catch { _ => false }
+        std.sys.Fs.close(move fd)?
+        if written {
+            std.sys.Fs.rename(part, file)?
+            return true
+        }
+    } catch { _ => {} }
+    try { std.sys.Fs.remove(part)? } catch { _ => {} }
+    false
+}

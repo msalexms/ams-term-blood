@@ -138,8 +138,7 @@ priv fn bt_agent_start(mut app: BtApp) -> str needs { std.sys.Net, std.sys.Fs, s
         std.sys.Fs.make_dir_all(dir)?
         let started: str = std.time.format_rfc3339(std.sys.Clock.wall())
         let runtime: str = agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)
-        std.sys.Fs.write(bt_under(dir, "runtime.json"), std.bytes.of_str(runtime))?
-        ""
+        if bt_keep_private(bt_under(dir, "runtime.json"), runtime) { "" } else { "The address of the agent access could not be written" }
     } catch {
         _ => "Agent access could not start",
     }
