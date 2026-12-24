@@ -383,6 +383,7 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
     match r.mode {
         .Test => {
             tell("Connected to ${r.plan.hops[last].host}.")
+            say("ok")
             r.finish(0)?
         },
         .Tunnel => { if r.forward is .Some(f) { tell("${f.bind}:${f.local_port} goes to ${f.host}:${f.port} through ${r.plan.hops[last].host}. Ctrl+C to end.") } },

@@ -47,6 +47,14 @@ pub fn main() -> u8 {
     }
 }
 
+/// An answer for the program that asks.
+fn say(text: str) needs { std.sys.Stdio } {
+    let _ = try {
+        std.sys.Stdio.write_out(std.bytes.of_str("$text\n"))?
+        true
+    } catch { _ => false }
+}
+
 /// The first line of the standard input, without its end.
 priv fn first_line() -> str needs { std.sys.Stdio } {
     let bytes = std.bytes.Bytes.new()
@@ -69,11 +77,17 @@ priv fn secret_work(what: str, id: str) -> u8 needs { std.sys.Stdio, credentials
         match what {
             "set" => {
                 credentials.set("ams-term", id, first_line())?
+                say("yes")
                 0
             },
-            "has" => if (credentials.get("ams-term", id)? ?? "").is_empty() { 1 } else { 0 },
+            "has" => {
+                let there: bool = !(credentials.get("ams-term", id)? ?? "").is_empty()
+                say(if there { "yes" } else { "no" })
+                if there { 0 } else { 1 }
+            },
             "delete" => {
                 let _ = credentials.delete("ams-term", id)?
+                say("yes")
                 0
             },
             _ => {
