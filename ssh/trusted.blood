@@ -69,21 +69,65 @@ fn trusted_is(kept: str, key: ssh.PublicKey) -> bool {
     try { ssh.PublicKey.parse_line(kept)?.blob == key.blob } catch { _ => false }
 }
 
+/// The text of the file without this server.
+fn trusted_without(text: str, name: str) -> str {
+    let out: str = ""
+    for raw in text.split("\n") {
+        if raw.trim().is_empty() { continue }
+        if trusted_entry(raw) is .Some((host, _)) { if host == name { continue } }
+        out.push(raw.trim())
+        out.push("\n")
+    }
+    out
+}
+
+/// A line for each trusted server, to be read by the app: its name, the type of its key and its
+/// fingerprint, with tabs between.
+fn trusted_lines(text: str) -> str {
+    let out: str = ""
+    for raw in text.split("\n") {
+        let .Some((name, kept)) = trusted_entry(raw) else { continue }
+        let (kind, print) = try {
+            let key = ssh.PublicKey.parse_line(kept)?
+            (key.algorithm.clone(), key.fingerprint())
+        } catch { _ => ("", kept.trim().clone()) }
+        out.push("$name\t$kind\t$print\n")
+    }
+    out
+}
+
 fn trusted_path(dir: str) -> str { join_path(dir, "known_hosts.toml") }
 
 fn read_or_empty(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path)? } catch { _ => "" } }
 
-/// Keeps the key of a server. The file is replaced in one step, so another program never reads
-/// half of it.
+/// Keeps the key of a server.
 fn trust_forever(dir: str, name: str, key: ssh.PublicKey) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let path = trusted_path(dir)
-    let fresh: str = "$path.${std.sys.Clock.now()}.tmp"
     try {
         std.sys.Fs.make_dir_all(dir)?
         // Read again: another connection may have added its own since.
-        let before: str = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
-        std.sys.Fs.write(fresh, std.bytes.of_str(trusted_with(before, name, key.line())))?
-        std.sys.Fs.rename(fresh, path)?
+        trusted_write(dir, trusted_with(trusted_text(dir)?, name, key.line()))?
         true
     } catch { _ => false }
+}
+
+/// Forgets a server: its next connection asks again. False when it wasn't there.
+fn trusted_forget(dir: str, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let before: str = trusted_text(dir)?
+    if trusted_key(before, name).is_empty() { return false }
+    trusted_write(dir, trusted_without(before, name))?
+    true
+}
+
+/// Nothing when there is no file; one that can't be read is an error, or it would be lost.
+fn trusted_text(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = trusted_path(dir)
+    if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+}
+
+/// The file is replaced in one step, so another program never reads half of it.
+priv fn trusted_write(dir: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = trusted_path(dir)
+    let fresh: str = "$path.${std.sys.Clock.now()}.tmp"
+    std.sys.Fs.write(fresh, std.bytes.of_str(text))?
+    std.sys.Fs.rename(fresh, path)?
 }

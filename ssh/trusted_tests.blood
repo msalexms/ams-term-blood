@@ -10,5 +10,8 @@ test "known_hosts.toml keeps what it had" {
     assert trusted_key(trusted_with(more, "a:22", "new"), "a:22") == "new"
     assert trusted_key(trusted_with(more, "a:22", "new"), "[::1]:2222") == "SHA256:x"
     assert trusted_with("", "h:22", "k") == "\"h:22\" = \"k\"\n"
+    assert trusted_without(more, "b:22") == text && trusted_without(text, "none:1") == text
+    assert trusted_key(trusted_without(text, "a:22"), "[::1]:2222") == "SHA256:x"
+    assert trusted_lines(text) == "a:22\t\tssh-ed25519 AAAA\n[::1]:2222\t\tSHA256:x\nplain\t\ty\n"
     assert trusted_name(" Web.LAN ", 22) == "web.lan:22"
 }

@@ -1,6 +1,6 @@
 namespace amstermssh
 
-priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n\nID is that of a session saved in ams-term, or user@host:port. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--secret-in       the secret to use is the first line of the standard input\n"
+priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n       ams-term-ssh trusted [forget HOST:PORT]\n\nID is that of a session saved in ams-term, or user@host:port. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--secret-in       the secret to use is the first line of the standard input\n"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, console.ConsoleSys, credentials.WinCredSys, std.tasks.PoolTasks, std.os.Libc } {
@@ -10,6 +10,7 @@ pub fn main() -> u8 {
             "test" => .Test,
             "tunnel" => .Tunnel,
             "secret" => return secret_work(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? ""),
+            "trusted" => return trusted_work(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? ""),
             _ => {
                 show(USAGE)
                 return 2
@@ -97,6 +98,27 @@ priv fn secret_work(what: str, id: str) -> u8 needs { std.sys.Stdio, credentials
         }
     } catch { credentials.CredentialError { message, .. } => {
         tell("ams-term: $message")
+        3
+    } }
+}
+
+/// Lists the servers whose key is trusted, or forgets one.
+priv fn trusted_work(what: str, name: str) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let dir = config_dir()
+    try {
+        if what.is_empty() {
+            let _ = std.sys.Stdio.write_out(std.bytes.of_str(trusted_lines(trusted_text(dir)?)))?
+            return 0
+        }
+        if what != "forget" || name.is_empty() {
+            show(USAGE)
+            return 2
+        }
+        let was: bool = trusted_forget(dir, name)?
+        say(if was { "yes" } else { "no" })
+        if was { 0 } else { 1 }
+    } catch { _ => {
+        tell("ams-term: the trusted servers can't be read or changed")
         3
     } }
 }
