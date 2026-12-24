@@ -1,0 +1,104 @@
+namespace amsterm
+
+priv const RST_OS: ui.terminal.HostPlatform = ui.terminal.HostPlatform.Other
+
+priv fn rst_chord(text: str) -> BtChord { km_parse_chord(text, RST_OS) ?? BtChord { key: 0i32, ctrl: false, alt: false, shift: false, super_key: false } }
+
+priv fn rst_taken(text: str) -> BtConfig {
+    let cfg: BtConfig = cfg_default()
+    bt_take_rust_settings(mut cfg, settings.parse(text), RST_OS)
+    cfg
+}
+
+test "the first time, the look of the Rust program" {
+    let same: BtConfig = rst_taken("")
+    assert same.theme == "AMS Mono Ice" && same.font_family == "" && same.backdrop == "midnight"
+    assert same.dock == .Rail && same.icons == .Signal && same.unfocused_split_opacity == 0.75 && same.keys.is_empty()
+    let cfg: BtConfig = rst_taken("""
+font_family = "Consolas"
+font_size = 16
+scrollback_lines = 50000
+restore_tabs = false
+auto_reconnect = false
+notify_long_commands = false
+ssh_telemetry = false
+dim_unfocused = false
+dock_mode = "floating"
+icon_pack = "apple_cupertino"
+backdrop_style = "custom"
+explorer_density = "comfortable"
+explorer_font_size = 30
+explorer_mono_names = true
+[custom_backdrop]
+base = [1, 2, 255]
+motion = 0.5
+[[custom_backdrop.blobs]]
+color = [255, 80, 20]
+x = 0.25
+y = 0.7
+size = 0.45
+""")
+    assert cfg.font_family == "Consolas" && cfg.font_size == 16.0 && cfg.scrollback_lines == 50000u64
+    assert !cfg.restore_tabs && !cfg.auto_reconnect && !cfg.notify_long_commands && !cfg.server_load
+    assert cfg.unfocused_split_opacity == 1.0 && cfg.dock == .Floating && cfg.icons == .Soft
+    assert cfg.backdrop == "#0102ff #ff5014@25,70,45 motion=50"
+    assert cfg.files_roomy && cfg.files_mono && cfg.files_font_size == 16.0
+    assert rst_taken("backdrop_style = \"solid\"").backdrop == "none"
+    assert rst_taken("backdrop_style = \"ember\"").backdrop == "ember"
+}
+
+test "its shortcuts" {
+    let keys: Vec<BtKeybind> = rst_taken("""
+[keybindings]
+"home" = ""
+"tab.3" = "Alt+F3"
+"tile.focus_left" = "Ctrl+Alt+⏷"
+"palette" = "Ctrl+Shift+Backtick"
+"snippet:deploy" = "Ctrl+Alt+K"
+"editor.toggle" = "F2"
+"tab.new" = "nothing"
+""").keys
+    let km: BtKeymap = km_build(RST_OS, keys.view_of())
+    assert km_chords_of(km, .Home).is_empty()
+    assert km_chords_of(km, .SelectTab(2u64)) == [rst_chord("alt+f3")]
+    assert km_chords_of(km, .FocusLeft) == [rst_chord("ctrl+alt+down")]
+    assert km_chords_of(km, .OpenPalette) == [rst_chord("ctrl+shift+grave")]
+    assert km_chords_of(km, .NewTab) == [rst_chord("ctrl+t")]
+    km.snippet_ids = ["deploy"]
+    assert km_chords_of(km, .Snippet(0u64)) == [rst_chord("ctrl+alt+k")]
+}
+
+test "the shortcuts of the Rust program are the ones here" {
+    let km: BtKeymap = km_default(RST_OS)
+    for (id, keys) in [("tab.1", "Alt+1"), ("tab.9", "Alt+9"), ("tab.next", "Ctrl+Tab"), ("tab.prev", "Ctrl+Shift+Tab"), ("tab.new", "Ctrl+T"),
+        ("tab.duplicate", "Ctrl+Shift+T"), ("session.reconnect", "Ctrl+Shift+R"), ("tab.close", "Ctrl+W"), ("home", "Ctrl+Shift+H"),
+        ("pane.split_h", "Ctrl+Shift+D"), ("pane.split_v", "Ctrl+Shift+E"), ("tile.focus_left", "Ctrl+Alt+ArrowLeft"),
+        ("tile.focus_right", "Ctrl+Alt+ArrowRight"), ("tile.focus_up", "Ctrl+Alt+ArrowUp"), ("tile.focus_down", "Ctrl+Alt+ArrowDown"),
+        ("tile.swap_left", "Ctrl+Alt+Shift+ArrowLeft"), ("tile.swap_right", "Ctrl+Alt+Shift+ArrowRight"), ("tile.swap_up", "Ctrl+Alt+Shift+ArrowUp"),
+        ("tile.swap_down", "Ctrl+Alt+Shift+ArrowDown"), ("broadcast", "Ctrl+Shift+I"), ("tile.zoom", "Ctrl+Shift+M"), ("pane.to_tab", "Ctrl+Shift+N"),
+        ("dock.cycle", "Ctrl+Shift+J"), ("palette", "Ctrl+K"), ("sidebar.toggle", "Ctrl+B"), ("panel.snippets", "Ctrl+Shift+S"),
+        ("panel.tunnels", "Ctrl+Shift+U"), ("panel.ai", "Ctrl+Shift+A"), ("sftp.toggle", "F8"), ("find.terminal", "Ctrl+F"), ("settings", "Ctrl+,"),
+        ("file.open", "Ctrl+O"), ("editor.split", "F7")] {
+        let none: Vec<str> = []
+        let action: BtAction = km_parse_action(bt_rust_command(id), mut none) ?? BtAction.Unbound
+        assert action != BtAction.Unbound
+        if bt_rust_chord(keys, RST_OS) is .Some(chord) { assert km_bound(km, chord) == .Some(action) } else { assert false }
+    }
+}
+
+test "the bookmarks go to the session of their server" {
+    let marks: Vec<settings.Bookmarks> = [
+        settings.Bookmarks { server: "me@host:22", paths: ["/etc", "relative", "/var/log"] },
+        settings.Bookmarks { server: "me@gone:22", paths: ["/x"] },
+    ]
+    let saved: Vec<sessions.Session> = [
+        sessions.Session { id: "a", host: "host", username: "me" },
+        sessions.Session { id: "b", host: "host", username: "me", port: 2222i64 },
+    ]
+    assert bt_rust_places(marks.view_of(), saved.view_of()) == "a\t/etc\na\t/var/log\n"
+}
+
+test "the editor keeps the keys that it needs" {
+    for text in ["ctrl+f", "ctrl+t", "ctrl+v", "ctrl+w", "f7", "shift+f8"] { assert km_for_editor(rst_chord(text)) }
+    for text in ["ctrl+k", "ctrl+shift+w", "ctrl+alt+left", "ctrl+tab", "f9"] { assert !km_for_editor(rst_chord(text)) }
+}

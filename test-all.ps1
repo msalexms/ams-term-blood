@@ -77,6 +77,9 @@ if (-not $NoGui) {
     $panes = Run "$PSScriptRoot\gui-panes.ps1" @()
     $panes | ForEach-Object { Write-Host "      $_" }
     Add-Result 'panes, recording and last tabs' ($panes -contains 'gui-panes: all passed') "$(@($panes -match '^ok ').Count) checks"
+    $keys = Run "$PSScriptRoot\gui-keys.ps1" @()
+    $keys | ForEach-Object { Write-Host "      $_" }
+    Add-Result 'shortcuts and settings of the Rust program' ($keys -contains 'gui-keys: all passed') "$(@($keys -match '^ok ').Count) checks"
     $links = Run "$PSScriptRoot\gui-links.ps1" @()
     $links | ForEach-Object { Write-Host "      $_" }
     Add-Result 'clicked paths and settings by name' ($links -contains 'gui-links: all passed') "$(@($links -match '^ok ').Count) checks"

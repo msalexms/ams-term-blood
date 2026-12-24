@@ -192,6 +192,6 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
                 }
             }
         }
-        v.text("keys", "Enter connect  \u{00B7}  Esc terminal  \u{00B7}  Ctrl+Shift+P commands", dim_st)
+        v.text("keys", "Enter connect  \u{00B7}  Esc terminal  \u{00B7}  Ctrl+K commands", dim_st)
     }
 }

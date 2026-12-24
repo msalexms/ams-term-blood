@@ -16,7 +16,7 @@ defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`
 `blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons` y `blood-filedrop`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
-archivos); Ctrl+Shift+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
+archivos); Ctrl+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
 Rust (`%APPDATA%\amstech\ams-term\config\sessions.toml`), que se abren con `ams-term-ssh.exe`, nuestro
 propio cliente: no usa el `ssh.exe` de Windows. "New Session" y "Manage Saved Sessions" abren el formulario
 de una sesión, con prueba de conexión y sin tocar el resto del archivo (deja una copia `.bak`); si hay
@@ -24,10 +24,12 @@ una dirección `usuario@host:puerto` en el portapapeles, la rellena. Las contras
 (Administrador de credenciales), en el mismo sitio que la versión Rust. En los formularios, Enter es el botón principal
 y Ctrl+Enter el segundo. La clave de cada servidor nuevo se pregunta una vez; "Trusted Servers" las lista y las olvida.
 Mientras no tengas ajustes
-propios, se usan el tema, la fuente y la copia al seleccionar de la versión Rust. También están los snippets (`snippets.toml`, o los diez de fábrica).
+propios, se usan los de la versión Rust: tema, fuente, fondo, botones, atajos cambiados y demás, y los marcadores de los servidores.
+Los atajos de fábrica también son los suyos: Ctrl+K comandos, Ctrl+T y Ctrl+W pestañas, F8 archivos del servidor, Ctrl+Alt+flechas para ir de un panel a otro; Ctrl+C copia si hay algo seleccionado y Ctrl+V pega.
+ También están los snippets (`snippets.toml`, o los diez de fábrica).
 
 "Edit File (path on the clipboard)" abre ese archivo en una pestaña con `ams-term-edit.exe` (Ctrl+S
-guarda, Ctrl+Q sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). Los archivos de más de 10 MB se abren solo para leer. «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
+guarda, Ctrl+Q o Ctrl+W sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). Los archivos de más de 10 MB se abren solo para leer. «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
 
 "Files: <sesión>" explora el servidor desde la paleta. Enter en una carpeta la abre; en un archivo
 ofrece editarlo, descargarlo (a Descargas), renombrarlo o borrarlo; en la primera fila, subir un archivo,
@@ -60,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File test-all.ps1          # todo
 powershell -ExecutionPolicy Bypass -File test-all.ps1 -NoGui   # sin ocupar el teclado
 ```
 
-`gui-test.ps1` abre la app con un perfil temporal, la maneja con el teclado y comprueba los archivos en disco. No toques el teclado mientras corre. `gui-links.ps1` pulsa rutas del terminal para abrirlas en el editor y busca ajustes por su nombre. `gui-panes.ps1` hace lo mismo con escribir en todos los paneles, grabar un terminal y recuperar las pestañas.
+`gui-test.ps1` abre la app con un perfil temporal, la maneja con el teclado y comprueba los archivos en disco. No toques el teclado mientras corre. `gui-links.ps1` pulsa rutas del terminal para abrirlas en el editor y busca ajustes por su nombre. `gui-keys.ps1` comprueba los atajos y lo que se trae de la versión Rust. `gui-panes.ps1` hace lo mismo con escribir en todos los paneles, grabar un terminal y recuperar las pestañas.
 
 `ssh-test/ssh-test.ps1` prueba la app contra un servidor SSH de verdad que arranca en este mismo equipo (solo loopback, claves de usar y tirar): terminal, panel de archivos con el ratón, edición remota, túnel, MCP y reconexión. Necesita Python con `asyncssh`; indícalo con `-Python`. No toca tu `~/.ssh`. `test-all.ps1` lo incluye si encuentra `asyncssh`.
 

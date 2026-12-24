@@ -3,6 +3,7 @@ Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Win {
+  [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool ignore);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -18,6 +19,8 @@ public static class Win {
 }
 "@
 
+# Ctrl+C reaches the programs of the terminals also when this was started by one that ignores it.
+[void][Win]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)
 $script:failed = 0
 function Check([string]$what, [scriptblock]$ok) {
     for ($i = 0; $i -lt 60; $i++) { if (& $ok) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }

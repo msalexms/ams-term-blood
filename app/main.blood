@@ -4429,6 +4429,12 @@ priv fn bt_exec_action(
                 }
             }
         }
+        .Home => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                bt_clear_pending_clipboard_if_overlay(mut app, wi)
+                bt_show_home(mut app.wins[wi])
+            }
+        }
         .DuplicateTab => bt_duplicate_tab(mut app, win_id, mux, now_ns),
         .CycleDock => {
             app.cfg.dock = bt_dock_next(app.cfg.dock)
@@ -4743,12 +4749,7 @@ priv fn bt_handle_msg(
             bt_leave_home(mut app, win_id)
             bt_exec_action(mut app, win_id, BtAction.NewShell(idx), mux, now_ns)
         }
-        .SideHome => {
-            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                bt_clear_pending_clipboard_if_overlay(mut app, wi)
-                bt_show_home(mut app.wins[wi])
-            }
-        }
+        .SideHome => bt_exec_action(mut app, win_id, .Home, mux, now_ns),
         .HomePick(row) => bt_home_pick(mut app, win_id, row, mux, now_ns),
         .FilesClose => {
             if bt_files_keep(mut app, win_id) {
@@ -4954,6 +4955,21 @@ priv fn bt_handle_msg(
                 for p in 0u64..app.wins[w].model.panes.len() { app.wins[w].model.panes[p].state.term.feed_str(cfg_cursor_code(app.cfg.cursor_style)) }
             }
             bt_persist_field(mut app, win_id, "cursor_style", cfg_cursor_str(app.cfg.cursor_style), true, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleFilesRoomy => {
+            app.cfg.files_roomy = !app.cfg.files_roomy
+            bt_persist_field(mut app, win_id, "files_roomy", if app.cfg.files_roomy { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleFilesMono => {
+            app.cfg.files_mono = !app.cfg.files_mono
+            bt_persist_field(mut app, win_id, "files_mono", if app.cfg.files_mono { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .StepFilesFont(dir) => {
+            app.cfg.files_font_size = bt_round_2(ch_clamp_f32(app.cfg.files_font_size + dir.to_f32() * 0.5, BT_FILES_FONT_MIN, BT_FILES_FONT_MAX))
+            bt_persist_field(mut app, win_id, "files_font_size", bt_fmt_f32_toml(app.cfg.files_font_size), false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .CycleClipboardWrite => {
@@ -5732,7 +5748,8 @@ priv fn bt_handle_host_event(
     }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
-        match km_match_event_full(app.keymap, ev, app.platform) {
+        if bt_copy_and_unselect(mut app, win_id, wi, ev, mux, now_ns) { return true }
+        match if bt_editor_has(app.wins[wi].model, ev, app.platform) { BtKeyMatch.Unmatched } else { km_match_event_full(app.keymap, ev, app.platform) } {
             .Matched(action) => {
                 bt_exec_action(mut app, win_id, action, mux, now_ns)
                 return true
@@ -6263,7 +6280,7 @@ priv fn bt_apply_mux_events(
     let close_hint: str = if app.platform is ui.terminal.HostPlatform.MacOs {
         "\r\n[press Enter, Space, or Cmd+W to close]\r\n"
     } else {
-        "\r\n[press Enter, Space, or Ctrl+Shift+W to close]\r\n"
+        "\r\n[press Enter, Space, or Ctrl+W to close]\r\n"
     }
     for ev in move events {
         match move ev {
@@ -7029,7 +7046,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         }
     }
     if cfg_store.status is BtConfigStatus.Default && !is_demo {
-        bt_import_rust_settings(mut cfg)
+        bt_import_rust_settings(mut cfg, platform)
     }
     let theme_override: Option<ui.terminal.ThemeKind> = if parsed.theme_override {
         .Some(parsed.theme)
@@ -7051,6 +7068,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     if !is_demo {
         bt_backup_today(bt_config_folder())
         bt_add_saved_sessions(mut shells, mut remote)
+        bt_import_rust_places(remote.view_of())
     }
     keymap.file_titles = bt_file_titles(remote.view_of())
     keymap.shell_titles = bt_shell_titles(shells.view_of())
@@ -7624,23 +7642,6 @@ priv fn bt_ssh_target(session: sessions.Session, program: str) -> Option<winshel
     })
 }
 
-/// Until this app has its own config file, take the look chosen in the Rust ams-term.
-priv fn bt_import_rust_settings(mut cfg: BtConfig) needs { std.sys.Env, std.sys.Fs } {
-    if bt_settings_base().is_empty() { return }
-    let text: str = try {
-        std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))?
-    } catch {
-        _ => return,
-    }
-    let theirs: settings.Settings = settings.parse(text)
-    cfg.theme = "AMS ${theirs.theme.label()}"
-    cfg.copy_on_select = theirs.copy_on_select
-    cfg.cursor_style = cfg_parse_cursor(theirs.cursor_style.key()) ?? cfg.cursor_style
-    if theirs.font_size >= 9.0 && theirs.font_size <= 32.0 {
-        cfg.font_size = theirs.font_size
-    }
-}
-
 /// How `path` is edited, by the rules for its kind of file in the settings shared with the Rust
 /// ams-term, or by the same built-in ones.
 priv fn bt_editor_args(path: str, line: u64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
@@ -7731,9 +7732,9 @@ priv fn bt_welcome_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
         "Save the copied user@host as a session",
         "Edit a file, or look at a huge log",
         "Let AI assistants use your terminals",
-        "Ctrl+Shift+P: every command, by name",
-        "Ctrl+Shift+T: new tab",
-        "Ctrl+Shift+B: show or hide the side bar",
+        "Ctrl+K: every command, by name",
+        "Ctrl+T: new tab",
+        "Ctrl+B: show or hide the side bar",
         "Ctrl+Alt and drag: move a split pane",
     ])
 }
@@ -8106,4 +8107,32 @@ priv fn bt_pick_row(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now_
             bt_picked(mut app, win_id, bt_under(dir, name), mux, now_ns)
         }
     }
+}
+
+/// Whether these keys are for the editor in the focused pane rather than for this program.
+priv fn bt_editor_has(m: BtWinModel, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool {
+    let .Some(pid) = ly_active_pane(m.ws) else { return false }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return false }
+    let .Some(shell) = m.panes[pi].launch else { return false }
+    if shell.id != "edit" || m.panes[pi].exited_banner { return false }
+    let .Some(chord) = km_event_chord(ev, platform) else { return false }
+    km_for_editor(chord)
+}
+
+/// Ctrl+C with something selected copies it and leaves nothing selected, so that the next one
+/// stops the program as always.
+priv fn bt_copy_and_unselect(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    if app.platform is .MacOs || ev.kind != ui.engine.EV_KEY { return false }
+    let .Some(chord) = km_event_chord(ev, app.platform) else { return false }
+    if chord != (BtChord { key: 99i32, ctrl: true, alt: false, shift: false, super_key: false }) || !km_chord_is_free(app.keymap, chord) { return false }
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return false }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return false }
+    if app.wins[wi].model.panes[pi].state.selection is .None { return false }
+    bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Copy, mux, now_ns)
+    app.wins[wi].model.panes[pi].state.term.clear_selection()
+    app.wins[wi].model.panes[pi].state.sel_line_range = .None
+    app.wins[wi].model.panes[pi].state.dirty = true
+    app.wins[wi].model.panes[pi].state.selection = .None
+    app.wins[wi].model.dirty = true
+    true
 }

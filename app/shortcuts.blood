@@ -36,6 +36,7 @@ priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
         .PaneToTab => "split_to_tab",
         .JoinPreviousTab => "join_previous_tab",
         .DuplicateTab => "duplicate_tab",
+        .Home => "home",
         .FilesHere => "toggle_files",
         .CycleDock => "cycle_dock",
         .CloseOtherTabs => "close_other_tabs",
@@ -95,6 +96,7 @@ priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
 /// The names that only this program has; the others are Ghostty's, in `km_parse_action`.
 priv fn km_own_action(lower: str) -> Option<BtAction> {
     match lower {
+        "home" => .Some(.Home),
         "new_session" => .Some(.SaveSession),
         "new_snippet" => .Some(.SaveSnippet),
         "manage_sessions" => .Some(.DeleteSession),

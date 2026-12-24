@@ -121,6 +121,9 @@ priv enum BtMsg {
     ToggleCopyOnSelect,
     CycleClipboardWrite,
     CycleCursor,
+    ToggleFilesRoomy,
+    ToggleFilesMono,
+    StepFilesFont(i32),
     ToggleConfirmClose,
     ToggleBellVisual,
     ToggleBellHaptic,
@@ -1600,6 +1603,14 @@ priv fn bt_settings_window(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
             BtMsg.StepUnfocusedOpacity(-1i32),
             BtMsg.StepUnfocusedOpacity(1i32),
         )
+    }
+    ch_section_label(mut v, "sec_files", pal, "FILE PANEL")
+    v.col("grp_files", ch_group_box(mut v, pal)) { mut v =>
+        ch_settings_toggle(mut v, "files_roomy", pal, "Roomy File List", "Taller rows", m.cfg.files_roomy, BtMsg.ToggleFilesRoomy)
+        ch_hairline_h(mut v, "l1", pal, 0.06)
+        ch_settings_stepper(mut v, "files_font", pal, "File List Font Size", "", ch_fmt_pt(m.cfg.files_font_size), BtMsg.StepFilesFont(-1i32), BtMsg.StepFilesFont(1i32))
+        ch_hairline_h(mut v, "l2", pal, 0.06)
+        ch_settings_toggle(mut v, "files_mono", pal, "Monospace File Names", "", m.cfg.files_mono, BtMsg.ToggleFilesMono)
     }
     bt_draw_glow_editor(m, pal, mut v)
 }

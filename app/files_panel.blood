@@ -137,7 +137,7 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
     let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 13.0)
     let connected: bool = !m.panel_head.path.is_empty()
     let top: f32 = if connected { 104.0 } else { 46.0 }
-    let fits: u64 = (std.f32.max(0.0, height - top) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
+    let fits: u64 = (std.f32.max(0.0, height - top) / (bt_file_row_height(m.cfg) + 2.0)).to_u32().to_u64()
     v.col("bt_files", ui.Box { style: panel_st, w: .Fixed { pt: bt_files_width(m) }, h: .Fill, gap: 2.0 }) { mut v =>
         v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v =>
             v.text("title", "FILES \u{00B7} ${ch_truncate_utf8(m.panel_title, 24u64)}", head_st)
@@ -156,14 +156,14 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
                 bt_files_tool("places", "\u{2302}", "Bookmarks and recent folders", true, .Places, pal, mut v)
                 bt_files_tool("here", "\u{22EF}", "New, upload and more", true, .Here, pal, mut v)
             }
-            v.button_box("path", m.panel_head.path, .Fill, .Fixed { pt: BT_SIDE_ROW_PT }, bt_files_text(pal, .Quiet, mut v), BtMsg.Files(.GoTo))
+            v.button_box("path", m.panel_head.path, .Fill, .Fixed { pt: BT_SIDE_ROW_PT }, bt_files_text(pal, .Quiet, 12.0, false, mut v), BtMsg.Files(.GoTo))
             v.describe(0u8, "Write the folder to go to")
         }
         for n in m.panel_scroll..m.panel_rows.len() {
             if n - m.panel_scroll >= fits {
                 break
             }
-            bt_draw_file_row(m.panel_rows[n], n, pal, mut v)
+            bt_draw_file_row(m.panel_rows[n], n, m.cfg, pal, mut v)
         }
     }
 }
@@ -177,7 +177,7 @@ priv fn bt_files_tool(key: str, icon: str, what: str, on: bool, act: BtFileAct, 
     v.describe(0u8, what)
 }
 
-priv fn bt_files_text(pal: ChPalette, look: BtFileLook, mut v: ui.View<BtMsg>) -> ui.StyleId {
+priv fn bt_files_text(pal: ChPalette, look: BtFileLook, size: f32, mono: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
     let color: ui.Color = match look {
         .Plain => ch_fg(pal, 0.82),
         .Folder => ch_fg(pal, 0.96),
@@ -192,23 +192,31 @@ priv fn bt_files_text(pal: ChPalette, look: BtFileLook, mut v: ui.View<BtMsg>) -
         hover_color: .Some(if look == BtFileLook.Danger { color } else { ch_fg(pal, 0.98) }),
         radius: 6.0,
         pad: ui.Insets.xy(6.0, 0.0),
-        font: ui.Font.aligned(12.0, if look == BtFileLook.Folder { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Left),
+        font: ui.Font.aligned(size, if mono { ui.FACE_MONO } else if look == BtFileLook.Folder { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Left),
         text_align: .Some(.Left),
         text_trim: .Cap,
     })
 }
 
-priv fn bt_draw_file_row(row: BtFileRow, n: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let letters: u64 = 40u64
+priv fn bt_file_row_height(cfg: BtConfig) -> f32 { if cfg.files_roomy { 31.0 } else { BT_SIDE_ROW_PT } }
+
+/// How many letters of a name fit in a row.
+priv fn bt_file_letters(cfg: BtConfig) -> u64 {
+    let usual: f32 = if cfg.files_mono { 34.0 } else { 40.0 }
+    (usual * 12.0 / cfg.files_font_size).to_u32().to_u64()
+}
+
+priv fn bt_draw_file_row(row: BtFileRow, n: u64, cfg: BtConfig, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let letters: u64 = bt_file_letters(cfg)
     if row.more is .Some(_) { letters -= 4u64 }
     if row.mark is .Some(_) { letters -= 4u64 }
     if !row.detail.is_empty() { letters -= bt_letters(row.detail) + 1u64 }
-    v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v =>
+    v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: bt_file_row_height(cfg) }, align: .Center }) { mut v =>
         let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 13.0)
         if row.mark is .Some(on) {
             v.button_box("mark", if on { "\u{2611}" } else { "\u{2610}" }, .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.Files(row.act))
         }
-        v.button_box("row", ch_truncate_utf8(row.text, letters), .Fill, .Fill, bt_files_text(pal, row.look, mut v), BtMsg.Files(row.act))
+        v.button_box("row", ch_truncate_utf8(row.text, letters), .Fill, .Fill, bt_files_text(pal, row.look, cfg.files_font_size, cfg.files_mono, mut v), BtMsg.Files(row.act))
         if !row.detail.is_empty() {
             let detail_st: ui.StyleId = v.style(ui.Style {
                 color: .Some(ch_fg(pal, 0.42)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), pad: ui.Insets.xy(4.0, 0.0), text_trim: .Cap,

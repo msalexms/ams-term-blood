@@ -194,6 +194,9 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         backdrop: cfg.backdrop.clone(),
         cursor_blink: cfg.cursor_blink,
         cursor_style: cfg.cursor_style,
+        files_roomy: cfg.files_roomy,
+        files_mono: cfg.files_mono,
+        files_font_size: cfg.files_font_size,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
         keys,
     }

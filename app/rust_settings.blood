@@ -1,0 +1,149 @@
+/// The first time it runs, this program starts as the user has the Rust ams-term: its look, its
+/// shortcuts and the bookmarks of its servers.
+namespace amsterm
+
+/// Until this app has its own config file, take what was chosen in the Rust ams-term. The whole
+/// configuration is written with the first change.
+priv fn bt_import_rust_settings(mut cfg: BtConfig, platform: ui.terminal.HostPlatform) needs { std.sys.Env, std.sys.Fs } {
+    if bt_rust_settings() is .Some(theirs) { bt_take_rust_settings(mut cfg, theirs, platform) }
+}
+
+priv fn bt_rust_settings() -> Option<settings.Settings> needs { std.sys.Env, std.sys.Fs } {
+    if bt_settings_base().is_empty() { return .None }
+    let text: str = try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => return .None }
+    .Some(settings.parse(text))
+}
+
+priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, platform: ui.terminal.HostPlatform) {
+    cfg.theme = "AMS ${theirs.theme.label()}"
+    // Its own font comes with this program too, as the one used when none is named.
+    if theirs.font_family != "OpenMono" { cfg.font_family = theirs.font_family.clone() }
+    if theirs.font_size >= 9.0 && theirs.font_size <= 32.0 { cfg.font_size = theirs.font_size }
+    cfg.scrollback_lines = std.num.min(theirs.scrollback_lines, CFG_MAX_SCROLLBACK_LINES)
+    cfg.cursor_style = cfg_parse_cursor(theirs.cursor_style.key()) ?? cfg.cursor_style
+    cfg.copy_on_select = theirs.copy_on_select
+    // It closes a terminal without asking.
+    cfg.confirm_close = false
+    cfg.restore_tabs = theirs.restore_tabs
+    cfg.auto_reconnect = theirs.auto_reconnect
+    cfg.notify_long_commands = theirs.notify_long_commands
+    cfg.server_load = theirs.ssh_telemetry
+    cfg.unfocused_split_opacity = if theirs.dim_unfocused { bt_round_2(1.0 - ch_clamp_f32(theirs.dim_strength, 0.05, 0.6)) } else { 1.0 }
+    cfg.dock = cfg_parse_dock(theirs.dock_mode) ?? cfg.dock
+    cfg.icons = if theirs.icon_pack == "apple_cupertino" { .Soft } else { .Signal }
+    cfg.backdrop = bt_rust_backdrop(theirs)
+    cfg.files_roomy = theirs.explorer_comfortable
+    cfg.files_mono = theirs.explorer_mono_names
+    cfg.files_font_size = ch_clamp_f32(theirs.explorer_font_size, BT_FILES_FONT_MIN, BT_FILES_FONT_MAX)
+    bt_take_rust_keys(mut cfg.keys, theirs.keybindings.view_of(), platform)
+}
+
+/// The backdrop as this program names it.
+priv fn bt_rust_backdrop(theirs: settings.Settings) -> str {
+    let style: str = theirs.backdrop_style.clone()
+    if style == "solid" { return "none" }
+    if style != "custom" { return if backdrop.preset(style) is .Some(_) { style } else { "midnight" } }
+    let own: settings.Backdrop = theirs.custom_backdrop
+    let text: str = own.base.hex()
+    for g in own.glows { text.push(" ${g.color.hex()}@${bt_percent_of(g.x)},${bt_percent_of(g.y)},${bt_percent_of(g.size)}") }
+    if own.motion > 0.0 { text.push(" motion=${bt_percent_of(own.motion)}") }
+    if backdrop.parse(text) is .Some(_) { text } else { "midnight" }
+}
+
+priv fn bt_percent_of(part: f32) -> u64 { (ch_clamp_f32(part, 0.0, 1.0) * 100.0 + 0.5).to_u32().to_u64() }
+
+/// What `[keys]` calls a command of the Rust ams-term; empty for one that is not here.
+priv fn bt_rust_command(id: str) -> str {
+    if id.starts_with("tab.") && id.len() == 5u64 && std.text.is_ascii_digit(id.byte(4u64)) { return "goto_tab:${id[4u64..5u64]}" }
+    match id {
+        "tab.next" => "next_tab",
+        "tab.prev" => "previous_tab",
+        "tab.new" => "new_tab",
+        "tab.duplicate" => "duplicate_tab",
+        "tab.close" => "close_surface",
+        "session.reconnect" => "reconnect",
+        "home" => "home",
+        "pane.split_h" => "new_split:right",
+        "pane.split_v" => "new_split:down",
+        "pane.to_tab" => "split_to_tab",
+        "tile.focus_left" => "goto_split:left",
+        "tile.focus_right" => "goto_split:right",
+        "tile.focus_up" => "goto_split:up",
+        "tile.focus_down" => "goto_split:down",
+        "tile.swap_left" => "swap_split:left",
+        "tile.swap_right" => "swap_split:right",
+        "tile.swap_up" => "swap_split:up",
+        "tile.swap_down" => "swap_split:down",
+        "tile.zoom" => "toggle_split_zoom",
+        "broadcast" => "toggle_broadcast",
+        "dock.cycle" => "cycle_dock",
+        "palette" => "toggle_command_palette",
+        "sidebar.toggle" => "toggle_sidebar",
+        "panel.snippets" => "manage_snippets",
+        "panel.tunnels" => "open_tunnel",
+        "panel.ai" => "ai_hub",
+        "sftp.toggle" => "toggle_files",
+        "find.terminal" => "start_search",
+        "settings" => "open_settings",
+        "file.open" => "edit_file",
+        "editor.split" => "edit_beside",
+        _ => "",
+    }
+}
+
+/// `Ctrl+Alt+ArrowLeft`, or with the symbols that the Rust program writes, for `km_parse_chord`.
+priv fn bt_rust_chord(text: str, platform: ui.terminal.HostPlatform) -> Option<BtChord> {
+    let plain: str = std.text.ascii_lower_str(text).replace("arrow", "")
+    for (sign, name) in [("\u{23F4}", "left"), ("\u{23F5}", "right"), ("\u{23F6}", "up"), ("\u{23F7}", "down"), ("\u{2212}", "minus"),
+        ("openbracket", "["), ("closebracket", "]"), ("backtick", "grave"), ("cmd", "ctrl"), ("command", "ctrl")] {
+        plain = plain.replace(sign, name)
+    }
+    km_parse_chord(plain, platform)
+}
+
+/// The changed shortcuts, one after another: each finds the keys as the others left them.
+priv fn bt_take_rust_keys(mut keys: Vec<BtKeybind>, theirs: [settings.Keybinding], platform: ui.terminal.HostPlatform) {
+    for one in theirs {
+        let km: BtKeymap = km_build(platform, keys.view_of())
+        let chord: Option<BtChord> = bt_rust_chord(one.keys, platform)
+        if one.command.starts_with("snippet:") {
+            km.snippet_ids = [one.command[8u64..one.command.len()].clone()]
+            if chord is .Some(c) { km_apply_edits(mut keys, km_edits_set(platform, km, keys.view_of(), .Snippet(0u64), c).view_of()) }
+            continue
+        }
+        let name: str = bt_rust_command(one.command)
+        if name.is_empty() { continue }
+        let none: Vec<str> = []
+        let .Some(action) = km_parse_action(name, mut none) else { continue }
+        if chord is .Some(c) {
+            km_apply_edits(mut keys, km_edits_set(platform, km, keys.view_of(), action, c).view_of())
+        } else if one.keys.trim().is_empty() {
+            km_apply_edits(mut keys, km_edits_clear(platform, km, keys.view_of(), action).view_of())
+        }
+    }
+}
+
+/// The bookmarks of the servers, while this program has none of its own.
+priv fn bt_import_rust_places(saved: [sessions.Session]) needs { std.sys.Env, std.sys.Fs } {
+    let path: str = bt_places_file()
+    if path.is_empty() || bt_is_file(path) { return }
+    let .Some(theirs) = bt_rust_settings() else { return }
+    let text: str = bt_rust_places(theirs.sftp_bookmarks.view_of(), saved)
+    if text.is_empty() { return }
+    try {
+        std.sys.Fs.make_dir_all(bt_own_dir())?
+        std.sys.write_text(path, text)?
+    } catch { _ => {} }
+}
+
+/// The text of the file of places. Bookmarks are by server there, and by session here.
+priv fn bt_rust_places(theirs: [settings.Bookmarks], saved: [sessions.Session]) -> str {
+    let out: str = ""
+    for marks in theirs {
+        for s in saved {
+            if s.protocol != "ssh" || "${s.username}@${s.host}:${s.port}" != marks.server { continue }
+            for p in marks.paths { if p.starts_with("/") { out.push("${s.id}\t${bt_plain_field(p)}\n") } }
+        }
+    }
+    out
+}

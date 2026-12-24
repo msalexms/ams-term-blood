@@ -22,6 +22,7 @@ priv enum BtAction {
     JoinPreviousTab,
     /// Another tab with what the terminal in front runs.
     DuplicateTab,
+    Home,
     CloseOtherTabs,
     /// Opens or closes the file panel, for the server of the terminal in front.
     FilesHere,
@@ -388,8 +389,6 @@ priv fn km_set_default(
 }
 
 /// Builds the default `BtKeymap` for `platform`, ensuring each `BtChord` appears at most once.
-/// On `.Other`, `Ctrl+Shift+Up`/`Down` resolve to `JumpPrevPrompt`/`JumpNextPrompt` (matching
-/// `pkg/ui/terminal/input.blood`) when later prompt-jump entries replace the initial arrow entries.
 priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
     let bindings: Vec<BtBinding> = Vec.new<BtBinding>()
     let send_texts: Vec<str> = Vec.new<str>()
@@ -440,8 +439,12 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Cmd+Down", platform, .JumpNextPrompt)
             km_set_default(mut bindings, "Cmd+K", platform, .ClearScrollback)
         },
+        // Those of the Rust ams-term first, then the ones that Ghostty has besides.
         .Other => {
-            km_set_default(mut bindings, "Ctrl+Shift+T", platform, .NewTab)
+            km_set_default(mut bindings, "Ctrl+T", platform, .NewTab)
+            km_set_default(mut bindings, "Ctrl+Shift+T", platform, .DuplicateTab)
+            km_set_default(mut bindings, "Ctrl+Shift+R", platform, .Reconnect)
+            km_set_default(mut bindings, "Ctrl+W", platform, .ClosePane)
             km_set_default(mut bindings, "Ctrl+Shift+W", platform, .ClosePane)
             km_set_default(mut bindings, "Ctrl+Shift+Q", platform, .QuitApp)
             km_set_default(mut bindings, "Ctrl+Tab", platform, .NextTab)
@@ -455,21 +458,42 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Alt+7", platform, .SelectTab(6u64))
             km_set_default(mut bindings, "Alt+8", platform, .SelectTab(7u64))
             km_set_default(mut bindings, "Alt+9", platform, .SelectTab(8u64))
+            km_set_default(mut bindings, "Ctrl+Shift+H", platform, .Home)
+            km_set_default(mut bindings, "Ctrl+Shift+D", platform, .SplitRight)
             km_set_default(mut bindings, "Ctrl+Shift+O", platform, .SplitRight)
             km_set_default(mut bindings, "Ctrl+Shift+E", platform, .SplitDown)
+            km_set_default(mut bindings, "Ctrl+Alt+Left", platform, .FocusLeft)
+            km_set_default(mut bindings, "Ctrl+Alt+Right", platform, .FocusRight)
+            km_set_default(mut bindings, "Ctrl+Alt+Up", platform, .FocusUp)
+            km_set_default(mut bindings, "Ctrl+Alt+Down", platform, .FocusDown)
             km_set_default(mut bindings, "Ctrl+Shift+Left", platform, .FocusLeft)
             km_set_default(mut bindings, "Ctrl+Shift+Right", platform, .FocusRight)
-            km_set_default(mut bindings, "Ctrl+Shift+Up", platform, .FocusUp)
-            km_set_default(mut bindings, "Ctrl+Shift+Down", platform, .FocusDown)
+            km_set_default(mut bindings, "Ctrl+Alt+Shift+Left", platform, .SwapPane(.Left))
+            km_set_default(mut bindings, "Ctrl+Alt+Shift+Right", platform, .SwapPane(.Right))
+            km_set_default(mut bindings, "Ctrl+Alt+Shift+Up", platform, .SwapPane(.Up))
+            km_set_default(mut bindings, "Ctrl+Alt+Shift+Down", platform, .SwapPane(.Down))
+            km_set_default(mut bindings, "Ctrl+Shift+M", platform, .ToggleZoom)
             km_set_default(mut bindings, "Ctrl+Shift+Z", platform, .ToggleZoom)
+            km_set_default(mut bindings, "Ctrl+Shift+N", platform, .PaneToTab)
             km_set_default(mut bindings, "Ctrl+Shift+I", platform, .Broadcast)
+            km_set_default(mut bindings, "Ctrl+B", platform, .ToggleSidebar)
             km_set_default(mut bindings, "Ctrl+Shift+B", platform, .ToggleSidebar)
-            km_set_default(mut bindings, "Ctrl+Shift+N", platform, .NewWindow)
+            km_set_default(mut bindings, "Ctrl+Shift+J", platform, .CycleDock)
+            km_set_default(mut bindings, "Ctrl+Shift+S", platform, .ManageSnippets)
+            km_set_default(mut bindings, "Ctrl+Shift+U", platform, .OpenTunnel)
+            km_set_default(mut bindings, "Ctrl+Shift+A", platform, .AiHub)
+            km_set_default(mut bindings, "F8", platform, .FilesHere)
+            km_set_default(mut bindings, "Ctrl+O", platform, .EditFile)
+            km_set_default(mut bindings, "F7", platform, .EditBeside)
+            km_set_default(mut bindings, "Ctrl+Alt+N", platform, .NewWindow)
             km_set_default(mut bindings, "Ctrl+,", platform, .OpenSettings)
+            km_set_default(mut bindings, "Ctrl+K", platform, .OpenPalette)
             km_set_default(mut bindings, "Ctrl+Shift+P", platform, .OpenPalette)
+            km_set_default(mut bindings, "Ctrl+F", platform, .OpenFind)
             km_set_default(mut bindings, "Ctrl+Shift+F", platform, .OpenFind)
             km_set_default(mut bindings, "Ctrl+Shift+C", platform, .Copy)
             km_set_default(mut bindings, "Ctrl+Shift+V", platform, .Paste)
+            km_set_default(mut bindings, "Ctrl+V", platform, .Paste)
             km_set_default(mut bindings, "Ctrl+=", platform, .FontIncrease)
             km_set_default(mut bindings, "Ctrl+Shift+=", platform, .FontIncrease)
             km_set_default(mut bindings, "Ctrl+-", platform, .FontDecrease)
@@ -587,6 +611,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .PaneToTab
         | .JoinPreviousTab
         | .DuplicateTab
+        | .Home
         | .FilesHere
         | .CycleDock
         | .CloseOtherTabs
@@ -804,63 +829,64 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     let is_mac: bool = platform is ui.terminal.HostPlatform.MacOs
     let out: Vec<BtPaletteEntry> = Vec.with_capacity<BtPaletteEntry>(45u64)
 
-    km_push_palette_cmd(mut out, is_mac, "New Tab", "Tabs", .NewTab, "⌘T", "Ctrl+Shift+T")
+    km_push_palette_cmd(mut out, is_mac, "New Tab", "Tabs", .NewTab, "⌘T", "Ctrl+T")
     km_push_palette_cmd(mut out, is_mac, "Close Tab", "Tabs", .CloseTab, "", "")
     km_push_palette_cmd(mut out, is_mac, "Next Tab", "Tabs", .NextTab, "⌘⇧]", "Ctrl+Tab")
     km_push_palette_cmd(mut out, is_mac, "Previous Tab", "Tabs", .PrevTab, "⌘⇧[", "Ctrl+Shift+Tab")
     km_push_palette_cmd(mut out, is_mac, "Move Tab Left", "Tabs", .MoveTabLeft, "", "")
     km_push_palette_cmd(mut out, is_mac, "Move Tab Right", "Tabs", .MoveTabRight, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Duplicate Tab", "Tabs", .DuplicateTab, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Files of This Server", "SSH", .FilesHere, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Move the Buttons: Rail, Tab Bar, Floating, Hidden", "View", .CycleDock, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Duplicate Tab", "Tabs", .DuplicateTab, "", "Ctrl+Shift+T")
+    km_push_palette_cmd(mut out, is_mac, "Files of This Server", "SSH", .FilesHere, "", "F8")
+    km_push_palette_cmd(mut out, is_mac, "Move the Buttons: Rail, Tab Bar, Floating, Hidden", "View", .CycleDock, "", "Ctrl+Shift+J")
+    km_push_palette_cmd(mut out, is_mac, "Home", "View", .Home, "", "Ctrl+Shift+H")
     km_push_palette_cmd(mut out, is_mac, "Close Other Tabs", "Tabs", .CloseOtherTabs, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Connect Again", "Tabs", .Reconnect, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Connect Again", "Tabs", .Reconnect, "", "Ctrl+Shift+R")
 
-    km_push_palette_cmd(mut out, is_mac, "Split Right", "Panes", .SplitRight, "⌘D", "Ctrl+Shift+O")
+    km_push_palette_cmd(mut out, is_mac, "Split Right", "Panes", .SplitRight, "⌘D", "Ctrl+Shift+D")
     km_push_palette_cmd(mut out, is_mac, "Split Down", "Panes", .SplitDown, "⌘⇧D", "Ctrl+Shift+E")
-    km_push_palette_cmd(mut out, is_mac, "Close Pane", "Panes", .ClosePane, "⌘W", "Ctrl+Shift+W")
-    km_push_palette_cmd(mut out, is_mac, "Focus Left Pane", "Panes", .FocusLeft, "⌘⌥←", "Ctrl+Shift+Left")
-    km_push_palette_cmd(mut out, is_mac, "Focus Right Pane", "Panes", .FocusRight, "⌘⌥→", "Ctrl+Shift+Right")
-    km_push_palette_cmd(mut out, is_mac, "Focus Up Pane", "Panes", .FocusUp, "⌘⌥↑", "")
-    km_push_palette_cmd(mut out, is_mac, "Focus Down Pane", "Panes", .FocusDown, "⌘⌥↓", "")
-    km_push_palette_cmd(mut out, is_mac, "Move Pane Left", "Panes", .SwapPane(.Left), "", "")
-    km_push_palette_cmd(mut out, is_mac, "Move Pane Right", "Panes", .SwapPane(.Right), "", "")
-    km_push_palette_cmd(mut out, is_mac, "Move Pane Up", "Panes", .SwapPane(.Up), "", "")
-    km_push_palette_cmd(mut out, is_mac, "Move Pane Down", "Panes", .SwapPane(.Down), "", "")
-    km_push_palette_cmd(mut out, is_mac, "Move Pane to a New Tab", "Panes", .PaneToTab, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Close Pane", "Panes", .ClosePane, "⌘W", "Ctrl+W")
+    km_push_palette_cmd(mut out, is_mac, "Focus Left Pane", "Panes", .FocusLeft, "⌘⌥←", "Ctrl+Alt+Left")
+    km_push_palette_cmd(mut out, is_mac, "Focus Right Pane", "Panes", .FocusRight, "⌘⌥→", "Ctrl+Alt+Right")
+    km_push_palette_cmd(mut out, is_mac, "Focus Up Pane", "Panes", .FocusUp, "⌘⌥↑", "Ctrl+Alt+Up")
+    km_push_palette_cmd(mut out, is_mac, "Focus Down Pane", "Panes", .FocusDown, "⌘⌥↓", "Ctrl+Alt+Down")
+    km_push_palette_cmd(mut out, is_mac, "Move Pane Left", "Panes", .SwapPane(.Left), "", "Ctrl+Alt+Shift+Left")
+    km_push_palette_cmd(mut out, is_mac, "Move Pane Right", "Panes", .SwapPane(.Right), "", "Ctrl+Alt+Shift+Right")
+    km_push_palette_cmd(mut out, is_mac, "Move Pane Up", "Panes", .SwapPane(.Up), "", "Ctrl+Alt+Shift+Up")
+    km_push_palette_cmd(mut out, is_mac, "Move Pane Down", "Panes", .SwapPane(.Down), "", "Ctrl+Alt+Shift+Down")
+    km_push_palette_cmd(mut out, is_mac, "Move Pane to a New Tab", "Panes", .PaneToTab, "", "Ctrl+Shift+N")
     km_push_palette_cmd(mut out, is_mac, "Join with the Previous Tab", "Panes", .JoinPreviousTab, "", "")
     km_push_palette_cmd(mut out, is_mac, "Equalize Splits", "Panes", .EqualizeSplits, "⌘⇧E", "")
-    km_push_palette_cmd(mut out, is_mac, "Toggle Split Zoom", "Panes", .ToggleZoom, "⌘⇧↩", "Ctrl+Shift+Z")
+    km_push_palette_cmd(mut out, is_mac, "Toggle Split Zoom", "Panes", .ToggleZoom, "⌘⇧↩", "Ctrl+Shift+M")
     km_push_palette_cmd(mut out, is_mac, "Type in All Panes of the Tab", "Panes", .Broadcast, "", "Ctrl+Shift+I")
     km_push_palette_cmd(mut out, is_mac, "Leave This Pane Out of Typing in All", "Panes", .BroadcastSkip, "", "")
     km_push_palette_cmd(mut out, is_mac, "Record This Terminal to a File...", "Panes", .RecordOutput, "", "")
     km_push_palette_cmd(mut out, is_mac, "Save the Output of This Terminal...", "Panes", .SaveOutput, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Toggle Sidebar", "View", .ToggleSidebar, "", "Ctrl+Shift+B")
+    km_push_palette_cmd(mut out, is_mac, "Toggle Sidebar", "View", .ToggleSidebar, "", "Ctrl+B")
     km_push_palette_cmd(mut out, is_mac, "New Session (SSH, local or WSL)...", "Config", .SaveSession, "", "")
     km_push_palette_cmd(mut out, is_mac, "New Snippet...", "Config", .SaveSnippet, "", "")
     km_push_palette_cmd(mut out, is_mac, "Manage Saved Sessions...", "Config", .DeleteSession, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Manage Snippets...", "Config", .ManageSnippets, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Manage Snippets...", "Config", .ManageSnippets, "", "Ctrl+Shift+S")
     km_push_palette_cmd(mut out, is_mac, "Trusted Servers...", "Config", .TrustedServers, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Hosts from ~/.ssh/config", "Config", .ImportSshConfig, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Sessions File...", "Config", .ImportSessions, "", "")
     km_push_palette_cmd(mut out, is_mac, "Export Sessions to Downloads", "Config", .ExportSessions, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "Ctrl+Shift+U")
     km_push_palette_cmd(mut out, is_mac, "Welcome and Shortcuts", "Config", .Welcome, "", "")
     km_push_palette_cmd(mut out, is_mac, "What's New", "Config", .WhatsNew, "", "")
     km_push_palette_cmd(mut out, is_mac, "Random Backdrop", "View", .RandomBackdrop, "", "")
     km_push_palette_cmd(mut out, is_mac, "Restore a Backup...", "Config", .RestoreBackup, "", "")
-    km_push_palette_cmd(mut out, is_mac, "AI Hub: agent access and setup...", "Config", .AiHub, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Edit File...", "Edit", .EditFile, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Edit Beside the Terminal...", "Edit", .EditBeside, "", "")
+    km_push_palette_cmd(mut out, is_mac, "AI Hub: agent access and setup...", "Config", .AiHub, "", "Ctrl+Shift+A")
+    km_push_palette_cmd(mut out, is_mac, "Edit File...", "Edit", .EditFile, "", "Ctrl+O")
+    km_push_palette_cmd(mut out, is_mac, "Edit Beside the Terminal...", "Edit", .EditBeside, "", "F7")
 
-    km_push_palette_cmd(mut out, is_mac, "New Window", "Window", .NewWindow, "⌘N", "Ctrl+Shift+N")
+    km_push_palette_cmd(mut out, is_mac, "New Window", "Window", .NewWindow, "⌘N", "Ctrl+Alt+N")
     km_push_palette_cmd(mut out, is_mac, "Close Window", "Window", .CloseWindow, "⌘⇧W", "")
     km_push_palette_cmd(mut out, is_mac, "Toggle Quick Terminal", "Window", .ToggleQuickTerminal, "", "")
     km_push_palette_cmd(mut out, is_mac, "Quit ams-term", "Window", .QuitApp, "⌘Q", "Ctrl+Shift+Q")
 
     km_push_palette_cmd(mut out, is_mac, "Copy", "Edit", .Copy, "⌘C", "Ctrl+Shift+C")
     km_push_palette_cmd(mut out, is_mac, "Paste", "Edit", .Paste, "⌘V", "Ctrl+Shift+V")
-    km_push_palette_cmd(mut out, is_mac, "Find", "Edit", .OpenFind, "⌘F", "Ctrl+Shift+F")
+    km_push_palette_cmd(mut out, is_mac, "Find", "Edit", .OpenFind, "⌘F", "Ctrl+F")
     km_push_palette_cmd(mut out, is_mac, "Clear Scrollback", "Edit", .ClearScrollback, "⌘K", "Ctrl+Shift+K")
 
     km_push_palette_cmd(mut out, is_mac, "Increase Font Size", "View", .FontIncrease, "⌘=", "Ctrl+=")
@@ -1120,4 +1146,17 @@ priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
         if !hits.contains(k) && km_entry_resembles(entries[k], query) { hits.push(k) }
     }
     hits
+}
+
+/// The keys that the editor needs for itself among those that this program has by default.
+priv fn km_for_editor(chord: BtChord) -> bool {
+    if chord.alt || chord.super_key { return false }
+    if chord.key == ui.engine.HOST_KEY_F7 || chord.key == ui.engine.HOST_KEY_F8 { return !chord.ctrl }
+    // f, t, v, w: find, follow, paste and close.
+    chord.ctrl && !chord.shift && (chord.key == 102i32 || chord.key == 116i32 || chord.key == 118i32 || chord.key == 119i32)
+}
+
+priv fn km_chord_is_free(km: BtKeymap, chord: BtChord) -> bool {
+    for b in km.bindings { if b.chord == chord { return false } }
+    true
 }

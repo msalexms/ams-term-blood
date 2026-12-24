@@ -129,6 +129,10 @@ test "cfg_clone deep-copies all fields independently" {
         auto_reconnect: false,
         backdrop: "lava",
         cursor_blink: false,
+        cursor_style: BtCursor.Block,
+        files_roomy: true,
+        files_mono: true,
+        files_font_size: 14.0,
         quick_terminal_hotkey: "ctrl+grave",
         keys: [BtKeybind { chord: "f1", action: "toggle_fullscreen" }],
     }

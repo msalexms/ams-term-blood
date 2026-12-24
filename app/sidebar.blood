@@ -35,7 +35,7 @@ priv fn bt_side_rows(titles: [str], folders: [str]) -> Vec<BtSideRow> {
     out.push(.Tool("Home", BtMsg.SideHome))
     out.push(.Tool("Edit a file...", BtMsg.SideEdit))
     out.push(.Tool("Manage sessions", BtMsg.SideManage))
-    out.push(.Tool("All commands  (Ctrl+Shift+P)", BtMsg.OpenPalette))
+    out.push(.Tool("All commands  (Ctrl+K)", BtMsg.OpenPalette))
     out.push(.Tool("Agent access", BtMsg.SideAgent))
     let local_header: bool = false
     for i in 0u64..titles.len() {

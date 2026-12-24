@@ -34,6 +34,9 @@ priv enum BtDock { Rail, Top, Floating, Hidden }
 @derive(Copy, Eq, Show)
 priv enum BtCursor { Bar, Block, Underline }
 
+priv const BT_FILES_FONT_MIN: f32 = 10.5
+priv const BT_FILES_FONT_MAX: f32 = 16.0
+
 @derive(Eq, Show)
 priv struct BtConfig {
     theme: str = "AMS Mono Ice",
@@ -68,6 +71,10 @@ priv struct BtConfig {
     backdrop: str = "midnight",
     cursor_blink: bool = true,
     cursor_style: BtCursor = .Bar,
+    /// The list of the file panel: taller rows, its letter, and names in the font of the terminal kind.
+    files_roomy: bool = false,
+    files_mono: bool = false,
+    files_font_size: f32 = 12.0,
     quick_terminal_hotkey: str = "",
     keys: Vec<BtKeybind> = [],
 }
@@ -354,6 +361,15 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "server_load" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.server_load = v
+        },
+        "files_roomy" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.files_roomy = v
+        },
+        "files_mono" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.files_mono = v
+        },
+        "files_font_size" => if cfg_parse_toml_f32(val, key, BT_FILES_FONT_MIN.to_f64(), BT_FILES_FONT_MAX.to_f64(), mut warnings) is .Some(v) {
+            cfg.files_font_size = v
         },
         "cursor_style" => match val {
             .Str(s) => match cfg_parse_cursor(s) {
@@ -920,6 +936,9 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_str(mut out, "backdrop", cfg.backdrop)
     cfg_push_kv_bool(mut out, "cursor_blink", cfg.cursor_blink)
     cfg_push_kv_str(mut out, "cursor_style", cfg_cursor_str(cfg.cursor_style))
+    cfg_push_kv_bool(mut out, "files_roomy", cfg.files_roomy)
+    cfg_push_kv_bool(mut out, "files_mono", cfg.files_mono)
+    cfg_push_kv_f32(mut out, "files_font_size", cfg.files_font_size)
     cfg_push_kv_str(mut out, "quick_terminal_hotkey", cfg.quick_terminal_hotkey)
     if cfg.keys.len() > 0u64 {
         out.push_str("\n[keys]\n")
