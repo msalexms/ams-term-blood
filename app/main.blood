@@ -3168,6 +3168,7 @@ priv fn bt_open_window(
         win_id,
         sidebar_open,
         home_meta: bt_home_meta(app.sessions.view_of()),
+        side_colors: bt_session_colors(app.sessions.view_of()),
         panel_title: "",
         panel_rows: [],
         panel_scroll: 0u64,
@@ -4415,6 +4416,18 @@ priv fn bt_exec_action(
                 if ly_join_previous(mut app.wins[wi].model.ws) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
+            }
+        }
+        .DuplicateTab => bt_duplicate_tab(mut app, win_id, mux, now_ns),
+        .CloseOtherTabs => bt_close_other_tabs(mut app, win_id, mux, now_ns),
+        .Reconnect => {
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+            let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
+            if app.wins[wi].model.panes[pi].program == "ssh" {
+                bt_reopen_pane(mut app, win_id, pid, mux, now_ns)
+            } else {
+                bt_set_toast(mut app, win_id, "This terminal is not an SSH session", now_ns)
             }
         }
         .EqualizeSplits => {
@@ -6339,6 +6352,43 @@ priv fn bt_note_drop(mut pane: BtPaneEntry, enabled: bool, code: i64, now_ns: u6
     "\r\n[could not connect again after ${sessionwatch.MAX_TRIES} attempts]$manual"
 }
 
+/// Opens another tab with what the terminal in front runs, in its folder.
+priv fn bt_duplicate_tab(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
+    let cwd: str = app.wins[wi].model.panes[pi].cwd.clone()
+    let shell: Option<u64> = .None
+    if app.wins[wi].model.panes[pi].launch is .Some(program) {
+        app.shells.push(bt_copy_shell(program))
+        shell = .Some(app.shells.len() - 1u64)
+    }
+    let _ = bt_open_tab_in(mut app, win_id, shell, cwd, mux, now_ns)
+    if shell is .Some(_) { try { let _ = app.shells.pop()? } catch { _ => {} } }
+}
+
+/// Closes the tabs that are not in front. If closing has to be confirmed, those with something
+/// running stay.
+priv fn bt_close_other_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let kept: u64 = ly_tab_raw(app.wins[wi].model.ws.tabs[app.wins[wi].model.ws.active].id)
+    let busy: u64 = 0u64
+    let i: u64 = app.wins[wi].model.ws.tabs.len()
+    while i > 0u64 {
+        i -= 1u64
+        let .Some(now) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        if ly_tab_raw(app.wins[now].model.ws.tabs[i].id) == kept { continue }
+        if app.cfg.confirm_close && bt_count_running_in_tab(app.wins[now].model, i) > 0u64 {
+            busy += 1u64
+            continue
+        }
+        bt_close_tab_force(mut app, win_id, i, mux, now_ns)
+    }
+    if busy > 0u64 { bt_set_toast(mut app, win_id, "${bt_count_of(busy, "tab")} still running something", now_ns) }
+}
+
+priv fn bt_count_of(n: u64, what: str) -> str { if n == 1u64 { "1 $what" } else { "$n ${what}s" } }
+
 /// Starts the program of an ended pane again, in the same place.
 priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -6658,6 +6708,7 @@ priv fn bt_run_headless_demo(
                 app.wins[wi].model.sidebar_open = true
                 app.wins[wi].model.side_titles = ["New Tab: PowerShell", "SSH: Web server", "SSH: Lab one", "SSH: Lab two"]
                 app.wins[wi].model.side_folders = ["", "Lab", "Lab"]
+                app.wins[wi].model.side_colors = [5i64, 0i64, 4i64]
                 app.wins[wi].model.panel_title = "Web server"
                 app.wins[wi].model.panel_head = BtFilesHead { path: "/home/demo", back: true, starred: true }
                 app.wins[wi].model.panel_rows = [
@@ -7198,6 +7249,12 @@ priv fn bt_session_folders(list: [sessions.Session]) -> Vec<str> {
     out
 }
 
+priv fn bt_session_colors(list: [sessions.Session]) -> Vec<i64> {
+    let out = Vec.new<i64>()
+    for session in list { out.push(session.color) }
+    out
+}
+
 priv fn bt_show_home(mut win: BtWin) {
     win.model.overlay = BtOverlay.Home { query: "", selected: 0u64 }
     win.model.dirty = true
@@ -7527,6 +7584,7 @@ priv fn bt_refresh_targets(mut app: BtApp) {
         app.wins[i].model.side_titles = bt_copy_titles(app.keymap.shell_titles.view_of())
         app.wins[i].model.home_meta = bt_home_meta(app.sessions.view_of())
         app.wins[i].model.side_folders = bt_session_folders(app.sessions.view_of())
+        app.wins[i].model.side_colors = bt_session_colors(app.sessions.view_of())
         app.wins[i].model.dirty = true
     }
 }

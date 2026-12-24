@@ -204,6 +204,8 @@ priv struct BtWinModel {
     panel_scroll: u64,
     /// The folder of each saved session.
     side_folders: Vec<str>,
+    /// The colour of each session, 0 for none.
+    side_colors: Vec<i64> = [],
     /// 0 off, 1 read only, 2 full: what AI agents may do.
     agent_mode: u8,
     side_scroll: u64,
