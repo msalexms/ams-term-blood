@@ -318,10 +318,12 @@ test "saving a snippet keeps the defaults and removing a session removes only th
 }
 
 test "the local file picker lists folders first and walks up to the drive root" {
-    assert bt_local_parent("C:\\Users\\me\\docs") == "C:\\Users\\me"
-    assert bt_local_parent("C:\\Users") == "C:\\"
-    assert bt_local_parent("C:\\") == "C:\\"
-    assert bt_local_join("C:\\", "a") == "C:\\a"
+    assert bt_local_parent_in(true, "C:\\Users\\me\\docs") == "C:\\Users\\me"
+    assert bt_local_parent_in(true, "C:\\Users") == "C:\\"
+    assert bt_local_parent_in(true, "C:\\") == "C:\\"
+    assert bt_local_parent_in(false, "/home/me/docs/") == "/home/me"
+    assert bt_local_parent_in(false, "/home") == "/"
+    assert bt_local_parent_in(false, "/") == "/"
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
         let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
         let dir: str = "${temp}\\amsterm-pick-${std.sys.Clock.now()}"

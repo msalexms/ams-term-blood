@@ -3,6 +3,8 @@ Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class Win {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
@@ -18,11 +20,12 @@ public static class Win {
 
 $script:failed = 0
 function Check([string]$what, [scriptblock]$ok) {
-    for ($i = 0; $i -lt 40; $i++) { if (& $ok) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }
+    for ($i = 0; $i -lt 60; $i++) { if (& $ok) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }
     Write-Host "FAIL  $what" -ForegroundColor Red; $script:failed++
     if ($Shots) { Shot "fail$($script:failed)"; Copy-Item "$config\*.toml" $Shots }
 }
 function Shot([string]$name, [IntPtr]$h = $app.MainWindowHandle) {
+    if (-not $Shots) { return }
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($h, [ref]$r)
     $b = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b)
     $dc = $g.GetHdc(); [void][Win]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()

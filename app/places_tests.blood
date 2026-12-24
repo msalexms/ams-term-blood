@@ -1,0 +1,22 @@
+namespace amsterm
+
+test "paths are written the way of each system" {
+    assert bt_under_in(true, "C:\\", "a/b") == "C:\\a\\b"
+    assert bt_under_in(true, "C:\\Users\\me", ".ssh") == "C:\\Users\\me\\.ssh"
+    assert bt_under_in(false, "/", "a/b") == "/a/b"
+    assert bt_under_in(false, "/home/me", ".config") == "/home/me/.config"
+}
+
+test "settings, shared sessions and lost files have their folder" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("APPDATA", "C:\\r"), ("LOCALAPPDATA", "C:\\l"), ("USERPROFILE", "C:\\u"), ("HOME", "/home/me"), ("XDG_CONFIG_HOME", "not/absolute"), ("XDG_CACHE_HOME", "/cache")])?) } {
+        if bt_windows() {
+            assert bt_home() == "C:\\u" && bt_own_dir() == "C:\\r\\ams-term-blood"
+            assert bt_config_folder() == "C:\\r\\amstech\\ams-term\\config"
+            assert bt_scratch_dir() == "C:\\l\\ams-term-blood"
+        } else {
+            assert bt_home() == "/home/me" && bt_own_dir() == "/home/me/.config/ams-term-blood"
+            assert bt_config_folder() == "/home/me/.config/ams-term"
+            assert bt_scratch_dir() == "/cache/ams-term-blood"
+        }
+    }
+}

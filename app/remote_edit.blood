@@ -39,7 +39,7 @@ priv fn bt_edit_fetch(mut b: BtBrowser, i: u64, folder: str) -> str needs { sftp
     }
     try {
         let proc = b.proc
-        let local: str = "${folder}\\${name}"
+        let local: str = bt_under(folder, name)
         let size: u64 = 0u64
         let modified: u32 = 0u32
         let data: Vec<u8> = []

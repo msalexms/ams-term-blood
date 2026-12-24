@@ -35,18 +35,12 @@ priv fn bt_agent_name(mode: u8) -> str {
     if mode == 2u8 { "full" } else if mode == 1u8 { "read-only" } else { "off" }
 }
 
-/// Where the choice and `runtime.json` live; `""` without `APPDATA`.
-priv fn bt_agent_dir() -> str needs { std.sys.Env } {
-    let appdata: str = std.sys.Env.var_non_empty("APPDATA") ?? ""
-    if appdata.is_empty() { "" } else { "${appdata}\\ams-term-blood" }
-}
-
 priv fn bt_agent_load() -> u8 needs { std.sys.Env, std.sys.Fs } {
-    let dir: str = bt_agent_dir()
+    let dir: str = bt_own_dir()
     if dir.is_empty() {
         return 0u8
     }
-    try { bt_agent_parse(std.sys.Fs.read_text("${dir}\\agent-mode")?) } catch { _ => 0u8 }
+    try { bt_agent_parse(std.sys.Fs.read_text(bt_under(dir, "agent-mode"))?) } catch { _ => 0u8 }
 }
 
 priv fn bt_agent_token() -> Option<str> needs { std.sys.Random } {
@@ -73,9 +67,9 @@ priv fn bt_agent_stop(mut app: BtApp) needs { std.sys.Net, std.sys.Fs, std.sys.E
     app.agent_token = ""
     app.agent_execs = []
     app.agent_waits = []
-    let dir: str = bt_agent_dir()
+    let dir: str = bt_own_dir()
     if !dir.is_empty() {
-        try { std.sys.Fs.remove("${dir}\\runtime.json")? } catch { _ => {} }
+        try { std.sys.Fs.remove(bt_under(dir, "runtime.json"))? } catch { _ => {} }
     }
 }
 
@@ -130,10 +124,10 @@ priv fn bt_agent_shell(program: str) -> agent.Shell {
 
 /// Listens and publishes where, or returns why it can't.
 priv fn bt_agent_start(mut app: BtApp) -> str needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
-    let dir: str = bt_agent_dir()
+    let dir: str = bt_own_dir()
     let .Some(token) = bt_agent_token() else { return "No random source for the agent token" }
     if dir.is_empty() {
-        return "APPDATA is not set"
+        return "There is no folder for its settings"
     }
     try {
         let server: agent.Server = agent.Server.open(BT_AGENT_PORT)?
@@ -143,7 +137,7 @@ priv fn bt_agent_start(mut app: BtApp) -> str needs { std.sys.Net, std.sys.Fs, s
         std.sys.Fs.make_dir_all(dir)?
         let started: str = std.time.format_rfc3339(std.sys.Clock.wall())
         let runtime: str = agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)
-        std.sys.Fs.write("${dir}\\runtime.json", std.bytes.of_str(runtime))?
+        std.sys.Fs.write(bt_under(dir, "runtime.json"), std.bytes.of_str(runtime))?
         ""
     } catch {
         _ => "Agent access could not start",
@@ -161,11 +155,11 @@ priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, 
             bt_agent_stop(mut app)
         }
     }
-    let dir: str = bt_agent_dir()
+    let dir: str = bt_own_dir()
     if !dir.is_empty() {
         try {
             std.sys.Fs.make_dir_all(dir)?
-            std.sys.Fs.write("${dir}\\agent-mode", std.bytes.of_str(bt_agent_name(app.agent_mode)))?
+            std.sys.Fs.write(bt_under(dir, "agent-mode"), std.bytes.of_str(bt_agent_name(app.agent_mode)))?
         } catch { _ => {} }
     }
     for i in 0u64..app.wins.len() {
@@ -543,8 +537,8 @@ priv fn bt_hub_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost,
         bt_agent_set(mut app, (row - 1u64).to_u8())
         bt_hub_show(mut app, win_id)
     } else if row >= 4u64 && row <= 6u64 {
-        let .Some(program) = bt_companion("ams-term-mcp.exe") else {
-            bt_show_notice(mut app, win_id, "ams-term-mcp.exe was not found next to ams-term")
+        let .Some(program) = bt_companion("ams-term-mcp") else {
+            bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-mcp")} was not found next to ams-term")
             return
         }
         let client: mcp.Client = if row == 4u64 { .ClaudeCode } else if row == 5u64 { .OpenCode } else { .Cursor }

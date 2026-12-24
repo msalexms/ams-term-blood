@@ -32,6 +32,7 @@ Package {
     // `main.blood` so the background PTY worker can wake `Window.poll` without sharing `WindowHost`.
     ffi: Ffi { symbols: ["blood_ui_post_event", "GetActiveWindow", "GetModuleHandleW", "LoadIconW", "SetClassLongPtrW", "ShellExecuteW"] }
     batches: [
+        Batch { name: "places", include: ["apps/amsterm/places.blood"] }
         Batch { name: "args", include: ["apps/amsterm/args.blood"] }
         Batch { name: "notif", include: ["apps/amsterm/notif.blood"] }
         Batch { name: "themes", include: ["apps/amsterm/themes.blood"] }

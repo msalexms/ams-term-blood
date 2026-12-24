@@ -125,8 +125,8 @@ priv fn bt_workspace_text(app: BtApp) -> str {
 }
 
 priv fn bt_workspace_file() -> str needs { std.sys.Env } {
-    let dir: str = bt_agent_dir()
-    if dir.is_empty() { "" } else { "$dir\\tabs.txt" }
+    let dir: str = bt_own_dir()
+    if dir.is_empty() { "" } else { bt_under(dir, "tabs.txt") }
 }
 
 /// Writes the open tabs when they have changed. The windows are still open when this is called, so

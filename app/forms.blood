@@ -128,7 +128,7 @@ priv fn bt_trusted_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowH
 priv fn bt_form_browse(mut app: BtApp, win_id: u64, i: u64) needs { ui.desktop.Host, std.sys.Env, std.sys.Fs } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if i >= app.wins[wi].model.form.fields.len() { return }
-    let ssh_dir: str = "${std.sys.Env.var_non_empty("USERPROFILE") ?? ""}\\.ssh"
+    let ssh_dir: str = bt_under(bt_home(), ".ssh")
     let there: bool = try { std.sys.Fs.exists(ssh_dir)? } catch { _ => false }
     let picked: Vec<str> = try {
         ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Private key"), directory: if there { .Some(ssh_dir) } else { .None } })? ?? []
@@ -147,12 +147,12 @@ priv fn bt_form_browse(mut app: BtApp, win_id: u64, i: u64) needs { ui.desktop.H
 /// The private keys in `~/.ssh`: name and path.
 priv fn bt_found_keys() -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<(str, str)> = []
-    let dir: str = "${std.sys.Env.var_non_empty("USERPROFILE") ?? ""}\\.ssh"
+    let dir: str = bt_under(bt_home(), ".ssh")
     let list: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => return out }
     for e in list {
         let name: str = e.name.clone()
         if name.ends_with(".pub") || name.starts_with("known_hosts") || name == "config" || name.starts_with("authorized_keys") { continue }
-        let path: str = "$dir\\$name"
+        let path: str = bt_under(dir, name)
         let start: str = try { std.sys.Fs.read_text(path)? } catch { _ => continue }
         if start.starts_with("-----BEGIN") && start.contains("PRIVATE KEY-----") { out.push((name, path)) }
         if out.len() >= 12u64 { break }
@@ -191,7 +191,7 @@ priv fn bt_form_session(app: BtApp, wi: u64, id: str) -> std.Result<sessions.Ses
     if s.protocol == "local" { return .Ok(s) }
     if s.auth_method == "key_file" {
         let path: str = s.key_path.clone()
-        if path.starts_with("~") { path = "${std.sys.Env.var_non_empty("USERPROFILE") ?? ""}${path[1u64..path.len()]}" }
+        if path.starts_with("~") { path = "${bt_home()}${path[1u64..path.len()]}" }
         if !bt_is_file(path) { return .Err("Key file not found: ${s.key_path}") }
     }
     if s.auth_method == "password" && app.wins[wi].model.form.text("password").is_empty() && !bt_secret("has", id, "") {
@@ -207,7 +207,7 @@ priv fn bt_test_start(mut app: BtApp, wi: u64, s: sessions.Session) needs { sftp
     bt_test_stop(mut app)
     let secret: str = bt_form_secret(app.wins[wi].model.form)
     // The client reads the sessions from a file: a copy with this one as it is in the form.
-    let draft: str = "${bt_ask_dir()}\\draft-${std.sys.Clock.now()}.toml"
+    let draft: str = bt_under(bt_ask_dir(), "draft-${std.sys.Clock.now()}.toml")
     let why: str = try {
         std.sys.Fs.make_dir_all(bt_ask_dir())?
         let old: str = try { std.sys.Fs.read_text(bt_config_file("sessions.toml"))? } catch { _ => "" }
@@ -249,7 +249,7 @@ priv fn bt_test_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.s
     proc.close()
     app.tests.truncate(0u64)
     let _ = try {
-        for e in std.sys.Fs.list(bt_ask_dir())? { if e.name.starts_with("draft-") { std.sys.Fs.remove("${bt_ask_dir()}\\${e.name}")? } }
+        for e in std.sys.Fs.list(bt_ask_dir())? { if e.name.starts_with("draft-") { std.sys.Fs.remove(bt_under(bt_ask_dir(), e.name))? } }
         true
     } catch { _ => false }
     let message: str = if good { "Connected as $who in $ms ms" } else if why.is_empty() { "$who: the connection failed" } else { why }
@@ -279,7 +279,7 @@ priv fn bt_ask_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.
     let list: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => return }
     for e in list {
         if !e.name.ends_with(".ask") { continue }
-        let file: str = "$dir\\${e.name[0u64..e.name.len() - 4u64]}"
+        let file: str = bt_under(dir, e.name[0u64..e.name.len() - 4u64].clone())
         let asked: Option<i64> = bt_ask_time(e.name)
         let old: bool = match asked { .Some(t) => t.to_u64() > now_ns + BT_ASK_OLD_NS || now_ns > t.to_u64() + BT_ASK_OLD_NS, .None => true }
         let answered: bool = try { std.sys.Fs.exists("$file.yes")? || std.sys.Fs.exists("$file.no")? } catch { _ => false }

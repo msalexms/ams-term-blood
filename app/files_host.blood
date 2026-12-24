@@ -137,8 +137,8 @@ priv fn bt_file_form_done(mut b: BtBrowser, act: BtFileAct, f: BtForm) -> str ne
 /// The places and the way of listing kept in `files.txt`: one line with the options, and one for
 /// each bookmark with its session.
 priv fn bt_places_file() -> str needs { std.sys.Env } {
-    let dir: str = bt_agent_dir()
-    if dir.is_empty() { "" } else { "$dir\\files.txt" }
+    let dir: str = bt_own_dir()
+    if dir.is_empty() { "" } else { bt_under(dir, "files.txt") }
 }
 
 priv fn bt_places_read(text: str, session: str) -> (BtFileOptions, Vec<str>) {
