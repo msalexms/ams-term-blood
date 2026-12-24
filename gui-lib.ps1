@@ -24,7 +24,8 @@ public static class Win {
 [void][Win]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)
 $script:failed = 0
 function Check([string]$what, [scriptblock]$ok) {
-    for ($i = 0; $i -lt 60; $i++) { if (& $ok) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }
+    for ($i = 0; $i -lt 60; $i++) { $now = try { & $ok } catch [IO.IOException] { $false }  # A file still being written.
+        if ($now) { Write-Host "ok    $what"; return }; Start-Sleep -Milliseconds 150 }
     Write-Host "FAIL  $what" -ForegroundColor Red; $script:failed++
     if ($Shots) { Shot "fail$($script:failed)"; Copy-Item "$config\*.toml" $Shots }
 }
