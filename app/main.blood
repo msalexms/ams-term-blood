@@ -1816,6 +1816,9 @@ priv struct BtApp {
     agent_waits: Vec<BtAgentWait> = [],
     /// The last calls of agents, oldest first.
     agent_calls: Vec<BtAgentCall> = [],
+    /// The MCP server over HTTP (at most one) and what it is doing.
+    mcp_servers: Vec<BtMcpServer> = [],
+    mcp: BtMcpState = BtMcpState {},
     hotkey_needs_sync: bool = false,
     last_cfg_poll_ns: u64 = 0u64,
     last_quit_token: i32 = 0i32,
@@ -6727,6 +6730,7 @@ priv fn bt_run_app_inner(
             break
         }
         bt_agent_turn(mut app, mux)
+        bt_mcp_turn(mut app, mux)
         bt_dial_turn(mut app)
         if app.files_failed {
             app.files_failed = false
@@ -6738,6 +6742,7 @@ priv fn bt_run_app_inner(
         if !app.agent_servers.is_empty() && wait_ms > BT_AGENT_WAIT_MS {
             wait_ms = BT_AGENT_WAIT_MS
         }
+        wait_ms = bt_mcp_wait_ms(app, wait_ms)
         if wait_ms > BT_GLOW_FRAME_NS / 1000000u64 && bt_drifts(app) {
             wait_ms = BT_GLOW_FRAME_NS / 1000000u64
         }
@@ -6835,7 +6840,8 @@ priv fn bt_run_app_inner(
 }
 
 priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Net } {
-    let BtApp { wins, inline_locals, hotkey_win_id, agent_servers, .. } = move app
+    let BtApp { wins, inline_locals, hotkey_win_id, agent_servers, mcp_servers, .. } = move app
+    mcp_servers.drain_with({ move server => bt_mcp_close(move server) })
     agent_servers.drain_with({ move server => agent.Server.close(move server) })
     for win in move wins {
         let BtWin { sh, scene, model, .. } = move win

@@ -73,6 +73,7 @@ priv fn bt_agent_stop(mut app: BtApp) needs { std.sys.Net, std.sys.Fs, std.sys.E
     app.agent_token = ""
     app.agent_execs = []
     app.agent_waits = []
+    bt_mcp_end(mut app)
     let dir: str = bt_agent_dir()
     if !dir.is_empty() {
         try { std.sys.Fs.remove("${dir}\\runtime.json")? } catch { _ => {} }
@@ -159,6 +160,8 @@ priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, 
         if !bt_agent_start(mut app).is_empty() {
             app.agent_mode = 0u8
             bt_agent_stop(mut app)
+        } else {
+            bt_mcp_begin(mut app, std.sys.Clock.now())
         }
     }
     let dir: str = bt_agent_dir()
@@ -177,18 +180,22 @@ priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, 
 priv fn bt_agent_session(app: BtApp, w: u64, p: u64) -> agent.Session {
     let cwd: str = app.wins[w].model.panes[p].cwd.clone()
     let program: str = app.wins[w].model.panes[p].program.clone()
+    let (since, recent) = bt_mcp_history(app, app.wins[w].model.panes[p].mux_id)
+    let ssh: Option<agent.Kind> = bt_mcp_kind(app.sessions.view_of(), app.wins[w].model.panes[p].launch)
+    let has_sftp: bool = ssh.is_some() && app.wins[w].model.panes[p].running
+    let local: agent.Kind = .Local { shell: bt_agent_shell(program), command: program.clone(), cwd: if cwd.is_empty() { .None } else { .Some(move cwd) } }
     agent.Session {
         id: "t${app.wins[w].model.panes[p].mux_id}",
         title: app.wins[w].model.panes[p].title.clone(),
-        kind: .Local { shell: bt_agent_shell(program), command: program.clone(), cwd: if cwd.is_empty() { .None } else { .Some(move cwd) } },
+        kind: match ssh { .Some(kind) => kind.clone(), .None => move local },
         shell_type: bt_agent_shell(program),
         status: if app.wins[w].model.panes[p].running { .Connected } else { .Exited { code: .None } },
         cols: app.wins[w].model.panes[p].state.term.cols().to_u16(),
         rows: app.wins[w].model.panes[p].state.term.rows().to_u16(),
         output_seq: app.wins[w].model.panes[p].output.current_seq(),
-        has_sftp: false,
-        ai_active_recently: false,
-        created_at: "1970-01-01T00:00:00Z",
+        has_sftp,
+        ai_active_recently: recent,
+        created_at: move since,
     }
 }
 
@@ -521,6 +528,7 @@ priv fn bt_hub_rows(mode: u8, port: u16) -> Vec<str> {
     out.push("Copy setup for Cursor")
     out.push("Copy the access token")
     out.push("Recent activity")
+    out.push("Copy setup over HTTP (Claude Code, Cursor)")
     out
 }
 
@@ -556,6 +564,13 @@ priv fn bt_hub_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost,
         } else {
             let token: str = app.agent_token.clone()
             bt_hub_copy(mut app, win_id, token, "Copied the token. It changes each time access starts.")
+        }
+    } else if row == 9u64 {
+        if app.mcp_servers.is_empty() {
+            bt_show_notice(mut app, win_id, if app.agent_mode == 0u8 { "The MCP server is off while agents are off" } else { "The MCP server could not start" })
+        } else {
+            let port: u16 = app.mcp_servers[0u64].port
+            bt_hub_copy(mut app, win_id, bt_mcp_setup(port, app.mcp.token), "Copied, with its token: paste it in the assistant's MCP settings. It is at 127.0.0.1:${port}")
         }
     } else if row == 8u64 {
         let rows: Vec<str> = [if app.agent_calls.is_empty() { "No agent has called yet" } else { "Recent agent calls" }]

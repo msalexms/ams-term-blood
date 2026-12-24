@@ -1,0 +1,237 @@
+/// `ams-term-mcp file-job`: one file tool of the app's own MCP server, done here so that the app's
+/// window never waits for a server. The app checks who may do it before starting this.
+///
+/// The standard input brings the length of the request in a line, and then the request:
+/// `{"tool", "target", "sessions", "secret", "arguments"}`. A `.` goes back for each 64 KiB of it
+/// and for its end, so the app never fills the pipe. The answer is `{"ok", "text"}`.
+namespace amstermmcp
+
+priv const JOB_PIECE: u64 = 65536u64
+/// The arguments of a call are at most 4 MiB, which escaping can make larger.
+priv const JOB_MAX: u64 = 33554432u64
+
+priv fn job_send(text: str) -> bool needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { _ => false }
+}
+
+/// The request, or `.None` if it never came whole.
+priv fn job_request() -> Option<str> needs { std.sys.Stdio } {
+    let got = std.bytes.Bytes.new()
+    let start: u64 = 0
+    let size: u64 = 0
+    let told: u64 = 0
+    loop {
+        if start == 0 {
+            for i in 0u64..got.len() {
+                if got.byte(i) == '\n' {
+                    let line: str = std.text.from_utf8_lossy(got.view_range(0, i)).trim().clone()
+                    size = try { std.num.parse_u64(line)? } catch { _ => return .None }
+                    start = i + 1
+                    break
+                }
+            }
+            if size > JOB_MAX || (start == 0 && got.len() > 20) {
+                return .None
+            }
+        }
+        if start > 0 {
+            let have: u64 = std.num.min(got.len() - start, size)
+            while (told + 1) * JOB_PIECE <= have {
+                if !job_send(".") { return .None }
+                told += 1
+            }
+            if have == size {
+                if size % JOB_PIECE != 0 && !job_send(".") { return .None }
+                return .Some(std.text.from_utf8_lossy(got.view_range(start, start + size)))
+            }
+        }
+        let more: bool = try { std.sys.Stdio.read_in(mut got)? > 0 } catch { _ => false }
+        if !more { return .None }
+    }
+}
+
+/// What the app calls each tool when it fails.
+priv fn job_verb(tool: str, is_dir: bool) -> str {
+    if tool == "sftp_list" { "SFTP list" } else if tool == "sftp_read" { "SFTP read" } else if tool == "sftp_write" { "SFTP write" } else if tool == "sftp_upload" { "SFTP upload" } else if tool == "sftp_download" { "SFTP download" } else if tool == "sftp_mkdir" { "SFTP mkdir" } else if is_dir { "SFTP remove directory" } else { "SFTP delete file" }
+}
+
+priv fn job_number(n: Option<u32>) -> str {
+    match n { .Some(v) => "$v", .None => "null" }
+}
+
+priv fn job_entry(e: sftp.Entry) -> str {
+    let owner: str = match e.attrs.owner { .Some(who) => std.json.encode("${who.0}:${who.1}"), .None => "null" }
+    "{\"name\":${std.json.encode(e.name)},\"path\":${std.json.encode(e.path)},\"is_dir\":${e.attrs.is_dir()},\"is_symlink\":${e.attrs.is_symlink()},\"size\":${e.attrs.size ?? 0u64},\"modified_unix\":${job_number(e.attrs.modified)},\"permissions\":${job_number(e.attrs.permissions)},\"owner\":$owner}"
+}
+
+/// The start of a remote file, up to `max` bytes.
+priv fn job_read(mut c: sftp.Client, path: str, max: u64) -> str needs { sftp.Stream } fails { sftp.SftpError } {
+    let file: sftp.File = c.open(path, sftp.FXF_READ, sftp.Attrs {})?
+    let out = std.bytes.Bytes.new()
+    try {
+        while out.len() < max {
+            let piece: Vec<u8> = c.read_at(file, out.len(), max - out.len())?
+            if piece.is_empty() { break }
+            out.push_bytes(piece.view_of())
+        }
+    } catch {
+        e => {
+            try { c.close_file(file)? } catch { _ => {} }
+            fail e
+        }
+    }
+    c.close_file(file)?
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn job_put(mut c: sftp.Client, mut up: sftp.Upload, fd: std.os.Fd) needs { sftp.Stream, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
+    let ended: bool = false
+    while !ended || !up.is_idle() {
+        while !ended && up.wants_data() {
+            let piece = std.bytes.Bytes.new()
+            if std.sys.Fs.read_at(fd, up.position(), sftp.UPLOAD_PIECE, mut piece)? == 0 {
+                ended = true
+            } else {
+                up.send(mut c, piece.view_of())?
+            }
+        }
+        let before: u64 = up.stored()
+        up.poll(mut c)?
+        if up.stored() == before && !up.is_idle() { std.sys.Clock.sleep(std.time.millis(1)) }
+    }
+}
+
+/// Sends local file `from`. How many bytes it had.
+priv fn job_upload(mut c: sftp.Client, from: str, to: str) -> u64 needs { sftp.Stream, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
+    let fd = std.sys.Fs.open(from, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let up: sftp.Upload = c.upload(to)?
+    try { job_put(mut c, mut up, fd)? } catch {
+        e => {
+            try { up.finish(mut c)? } catch { _ => {} }
+            fail e
+        }
+    }
+    up.finish(mut c)?
+    up.stored()
+}
+
+priv fn job_get(mut c: sftp.Client, mut down: sftp.Download, fd: std.os.Fd) needs { sftp.Stream, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
+    while !down.is_done() {
+        let data: std.bytes.Bytes = down.poll(mut c)?
+        if data.len() > 0 {
+            std.sys.Fs.write_all(fd, data.view_of())?
+        } else if !down.is_done() {
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+    }
+}
+
+/// Brings remote file `from`. Local file `to` is only replaced once it is whole.
+priv fn job_download(mut c: sftp.Client, from: str, to: str) -> u64 needs { sftp.Stream, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
+    let part: str = "$to.${std.sys.Clock.now()}.part"
+    let down: sftp.Download = c.download(from)?
+    try {
+        {
+            let fd = std.sys.Fs.open(part, .Append)?
+            defer std.sys.Fs.close_quiet(move fd)
+            job_get(mut c, mut down, fd)?
+        }
+        std.sys.Fs.rename(part, to)?
+    } catch {
+        e => {
+            try { std.sys.Fs.remove(part)? } catch { _ => {} }
+            fail e
+        }
+    }
+    down.finish(mut c)?
+    down.received()
+}
+
+/// Does `tool` over an open connection. The answer has the shape of the Rust program's.
+priv fn job_action(tool: str, arguments: std.json.Value) -> str needs { sftp.Stream, std.sys.Fs, std.sys.Clock } fails { mcp.ToolError, sftp.SftpError, std.sys.IoError } {
+    let c: sftp.Client = sftp.Client.connect()?
+    if tool == "sftp_upload" || tool == "sftp_download" {
+        let local: str = text_of(arguments, "local_path")?
+        let remote: str = text_of(arguments, "remote_path")?
+        return if tool == "sftp_upload" {
+            "{\"ok\":true,\"bytes\":${job_upload(mut c, local, remote)?},\"remote_path\":${std.json.encode(remote)}}"
+        } else {
+            "{\"ok\":true,\"bytes\":${job_download(mut c, remote, local)?},\"local_path\":${std.json.encode(local)}}"
+        }
+    }
+    let path: str = text_of(arguments, "path")?
+    let named: str = "\"path\":${std.json.encode(path)}"
+    if tool == "sftp_list" {
+        let rows: Vec<str> = []
+        for entry in c.list_dir(path)? {
+            rows.push(job_entry(entry))
+        }
+        return "[${std.text.join(rows, ",")}]"
+    }
+    if tool == "sftp_read" {
+        return job_read(mut c, path, std.num.clamp(number(arguments, "max_bytes", 65536u64), 1u64, 4194304u64))?
+    }
+    if tool == "sftp_write" {
+        let content: str = match arguments.get_view("content") { .Some(value) => value.as_str() ?? "", .None => "" }
+        c.write_file(path, std.bytes.of_str(content))?
+        return "{\"ok\":true,\"bytes_written\":${content.len()},$named}"
+    }
+    if tool == "sftp_mkdir" {
+        c.make_dir(path)?
+        return "{\"ok\":true,$named}"
+    }
+    let is_dir: bool = flag_of(arguments, "is_dir")
+    if is_dir { c.remove_dir(path)? } else { c.remove_file(path)? }
+    "{\"ok\":true,$named,\"is_dir\":$is_dir}"
+}
+
+/// Connects as the request says and does it. The text for the assistant, or why not.
+priv fn job_do(request: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, sftp.WinPipeSys } fails { mcp.ToolError } {
+    let tool: str = text_of(request, "tool")?
+    let target: str = text_of(request, "target")?
+    let sessions_file: str = try { text_of(request, "sessions")? } catch { _ => "" }
+    let secret: str = try { text_of(request, "secret")? } catch { _ => "" }
+    let nothing: std.json.Value = std.json.object().finish()
+    let arguments: std.json.Value = match request.get_view("arguments") { .Some(value) => value.to_owned(), .None => nothing }
+    let verb: str = job_verb(tool, flag_of(arguments, "is_dir"))
+    if target.starts_with("-") { fail mcp.ToolError { message: "$verb failed: bad session" } }
+    let words: Vec<str> = ["sftp", target]
+    if !sessions_file.is_empty() {
+        words.push("--sessions")
+        words.push(sessions_file)
+    }
+    if !secret.is_empty() { words.push("--secret-in") }
+    try {
+        let server: sftp.Process = sftp.Process.spawn(ssh_program(), words.view_of())?
+        defer server.close()
+        try {
+            provide { sftp.Stream.Process(server) } {
+                if !secret.is_empty() { sftp.Stream.write_all(std.bytes.of_str("$secret\n"))? }
+                job_action(tool, arguments)?
+            }
+        } catch {
+            sftp.SftpError.Transport { message } => {
+                // The client says why it could not connect.
+                let why: str = server.diagnostics()
+                fail mcp.ToolError { message: "$verb failed: ${if why.is_empty() { message.clone() } else { why }}" }
+            },
+            std.sys.IoError { kind, path } => fail mcp.ToolError { message: "$verb failed: the local file could not be read or written: ${kind.message()} $path" },
+            mcp.ToolError { message } => fail mcp.ToolError { message: "$verb failed: $message" },
+            e => fail mcp.ToolError { message: "$verb failed: ${sftp_message(e)}" },
+        }
+    } catch {
+        mcp.ToolError { message } => fail mcp.ToolError { message: message.clone() },
+        e => fail mcp.ToolError { message: "$verb failed: ${sftp_message(e)}" },
+    }
+}
+
+priv fn job_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process, sftp.WinPipeSys } {
+    let .Some(text) = job_request() else { return 1 }
+    let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { _ => .None }
+    let .Some(request) = move parsed else { return 1 }
+    let answer: str = try { "{\"ok\":true,\"text\":${std.json.encode(job_do(request)?)}}" } catch {
+        mcp.ToolError { message } => "{\"ok\":false,\"text\":${std.json.encode(message)}}",
+    }
+    if job_send(answer) { 0 } else { 1 }
+}

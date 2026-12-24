@@ -36,7 +36,7 @@ pub fn main() -> u8 {
             }
             i += 1
         }
-        let secret: str = if secret_in { first_line() } else { "" }
+        let secret: str = if secret_in { first_line(if mode == .Files { 1u64 } else { 4096u64 }) } else { "" }
         let code: u8 = try { connect(mode, if words.len() > 0 { words[0] } else { "" }, if words.len() > 1 { words[1] } else { "" }, ask, file, secret, screen)? } catch { e => {
             tell("ams-term: ${why_of(e)}")
             // Different from what a program would give, as with ssh.
@@ -56,14 +56,15 @@ fn say(text: str) needs { std.sys.Stdio } {
     } catch { _ => false }
 }
 
-/// The first line of the standard input, without its end.
-priv fn first_line() -> str needs { std.sys.Stdio } {
+/// The first line of the standard input, without its end. In pieces of one byte when what follows, the
+/// packets of `sftp`, is for others.
+priv fn first_line(piece: u64) -> str needs { std.sys.Stdio } {
     let bytes = std.bytes.Bytes.new()
     loop {
         for i in 0..bytes.len() {
             if bytes.byte(i) == 10 { return std.text.from_utf8_lossy(bytes.view_range(0, i)).trim_end().clone() }
         }
-        let more: bool = try { std.sys.Stdio.read_in(mut bytes)? > 0 } catch { _ => false }
+        let more: bool = try { std.sys.Stdio.read_in_max(mut bytes, piece)? > 0 } catch { _ => false }
         if !more { return std.text.from_utf8_lossy(bytes.view_of()).clone() }
     }
 }
@@ -77,7 +78,7 @@ priv fn secret_work(what: str, id: str) -> u8 needs { std.sys.Stdio, credentials
     try {
         match what {
             "set" => {
-                credentials.set("ams-term", id, first_line())?
+                credentials.set("ams-term", id, first_line(4096))?
                 say("yes")
                 0
             },

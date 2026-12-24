@@ -1,0 +1,64 @@
+namespace amstermmcp
+
+/// Runs a tool of the app's server on a real sftp-server; an error comes back as `error ...`.
+priv fn job_try(name: str, arguments: str) -> str needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
+    try {
+        let value = std.json.Value.parse(arguments)?
+        let server = sftp.Process.spawn(SERVER, [])?
+        defer server.close()
+        provide { sftp.Stream.Process(server) } { job_action(name, value)? }
+    } catch {
+        sftp.SftpError.Status { code, .. } => "error $code",
+        std.sys.IoError { .. } => "error local",
+        _ => "error",
+    }
+}
+
+test "the file tools of the app's server answer like the Rust program" {
+    provide { sftp.WinPipeSys, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        if std.sys.Fs.exists(SERVER)? {
+            let temp: str = std.sys.Env.var("TEMP") ?? "C:\\Windows\\Temp"
+            let dir: str = "$temp\\amsterm-job-${std.sys.Clock.now()}"
+            std.sys.Fs.make_dir_all(dir)?
+            let unix: str = dir.replace("\\", "/")
+            let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
+            let root: str = "/$drive${unix[2u64..unix.len()]}"
+            let here: str = std.json.encode("$dir\\local.bin")
+            let back: str = std.json.encode("$dir\\back.bin")
+
+            assert job_try("sftp_list", "{\"path\":\"$root\"}") == "[]"
+            assert job_try("sftp_mkdir", "{\"path\":\"$root/d\"}") == "{\"ok\":true,\"path\":\"$root/d\"}"
+            assert job_try("sftp_write", "{\"path\":\"$root/d/a\",\"content\":\"hola\"}") == "{\"ok\":true,\"bytes_written\":4,\"path\":\"$root/d/a\"}"
+            // It replaces without asking, and an empty file is a file.
+            assert job_try("sftp_write", "{\"path\":\"$root/d/e\",\"content\":\"\"}").contains("\"bytes_written\":0")
+            assert job_try("sftp_write", "{\"path\":\"$root/d/a\",\"content\":\"adios\"}").contains("\"bytes_written\":5")
+            assert job_try("sftp_read", "{\"path\":\"$root/d/a\"}") == "adios"
+            assert job_try("sftp_read", "{\"path\":\"$root/d/a\",\"max_bytes\":2}") == "ad"
+            assert job_try("sftp_read", "{\"path\":\"$root/nope\"}") == "error 2"
+
+            let list = std.json.Value.parse(job_try("sftp_list", "{\"path\":\"$root/d\"}"))?
+            assert list.len() == 2
+            let .Some(first) = list.at_view(0) else { return }
+            for key in ["name", "path", "is_dir", "is_symlink", "size", "modified_unix", "permissions", "owner"] {
+                assert first.get_view(key).is_some()
+            }
+
+            // Larger than what travels at once, both ways.
+            let line = std.bytes.Bytes.new()
+            for i in 0u64..300000u64 { line.push_byte((i * 7 % 251).to_u8()) }
+            std.sys.Fs.write("$dir\\local.bin", std.bytes.Bytes.into_vec(line.clone()))?
+            assert job_try("sftp_upload", "{\"local_path\":$here,\"remote_path\":\"$root/d/big\"}") == "{\"ok\":true,\"bytes\":300000,\"remote_path\":\"$root/d/big\"}"
+            assert job_try("sftp_download", "{\"local_path\":$back,\"remote_path\":\"$root/d/big\"}").starts_with("{\"ok\":true,\"bytes\":300000,")
+            assert std.sys.Fs.read("$dir\\back.bin")? == line.view_of().to_vec()
+            // One that fails leaves what was there, and nothing half made.
+            assert job_try("sftp_download", "{\"local_path\":$back,\"remote_path\":\"$root/nope\"}") == "error 2"
+            assert std.sys.Fs.read("$dir\\back.bin")?.len() == 300000
+            assert job_try("sftp_upload", "{\"local_path\":${std.json.encode("$dir\\nope")},\"remote_path\":\"$root/d/x\"}") == "error local"
+            assert std.sys.Fs.list(dir)?.len() == 3
+
+            assert job_try("sftp_delete", "{\"path\":\"$root/d\",\"is_dir\":true}").starts_with("error")
+            assert job_try("sftp_delete", "{\"path\":\"$root/d/a\"}") == "{\"ok\":true,\"path\":\"$root/d/a\",\"is_dir\":false}"
+            std.sys.Fs.remove_tree(dir)?
+        }
+    }
+}

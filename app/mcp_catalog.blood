@@ -1,0 +1,411 @@
+/// What the app's MCP server offers, with the names, inputs and words of the Rust ams-term, and
+/// the way from a request to the actions it asks for.
+namespace amsterm
+
+priv const BT_MCP_READ_ONLY: str = "AI permission mode is set to Read Only (write/exec blocked)"
+priv const BT_MCP_PAUSED: str = "AI agent access is Paused by the user"
+/// Calls that one message (a batch of the older clients) may bring.
+priv const BT_MCP_BATCH: u64 = 32u64
+/// Longest regular expression.
+priv const BT_MCP_PATTERN: u64 = 4096u64
+
+/// A property of a tool's input: its name, its type and what it is.
+priv fn bt_mcp_prop(name: str, kind: str, about: str) -> str {
+    "\"$name\":{\"type\":\"$kind\",\"description\":${std.json.encode(about)}}"
+}
+
+priv fn bt_mcp_tool(name: str, about: str, writes: bool, properties: Vec<str>, required: Vec<str>) -> mcp.Tool {
+    let needs_: str = ""
+    for one in required {
+        needs_.push("${if needs_.is_empty() { "" } else { "," }}\"$one\"")
+    }
+    let must: str = if needs_.is_empty() { "" } else { ",\"required\":[$needs_]" }
+    mcp.Tool {
+        name: name.clone(),
+        description: about.clone(),
+        input_schema: "{\"type\":\"object\",\"properties\":{${std.text.join(properties, ",")}}$must}",
+        annotations: "{\"readOnlyHint\":${!writes},\"destructiveHint\":$writes}",
+    }
+}
+
+priv fn bt_mcp_tools() -> Vec<mcp.Tool> {
+    let to_read: str = bt_mcp_prop("session_id", "string", "Session id to read.")
+    let target: str = bt_mcp_prop("session_id", "string", "Target session id.")
+    let remote: str = bt_mcp_prop("session_id", "string", "SSH session id with SFTP available.")
+    [
+        bt_mcp_tool("list_sessions", "List live terminal sessions with id, title, status, size and output sequence.", false, [], []),
+        bt_mcp_tool("list_saved_sessions", "List saved SSH and local session profiles.", false, [], []),
+        bt_mcp_tool("open_local_session", "Open a new local terminal session and return its summary.", true, [
+            bt_mcp_prop("shell", "string", "Shell hint: powershell, pwsh, cmd, bash, wsl or wsl:<distro>."),
+            bt_mcp_prop("cwd", "string", "Working directory for the new shell."),
+            bt_mcp_prop("cols", "integer", "Terminal width in columns."),
+            bt_mcp_prop("rows", "integer", "Terminal height in rows."),
+            bt_mcp_prop("title", "string", "Session title."),
+        ], []),
+        bt_mcp_tool("open_ssh_session", "Open an SSH terminal session from a saved profile or explicit connection details.", true, [
+            bt_mcp_prop("saved_id", "string", "Saved session profile id."),
+            bt_mcp_prop("host", "string", "SSH hostname or IP address."),
+            bt_mcp_prop("port", "integer", "SSH port (default 22)."),
+            bt_mcp_prop("username", "string", "SSH username."),
+            bt_mcp_prop("password", "string", "SSH password."),
+            bt_mcp_prop("key_path", "string", "Path to a private key file."),
+            bt_mcp_prop("title", "string", "Session title."),
+        ], []),
+        bt_mcp_tool("close_session", "Close and remove a live terminal session.", true, [
+            bt_mcp_prop("session_id", "string", "Session id to close."),
+        ], ["session_id"]),
+        bt_mcp_tool("read_screen", "Read the current visible terminal screen, optionally including recent scrollback lines.", false, [
+            to_read.clone(),
+            bt_mcp_prop("tail_scrollback", "integer", "Number of scrollback lines to include above the screen."),
+        ], ["session_id"]),
+        bt_mcp_tool("read_output_since", "Read incremental terminal output starting at a byte sequence offset.", false, [
+            to_read.clone(),
+            bt_mcp_prop("since_seq", "integer", "Start output sequence offset (default 0)."),
+            bt_mcp_prop("max_bytes", "integer", "Maximum bytes to return (default 65536)."),
+            bt_mcp_prop("strip_ansi", "boolean", "Strip ANSI escape sequences (default true)."),
+        ], ["session_id"]),
+        bt_mcp_tool("send_input", "Send raw text to a session's input stream. Include \\n or \\r for Enter.", true, [
+            target.clone(),
+            bt_mcp_prop("text", "string", "Text to send."),
+        ], ["session_id", "text"]),
+        bt_mcp_tool("send_keys", "Send named keys or key combinations (for example Enter, Ctrl+C, Up, Tab).", true, [
+            target.clone(),
+            "\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Key names to send in order.\"}",
+        ], ["session_id", "keys"]),
+        bt_mcp_tool("run_command", "Run a command in the interactive shell and capture output plus exit code using non-echoing markers.", true, [
+            target.clone(),
+            bt_mcp_prop("command", "string", "Shell command to execute."),
+            bt_mcp_prop("timeout_ms", "integer", "Timeout in milliseconds (default 30000)."),
+            bt_mcp_prop("max_bytes", "integer", "Maximum output bytes to return (default 65536)."),
+        ], ["session_id", "command"]),
+        bt_mcp_tool("wait_for_output", "Wait until output matches a pattern, becomes idle, or the timeout elapses.", false, [
+            target.clone(),
+            bt_mcp_prop("pattern", "string", "Substring or regular expression to wait for."),
+            bt_mcp_prop("is_regex", "boolean", "Treat pattern as a regular expression."),
+            bt_mcp_prop("idle_ms", "integer", "Resolve once output has been idle for this many milliseconds."),
+            bt_mcp_prop("timeout_ms", "integer", "Maximum wait time in milliseconds (default 15000)."),
+            bt_mcp_prop("since_seq", "integer", "Only consider output after this sequence offset."),
+        ], ["session_id"]),
+        bt_mcp_tool("resize_session", "Resize a session's terminal dimensions.", true, [
+            target.clone(),
+            bt_mcp_prop("cols", "integer", "New width in columns."),
+            bt_mcp_prop("rows", "integer", "New height in rows."),
+        ], ["session_id", "cols", "rows"]),
+        bt_mcp_tool("sftp_list", "List a remote directory over SFTP.", false, [
+            remote.clone(),
+            bt_mcp_prop("path", "string", "Remote directory path."),
+        ], ["session_id", "path"]),
+        bt_mcp_tool("sftp_read", "Read a remote file over SFTP as UTF-8 text.", false, [
+            remote.clone(),
+            bt_mcp_prop("path", "string", "Remote file path."),
+            bt_mcp_prop("max_bytes", "integer", "Maximum bytes to read (default 65536)."),
+        ], ["session_id", "path"]),
+        bt_mcp_tool("sftp_write", "Write text content to a remote file over SFTP.", true, [
+            remote.clone(),
+            bt_mcp_prop("path", "string", "Remote file path."),
+            bt_mcp_prop("content", "string", "File content to write."),
+        ], ["session_id", "path", "content"]),
+        bt_mcp_tool("sftp_upload", "Upload a local file to a remote path over SFTP.", true, [
+            remote.clone(),
+            bt_mcp_prop("local_path", "string", "Local file path."),
+            bt_mcp_prop("remote_path", "string", "Remote destination path."),
+        ], ["session_id", "local_path", "remote_path"]),
+        bt_mcp_tool("sftp_download", "Download a remote file to a local path over SFTP.", true, [
+            remote.clone(),
+            bt_mcp_prop("remote_path", "string", "Remote source path."),
+            bt_mcp_prop("local_path", "string", "Local destination path."),
+        ], ["session_id", "remote_path", "local_path"]),
+        bt_mcp_tool("sftp_mkdir", "Create a remote directory over SFTP.", true, [
+            remote.clone(),
+            bt_mcp_prop("path", "string", "Remote directory path to create."),
+        ], ["session_id", "path"]),
+        bt_mcp_tool("sftp_delete", "Delete a remote file or directory over SFTP.", true, [
+            remote.clone(),
+            bt_mcp_prop("path", "string", "Remote path to delete."),
+            bt_mcp_prop("is_dir", "boolean", "Set true to remove a directory instead of a file."),
+        ], ["session_id", "path"]),
+    ]
+}
+
+/// Whether tool `name` changes something. One nobody knows counts as if it did.
+priv fn bt_mcp_writes(name: str) -> bool {
+    for reads in ["list_sessions", "list_saved_sessions", "read_screen", "read_output_since", "wait_for_output", "sftp_list", "sftp_read"] {
+        if name == reads {
+            return false
+        }
+    }
+    true
+}
+
+/// Why the access the user chose (0 off, 1 read only, 2 full) does not allow it, or `""`.
+priv fn bt_mcp_denied(mode: u8, writes: bool) -> str {
+    if mode == 0u8 { BT_MCP_PAUSED.clone() } else if mode == 1u8 && writes { BT_MCP_READ_ONLY.clone() } else { "" }
+}
+
+/// One thing that a request asks the app to do.
+priv enum BtMcpAct {
+    Tool { name: str, arguments: str },
+    Read { uri: str },
+}
+
+/// How it went. `missing` is for a resource that does not exist.
+priv struct BtMcpResult {
+    ok: bool,
+    text: str,
+    missing: bool = false,
+}
+
+priv fn bt_mcp_ok(text: str) -> BtMcpResult { BtMcpResult { ok: true, text: text.clone() } }
+
+priv fn bt_mcp_failed(text: str) -> BtMcpResult { BtMcpResult { ok: false, text: text.clone() } }
+
+/// What stands between the library, which wants each answer at once, and the app, that may need
+/// many turns for one: a message is read once to learn what it asks for, and again, when all is
+/// done, to answer it.
+priv service BtMcpDesk {
+    /// Notes `act` and gives its result when it is known.
+    fn ask(act: BtMcpAct) -> Option<BtMcpResult>;
+    fn asked() -> Vec<BtMcpAct>;
+    fn screens() -> Vec<mcp.Resource>;
+}
+
+priv layer BtMcpDesk.Kept(results: Vec<BtMcpResult>, live: Vec<mcp.Resource>): BtMcpDesk {
+    let acts: std.sync.Shared<std.sync.Mutex<Vec<BtMcpAct>>> = std.sync.Shared.new_mutex<Vec<BtMcpAct>>([])
+
+    fn ask(act: BtMcpAct) -> Option<BtMcpResult> {
+        let n: u64 = std.sync.Shared.with_mutex<Vec<BtMcpAct>, u64>(acts, |mut v: Vec<BtMcpAct>| {
+            v.push(act.clone())
+            v.len() - 1u64
+        })
+        results.get_cloned(n)
+    }
+    fn asked() -> Vec<BtMcpAct> {
+        std.sync.Shared.with_mutex<Vec<BtMcpAct>, Vec<BtMcpAct>>(acts, |mut v: Vec<BtMcpAct>| { v.clone() })
+    }
+    fn screens() -> Vec<mcp.Resource> { live.clone() }
+}
+
+priv layer mcp.Toolbox.BtDesk(): mcp.Toolbox needs { BtMcpDesk } {
+    fn list() -> Vec<mcp.Tool> { bt_mcp_tools() }
+    fn call(name: str, ask: mcp.Ask) -> mcp.Answer fails { mcp.ToolError, mcp.InputNeeded } {
+        let .Some(done) = BtMcpDesk.ask(.Tool { name: name.clone(), arguments: ask.arguments.clone() }) else { return mcp.Answer { content: [] } }
+        if !done.ok {
+            fail mcp.ToolError { message: done.text.clone() }
+        }
+        mcp.Answer { content: [mcp.text(done.text)] }
+    }
+}
+
+priv layer mcp.Resources.BtDesk(): mcp.Resources needs { BtMcpDesk } {
+    fn list() -> Vec<mcp.Resource> {
+        let out: Vec<mcp.Resource> = [
+            mcp.Resource { uri: "ams-term://sessions", name: "Live sessions", description: "Currently open terminal sessions as JSON", mime_type: "application/json" },
+            mcp.Resource { uri: "ams-term://saved-sessions", name: "Saved sessions", description: "Saved SSH and local session profiles as JSON", mime_type: "application/json" },
+        ]
+        for one in BtMcpDesk.screens() {
+            out.push(one.clone())
+        }
+        out
+    }
+    fn templates() -> Vec<mcp.Template> {
+        [mcp.Template { uri_template: "ams-term://session/{id}/screen", name: "Session screen", description: "Current terminal screen for a session", mime_type: "text/plain" }]
+    }
+    fn read(uri: str, _ask: mcp.Ask) -> Vec<mcp.Contents> fails { mcp.Refused, mcp.Broken, mcp.InputNeeded } {
+        let .Some(done) = BtMcpDesk.ask(.Read { uri: uri.clone() }) else { return [] }
+        if done.missing {
+            fail mcp.Refused { message: done.text.clone() }
+        }
+        if !done.ok {
+            fail mcp.Broken { message: done.text.clone() }
+        }
+        let kind: str = if uri.starts_with("ams-term://session/") { "text/plain" } else { "application/json" }
+        [mcp.Contents { uri: uri.clone(), body: mcp.Body.Text { text: done.text.clone() }, mime_type: move kind }]
+    }
+}
+
+/// One reading of a message: the reply, good only once `results` had all that was asked.
+priv struct BtMcpPass {
+    reply: BtMcpReply,
+    acts: Vec<BtMcpAct>,
+}
+
+priv fn bt_mcp_pass(request: mcp.HttpRequest, results: Vec<BtMcpResult>, live: Vec<mcp.Resource>) -> BtMcpPass {
+    let about: mcp.About = mcp.About { name: "ams-term", version: VERSION_TRIPLE.clone(), resources: true }
+    provide { BtMcpDesk.Kept(results, live), mcp.Toolbox.BtDesk(), mcp.Resources.BtDesk(), mcp.Prompts.None(), mcp.Completions.None(), mcp.Session.Kept() } {
+        let said: mcp.HttpReply = mcp.http_answer(request, about, [])
+        let body: str = said.body.clone()
+        // Nothing here changes by itself, so a subscription ends as it starts.
+        if said.listener is .Some(who) {
+            body.push(mcp.sse_event(mcp.goodbye(who)))
+        }
+        BtMcpPass { reply: BtMcpReply { status: said.status, headers: said.headers.clone(), body: move body }, acts: BtMcpDesk.asked() }
+    }
+}
+
+/// The JSON of a request's `id`, and whether it speaks the revision where hanging up cancels.
+priv struct BtMcpWho {
+    id: str,
+    modern: bool,
+    /// The request that a `notifications/cancelled` wants to stop.
+    cancels: str,
+    agent: str,
+}
+
+priv fn bt_mcp_who(request: mcp.HttpRequest) -> BtMcpWho {
+    let out: BtMcpWho = BtMcpWho { id: "", modern: false, cancels: "", agent: "" }
+    for one in request.headers {
+        if one.name == "mcp-protocol-version" { out.modern = one.value.trim() == mcp.PROTOCOL_VERSION }
+        if one.name == "user-agent" { out.agent = one.value.clone() }
+    }
+    let parsed: Option<std.json.Value> = bt_mcp_json(request.body)
+    let .Some(message) = parsed else { return out }
+    if message.get_view("id") is .Some(id) { out.id = id.encode() }
+    if message.get_view("method") is .Some(method) {
+        if (method.as_str() ?? "") == "notifications/cancelled" {
+            if message.get_view("params") is .Some(params) {
+                if params.get_view("requestId") is .Some(target) { out.cancels = target.encode() }
+            }
+        }
+    }
+    out
+}
+
+priv fn bt_mcp_cancelled(id: str) -> BtMcpReply {
+    BtMcpReply {
+        status: 200u64,
+        headers: [mcp.Header { name: "Content-Type", value: "application/json" }],
+        body: "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32800,\"message\":\"Request cancelled\"}}",
+    }
+}
+
+priv fn bt_mcp_json(text: str) -> Option<std.json.Value> {
+    try { .Some(std.json.Value.parse(text)?) } catch { _ => .None }
+}
+
+/// An argument that is wrong or missing, in words for the model.
+priv struct BtMcpWrong { message: str }
+
+priv fn bt_mcp_str(args: std.json.Value, key: str) -> Option<str> {
+    match args.get_view(key) {
+        .Some(value) => value.as_str(),
+        .None => .None,
+    }
+}
+
+priv fn bt_mcp_num(args: std.json.Value, key: str) -> Option<u64> {
+    match args.get_view(key) {
+        .Some(value) => value.as_u64(),
+        .None => .None,
+    }
+}
+
+priv fn bt_mcp_flag(args: std.json.Value, key: str, fallback: bool) -> bool {
+    match args.get_view(key) {
+        .Some(value) => match value { .Bool { value: on } => on, _ => fallback },
+        .None => fallback,
+    }
+}
+
+priv fn bt_mcp_need_str(args: std.json.Value, key: str) -> str fails { BtMcpWrong } {
+    let .Some(text) = bt_mcp_str(args, key) else { fail BtMcpWrong { message: "Missing or invalid string argument '$key'" } }
+    text
+}
+
+/// A size in cells. The most a grid may have is kept well under what would fill the memory.
+priv fn bt_mcp_need_cells(args: std.json.Value, key: str) -> u64 fails { BtMcpWrong } {
+    let .Some(n) = bt_mcp_num(args, key) else { fail BtMcpWrong { message: "Missing or invalid integer argument '$key'" } }
+    if n < 1u64 || n > 1000u64 { fail BtMcpWrong { message: "Argument '$key' is out of range" } }
+    n
+}
+
+priv fn bt_mcp_need_list(args: std.json.Value, key: str) -> Vec<str> fails { BtMcpWrong } {
+    let .Some(value) = args.get_view(key) else { fail BtMcpWrong { message: "Missing or invalid array argument '$key'" } }
+    if !value.is_array() { fail BtMcpWrong { message: "Missing or invalid array argument '$key'" } }
+    let out: Vec<str> = []
+    for i in 0u64..value.len() {
+        let .Some(item) = value.at_view(i) else { break }
+        let .Some(text) = item.as_str() else { fail BtMcpWrong { message: "Argument '$key' must contain only strings" } }
+        out.push(text)
+    }
+    out
+}
+
+priv fn bt_mcp_bytes(args: std.json.Value) -> u64 {
+    std.num.clamp(bt_mcp_num(args, "max_bytes") ?? agent.DEFAULT_MAX_BYTES, 1u64, agent.MAX_OUTPUT_BYTES)
+}
+
+priv fn bt_mcp_timeout(args: std.json.Value, fallback: u64) -> u64 {
+    std.num.clamp(bt_mcp_num(args, "timeout_ms") ?? fallback, agent.MIN_TIMEOUT_MS, agent.MAX_TIMEOUT_MS)
+}
+
+/// `text` on one line of `max` characters at most.
+priv fn bt_mcp_short(text: str, max: u64) -> str {
+    let out: str = ""
+    let n: u64 = 0u64
+    for c in text.trim().chars() {
+        if n == max {
+            out.push("\u{2026}")
+            break
+        }
+        out.push_scalar(if c < 32u32 { 32u32 } else { c })
+        n += 1u64
+    }
+    out
+}
+
+/// The session that `ams-term://session/ID/screen` names.
+priv fn bt_mcp_screen_id(uri: str) -> Option<str> {
+    let head: str = "ams-term://session/"
+    let tail: str = "/screen"
+    if !uri.starts_with(head) || !uri.ends_with(tail) || uri.len() <= head.len() + tail.len() {
+        return .None
+    }
+    .Some(uri[head.len()..uri.len() - tail.len()].clone())
+}
+
+priv fn bt_mcp_text_or_null(from: toml.Value, key: str) -> str {
+    match from.get_str(key) {
+        .Some(text) => std.json.encode(text),
+        .None => "null",
+    }
+}
+
+/// The saved sessions as the Rust program lists them. They hold no passwords. `now` stands for a
+/// missing date, as there.
+priv fn bt_mcp_saved(text: str, now: str) -> BtMcpResult {
+    let doc: toml.Value = try { toml.parse(text)? } catch { toml.Error { msg, .. } => return bt_mcp_failed("sessions.toml: $msg") }
+    let list: Vec<str> = []
+    let items = doc.get_array("sessions") ?? []
+    for item in items {
+        let tags: Vec<str> = []
+        let marks = item.get_array("tags") ?? []
+        for mark in marks {
+            if mark is toml.Value.Str { v: word } { tags.push(std.json.encode(word)) }
+        }
+        let one: str = "{\"id\":${std.json.encode(item.get_str("id") ?? "")},\"name\":${std.json.encode(item.get_str("name") ?? "")},\"folder\":${std.json.encode(item.get_str("folder") ?? "")}"
+        one.push(",\"protocol\":${std.json.encode(item.get_str("protocol") ?? "ssh")},\"host\":${std.json.encode(item.get_str("host") ?? "")},\"port\":${item.get_int("port") ?? 22i64},\"username\":${std.json.encode(item.get_str("username") ?? "")}")
+        one.push(",\"auth_method\":${std.json.encode(item.get_str("auth_method") ?? "auto")},\"key_path\":${bt_mcp_text_or_null(item, "key_path")},\"jump_host\":${bt_mcp_text_or_null(item, "jump_host")},\"agent_forwarding\":${item.get_bool("agent_forwarding") ?? false}")
+        one.push(",\"shell\":${bt_mcp_text_or_null(item, "shell")},\"cwd\":${bt_mcp_text_or_null(item, "cwd")},\"tags\":[${std.text.join(tags, ",")}],\"startup_command\":${bt_mcp_text_or_null(item, "startup_command")},\"favorite\":${item.get_bool("favorite") ?? false},\"color\":${item.get_int("color") ?? 0i64}")
+        one.push(",\"created_at\":${std.json.encode(item.get_str("created_at") ?? now.clone())},\"last_used\":${bt_mcp_text_or_null(item, "last_used")},\"use_count\":${item.get_int("use_count") ?? 0i64}}")
+        list.push(move one)
+    }
+    bt_mcp_ok("[${std.text.join(list, ",")}]")
+}
+
+/// The port and the token of `settings.toml`, where the Rust program keeps them.
+priv fn bt_mcp_settings(text: str) -> (u16, str) {
+    let doc: toml.Value = try { toml.parse(text)? } catch { _ => return (7878u16, "") }
+    let port: i64 = doc.get_int("agent_port") ?? 7878i64
+    (if port >= 1i64 && port <= 65535i64 { port.to_u16() } else { 7878u16 }, (doc.get_str("agent_token") ?? "").trim().clone())
+}
+
+/// `text` with that token, and the rest as it was. `.None` when it is not good TOML.
+priv fn bt_mcp_with_token(text: str, token: str) -> Option<str> {
+    let made: str = try { toml.set_string_with(text, "agent_token", token, .V1_0)? } catch { _ => return .None }
+    if bt_mcp_settings(made).1 == token { .Some(move made) } else { .None }
+}
+
+/// What to paste in an assistant that speaks HTTP, such as Claude Code or Cursor.
+priv fn bt_mcp_setup(port: u16, token: str) -> str {
+    "{\n  \"mcpServers\": {\n    \"ams-term\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:$port/mcp\",\n      \"headers\": { \"Authorization\": ${std.json.encode("Bearer $token")} }\n    }\n  }\n}\n"
+}

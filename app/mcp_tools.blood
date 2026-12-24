@@ -1,0 +1,720 @@
+/// The tools of the app's MCP server, done on its terminals. A call may take several turns of the
+/// loop: a command that runs, a wait, a connection or a file, which moves in a process of its own.
+namespace amsterm
+
+/// File jobs at once; the next ones wait for their turn.
+priv const BT_MCP_FILES: u64 = 8u64
+priv const BT_MCP_PIECE: u64 = 65536u64
+/// How long a new SSH session may stay silent before its call is answered anyway.
+priv const BT_MCP_OPEN_MS: u64 = 20000u64
+/// How long it has to go on after its first words, which may be why it fails.
+priv const BT_MCP_SETTLE_MS: u64 = 400u64
+/// How long a file job goes on when its client has left without cancelling it.
+priv const BT_MCP_ORPHAN_NS: u64 = 300000000000u64
+/// For how long a terminal shows as used by an agent.
+priv const BT_MCP_RECENT_NS: u64 = 5000000000u64
+/// How soon the loop comes back while clients are being served.
+priv const BT_MCP_WAIT_MS: u64 = 10u64
+/// The end of the output that a regular expression looks at.
+priv const BT_MCP_LOOK: u64 = 262144u64
+
+/// What is remembered of a terminal for as long as it lives.
+priv struct BtMcpSeen {
+    mux_id: u64,
+    /// When it was first seen, as RFC 3339.
+    since: str,
+    /// When an agent last used it.
+    used_ns: u64,
+    /// The password an agent gave for it, to reach its files too. Only in memory.
+    secret: str,
+    /// The sessions file made for it, to delete at the end.
+    file: str,
+    alive: bool,
+}
+
+/// A process moving a file: what it is told and what it says.
+priv struct BtMcpFile {
+    proc: sftp.Process,
+    request: std.bytes.Bytes,
+    sent: u64,
+    said: std.bytes.Bytes,
+}
+
+/// What the current action of a call waits for: one of these lists has something, or `opening`.
+priv struct BtMcpJob {
+    mux_id: u64 = 0u64,
+    seq: u64 = 0u64,
+    began_ms: u64 = 0u64,
+    /// When the terminal first said something, for `opening`.
+    spoke_ms: u64 = 0u64,
+    opening: bool = false,
+    runs: Vec<agent.Exec> = [],
+    waits: Vec<agent.Wait> = [],
+    patterns: Vec<regex.Matcher> = [],
+    files: Vec<BtMcpFile> = [],
+}
+
+/// A request that is not answered yet.
+priv struct BtMcpCall {
+    conn: u64,
+    request: mcp.HttpRequest,
+    who: BtMcpWho,
+    acts: Vec<BtMcpAct>,
+    /// Those of the first actions. The next one is being done if `busy`.
+    results: Vec<BtMcpResult>,
+    job: BtMcpJob,
+    busy: bool = false,
+    /// When its client left, or 0.
+    left_ns: u64 = 0u64,
+    done: bool = false,
+}
+
+priv struct BtMcpState {
+    token: str = "",
+    now_ns: u64 = 0u64,
+    calls: Vec<BtMcpCall> = [],
+    seen: Vec<BtMcpSeen> = [],
+}
+
+/// What came of starting an action.
+priv enum BtMcpStart {
+    Done { result: BtMcpResult },
+    Wait { job: BtMcpJob },
+    /// Not now: what it needs is in use.
+    Later,
+}
+
+/// The port and the token to use. Both are in the Rust program's `settings.toml`; a token that is
+/// missing there is added. Without that file, which nobody but that program should start, the token
+/// is in `own`. `fresh` is for a new one. When it can't be kept, it lasts until the app ends.
+priv fn bt_mcp_identity(settings_file: str, own: str, fresh: str) -> (u16, str) needs { std.sys.Fs, std.sys.Clock } {
+    let exists: bool = try { std.sys.Fs.exists(settings_file)? } catch { _ => true }
+    if !exists {
+        let kept: str = try { std.sys.Fs.read_text(own)?.trim().clone() } catch { _ => "" }
+        if !kept.is_empty() { return (bt_mcp_settings("").0, move kept) }
+        let _ = bt_mcp_keep(own, fresh)
+        return (bt_mcp_settings("").0, fresh.clone())
+    }
+    let text: str = try { std.sys.Fs.read_text(settings_file)? } catch { _ => return (bt_mcp_settings("").0, fresh.clone()) }
+    let found: (u16, str) = bt_mcp_settings(text)
+    if !found.1.is_empty() { return found }
+    // One that can't be understood is left alone.
+    if bt_mcp_with_token(text, fresh) is .Some(made) { let _ = bt_mcp_keep(settings_file, made) }
+    (found.0, fresh.clone())
+}
+
+/// Writes the whole of `file` or nothing.
+priv fn bt_mcp_keep(file: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let part: str = "$file.${std.sys.Clock.now()}.part"
+    try {
+        std.sys.Fs.write(part, std.bytes.of_str(text))?
+        std.sys.Fs.rename(part, file)?
+        true
+    } catch {
+        _ => {
+            try { std.sys.Fs.remove(part)? } catch { _ => {} }
+            false
+        }
+    }
+}
+
+/// Listens and publishes where. The rest of the agent access works without this, so a failure is
+/// only noted.
+priv fn bt_mcp_begin(mut app: BtApp, now_ns: u64) needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    let .Some(fresh) = bt_agent_token() else {
+        bt_agent_log(mut app, "MCP: no random source for the token", now_ns)
+        return
+    }
+    let found: (u16, str) = bt_mcp_identity("${bt_config_folder()}\\settings.toml", "${bt_agent_dir()}\\mcp-token", fresh[0u64..32u64].clone())
+    let token: str = found.1.clone()
+    try {
+        let server: BtMcpServer = bt_mcp_open(found.0)?
+        let config = agent.Config { token: .Some(token.clone()), version: VERSION_TRIPLE.clone(), port: server.port, limits: agent.Limits {} }
+        app.mcp.token = token.clone()
+        app.mcp_servers.push(move server)
+        let started: str = std.time.format_rfc3339(std.sys.Clock.wall())
+        std.sys.Fs.write("${bt_agent_dir()}\\mcp.json", std.bytes.of_str(agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)))?
+    } catch { _ => bt_agent_log(mut app, "MCP over HTTP could not start", now_ns) }
+}
+
+/// Stops listening. What was being done ends in the next `bt_mcp_turn`.
+priv fn bt_mcp_end(mut app: BtApp) needs { std.sys.Net, std.sys.Fs, std.sys.Env } {
+    while !app.mcp_servers.is_empty() {
+        try { bt_mcp_close(app.mcp_servers.pop()?) } catch { _ => {} }
+    }
+    app.mcp.token = ""
+    let dir: str = bt_agent_dir()
+    if !dir.is_empty() {
+        try { std.sys.Fs.remove("$dir\\mcp.json")? } catch { _ => {} }
+    }
+}
+
+priv fn bt_mcp_seen(app: BtApp, mux_id: u64) -> Option<u64> {
+    for i in 0u64..app.mcp.seen.len() {
+        if app.mcp.seen[i].mux_id == mux_id { return .Some(i) }
+    }
+    .None
+}
+
+/// Notes the terminals that are new and forgets those that are gone, with their secrets.
+priv fn bt_mcp_watch(mut app: BtApp) needs { std.sys.Fs, std.sys.Clock } {
+    for i in 0u64..app.mcp.seen.len() { app.mcp.seen[i].alive = false }
+    for w in 0u64..app.wins.len() {
+        for p in 0u64..app.wins[w].model.panes.len() {
+            let mux_id: u64 = app.wins[w].model.panes[p].mux_id
+            match bt_mcp_seen(app, mux_id) {
+                .Some(i) => app.mcp.seen[i].alive = true,
+                .None => app.mcp.seen.push(BtMcpSeen { mux_id, since: std.time.format_rfc3339(std.sys.Clock.wall()), used_ns: 0u64, secret: "", file: "", alive: true }),
+            }
+        }
+    }
+    for i in 0u64..app.mcp.seen.len() {
+        if !app.mcp.seen[i].alive && !app.mcp.seen[i].file.is_empty() {
+            try { std.sys.Fs.remove(app.mcp.seen[i].file)? } catch { _ => {} }
+        }
+    }
+    app.mcp.seen.retain { one => one.alive }
+}
+
+/// When the terminal was first seen, and whether an agent used it just now.
+priv fn bt_mcp_history(app: BtApp, mux_id: u64) -> (str, bool) {
+    match bt_mcp_seen(app, mux_id) {
+        .Some(i) => (app.mcp.seen[i].since.clone(), app.mcp.seen[i].used_ns > 0u64 && app.mcp.now_ns - app.mcp.seen[i].used_ns < BT_MCP_RECENT_NS),
+        .None => ("1970-01-01T00:00:00Z", false),
+    }
+}
+
+/// The word after `flag` in the arguments of an SSH session, or `""`.
+priv fn bt_mcp_word(args: [str], flag: str) -> str {
+    for i in 0u64..args.len() {
+        if args[i] == flag && i + 1u64 < args.len() { return args[i + 1u64].clone() }
+    }
+    ""
+}
+
+/// What `launch` connects to, if it is an SSH terminal: a saved session's id or an address.
+priv fn bt_mcp_target(launch: Option<winshells.Shell>) -> str {
+    let .Some(shell) = launch else { return "" }
+    if !shell.id.starts_with("ssh:") { return "" }
+    bt_mcp_word(shell.args.view_of(), "shell")
+}
+
+/// The kind of the terminal that `launch` opened, for one of SSH.
+priv fn bt_mcp_kind(saved: [sessions.Session], launch: Option<winshells.Shell>) -> Option<agent.Kind> {
+    let target: str = bt_mcp_target(launch)
+    if target.is_empty() { return .None }
+    for s in saved {
+        if s.id == target {
+            return .Some(.Ssh { host: s.host.clone(), port: s.port.to_u16(), username: s.username.clone(), saved_id: .Some(s.id.clone()) })
+        }
+    }
+    let .Some(s) = sessions.from_address(target, "") else { return .None }
+    .Some(.Ssh { host: s.host.clone(), port: s.port.to_u16(), username: s.username.clone(), saved_id: .None })
+}
+
+/// The error text of a reply made for the other server.
+priv fn bt_mcp_said(reply: agent.Response) -> BtMcpResult {
+    if reply.status < 400u16 { return bt_mcp_ok(reply.body) }
+    let why: str = match bt_mcp_json(reply.body) { .Some(value) => bt_mcp_str(value, "error") ?? "", .None => "" }
+    bt_mcp_failed(why)
+}
+
+/// The screen without the empty lines at its end.
+priv fn bt_mcp_screen(app: BtApp, w: u64, p: u64, tail: u64) -> agent.Screen {
+    let screen: agent.Screen = bt_agent_screen(app, w, p, tail)
+    let end: u64 = screen.lines.len()
+    while end > 0u64 && screen.lines[end - 1u64].is_empty() { end -= 1u64 }
+    screen.lines.truncate(end)
+    screen
+}
+
+/// Gives a terminal that size. The window sets its own again when it changes.
+priv fn bt_mcp_resize(mut app: BtApp, w: u64, p: u64, cols: u64, rows: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    let m: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[w].sh, app.cfg, app.wins[w].reg_face, app.is_headless)
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    // Half a cell more, so that rounding does not lose one.
+    let width_pt: f32 = m.pad_x * 2.0 + m.cell_w * (cols.to_f32() + 0.5)
+    let height_pt: f32 = m.pad_y * 2.0 + m.cell_h * (rows.to_f32() + 0.5)
+    app.wins[w].model.panes[p].state.handle_input(ui.terminal.PaneInput.Resize { width_pt, height_pt }, now_ns, mut actions)
+    app.wins[w].model.panes[p].state.tick(now_ns.saturating_add(bt_RESIZE_FLUSH_NS), mut actions)
+    let win_id: u64 = app.wins[w].model.win_id
+    let pane_id: PaneId = app.wins[w].model.panes[p].id
+    bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, false, false)
+}
+
+/// Closes a terminal. The last one leaves the window with a new one, under Home: without it the
+/// app would end, and the agent with it.
+priv fn bt_mcp_shut(mut app: BtApp, w: u64, p: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let win_id: u64 = app.wins[w].model.win_id
+    let pane_id: PaneId = app.wins[w].model.panes[p].id
+    if app.wins[w].model.panes.len() == 1u64 && app.wins.len() == 1u64 {
+        if bt_open_tab_in(mut app, win_id, .None, "", mux, now_ns) { bt_show_home(mut app.wins[w]) }
+    }
+    bt_close_pane_force(mut app, win_id, pane_id, mux, now_ns)
+}
+
+/// The launch target of an `open_ssh_session`, the file made for it and the password given.
+priv struct BtMcpRoute {
+    shell: winshells.Shell,
+    file: str,
+    secret: str,
+}
+
+priv fn bt_mcp_route(app: BtApp, args: std.json.Value) -> BtMcpRoute needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { BtMcpWrong } {
+    let secret: str = bt_mcp_str(args, "password") ?? ""
+    if secret.contains("\n") || secret.contains("\r") { fail BtMcpWrong { message: "the password has a line break" } }
+    let wanted: str = bt_mcp_str(args, "saved_id") ?? ""
+    let out: Option<BtMcpRoute> = .None
+    if !wanted.is_empty() {
+        for one in app.shells {
+            if one.id == "ssh:$wanted" { out = .Some(BtMcpRoute { shell: one.clone(), file: "", secret: secret.clone() }) }
+        }
+        if out.is_none() { fail BtMcpWrong { message: "Saved session '$wanted' not found" } }
+    } else {
+        let host: str = (bt_mcp_str(args, "host") ?? "").trim().clone()
+        if host.is_empty() { fail BtMcpWrong { message: "host or saved_id is required" } }
+        let port: u64 = bt_mcp_num(args, "port") ?? 22u64
+        let user: str = (bt_mcp_str(args, "username") ?? "").trim().clone()
+        if user.is_empty() { user = "root" }
+        let address: str = if host.contains(":") && !host.starts_with("[") { "$user@[$host]:$port" } else { "$user@$host:$port" }
+        // The same reading that `ams-term-ssh` will do, so that nothing passes for something else.
+        let parsed: Option<sessions.Session> = if port >= 1u64 && port <= 65535u64 { sessions.from_address(address, address) } else { .None }
+        let .Some(session) = parsed else { fail BtMcpWrong { message: "that is not an address" } }
+        if session.port != port.to_i64() || session.username != user || address.starts_with("-") { fail BtMcpWrong { message: "that is not an address" } }
+        let words: Vec<str> = ["shell", address.clone(), "--ask", bt_ask_dir()]
+        let file: str = ""
+        session.key_path = bt_mcp_str(args, "key_path") ?? ""
+        session.jump_host = bt_mcp_str(args, "jump_host") ?? ""
+        if !session.key_path.is_empty() || !session.jump_host.is_empty() {
+            // The client reads the rest from a file: a copy of the saved ones with this one.
+            file = "${bt_ask_dir()}\\mcp-${std.sys.Clock.now()}.toml"
+            try {
+                std.sys.Fs.make_dir_all(bt_ask_dir())?
+                let old: str = try { std.sys.Fs.read_text("${bt_config_folder()}\\sessions.toml")? } catch { _ => "" }
+                std.sys.Fs.write(file, std.bytes.of_str(sessions.put(old, session)?))?
+            } catch { _ => fail BtMcpWrong { message: "the session could not be prepared" } }
+            words.push("--sessions")
+            words.push(file.clone())
+        }
+        out = .Some(BtMcpRoute { shell: winshells.Shell { id: "ssh:home", label: session.name.clone(), program: bt_ssh_program(), args: move words }, file: move file, secret: secret.clone() })
+    }
+    let .Some(route) = move out else { fail BtMcpWrong { message: "host or saved_id is required" } }
+    if !secret.is_empty() { route.shell.args.push("--secret-in") }
+    route
+}
+
+/// Opens an SSH session in a tab the user sees, and waits for it to connect or fail.
+priv fn bt_mcp_dial(mut app: BtApp, args: std.json.Value, mux: view BtMux, now_ns: u64) -> BtMcpStart needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let route: BtMcpRoute = try { bt_mcp_route(app, args)? } catch {
+        BtMcpWrong { message } => return .Done { result: bt_mcp_failed("Failed to open SSH session: $message") },
+    }
+    let mux_id: u64 = app.next_mux_id
+    // A one-off launch target: it is not saved.
+    app.shells.push(route.shell.clone())
+    let reply: agent.Response = bt_agent_open_tab(mut app, .Some(app.shells.len() - 1u64), .None, bt_mcp_str(args, "title"), mux, now_ns)
+    try { let _ = app.shells.pop()? } catch { _ => {} }
+    let .Some((w, p)) = bt_agent_find(app, "t$mux_id") else {
+        if !route.file.is_empty() { try { std.sys.Fs.remove(route.file)? } catch { _ => {} } }
+        return .Done { result: bt_mcp_failed(bt_mcp_said(reply).text.replace("open local session", "open SSH session")) }
+    }
+    bt_mcp_watch(mut app)
+    if bt_mcp_seen(app, mux_id) is .Some(i) {
+        app.mcp.seen[i].secret = route.secret.clone()
+        app.mcp.seen[i].file = route.file.clone()
+        app.mcp.seen[i].used_ns = now_ns
+    }
+    if !route.secret.is_empty() {
+        let line = std.bytes.Bytes.new()
+        line.push_str("${route.secret}\n")
+        bt_send_pty_bytes(mut app, mux_id, move line, mux)
+        // If the app connects again by itself, nobody will write that line: it has to ask.
+        if app.wins[w].model.panes[p].launch is .Some(launch) {
+            let plain: winshells.Shell = launch.clone()
+            plain.args.retain { word => word != "--secret-in" }
+            app.wins[w].model.panes[p].launch = .Some(move plain)
+        }
+    }
+    if bt_mcp_num(args, "cols") is .Some(cols) && bt_mcp_num(args, "rows") is .Some(rows) {
+        if cols >= 1u64 && cols <= 1000u64 && rows >= 1u64 && rows <= 1000u64 { bt_mcp_resize(mut app, w, p, cols, rows, mux, now_ns) }
+    }
+    .Wait { job: BtMcpJob { mux_id, opening: true, began_ms: now_ns / 1000000u64 } }
+}
+
+/// Starts the process that does file tool `name` on the server of terminal `w`, `p`.
+priv fn bt_mcp_file(app: BtApp, w: u64, p: u64, name: str, args: std.json.Value) -> BtMcpFile needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BtMcpWrong } {
+    let .Some(program) = bt_companion("ams-term-mcp.exe") else { fail BtMcpWrong { message: "ams-term-mcp.exe was not found next to ams-term" } }
+    let launch: Option<winshells.Shell> = app.wins[w].model.panes[p].launch.clone()
+    let from: str = match launch { .Some(shell) => bt_mcp_word(shell.args.view_of(), "--sessions"), .None => "" }
+    let secret: str = match bt_mcp_seen(app, app.wins[w].model.panes[p].mux_id) { .Some(i) => app.mcp.seen[i].secret.clone(), .None => "" }
+    let body: str = "{\"tool\":\"$name\",\"target\":${std.json.encode(bt_mcp_target(launch))},\"sessions\":${std.json.encode(from)},\"secret\":${std.json.encode(secret)},\"arguments\":${args.encode()}}"
+    let request = std.bytes.Bytes.new()
+    request.push_str(body)
+    try {
+        let proc: sftp.Process = sftp.Process.spawn(program, ["file-job"])?
+        // It goes through a pipe, not in the command line, that others can see.
+        provide { sftp.Stream.Process(proc) } { sftp.Stream.write_all(std.bytes.of_str("${body.len()}\n"))? }
+        BtMcpFile { proc, request: move request, sent: 0u64, said: std.bytes.Bytes.new() }
+    } catch { _ => fail BtMcpWrong { message: "SFTP could not start" } }
+}
+
+/// Moves on a file job without waiting: its result when it has ended.
+priv fn bt_mcp_file_turn(mut file: BtMcpFile) -> Option<BtMcpResult> needs { sftp.WinPipeSys } {
+    let open: bool = try {
+        provide { sftp.Stream.Process(file.proc) } {
+            // A few parts each turn; `ready` fails when the process has closed its side.
+            for _ in 0u64..8u64 {
+                if !sftp.Stream.ready()? { break }
+                let _ = sftp.Stream.read_some(mut file.said)?
+            }
+            // The dots at the start say how much of the request it has. No more than two parts
+            // are on their way, which always fit in the pipe.
+            let dots: u64 = 0u64
+            while dots < file.said.len() && file.said.byte(dots) == '.' { dots += 1u64 }
+            while file.sent < file.request.len() && file.sent < (dots + 2u64) * BT_MCP_PIECE {
+                let end: u64 = std.num.min(file.sent + BT_MCP_PIECE, file.request.len())
+                sftp.Stream.write_all(file.request.view_range(file.sent, end))?
+                file.sent = end
+            }
+        }
+        true
+    } catch { _ => false }
+    if open { return .None }
+    file.proc.close()
+    let dots: u64 = 0u64
+    while dots < file.said.len() && file.said.byte(dots) == '.' { dots += 1u64 }
+    let answer: Option<std.json.Value> = bt_mcp_json(std.text.from_utf8_lossy(file.said.view_range(dots, file.said.len())))
+    let .Some(value) = move answer else { return .Some(bt_mcp_failed("SFTP failed: the connection ended")) }
+    .Some(BtMcpResult { ok: bt_mcp_flag(value, "ok", false), text: bt_mcp_str(value, "text") ?? "" })
+}
+
+/// Whether another call runs a command in that terminal: two at once would mix.
+priv fn bt_mcp_running(calls: [BtMcpCall], mux_id: u64) -> bool {
+    for call in calls { if call.busy && !call.job.runs.is_empty() && call.job.mux_id == mux_id { return true } }
+    false
+}
+
+priv fn bt_mcp_files(calls: [BtMcpCall]) -> u64 {
+    let n: u64 = 0u64
+    for call in calls { if call.busy { n += call.job.files.len() } }
+    n
+}
+
+/// Reads one of the resources.
+priv fn bt_mcp_resource(app: BtApp, uri: str) -> BtMcpResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if uri == "ams-term://sessions" {
+        let list: Vec<agent.Session> = bt_agent_sessions(app)
+        return bt_mcp_ok(agent.sessions_response(list.view_of()).body)
+    }
+    if uri == "ams-term://saved-sessions" { return bt_mcp_saved_now() }
+    if bt_mcp_screen_id(uri) is .Some(id) {
+        if bt_agent_find(app, id) is .Some((w, p)) {
+            return bt_mcp_ok(std.text.join(bt_mcp_screen(app, w, p, 0u64).lines, "\n"))
+        }
+    }
+    BtMcpResult { ok: false, text: "Resource not found: $uri", missing: true }
+}
+
+priv fn bt_mcp_saved_now() -> BtMcpResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let file: str = "${bt_config_folder()}\\sessions.toml"
+    let text: str = try { if std.sys.Fs.exists(file)? { std.sys.Fs.read_text(file)? } else { "" } } catch { _ => return bt_mcp_failed("sessions.toml could not be read") }
+    bt_mcp_saved(text, std.time.format_rfc3339(std.sys.Clock.wall()))
+}
+
+/// Starts an action, with the access there is now, and notes it for the AI Hub.
+priv fn bt_mcp_start_act(mut app: BtApp, act: BtMcpAct, calls: [BtMcpCall], mux: view BtMux, now_ns: u64) -> BtMcpStart needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    match act {
+        .Read { uri } => {
+            let denied: str = bt_mcp_denied(app.agent_mode, false)
+            bt_agent_log(mut app, "MCP: ${if denied.is_empty() { "" } else { "refused: " }}read ${bt_mcp_short(uri, 80u64)}", now_ns)
+            .Done { result: if denied.is_empty() { bt_mcp_resource(app, uri) } else { bt_mcp_failed(denied) } }
+        }
+        .Tool { name, arguments } => {
+            let denied: str = bt_mcp_denied(app.agent_mode, bt_mcp_writes(name))
+            if !denied.is_empty() {
+                bt_agent_log(mut app, "MCP: refused: $name", now_ns)
+                return .Done { result: bt_mcp_failed(denied) }
+            }
+            let nothing: std.json.Value = std.json.object().finish()
+            let args: std.json.Value = bt_mcp_json(arguments) ?? nothing
+            let started: BtMcpStart = try { bt_mcp_run(mut app, name, args, calls, mux, now_ns)? } catch {
+                BtMcpWrong { message } => .Done { result: bt_mcp_failed(message) },
+            }
+            if !(started is .Later) { bt_agent_log(mut app, bt_mcp_note(name, args), now_ns) }
+            started
+        }
+    }
+}
+
+/// A line for the AI Hub. Typed text, contents and passwords are not in it.
+priv fn bt_mcp_note(name: str, args: std.json.Value) -> str {
+    let id: str = bt_mcp_short(bt_mcp_str(args, "session_id") ?? "", 24u64)
+    let more: str = if name == "send_input" {
+        ": ${(bt_mcp_str(args, "text") ?? "").len()} bytes"
+    } else if name == "run_command" {
+        ": ${bt_mcp_short(bt_mcp_str(args, "command") ?? "", 80u64)}"
+    } else if name.starts_with("sftp_") {
+        ": ${bt_mcp_short(bt_mcp_str(args, "path") ?? (bt_mcp_str(args, "remote_path") ?? ""), 80u64)}"
+    } else {
+        ""
+    }
+    "MCP: $name${if id.is_empty() { "" } else { " $id" }}$more"
+}
+
+priv fn bt_mcp_run(mut app: BtApp, name: str, args: std.json.Value, calls: [BtMcpCall], mux: view BtMux, now_ns: u64) -> BtMcpStart needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { BtMcpWrong } {
+    let now_ms: u64 = now_ns / 1000000u64
+    if name == "list_sessions" {
+        let list: Vec<agent.Session> = bt_agent_sessions(app)
+        return .Done { result: bt_mcp_ok(agent.sessions_response(list.view_of()).body) }
+    }
+    if name == "list_saved_sessions" { return .Done { result: bt_mcp_saved_now() } }
+    if name == "open_ssh_session" { return bt_mcp_dial(mut app, args, mux, now_ns) }
+    if name == "open_local_session" {
+        let mux_id: u64 = app.next_mux_id
+        let words: Vec<str> = if args.get_view("args").is_some() { bt_mcp_need_list(args, "args")? } else { [] }
+        let wanted = agent.LocalRequest { shell: bt_mcp_str(args, "shell"), command: bt_mcp_str(args, "command"), args: move words, cwd: bt_mcp_str(args, "cwd"), title: bt_mcp_str(args, "title"), cols: .None, rows: .None }
+        let reply: agent.Response = bt_agent_open(mut app, wanted, mux, now_ns)
+        bt_mcp_watch(mut app)
+        if reply.status < 400u16 && bt_agent_find(app, "t$mux_id") is .Some((w, p)) {
+            if bt_mcp_num(args, "cols").is_some() || bt_mcp_num(args, "rows").is_some() {
+                let cols: u64 = std.num.clamp(bt_mcp_num(args, "cols") ?? app.wins[w].model.panes[p].state.term.cols(), 1u64, 1000u64)
+                let rows: u64 = std.num.clamp(bt_mcp_num(args, "rows") ?? app.wins[w].model.panes[p].state.term.rows(), 1u64, 1000u64)
+                bt_mcp_resize(mut app, w, p, cols, rows, mux, now_ns)
+            }
+            return .Done { result: bt_mcp_ok(agent.session_response(bt_agent_session(app, w, p)).body) }
+        }
+        return .Done { result: bt_mcp_said(reply) }
+    }
+    let id: str = bt_mcp_need_str(args, "session_id")?
+    let .Some((w, p)) = bt_agent_find(app, id) else { fail BtMcpWrong { message: "Session '$id' not found" } }
+    let mux_id: u64 = app.wins[w].model.panes[p].mux_id
+    if bt_mcp_seen(app, mux_id) is .Some(i) { app.mcp.seen[i].used_ns = now_ns }
+    let running: bool = app.wins[w].model.panes[p].running
+    if name.starts_with("sftp_") {
+        // The arguments are told wrong before starting anything.
+        let _ = if name == "sftp_upload" || name == "sftp_download" {
+            let _ = bt_mcp_need_str(args, "local_path")?
+            bt_mcp_need_str(args, "remote_path")?
+        } else {
+            bt_mcp_need_str(args, "path")?
+        }
+        if name == "sftp_write" { let _ = bt_mcp_need_str(args, "content")? }
+        if !running || bt_mcp_target(app.wins[w].model.panes[p].launch).is_empty() {
+            fail BtMcpWrong { message: "Session '$id' does not have SFTP available" }
+        }
+        if bt_mcp_files(calls) >= BT_MCP_FILES { return .Later }
+        return .Wait { job: BtMcpJob { mux_id, files: [bt_mcp_file(app, w, p, name, args)?] } }
+    }
+    if name == "close_session" {
+        bt_mcp_shut(mut app, w, p, mux, now_ns)
+        return .Done { result: bt_mcp_ok(agent.closed_response(id).body) }
+    }
+    if name == "read_screen" {
+        let tail: u64 = std.num.min(bt_mcp_num(args, "tail_scrollback") ?? 0u64, agent.MAX_TAIL_SCROLLBACK)
+        return .Done { result: bt_mcp_ok(agent.screen_response(bt_mcp_screen(app, w, p, tail)).body) }
+    }
+    if name == "read_output_since" {
+        let slice: agent.Output = bt_agent_output(app, w, p, bt_mcp_num(args, "since_seq") ?? 0u64, bt_mcp_bytes(args), bt_mcp_flag(args, "strip_ansi", true))
+        return .Done { result: bt_mcp_ok(agent.output_response(slice).body) }
+    }
+    if name == "send_input" || name == "send_keys" {
+        let typed: str = if name == "send_input" { bt_mcp_need_str(args, "text")? } else {
+            let keys: Vec<str> = bt_mcp_need_list(args, "keys")?
+            agent.encode_keys(keys.view_of())
+        }
+        if !running { fail BtMcpWrong { message: "Failed to send ${if name == "send_input" { "input" } else { "keys" }}: the session has ended" } }
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(typed)
+        bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
+        return .Done { result: bt_mcp_ok(agent.input_response(id).body) }
+    }
+    if name == "resize_session" {
+        let cols: u64 = bt_mcp_need_cells(args, "cols")?
+        let rows: u64 = bt_mcp_need_cells(args, "rows")?
+        bt_mcp_resize(mut app, w, p, cols, rows, mux, now_ns)
+        return .Done { result: bt_mcp_ok("{\"ok\":true,\"session_id\":${std.json.encode(id)},\"cols\":$cols,\"rows\":$rows}") }
+    }
+    let current: u64 = app.wins[w].model.panes[p].output.current_seq()
+    if name == "run_command" {
+        let command: str = bt_mcp_need_str(args, "command")?
+        if !running { fail BtMcpWrong { message: "Command execution failed: the session has ended" } }
+        if !bt_agent_can_exec(app.wins[w].model.panes[p].program) { fail BtMcpWrong { message: "Command execution failed: this terminal does not run a shell" } }
+        if bt_mcp_running(calls, mux_id) { return .Later }
+        let .Some(mark) = bt_agent_token() else { fail BtMcpWrong { message: "Command execution failed: no random source" } }
+        let shell: agent.Shell = bt_agent_shell(app.wins[w].model.panes[p].program)
+        let run: agent.Exec = agent.Exec.new(shell, command, mark[0u64..12u64].clone(), bt_mcp_timeout(args, agent.DEFAULT_COMMAND_TIMEOUT_MS), bt_mcp_bytes(args), current, now_ms)
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(agent.Exec.input(run))
+        bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
+        return .Wait { job: BtMcpJob { mux_id, seq: current, runs: [move run] } }
+    }
+    // wait_for_output
+    let pattern: Option<str> = bt_mcp_str(args, "pattern")
+    let idle: Option<u64> = bt_mcp_num(args, "idle_ms")
+    let patterns: Vec<regex.Matcher> = []
+    if bt_mcp_flag(args, "is_regex", false) && pattern is .Some(text) {
+        if text.len() > BT_MCP_PATTERN { fail BtMcpWrong { message: "Wait failed: the pattern is too long" } }
+        patterns.push(try { regex.Matcher.compile(text, regex.CompileOptions { budget: .Runtime })? } catch {
+            regex.Refused { why, .. } => fail BtMcpWrong { message: "Wait failed: invalid regex: $why" },
+        })
+        // The library only knows plain text: here it keeps the output and the time.
+        pattern = .None
+        idle = .None
+    }
+    let spec = agent.WaitSpec { pattern: move pattern, idle_ms: idle, timeout_ms: bt_mcp_timeout(args, agent.DEFAULT_WAIT_TIMEOUT_MS), since_seq: bt_mcp_num(args, "since_seq") }
+    let watch: agent.Wait = agent.Wait.new(spec, current, now_ms)
+    .Wait { job: BtMcpJob { mux_id, seq: agent.Wait.seq(watch), waits: [move watch], patterns: move patterns } }
+}
+
+/// Whether `matcher` finds something in what a wait has kept.
+priv fn bt_mcp_found(mut watch: agent.Wait, matcher: regex.Matcher) -> Option<agent.WaitResult> {
+    let so_far: agent.WaitResult = agent.Wait.finish(mut watch)
+    let bytes: Vec<u8> = std.bytes.of_str(so_far.text)
+    let from: u64 = if bytes.len() > BT_MCP_LOOK { bytes.len() - BT_MCP_LOOK } else { 0u64 }
+    if !matcher.is_match_bytes_at(bytes.view_of(), from) { return .None }
+    .Some(agent.WaitResult { matched: true, timed_out: false, text: so_far.text.clone(), next_seq: so_far.next_seq })
+}
+
+/// Looks at what an action waits for: its result, once there is one.
+priv fn bt_mcp_job_turn(mut app: BtApp, mut job: BtMcpJob, mux: view BtMux, now_ns: u64) -> Option<BtMcpResult> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let now_ms: u64 = now_ns / 1000000u64
+    if !job.files.is_empty() { return bt_mcp_file_turn(mut job.files[0u64]) }
+    let place: Option<(u64, u64)> = bt_agent_find(app, "t${job.mux_id}")
+    let running: bool = match place { .Some((w, p)) => app.wins[w].model.panes[p].running, .None => false }
+    let fresh = std.bytes.Bytes.new()
+    if place is .Some((w, p)) && !job.opening {
+        fresh = app.wins[w].model.panes[p].output.bytes_since(job.seq)
+        job.seq = app.wins[w].model.panes[p].output.current_seq()
+    }
+    if !job.runs.is_empty() {
+        if agent.Exec.feed(mut job.runs[0u64], fresh.view_of(), job.seq, now_ms) is .Some(result) { return .Some(bt_mcp_ok(agent.command_response(result).body)) }
+        // The shell ended, perhaps by that very command.
+        if !running { return .Some(bt_mcp_ok(agent.command_response(agent.Exec.finish(mut job.runs[0u64], false, now_ms)).body)) }
+        return .None
+    }
+    if !job.waits.is_empty() {
+        let ended: Option<agent.WaitResult> = agent.Wait.feed(mut job.waits[0u64], fresh.view_of(), job.seq, now_ms)
+        if !job.patterns.is_empty() && fresh.len() > 0u64 {
+            if bt_mcp_found(mut job.waits[0u64], job.patterns[0u64]) is .Some(result) { ended = .Some(result) }
+        }
+        if ended.is_none() && !running { ended = .Some(agent.Wait.finish(mut job.waits[0u64])) }
+        return match ended { .Some(result) => .Some(bt_mcp_ok(agent.wait_response(result).body)), .None => .None }
+    }
+    // A connection: it says something when it is made, when it asks, and before it fails.
+    let .Some((w, p)) = place else { return .Some(bt_mcp_failed("Failed to open SSH session: it was closed")) }
+    if !running {
+        let said: Vec<str> = []
+        for line in app.wins[w].model.panes[p].output.tail_text(2048u64, true).replace("\r", "").split("\n") {
+            if !line.trim().is_empty() { said.push(line.replace("ams-term: ", "").trim().clone()) }
+        }
+        bt_mcp_shut(mut app, w, p, mux, now_ns)
+        return .Some(bt_mcp_failed("Failed to open SSH session: ${if said.is_empty() { "the connection ended" } else { std.text.join(said, " ") }}"))
+    }
+    if job.spoke_ms == 0u64 && !app.wins[w].model.panes[p].output.tail_text(4096u64, true).trim().is_empty() { job.spoke_ms = now_ms }
+    if (job.spoke_ms > 0u64 && now_ms - job.spoke_ms >= BT_MCP_SETTLE_MS) || now_ms - job.began_ms >= BT_MCP_OPEN_MS {
+        return .Some(bt_mcp_ok(agent.session_response(bt_agent_session(app, w, p)).body))
+    }
+    .None
+}
+
+priv fn bt_mcp_drop_job(mut job: BtMcpJob) needs { sftp.WinPipeSys } {
+    for file in job.files { file.proc.abort() }
+    job = BtMcpJob {}
+}
+
+priv fn bt_mcp_live(app: BtApp) -> Vec<mcp.Resource> {
+    let out: Vec<mcp.Resource> = []
+    for one in bt_agent_sessions(app) {
+        out.push(mcp.Resource { uri: "ams-term://session/${one.id}/screen", name: "Screen: ${one.title}", description: "Current terminal screen for session ${one.id}", mime_type: "text/plain" })
+    }
+    out
+}
+
+/// Stops the request that `who` cancels. Two clients may use the same number: when it is not
+/// clear which one is meant, nothing is stopped, as the protocol allows.
+priv fn bt_mcp_cancel(calls: [BtMcpCall], who: BtMcpWho) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0u64..calls.len() {
+        if calls[i].who.id == who.cancels && calls[i].who.agent == who.agent && calls[i].left_ns == 0u64 {
+            if found.is_some() { return .None }
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+/// Serves the MCP clients this turn of the loop.
+priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    // Out of the app while they are worked on, since the work changes the app.
+    let calls: Vec<BtMcpCall> = std.mem.replace<Vec<BtMcpCall>>(mut app.mcp.calls, [])
+    if app.mcp_servers.is_empty() {
+        for i in 0u64..calls.len() { bt_mcp_drop_job(mut calls[i].job) }
+        return
+    }
+    let now_ns: u64 = std.sys.Clock.now()
+    app.mcp.now_ns = now_ns
+    bt_mcp_watch(mut app)
+    for ask in bt_mcp_poll(mut app.mcp_servers[0u64], app.mcp.token) {
+        let who: BtMcpWho = bt_mcp_who(ask.request)
+        if !who.cancels.is_empty() {
+            if bt_mcp_cancel(calls.view_of(), who) is .Some(i) {
+                bt_mcp_drop_job(mut calls[i].job)
+                bt_mcp_reply(mut app.mcp_servers[0u64], calls[i].conn, bt_mcp_cancelled(calls[i].who.id))
+                calls[i].done = true
+                bt_agent_log(mut app, "MCP: cancelled", now_ns)
+            }
+            calls.retain { call => !call.done }
+        }
+        let first: BtMcpPass = bt_mcp_pass(ask.request, [], bt_mcp_live(app))
+        if first.acts.is_empty() {
+            bt_mcp_reply(mut app.mcp_servers[0u64], ask.conn, first.reply)
+        } else if first.acts.len() > BT_MCP_BATCH {
+            bt_mcp_reply(mut app.mcp_servers[0u64], ask.conn, bt_mcp_error(413u64, "Too many calls in one message", "too_many_calls"))
+        } else {
+            calls.push(BtMcpCall { conn: ask.conn, request: ask.request.clone(), who: move who, acts: first.acts.clone(), results: [], job: BtMcpJob {} })
+        }
+    }
+    for i in 0u64..calls.len() {
+        if app.wins.is_empty() { break }
+        if calls[i].left_ns == 0u64 && !bt_mcp_waits(app.mcp_servers[0u64], calls[i].conn) { calls[i].left_ns = now_ns }
+        if calls[i].left_ns > 0u64 && (calls[i].who.modern || !calls[i].busy || calls[i].job.files.is_empty() || now_ns - calls[i].left_ns > BT_MCP_ORPHAN_NS) {
+            // Hanging up cancels in the newest revision. In the others it does not, so a file that
+            // is moving goes on; what only waited has nobody to tell.
+            bt_mcp_drop_job(mut calls[i].job)
+            calls[i].done = true
+            continue
+        }
+        while calls[i].results.len() < calls[i].acts.len() {
+            if !calls[i].busy {
+                match bt_mcp_start_act(mut app, calls[i].acts[calls[i].results.len()], calls.view_of(), mux, now_ns) {
+                    .Done { result } => {
+                        calls[i].results.push(result.clone())
+                        continue
+                    }
+                    .Wait { job } => {
+                        calls[i].job = job.clone()
+                        calls[i].busy = true
+                    }
+                    .Later => break,
+                }
+            }
+            let .Some(result) = bt_mcp_job_turn(mut app, mut calls[i].job, mux, now_ns) else { break }
+            calls[i].job = BtMcpJob {}
+            calls[i].busy = false
+            calls[i].results.push(result.clone())
+        }
+        if calls[i].results.len() == calls[i].acts.len() {
+            let whole: BtMcpPass = bt_mcp_pass(calls[i].request, calls[i].results, bt_mcp_live(app))
+            bt_mcp_reply(mut app.mcp_servers[0u64], calls[i].conn, whole.reply)
+            calls[i].done = true
+        }
+    }
+    calls.retain { call => !call.done }
+    app.mcp.calls = move calls
+}
+
+/// The longest the loop may sleep for these clients.
+priv fn bt_mcp_wait_ms(app: BtApp, wait_ms: u64) -> u64 {
+    if app.mcp_servers.is_empty() { return wait_ms }
+    let most: u64 = if !app.mcp.calls.is_empty() || bt_mcp_busy(app.mcp_servers[0u64]) { BT_MCP_WAIT_MS } else { BT_AGENT_WAIT_MS }
+    std.num.min(wait_ms, most)
+}

@@ -1,0 +1,74 @@
+namespace amsterm
+
+priv fn bt_t_shell(id: str, args: Vec<str>) -> Option<winshells.Shell> {
+    .Some(winshells.Shell { id: id.clone(), label: "x", program: "ams-term-ssh.exe", args: args.clone() })
+}
+
+test "mcp: what an SSH terminal connects to" {
+    assert bt_mcp_target(.None).is_empty()
+    assert bt_mcp_target(bt_t_shell("cmd", ["shell", "a"])).is_empty()
+    assert bt_mcp_target(bt_t_shell("ssh:a", ["shell", "a", "--ask", "d"])) == "a"
+    assert bt_mcp_word(["shell", "a", "--sessions", "f"], "--sessions") == "f"
+    assert bt_mcp_word(["shell", "a", "--sessions"], "--sessions").is_empty()
+    let saved: Vec<sessions.Session> = [sessions.Session { id: "a", name: "Web", host: "h", port: 2222i64, username: "u" }]
+    let .Some(.Ssh { host, port, username, saved_id }) = bt_mcp_kind(saved.view_of(), bt_t_shell("ssh:a", ["shell", "a"])) else { assert false; return }
+    assert host == "h" && port == 2222u16 && username == "u" && saved_id == .Some("a")
+    let .Some(.Ssh { host, port, username, saved_id }) = bt_mcp_kind(saved.view_of(), bt_t_shell("ssh:home", ["shell", "me@10.0.0.1:23"])) else { assert false; return }
+    assert host == "10.0.0.1" && port == 23u16 && username == "me" && saved_id.is_none()
+    assert bt_mcp_kind(saved.view_of(), bt_t_shell("cmd", [])).is_none()
+}
+
+test "mcp: the notes for the AI Hub never have what was typed or written" {
+    let .Some(args) = bt_mcp_json("{\"session_id\":\"t1\",\"text\":\"hunter2\",\"password\":\"hunter2\",\"content\":\"hunter2\",\"keys\":[\"hunter2\"],\"path\":\"/a\",\"command\":\"dir\\nx\"}") else { return }
+    for tool in bt_mcp_tools() {
+        assert !bt_mcp_note(tool.name, args).contains("hunter2")
+    }
+    assert bt_mcp_note("send_input", args) == "MCP: send_input t1: 7 bytes"
+    assert bt_mcp_note("run_command", args) == "MCP: run_command t1: dir x"
+    assert bt_mcp_note("sftp_write", args) == "MCP: sftp_write t1: /a"
+}
+
+priv fn bt_t_call(id: str, client: str, left_ns: u64) -> BtMcpCall {
+    BtMcpCall { conn: 1u64, request: bt_t_ask("{}"), who: BtMcpWho { id: id.clone(), modern: false, cancels: "", agent: client.clone() }, acts: [], results: [], job: BtMcpJob {}, left_ns }
+}
+
+test "mcp: only the call that is meant is cancelled" {
+    let wants = BtMcpWho { id: "", modern: false, cancels: "1", agent: "a" }
+    assert bt_mcp_cancel([bt_t_call("2", "a", 0u64), bt_t_call("1", "a", 0u64)], wants) == .Some(1u64)
+    assert bt_mcp_cancel([bt_t_call("1", "b", 0u64)], wants).is_none()
+    assert bt_mcp_cancel([bt_t_call("1", "a", 0u64), bt_t_call("1", "a", 0u64)], wants).is_none()
+    assert bt_mcp_cancel([bt_t_call("1", "a", 5u64)], wants).is_none()
+    assert bt_mcp_cancel([], wants).is_none()
+}
+
+test "mcp: a regular expression looks at the output without its escapes" {
+    let matcher: regex.Matcher = try { regex.Matcher.compile("v\\d+\\.\\d+", regex.CompileOptions { budget: .Runtime })? } catch { _ => { assert false; return } }
+    let watch: agent.Wait = agent.Wait.new(agent.WaitSpec { pattern: .None, idle_ms: .None, timeout_ms: 1000u64, since_seq: .None }, 0u64, 0u64)
+    let _ = agent.Wait.feed(mut watch, std.bytes.of_str("version v1").view_of(), 10u64, 1u64)
+    assert bt_mcp_found(mut watch, matcher).is_none()
+    let _ = agent.Wait.feed(mut watch, std.bytes.of_str(".\u{1b}[31m2\r\n").view_of(), 19u64, 2u64)
+    let .Some(result) = bt_mcp_found(mut watch, matcher) else { assert false; return }
+    assert result.matched && result.next_seq == 19u64 && result.text.contains("v1.2")
+}
+
+test "mcp: errors of the other server become plain words" {
+    assert bt_mcp_said(agent.open_failed("no")).text == "Failed to open local session: no"
+    assert !bt_mcp_said(agent.session_not_found("t9")).ok
+    assert bt_mcp_said(agent.closed_response("t1")).text == "{\"closed\":true,\"session_id\":\"t1\"}"
+}
+
+test "mcp: the token is made once, and kept where the Rust program looks for it" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        // Without settings.toml it is not made: its mere presence says that the other program is used.
+        assert bt_mcp_identity("/s.toml", "/own", "one") == (7878u16, "one")
+        assert bt_mcp_identity("/s.toml", "/own", "two") == (7878u16, "one")
+        assert !std.sys.Fs.exists("/s.toml")?
+        std.sys.Fs.write("/s.toml", std.bytes.of_str("agent_port = 9000\n"))?
+        assert bt_mcp_identity("/s.toml", "/own", "three") == (9000u16, "three")
+        assert bt_mcp_identity("/s.toml", "/own", "four") == (9000u16, "three")
+        // A broken file stays as it is.
+        std.sys.Fs.write("/bad.toml", std.bytes.of_str("a = [\n"))?
+        assert bt_mcp_identity("/bad.toml", "/own", "five") == (7878u16, "five")
+        assert std.sys.Fs.read_text("/bad.toml")? == "a = [\n"
+    }
+}

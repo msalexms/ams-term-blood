@@ -1,0 +1,149 @@
+namespace amsterm
+
+priv fn bt_t_ask(body: str) -> mcp.HttpRequest {
+    mcp.HttpRequest { method: "POST", headers: [mcp.Header { name: "content-type", value: "application/json" }, mcp.Header { name: "mcp-protocol-version", value: "2025-06-18" }], body: body.clone() }
+}
+
+priv fn bt_t_path(from: std.json.Value, keys: Vec<str>) -> std.json.Value {
+    let at: std.json.Value = from.clone()
+    for key in keys {
+        at = match at.get_view(key) { .Some(v) => v.to_owned(), .None => std.json.Value.Null }
+    }
+    at
+}
+
+test "mcp: the 19 tools of the Rust program, and which ones write" {
+    let names: Vec<str> = []
+    for tool in bt_mcp_tools() {
+        names.push(tool.name.clone())
+        let .Some(schema) = bt_mcp_json(tool.input_schema) else { assert false; return }
+        assert (bt_t_path(schema, ["type"]).as_str() ?? "") == "object"
+        let writes: bool = bt_mcp_writes(tool.name)
+        assert tool.annotations == "{\"readOnlyHint\":${!writes},\"destructiveHint\":$writes}"
+        // What is required is described.
+        let required = bt_t_path(schema, ["required"])
+        for i in 0u64..(if required.is_array() { required.len() } else { 0u64 }) {
+            let .Some(name) = required.at_view(i) else { break }
+            assert !bt_t_path(schema, ["properties", name.as_str() ?? "?"]).is_null()
+        }
+    }
+    assert std.text.join(names, " ") == "list_sessions list_saved_sessions open_local_session open_ssh_session close_session read_screen read_output_since send_input send_keys run_command wait_for_output resize_session sftp_list sftp_read sftp_write sftp_upload sftp_download sftp_mkdir sftp_delete"
+    assert bt_mcp_writes("something_new")
+}
+
+test "mcp: read only stops what writes, and off stops everything" {
+    assert bt_mcp_denied(2u8, true).is_empty() && bt_mcp_denied(1u8, false).is_empty()
+    assert bt_mcp_denied(1u8, true) == "AI permission mode is set to Read Only (write/exec blocked)"
+    assert bt_mcp_denied(0u8, false) == "AI agent access is Paused by the user"
+}
+
+test "mcp: a call is noted first and answered when its result is there" {
+    let request = bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"send_input\",\"arguments\":{\"session_id\":\"t1\",\"text\":\"a\"}}}")
+    let first = bt_mcp_pass(request, [], [])
+    assert first.acts.len() == 1u64
+    let BtMcpAct.Tool { name, arguments } = first.acts[0u64] else { assert false; return }
+    assert name == "send_input"
+    assert arguments == "{\"session_id\":\"t1\",\"text\":\"a\"}"
+    let good = bt_mcp_pass(request, [bt_mcp_ok("done")], [])
+    assert good.reply.status == 200u64
+    let .Some(said) = bt_mcp_json(good.reply.body) else { assert false; return }
+    assert bt_t_path(said, ["id"]).as_i64() == .Some(7i64)
+    assert good.reply.body.contains("\"text\":\"done\"") && !good.reply.body.contains("\"isError\":true")
+    let bad = bt_mcp_pass(request, [bt_mcp_failed("no")], [])
+    assert bad.reply.body.contains("\"text\":\"no\"") && bad.reply.body.contains("\"isError\":true")
+}
+
+test "mcp: the older clients can send several at once" {
+    let call: str = "\"method\":\"tools/call\",\"params\":{\"name\":\"list_sessions\"}"
+    let request = bt_t_ask("[{\"jsonrpc\":\"2.0\",\"id\":1,$call},{\"jsonrpc\":\"2.0\",\"id\":2,$call}]")
+    assert bt_mcp_pass(request, [], []).acts.len() == 2u64
+    let body: str = bt_mcp_pass(request, [bt_mcp_ok("one"), bt_mcp_ok("two")], []).reply.body.clone()
+    let one: u64 = body.find("\"text\":\"one\"") ?? 0u64
+    let two: u64 = body.find("\"text\":\"two\"") ?? 0u64
+    assert one > 0u64 && two > one
+}
+
+test "mcp: what needs nothing from the app is answered at once" {
+    let hello = bt_mcp_pass(bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}"), [], [])
+    assert hello.acts.is_empty() && hello.reply.body.contains("\"protocolVersion\":\"2025-06-18\"") && hello.reply.body.contains("\"name\":\"ams-term\"")
+    let note = bt_mcp_pass(bt_t_ask("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"), [], [])
+    assert note.reply.status == 202u64 && note.reply.body.is_empty() && note.acts.is_empty()
+    let unknown = bt_mcp_pass(bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"format_disk\"}}"), [], [])
+    assert unknown.acts.is_empty() && unknown.reply.body.contains("-32602")
+    assert bt_mcp_pass(bt_t_ask("{nope"), [], []).reply.status == 400u64
+}
+
+test "mcp: resources" {
+    let live: Vec<mcp.Resource> = [mcp.Resource { uri: "ams-term://session/t1/screen", name: "Screen: cmd" }]
+    let list = bt_mcp_pass(bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\"}"), [], live)
+    for uri in ["ams-term://sessions", "ams-term://saved-sessions", "ams-term://session/t1/screen"] {
+        assert list.reply.body.contains("\"uri\":\"$uri\"")
+    }
+    let request = bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"ams-term://session/t1/screen\"}}")
+    assert bt_mcp_pass(request, [], []).acts[0u64] is .Read { .. }
+    let read: str = bt_mcp_pass(request, [bt_mcp_ok("hola")], []).reply.body.clone()
+    assert read.contains("\"text\":\"hola\"") && read.contains("\"mimeType\":\"text/plain\"")
+    assert bt_mcp_pass(request, [BtMcpResult { ok: false, text: "gone", missing: true }], []).reply.body.contains("\"error\"")
+    assert bt_mcp_screen_id("ams-term://session/t12/screen") == .Some("t12")
+    for bad in ["ams-term://session//screen", "ams-term://session/t1", "ams-term://sessions", "file:///x"] {
+        assert bt_mcp_screen_id(bad).is_none()
+    }
+}
+
+test "mcp: who asks, and what they cancel" {
+    let who = bt_mcp_who(bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/call\"}"))
+    assert who.id == "\"a\"" && !who.modern && who.cancels.is_empty()
+    let stop = bt_mcp_who(bt_t_ask("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"a\"}}"))
+    assert stop.cancels == "\"a\"" && stop.id.is_empty()
+    let modern = bt_mcp_who(mcp.HttpRequest { method: "POST", headers: [mcp.Header { name: "mcp-protocol-version", value: "2026-07-28" }], body: "{}" })
+    assert modern.modern
+}
+
+priv fn bt_t_wrong(args: str, what: str) -> str {
+    let .Some(value) = bt_mcp_json(args) else { return "?" }
+    try {
+        if what == "str" { bt_mcp_need_str(value, "k")? } else if what == "cells" { "${bt_mcp_need_cells(value, "k")?}" } else { std.text.join(bt_mcp_need_list(value, "k")?, "|") }
+    } catch { BtMcpWrong { message } => message.clone() }
+}
+
+test "mcp: arguments are checked with the words of the Rust program" {
+    assert bt_t_wrong("{\"k\":\"v\"}", "str") == "v"
+    assert bt_t_wrong("{\"k\":1}", "str") == "Missing or invalid string argument 'k'"
+    assert bt_t_wrong("{}", "cells") == "Missing or invalid integer argument 'k'"
+    assert bt_t_wrong("{\"k\":-1}", "cells") == "Missing or invalid integer argument 'k'"
+    assert bt_t_wrong("{\"k\":70000}", "cells") == "Argument 'k' is out of range"
+    assert bt_t_wrong("{\"k\":0}", "cells") == "Argument 'k' is out of range"
+    assert bt_t_wrong("{\"k\":80}", "cells") == "80"
+    assert bt_t_wrong("{\"k\":[\"a\",\"b\"]}", "list") == "a|b"
+    assert bt_t_wrong("{\"k\":[\"a\",2]}", "list") == "Argument 'k' must contain only strings"
+    assert bt_t_wrong("{\"k\":\"a\"}", "list") == "Missing or invalid array argument 'k'"
+    let .Some(big) = bt_mcp_json("{\"max_bytes\":99999999,\"timeout_ms\":1}") else { return }
+    assert bt_mcp_bytes(big) == 4194304u64 && bt_mcp_timeout(big, 30000u64) == 200u64
+    let .Some(none) = bt_mcp_json("{}") else { return }
+    assert bt_mcp_bytes(none) == 65536u64 && bt_mcp_timeout(none, 30000u64) == 30000u64
+    assert bt_mcp_short(" a\nb ", 80u64) == "a b" && bt_mcp_short("abcdef", 3u64) == "abc\u{2026}"
+}
+
+test "mcp: saved sessions keep the fields of the Rust program" {
+    let text: str = "[[sessions]]\nid = \"a\"\nname = \"Web\"\nhost = \"h\"\nkey_path = \"C:\\\\k\"\ntags = [\"x\", \"y\"]\nfavorite = true\n\n[[sessions]]\nid = \"b\"\nname = \"Local\"\nprotocol = \"local\"\n"
+    let done = bt_mcp_saved(text, "2026-01-02T03:04:05Z")
+    let .Some(list) = bt_mcp_json(done.text) else { assert false; return }
+    assert done.ok && list.len() == 2u64
+    let .Some(first) = list.at_view(0u64) else { return }
+    assert first.encode() == "{\"id\":\"a\",\"name\":\"Web\",\"folder\":\"\",\"protocol\":\"ssh\",\"host\":\"h\",\"port\":22,\"username\":\"\",\"auth_method\":\"auto\",\"key_path\":\"C:\\\\k\",\"jump_host\":null,\"agent_forwarding\":false,\"shell\":null,\"cwd\":null,\"tags\":[\"x\",\"y\"],\"startup_command\":null,\"favorite\":true,\"color\":0,\"created_at\":\"2026-01-02T03:04:05Z\",\"last_used\":null,\"use_count\":0}"
+    assert bt_mcp_saved("", "x").text == "[]"
+    assert !bt_mcp_saved("[[", "x").ok
+}
+
+test "mcp: the port and the token live in settings.toml, beside the rest" {
+    assert bt_mcp_settings("") == (7878u16, "")
+    assert bt_mcp_settings("agent_port = 9000\nagent_token = \"abc\"\n") == (9000u16, "abc")
+    assert bt_mcp_settings("agent_port = 99999\n").0 == 7878u16
+    let old: str = "# mine\ntheme = \"MonoIce\"\n\n[other]\na = 1\n"
+    let .Some(made) = bt_mcp_with_token(old, "abc") else { assert false; return }
+    assert bt_mcp_settings(made).1 == "abc"
+    assert made.contains("# mine\ntheme = \"MonoIce\"\n") && made.contains("[other]\na = 1\n")
+    assert bt_mcp_with_token("not toml [", "abc").is_none()
+    assert bt_mcp_with_token("", "abc").is_some()
+    assert bt_mcp_setup(7878u16, "abc").contains("http://127.0.0.1:7878/mcp")
+}

@@ -44,7 +44,7 @@ test "agents pick local shells by name or id, never a saved SSH session" {
 
 test "the AI Hub marks the current access and never shows typed text" {
     let rows = bt_hub_rows(1u8, 47821u16)
-    assert rows.len() == 9u64
+    assert rows.len() == 10u64
     assert rows[0u64] == "Agents: read-only, 127.0.0.1:47821"
     assert rows[2u64].starts_with("\u{2713}")
     assert !rows[3u64].starts_with("\u{2713}")
