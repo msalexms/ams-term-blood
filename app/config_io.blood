@@ -182,6 +182,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         shell_integration: cfg.shell_integration,
         confirm_close: cfg.confirm_close,
         copy_on_select: cfg.copy_on_select,
+        right_click_paste: cfg.right_click_paste,
         clipboard_write: cfg.clipboard_write,
         bell_visual: cfg.bell_visual,
         bell_haptic: cfg.bell_haptic,

@@ -20,10 +20,10 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 39] = [
+priv const BT_SETTINGS: [BtSetting; 40] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
-    BtSetting { title: "Icon Style", words: "buttons icons signal soft", tab: .Appearance },
+    BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
     BtSetting { title: "Backdrop", words: "background gradient glow colors editor movement", tab: .Appearance },
     BtSetting { title: "Background Opacity", words: "transparency transparent", tab: .Appearance },
     BtSetting { title: "Liquid Glass", words: "blur translucent vibrancy", tab: .Appearance },
@@ -43,6 +43,7 @@ priv const BT_SETTINGS: [BtSetting; 39] = [
     BtSetting { title: "Shell Integration", words: "prompt marks folder", tab: .Terminal },
     BtSetting { title: "Option as Alt", words: "meta key mac", tab: .Terminal },
     BtSetting { title: "Copy on Select", words: "clipboard selection mouse", tab: .Terminal },
+    BtSetting { title: "Right Click Pastes", words: "clipboard mouse button context menu", tab: .Terminal },
     BtSetting { title: "Clipboard Write", words: "osc 52 copy", tab: .Terminal },
     BtSetting { title: "Confirm Before Closing", words: "ask quit exit", tab: .Behavior },
     BtSetting { title: "Visual Bell", words: "flash beep", tab: .Behavior },

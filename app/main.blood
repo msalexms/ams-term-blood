@@ -1720,8 +1720,8 @@ priv struct BtWin {
     italic_face: u8,
     bold_italic_face: u8,
     fonts_bound: bool = false,
-    /// Its `HWND` once files can be dropped on it.
-    drop_window: u64 = 0u64,
+    /// Which window of the system it is: its `HWND`, or its number in the X server; 0 until known.
+    native: u64 = 0u64,
     bound_font_family: str,
     bound_font_features: str = "",
     bound_font_features_raw: str = "",
@@ -1823,6 +1823,8 @@ priv struct BtApp {
     /// When to look next for those questions.
     ask_ns: u64 = 0u64,
     icon_set: bool = false,
+    /// The clicks of the other buttons of the mouse, where they can be known; at most one.
+    mice: Vec<clicks.Clicks> = [],
     /// A copy of a server's file to open with its own program.
     open_outside: str = "",
     /// Paths clicked in a terminal, to open in the editor.
@@ -3189,6 +3191,7 @@ priv fn bt_open_window(
         side_folders: bt_session_folders(app.sessions.view_of()),
         agent_mode: app.agent_mode,
         side_titles: bt_copy_titles(app.keymap.shell_titles.view_of()),
+        side_icons: bt_launch_icons(app.shells.view_of()),
         side_scroll: 0u64,
         is_quick,
         is_focused: !is_quick,
@@ -4832,11 +4835,20 @@ priv fn bt_handle_msg(
         }
         .FormPress(n) => bt_form_press(mut app, win_id, n, mux, now_ns),
         .FormCancel => bt_form_cancel(mut app, win_id),
+        .MenuPick(n) => bt_menu_pick(mut app, win_id, n, mux, now_ns),
+        .MenuClose => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_hide(mut app.wins[wi].model) },
+        .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
+        .TabName(i) => bt_tab_name(mut app, win_id, i),
+        .TabNoName(i) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            let _ = ly_rename_tab(mut app.wins[wi].model.ws, i, .None)
+            app.wins[wi].model.dirty = true
+        },
+        .Saved(i, what) => bt_saved_do(mut app, win_id, i, what, mux, now_ns),
         .Files(act) => bt_files_act(mut app, win_id, act, mux, now_ns),
         .SideAgent => bt_hub_show(mut app, win_id),
         .Act(action) => bt_exec_action(mut app, win_id, action, mux, now_ns),
         .CycleIcons => {
-            app.cfg.icons = if app.cfg.icons == .Signal { .Soft } else { .Signal }
+            app.cfg.icons = app.cfg.icons.next()
             bt_persist_field(mut app, win_id, "icons", app.cfg.icons.name(), true, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
@@ -4990,6 +5002,11 @@ priv fn bt_handle_msg(
             app.cfg.copy_on_select = !app.cfg.copy_on_select
             let raw: str = if app.cfg.copy_on_select { "true" } else { "false" }
             bt_persist_field(mut app, win_id, "copy_on_select", raw, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleRightPaste => {
+            app.cfg.right_click_paste = !app.cfg.right_click_paste
+            bt_persist_field(mut app, win_id, "right_click_paste", if app.cfg.right_click_paste { "true" } else { "false" }, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .CycleCursor => {
@@ -5712,6 +5729,7 @@ priv fn bt_handle_host_event(
         let h: f32 = ev.b.to_f32() / 16.0
         app.wins[wi].ime_has_state = false
         if w > 0.0 && h > 0.0 {
+            bt_menu_hide(mut app.wins[wi].model)
             app.wins[wi].model.win_w = w
             app.wins[wi].model.win_h = h
             let next_scale: f32 = dm_window_scale(app.wins[wi].sh, app.is_headless)
@@ -5744,6 +5762,7 @@ priv fn bt_handle_host_event(
     }
     if ev.kind == ui.engine.EV_BLUR {
         app.wins[wi].model.is_focused = false
+        bt_menu_hide(mut app.wins[wi].model)
         app.wins[wi].ime_has_state = false
         app.wins[wi].tracker = ui.terminal.InputTracker.new()
         bt_clear_win_pointer_state(mut app.wins[wi])
@@ -5756,6 +5775,7 @@ priv fn bt_handle_host_event(
         }
         return true
     }
+    if bt_menu_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if app.wins[wi].dragging {
         if ev.kind == ui.engine.EV_MOVE {
             let px: f32 = ev.a.to_f32() / 16.0
@@ -6839,6 +6859,7 @@ priv fn bt_run_headless_demo(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 app.wins[wi].model.sidebar_open = true
                 app.wins[wi].model.side_titles = ["New Tab: PowerShell", "SSH: Web server", "SSH: Lab one", "SSH: Lab two"]
+                app.wins[wi].model.side_icons = [.PowerShell, .Server, .Server, .Server]
                 app.wins[wi].model.side_folders = ["", "Lab", "Lab"]
                 app.wins[wi].model.side_colors = [5i64, 0i64, 4i64]
                 app.wins[wi].model.load_text = "Load 0.42 · RAM 37% · Disk 71%"
@@ -6886,7 +6907,7 @@ priv fn bt_run_app_inner(
     mut app: BtApp,
     parsed: DmArgs,
     mux: view BtMux,
-) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let now0: u64 = std.sys.Clock.now()
     app.last_cfg_poll_ns = now0
     if app.is_demo {
@@ -6917,6 +6938,7 @@ priv fn bt_run_app_inner(
     if !app.is_headless {
         bt_agent_set(mut app, bt_agent_load())
         bt_editor_sync_reset()
+        if move clicks.open() is .Some(mice) { app.mice.push(move mice) }
     }
     while !app.quitting && app.wins.len() > 0u64 {
         app.quit_prompted_this_tick = false
@@ -6948,7 +6970,7 @@ priv fn bt_run_app_inner(
         if !app.agent_servers.is_empty() && wait_ms > BT_AGENT_WAIT_MS {
             wait_ms = BT_AGENT_WAIT_MS
         }
-        wait_ms = bt_mcp_wait_ms(app, wait_ms)
+        wait_ms = bt_clicks_wait_ms(app, bt_mcp_wait_ms(app, wait_ms))
         if wait_ms > BT_GLOW_FRAME_NS / 1000000u64 && bt_drifts(app) {
             wait_ms = BT_GLOW_FRAME_NS / 1000000u64
         }
@@ -7024,6 +7046,8 @@ priv fn bt_run_app_inner(
             app.open_outside = ""
         }
         bt_wanted_turn(mut app, mux, post_ns)
+        bt_art_turn(mut app)
+        bt_clicks_turn(mut app, mux, post_ns)
         bt_drops_turn(mut app, mux, post_ns)
         if !app.icon_set {
             app.icon_set = bt_set_icon()
@@ -7051,6 +7075,7 @@ priv fn bt_run_app_inner(
         bt_reconcile_hotkey_and_liveness(mut app, mux, post_ns)
     }
     bt_sweep_recordings(mut app, true)
+    for i in 0u64..app.mice.len() { app.mice[i].close() }
     bt_close_all(mut app, mux)
     0u8
 }
@@ -7079,7 +7104,7 @@ priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, sftp.
 }
 
 priv fn bt_run_app(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     let is_demo: bool = parsed.mode is DmMode.Demo
     let is_headless: bool = parsed.screenshot is .Some(_)
@@ -7220,7 +7245,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
 }
 
 priv fn dm_run(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     if parsed.error is .Some(msg) {
         dm_write_stderr(std.text.concat("ams-term: ", std.text.concat(msg, "\n")))
@@ -7260,6 +7285,7 @@ pub fn main() -> u8 {
         sftp.WinPipeSys,
         tunnel.WinTcpSys,
         BtIconSys,
+        clicks.ClickSys,
         filedrop.DropSys,
         ui.terminal.KittyTransferSys,
         ui.WindowHost,
@@ -7276,6 +7302,36 @@ pub fn main() -> u8 {
                 }
             }
         }
+    }
+}
+
+/// The icon of each launch target.
+priv fn bt_launch_icons(shells: [winshells.Shell]) -> Vec<icons.Icon> {
+    let out = Vec.new<icons.Icon>()
+    for shell in shells { out.push(if shell.id.starts_with("ssh:") { .Server } else { bt_program_icon(bt_program_stem(shell.program)) }) }
+    out
+}
+
+/// Gives every window the pictures of the icons chosen, when they are made of pixels.
+priv fn bt_art_turn(mut app: BtApp) needs { ui.WindowHost } {
+    for i in 0u64..app.wins.len() {
+        if app.wins[i].model.art_of == app.cfg.icons { continue }
+        for old in app.wins[i].model.art { app.wins[i].sh.release_image(old) }
+        let art: Vec<ui.ImageId> = []
+        let pixels: Vec<u8> = bt_art_pixels(app.cfg.icons)
+        if !pixels.is_empty() {
+            let at: u64 = 0u64
+            for side in [BT_ART_SMALL, BT_ART_LARGE] {
+                for _ in 0u64..icons.ALL.len() {
+                    let end: u64 = at + side * side * 4u64
+                    art.push(app.wins[i].sh.upload_image(pixels[at..end], side, side))
+                    at = end
+                }
+            }
+        }
+        app.wins[i].model.art = move art
+        app.wins[i].model.art_of = app.cfg.icons
+        app.wins[i].model.dirty = true
     }
 }
 
@@ -7750,6 +7806,7 @@ priv fn bt_refresh_targets(mut app: BtApp) {
     app.keymap.file_titles = bt_file_titles(app.sessions.view_of())
     for i in 0u64..app.wins.len() {
         app.wins[i].model.side_titles = bt_copy_titles(app.keymap.shell_titles.view_of())
+        app.wins[i].model.side_icons = bt_launch_icons(app.shells.view_of())
         app.wins[i].model.home_meta = bt_home_meta(app.sessions.view_of())
         app.wins[i].model.side_folders = bt_session_folders(app.sessions.view_of())
         app.wins[i].model.side_colors = bt_session_colors(app.sessions.view_of())
@@ -7894,6 +7951,23 @@ priv fn bt_config_file(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
 
 /// A row of the "manage sessions" palette. Row 0 is always a header. Step 1 chooses a session,
 /// step 2 what to do with it, step 3 confirms deleting it.
+/// Saves a copy of a session, without its password, which stays with the first one.
+priv fn bt_copy_session(s: sessions.Session) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let copy: sessions.Session = s.clone()
+    copy.id = "bl${std.sys.Clock.now()}"
+    copy.name = "${s.name} (copy)"
+    bt_put_session(bt_config_file("sessions.toml"), copy)
+}
+
+/// Asks whether to delete the session chosen in `delete_pick`.
+priv fn bt_ask_delete_session(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
+    bt_manage_show(mut app, win_id, 3u8, [
+        "Delete ${bt_short_path(app.sessions[app.delete_pick].name, 18u64)}? (backup kept)",
+        "No, keep it",
+        "Yes, delete it",
+    ])
+}
+
 priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process, std.sys.Clock } {
     let step: u8 = app.delete_step
     app.delete_step = 0u8
@@ -7930,22 +8004,14 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
             bt_edit_session(mut app, win_id, .Some(pick))
             return
         } else if row == 2u64 {
-            // Without its password, which stays with the first one.
-            let copy: sessions.Session = app.sessions[app.delete_pick].clone()
-            copy.id = "bl${std.sys.Clock.now()}"
-            copy.name = "$name (copy)"
-            let why: str = bt_put_session(bt_config_file("sessions.toml"), copy)
+            let why: str = bt_copy_session(app.sessions[app.delete_pick])
             bt_reload_sessions(mut app)
             bt_show_notice(mut app, win_id, if why.is_empty() { "Saved $name (copy)" } else { why })
             return
         } else if row == 3u64 {
             BtSessionChange.Favorite(!favorite)
         } else if row == 4u64 {
-            bt_manage_show(mut app, win_id, 3u8, [
-                "Delete ${bt_short_path(name, 18u64)}? (backup kept)",
-                "No, keep it",
-                "Yes, delete it",
-            ])
+            bt_ask_delete_session(mut app, win_id)
             return
         } else {
             return
@@ -8204,11 +8270,16 @@ priv fn bt_copy_and_unselect(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine
     let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return false }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return false }
     if app.wins[wi].model.panes[pi].state.selection is .None { return false }
+    bt_copy_and_clear(mut app, win_id, wi, pi, mux, now_ns)
+    true
+}
+
+/// Copies what is selected in the pane with the focus, and leaves nothing selected.
+priv fn bt_copy_and_clear(mut app: BtApp, win_id: u64, wi: u64, pi: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Copy, mux, now_ns)
     app.wins[wi].model.panes[pi].state.term.clear_selection()
     app.wins[wi].model.panes[pi].state.sel_line_range = .None
     app.wins[wi].model.panes[pi].state.dirty = true
     app.wins[wi].model.panes[pi].state.selection = .None
     app.wins[wi].model.dirty = true
-    true
 }

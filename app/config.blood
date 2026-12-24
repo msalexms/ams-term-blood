@@ -55,6 +55,8 @@ priv struct BtConfig {
     shell_integration: bool = true,
     confirm_close: bool = true,
     copy_on_select: bool = false,
+    /// The right button of the mouse pastes, or copies what is selected.
+    right_click_paste: bool = true,
     clipboard_write: BtClipboardPolicy = .Allow,
     bell_visual: bool = true,
     bell_haptic: bool = true,
@@ -65,7 +67,7 @@ priv struct BtConfig {
     check_updates: bool = true,
     /// Where the buttons of the panels are, and how they are drawn.
     dock: BtDock = .Rail,
-    icons: icons.Style = .Signal,
+    icons: BtIcons = .Signal,
     /// Opens the tabs of the last time.
     restore_tabs: bool = true,
     auto_reconnect: bool = true,
@@ -345,6 +347,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "copy_on_select" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.copy_on_select = v
         },
+        "right_click_paste" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.right_click_paste = v
+        },
         "clipboard_write" => match val {
             .Str(s) => match cfg_parse_clipboard_policy(s) {
                 .Some(policy) => cfg.clipboard_write = policy,
@@ -391,9 +396,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
             _ => warnings.push("invalid value for dock: expected string"),
         },
         "icons" => match val {
-            .Str(s) => match icons.Style.parse(s.ascii_lower_str()) {
-                .Some(style) => cfg.icons = style,
-                .None => warnings.push("invalid value for icons: expected signal or soft"),
+            .Str(s) => match bt_parse_icons(s.ascii_lower_str()) {
+                .Some(set) => cfg.icons = set,
+                .None => warnings.push("invalid value for icons: expected signal, soft, win2k_classic, iso_beos, indie_aseprite, pc98_hardware, crt_dither, or anomaly_editorial"),
             },
             _ => warnings.push("invalid value for icons: expected string"),
         },
@@ -929,6 +934,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "shell_integration", cfg.shell_integration)
     cfg_push_kv_bool(mut out, "confirm_close", cfg.confirm_close)
     cfg_push_kv_bool(mut out, "copy_on_select", cfg.copy_on_select)
+    cfg_push_kv_bool(mut out, "right_click_paste", cfg.right_click_paste)
     cfg_push_kv_str(mut out, "clipboard_write", cfg_clipboard_policy_str(cfg.clipboard_write))
     cfg_push_kv_bool(mut out, "bell_visual", cfg.bell_visual)
     cfg_push_kv_bool(mut out, "bell_haptic", cfg.bell_haptic)

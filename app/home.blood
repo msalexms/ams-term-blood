@@ -140,21 +140,23 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
         bg: .Some(ui.Color.clear()),
         hover_bg: .Some(ch_fg(pal, 0.07)),
         pressed_bg: .Some(ch_fg(pal, 0.12)),
-        color: .Some(ch_fg(pal, 0.85)),
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 0.0),
-        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
-        text_trim: .Cap,
+        clip_children: true,
     })
     let sel_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(ch_accent(0.18)),
         border: .Some(ch_accent(0.45)),
         border_w: 1.0,
-        color: .Some(ch_fg(pal, 0.98)),
         radius: 8.0,
         pad: ui.Insets.xy(10.0, 0.0),
-        font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD),
-        text_trim: .Cap,
+        clip_children: true,
+    })
+    let text_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.88)), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap,
+    })
+    let sel_text_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.98)), font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Left), text_align: .Some(.Left), text_trim: .Cap,
     })
     let rows: Vec<BtHomeRow> = bt_home_rows(m.side_titles.view_of(), m.home_meta.view_of(), query)
     let width: f32 = std.f32.max(240.0, std.f32.min(700.0, m.win_w - bt_sidebar_width(m) - 48.0))
@@ -183,7 +185,9 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
                             "${ch_truncate_utf8(rows[i].name, 22u64)}   ${ch_truncate_utf8(rows[i].meta, 20u64)}"
                         }
                         v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }) { mut v =>
-                            v.button_box("row", label, .Fill, .Fill, if i == selected { sel_st } else { row_st }, BtMsg.HomePick(i))
+                            let icon: icons.Icon = match rows[i].hit { .Shell(n) => bt_launch_icon(m, n), .Address(_) => .Bolt }
+                            let chosen: bool = i == selected
+                            bt_icon_button(m, mut v, "row", icon, bt_ink(pal, if chosen { 0.98 } else { 0.62 }), label, if chosen { sel_st } else { row_st }, if chosen { sel_text_st } else { text_st }, BtMsg.HomePick(i))
                         }
                     }
                     if !any {

@@ -1,0 +1,59 @@
+namespace amsterm
+
+priv fn mn_texts(rows: [BtMenuRow]) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rows { out.push(r.text.clone()) }
+    out
+}
+
+test "the menu of a terminal has more when there are several, and says their keys" {
+    let entries: Vec<BtPaletteEntry> = [
+        BtPaletteEntry { title: "Paste", category: "Edit", shortcut: "Ctrl+Shift+V", action: .Paste, theme_idx: .None },
+        BtPaletteEntry { title: "Theme: Nord", category: "Theme", shortcut: "", action: .Unbound, theme_idx: .Some(1u64) },
+    ]
+    let alone: Vec<BtMenuRow> = bt_pane_menu(false, false, true, entries.view_of())
+    assert mn_texts(alone.view_of()) == ["Copy", "Paste", "Find in terminal", "Clear screen", "Split right", "Split down", "Save output to a file...", "Record to a file as it runs"]
+    assert alone[1u64].keys == "Ctrl+Shift+V" && alone[1u64].msg == BtMsg.Act(.Paste) && alone[0u64].keys == ""
+    assert alone[7u64].ticked && alone[6u64].apart
+    let several: Vec<BtMenuRow> = bt_pane_menu(true, true, false, entries.view_of())
+    assert several.len() == 10u64 && several[6u64].msg == BtMsg.Act(.PaneToTab) && several[7u64].ticked && !several[9u64].ticked
+}
+
+test "the menu of a tab is about that tab" {
+    let one: Vec<BtMenuRow> = bt_tab_menu(0u64, 1u64, false)
+    assert mn_texts(one.view_of()) == ["Duplicate tab", "Rename tab...", "Split right", "Split down", "Close tab"]
+    let third: Vec<BtMenuRow> = bt_tab_menu(2u64, 3u64, true)
+    assert third.len() == 7u64 && third[2u64].msg == BtMsg.TabNoName(2u64) && third[5u64].msg == BtMsg.TabDo(2u64, .CloseOtherTabs)
+    assert third[6u64].msg == BtMsg.CloseTab(2u64) && third[6u64].danger
+}
+
+test "the menu of a session, its colours and its folders" {
+    assert bt_session_menu(1u64, true, true).len() == 10u64 && bt_session_menu(1u64, true, false).len() == 9u64
+    assert bt_session_menu(1u64, true, true)[4u64].text == "Unpin" && bt_session_menu(1u64, false, true)[4u64].text == "Pin to the top"
+    let colors: Vec<BtMenuRow> = bt_color_menu(4u64, 5i64)
+    assert colors.len() == 7u64 && colors[5u64].ticked && !colors[0u64].ticked && colors[5u64].msg == BtMsg.Saved(4u64, .Color(5i64))
+    let folders: Vec<str> = ["Work", "", "home ", "Work"]
+    assert bt_folder_names(folders.view_of()) == ["home", "Work"]
+    let menu: Vec<BtMenuRow> = bt_folder_menu(2u64, folders.view_of())
+    assert mn_texts(menu.view_of()) == ["No folder", "home", "Work"]
+    assert menu[1u64].ticked && !menu[0u64].ticked && menu[2u64].msg == BtMsg.Saved(2u64, .Folder(2u64))
+    assert bt_folder_menu(1u64, folders.view_of())[0u64].ticked
+    // Without any folder, where to write one.
+    assert bt_folder_menu(0u64, ["", ""]).len() == 2u64
+}
+
+test "a menu stays inside the window and its rows go round" {
+    assert bt_menu_place(100.0, 250.0, 900.0) == 100.0
+    assert bt_menu_place(800.0, 250.0, 900.0) == 550.0
+    assert bt_menu_place(120.0, 250.0, 300.0) == 46.0
+    assert bt_menu_place(50.0, 500.0, 300.0) == 4.0
+    assert bt_menu_step(3u64, .None, true) == .Some(0u64) && bt_menu_step(3u64, .None, false) == .Some(2u64)
+    assert bt_menu_step(3u64, .Some(2u64), true) == .Some(0u64) && bt_menu_step(3u64, .Some(0u64), false) == .Some(2u64)
+    assert bt_menu_step(3u64, .Some(1u64), false) == .Some(0u64) && bt_menu_step(0u64, .None, true) is .None
+}
+
+test "saved sessions are the last launch targets" {
+    assert bt_saved_index(5u64, 2u64, 2u64) is .None
+    assert bt_saved_index(5u64, 2u64, 3u64) == .Some(0u64) && bt_saved_index(5u64, 2u64, 4u64) == .Some(1u64)
+    assert bt_saved_index(5u64, 2u64, 5u64) is .None && bt_saved_index(1u64, 2u64, 0u64) is .None
+}

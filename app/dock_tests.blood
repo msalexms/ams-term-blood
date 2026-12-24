@@ -6,7 +6,7 @@ test "the place of the buttons and the icons are read, written and wrong ones ar
     }
     assert cfg_parse_dock("left").is_none()
     match cfg_parse_toml("dock = \"Floating\"\nicons = \"soft\"\n") {
-        .Ok(load) => assert load.config.dock == BtDock.Floating && load.config.icons == icons.Style.Soft && load.warnings.is_empty(),
+        .Ok(load) => assert load.config.dock == BtDock.Floating && load.config.icons == BtIcons.Soft && load.warnings.is_empty(),
         .Err(_) => assert false,
     }
     match cfg_parse_toml("dock = \"left\"\nicons = 3\n") {

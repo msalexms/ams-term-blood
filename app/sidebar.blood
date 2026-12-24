@@ -86,6 +86,10 @@ priv fn bt_side_rows(titles: [str], folders: [str]) -> Vec<BtSideRow> {
     out
 }
 
+priv fn bt_tool_icon(msg: BtMsg) -> icons.Icon {
+    match msg { .SideHome => .Home, .SideEdit => .Edit, .SideManage => .Server, .SideAgent => .Robot, _ => .CommandPalette }
+}
+
 priv fn bt_rgb(n: u32) -> ui.Color {
     ui.terminal.srgb_to_ui(ui.terminal.Srgb { r: (n >> 16u32).to_u8(), g: ((n >> 8u32) & 255u32).to_u8(), b: (n & 255u32).to_u8() }, 1.0)
 }
@@ -140,13 +144,17 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
         bg: .Some(ui.Color.clear()),
         hover_bg: .Some(ch_fg(pal, 0.09)),
         pressed_bg: .Some(ch_fg(pal, 0.14)),
-        color: .Some(ch_fg(pal, 0.82)),
-        hover_color: .Some(ch_fg(pal, 0.98)),
         radius: 6.0,
         pad: ui.Insets.xy(6.0, 0.0),
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
+        clip_children: true,
+    })
+    let text_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.86)),
+        font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left),
+        text_align: .Some(.Left),
         text_trim: .Cap,
     })
+    let ink: ui.Color = bt_ink(pal, 0.66)
     let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 12.0)
     let rows: Vec<BtSideRow> = bt_side_rows(m.side_titles.view_of(), m.side_folders.view_of())
     let fits: u64 = (std.f32.max(0.0, height - 16.0 - if m.load_text.is_empty() { 0.0 } else { BT_SIDE_ROW_PT + 2.0 }) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
@@ -160,17 +168,17 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
                     .Heading(title) => v.text("head", title, head_st),
                     .Tool(label, message) => {
                         let text: str = if message == BtMsg.SideAgent { bt_agent_label(m.agent_mode) } else { label.clone() }
-                        v.button_box("tool", text, .Fill, .Fill, row_st, message)
+                        bt_icon_button(m, mut v, "tool", bt_tool_icon(message), ink, text, row_st, text_st, message)
                     }
                     .Shell(shell, label) => {
-                        v.button_box("open", ch_truncate_utf8(label, 26u64), .Fill, .Fill, row_st, BtMsg.SideShell(shell))
+                        bt_icon_button(m, mut v, "open", bt_launch_icon(m, shell), ink, ch_truncate_utf8(label, 24u64), row_st, text_st, BtMsg.SideShell(shell))
                     }
                     .Session(shell, files, label) => {
                         if files < m.side_colors.len() { if bt_session_color(m.side_colors[files]) is .Some(color) {
                             let dot: ui.StyleId = v.style(ui.Style { bg: .Some(color), radius: 3.0 })
                             v.row("dot", ui.Box { style: dot, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } }) { mut v => }
                         } }
-                        v.button_box("open", ch_truncate_utf8(label, 22u64), .Fill, .Fill, row_st, BtMsg.SideShell(shell))
+                        bt_icon_button(m, mut v, "open", .Server, ink, ch_truncate_utf8(label, 19u64), row_st, text_st, BtMsg.SideShell(shell))
                         v.button_box("files", "\u{2261}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.SideFiles(files))
                         v.describe(0u8, "Browse files")
                     }

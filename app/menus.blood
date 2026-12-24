@@ -1,0 +1,223 @@
+/// The menus of the right button: over a terminal, a tab or a saved session. The file panel has its
+/// own, which takes the place of the list. This file says what they have and draws them; what the
+/// buttons of the mouse open is decided in menus_host.blood.
+namespace amsterm
+
+priv const BT_MENU_W_PT: f32 = 250.0
+priv const BT_MENU_ROW_PT: f32 = 26.0
+priv const BT_MENU_PAD_PT: f32 = 6.0
+/// The line between two groups, with its room.
+priv const BT_MENU_LINE_PT: f32 = 9.0
+
+/// What can be done with a saved session.
+@derive(Copy, Eq, Show)
+priv enum BtSavedDo {
+    Open,
+    SplitRight,
+    SplitDown,
+    Files,
+    Star,
+    Edit,
+    Copy,
+    /// The menu with the colours, and one of them.
+    Colors,
+    Color(i64),
+    /// The menu with the folders, and one of them; the first one is none.
+    Folders,
+    Folder(u64),
+    Delete,
+}
+
+priv struct BtMenuRow {
+    text: str,
+    msg: BtMsg,
+    keys: str = "",
+    /// A line over it.
+    apart: bool = false,
+    danger: bool = false,
+    ticked: bool = false,
+    /// The colour it is about.
+    dot: Option<i64> = .None,
+}
+
+priv struct BtMenu {
+    /// Where the button was pressed, in points.
+    x: f32,
+    y: f32,
+    rows: Vec<BtMenuRow>,
+}
+
+priv fn bt_menu_row(text: str, msg: BtMsg) -> BtMenuRow { BtMenuRow { text: text.clone(), msg } }
+
+/// A row for a command of the app, with the keys it has now.
+priv fn bt_menu_act(text: str, act: BtAction, entries: [BtPaletteEntry]) -> BtMenuRow {
+    let keys: str = ""
+    for e in entries { if e.action == act && e.theme_idx.is_none() { keys = e.shortcut.clone() } }
+    BtMenuRow { text: text.clone(), msg: BtMsg.Act(act), keys }
+}
+
+/// The menu of a terminal, with the same things as in the Rust ams-term.
+priv fn bt_pane_menu(split: bool, broadcast: bool, recording: bool, entries: [BtPaletteEntry]) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [
+        bt_menu_act("Copy", .Copy, entries),
+        bt_menu_act("Paste", .Paste, entries),
+        BtMenuRow { apart: true, ..bt_menu_act("Find in terminal", .OpenFind, entries) },
+        bt_menu_act("Clear screen", .ClearScrollback, entries),
+        BtMenuRow { apart: true, ..bt_menu_act("Split right", .SplitRight, entries) },
+        bt_menu_act("Split down", .SplitDown, entries),
+    ]
+    if split {
+        out.push(bt_menu_act("Move to a new tab", .PaneToTab, entries))
+        out.push(BtMenuRow { ticked: broadcast, ..bt_menu_act("Type in every pane", .Broadcast, entries) })
+    }
+    out.push(BtMenuRow { apart: true, ..bt_menu_act("Save output to a file...", .SaveOutput, entries) })
+    out.push(BtMenuRow { ticked: recording, ..bt_menu_act("Record to a file as it runs", .RecordOutput, entries) })
+    out
+}
+
+/// The menu of tab `i`.
+priv fn bt_tab_menu(i: u64, tabs: u64, named: bool) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [
+        bt_menu_row("Duplicate tab", .TabDo(i, .DuplicateTab)),
+        bt_menu_row("Rename tab...", .TabName(i)),
+    ]
+    if named { out.push(bt_menu_row("Take its name away", .TabNoName(i))) }
+    out.push(BtMenuRow { apart: true, ..bt_menu_row("Split right", .TabDo(i, .SplitRight)) })
+    out.push(bt_menu_row("Split down", .TabDo(i, .SplitDown)))
+    if tabs > 1u64 { out.push(BtMenuRow { apart: true, ..bt_menu_row("Close other tabs", .TabDo(i, .CloseOtherTabs)) }) }
+    out.push(BtMenuRow { apart: tabs < 2u64, danger: true, ..bt_menu_row("Close tab", .CloseTab(i)) })
+    out
+}
+
+/// The menu of saved session `i`. One that isn't of a server has no files.
+priv fn bt_session_menu(i: u64, starred: bool, remote: bool) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [
+        bt_menu_row("Connect in a new tab", .Saved(i, .Open)),
+        bt_menu_row("Open split right", .Saved(i, .SplitRight)),
+        bt_menu_row("Open split down", .Saved(i, .SplitDown)),
+    ]
+    if remote { out.push(bt_menu_row("Browse its files", .Saved(i, .Files))) }
+    out.push(BtMenuRow { apart: true, ..bt_menu_row(if starred { "Unpin" } else { "Pin to the top" }, .Saved(i, .Star)) })
+    out.push(bt_menu_row("Edit session...", .Saved(i, .Edit)))
+    out.push(bt_menu_row("Duplicate", .Saved(i, .Copy)))
+    out.push(BtMenuRow { keys: "\u{203A}", ..bt_menu_row("Color label", .Saved(i, .Colors)) })
+    out.push(BtMenuRow { keys: "\u{203A}", ..bt_menu_row("Move to folder", .Saved(i, .Folders)) })
+    out.push(BtMenuRow { apart: true, danger: true, ..bt_menu_row("Delete...", .Saved(i, .Delete)) })
+    out
+}
+
+priv fn bt_color_menu(i: u64, now: i64) -> Vec<BtMenuRow> {
+    let names: [str; 7] = ["No color", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"]
+    let out: Vec<BtMenuRow> = []
+    let n: i64 = 0i64
+    for name in names {
+        out.push(BtMenuRow { ticked: n == now, dot: .Some(n), ..bt_menu_row(name, .Saved(i, .Color(n))) })
+        n += 1i64
+    }
+    out
+}
+
+/// The folders that sessions are in, each once and in order.
+priv fn bt_folder_names(folders: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in folders {
+        let name: str = f.trim().clone()
+        if name.is_empty() || out.contains(name) { continue }
+        out.push(name)
+    }
+    out.sort_by_key({ name => name.ascii_lower_str() })
+    out
+}
+
+priv fn bt_folder_menu(i: u64, folders: [str]) -> Vec<BtMenuRow> {
+    let now: str = if i < folders.len() { folders[i].trim().clone() } else { "" }
+    let out: Vec<BtMenuRow> = [BtMenuRow { ticked: now.is_empty(), ..bt_menu_row("No folder", .Saved(i, .Folder(0u64))) }]
+    let n: u64 = 0u64
+    for name in bt_folder_names(folders) {
+        n += 1u64
+        out.push(BtMenuRow { ticked: name == now, ..bt_menu_row(ch_truncate_utf8(name, 28u64), .Saved(i, .Folder(n))) })
+    }
+    if n == 0u64 { out.push(BtMenuRow { apart: true, ..bt_menu_row("Name one in Edit session...", .Saved(i, .Edit)) }) }
+    out
+}
+
+/// The row after `at`, going round.
+priv fn bt_menu_step(rows: u64, at: Option<u64>, down: bool) -> Option<u64> {
+    if rows == 0u64 { return .None }
+    match at {
+        .None => .Some(if down { 0u64 } else { rows - 1u64 }),
+        .Some(n) => .Some(if down { if n + 1u64 >= rows { 0u64 } else { n + 1u64 } } else if n == 0u64 { rows - 1u64 } else { n - 1u64 }),
+    }
+}
+
+priv fn bt_menu_height(rows: [BtMenuRow]) -> f32 {
+    let h: f32 = BT_MENU_PAD_PT * 2.0 + rows.len().to_f32() * BT_MENU_ROW_PT
+    for r in rows { if r.apart { h += BT_MENU_LINE_PT } }
+    h
+}
+
+/// Its corner: at the pointer, or at the other side of it where it wouldn't fit.
+priv fn bt_menu_place(at: f32, size: f32, room: f32) -> f32 {
+    if at + size <= room - 4.0 { at } else if at - size >= 4.0 { at - size } else { std.f32.max(4.0, room - 4.0 - size) }
+}
+
+priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let left: f32 = bt_menu_place(menu.x, BT_MENU_W_PT, m.win_w)
+    let top: f32 = bt_menu_place(menu.y, bt_menu_height(menu.rows.view_of()), m.win_h)
+    let over_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+    v.stack("bt_menu", ui.Box { style: over_st, w: .Fill, h: .Fill }) { mut v =>
+        let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        v.rect("out", ui.Box { style: clear_st, w: .Fill, h: .Fill })
+        v.on_click(BtMsg.MenuClose)
+        v.decorative()
+        let place_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+        v.col("place", ui.Box { style: place_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+            let card_st: ui.StyleId = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                bg: .Some(ch_surface(pal, 0.07, 1.0)),
+                border: .Some(ch_fg(pal, 0.16)),
+                border_w: 1.0,
+                radius: 9.0,
+                pad: ui.Insets.all(BT_MENU_PAD_PT),
+                shadow_blur: 18.0,
+                shadow_dy: 6.0,
+                shadow_alpha: 0.38,
+            })
+            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: BT_MENU_W_PT }, h: .Hug }) { mut v =>
+                for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), pal, mut v) }
+            }
+        }
+    }
+}
+
+priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    if row.apart {
+        v.col_ix(1000u64 + n, ui.Box { w: .Fill, h: .Fixed { pt: BT_MENU_LINE_PT }, justify: .Center }) { mut v => ch_hairline_h(mut v, "line", pal, 0.16) }
+    }
+    let ink: ui.Color = if row.danger { ch_accent(1.0) } else { ch_fg(pal, 0.92) }
+    let row_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if chosen { ch_fg(pal, 0.12) } else { ui.Color.clear() }),
+        hover_bg: .Some(ch_fg(pal, 0.10)),
+        pressed_bg: .Some(ch_fg(pal, 0.16)),
+        radius: 6.0,
+        pad: ui.Insets.xy(8.0, 0.0),
+    })
+    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, ui.FACE_REGULAR), text_trim: .Cap })
+    let side_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
+    v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: BT_MENU_ROW_PT }, gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(BtMsg.MenuPick(n))
+        v.describe(0u8, row.text)
+        if row.dot is .Some(color) {
+            let dot_st: ui.StyleId = v.style(match bt_session_color(color) {
+                .Some(c) => ui.Style { bg: .Some(c), radius: 4.5 },
+                .None => ui.Style { border: .Some(ch_fg(pal, 0.4)), border_w: 1.0, radius: 4.5 },
+            })
+            v.rect("dot", ui.Box { style: dot_st, w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 } })
+            v.decorative()
+        }
+        v.text_box("text", row.text, .Fill, .Hug, text_st)
+        let side: str = if row.ticked { "\u{2713}" } else { row.keys.clone() }
+        if !side.is_empty() { v.text("side", side, side_st) }
+    }
+}

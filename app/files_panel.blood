@@ -163,7 +163,7 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
             if n - m.panel_scroll >= fits {
                 break
             }
-            bt_draw_file_row(m.panel_rows[n], n, m.cfg, pal, mut v)
+            bt_draw_file_row(m, m.panel_rows[n], n, pal, mut v)
         }
     }
 }
@@ -206,8 +206,18 @@ priv fn bt_file_letters(cfg: BtConfig) -> u64 {
     (usual * 12.0 / cfg.files_font_size).to_u32().to_u64()
 }
 
-priv fn bt_draw_file_row(row: BtFileRow, n: u64, cfg: BtConfig, pal: ChPalette, mut v: ui.View<BtMsg>) {
+/// The file or folder that a row is, without the `/` at its end.
+priv fn bt_row_entry(row: BtFileRow) -> Option<(str, bool)> {
+    match row.act { .Up | .Open(_) | .Menu(_) | .Mark(_) | .Found(_) => {}, _ => return .None }
+    let dir: bool = row.look == .Folder
+    .Some((if dir && row.text.ends_with("/") { row.text[0u64..row.text.len() - 1u64].clone() } else { row.text.clone() }, dir))
+}
+
+priv fn bt_draw_file_row(m: BtWinModel, row: BtFileRow, n: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let cfg: BtConfig = m.cfg
     let letters: u64 = bt_file_letters(cfg)
+    let entry: Option<(str, bool)> = bt_row_entry(row)
+    if entry.is_some() { letters -= 3u64 }
     if row.more is .Some(_) { letters -= 4u64 }
     if row.mark is .Some(_) { letters -= 4u64 }
     if !row.detail.is_empty() { letters -= bt_letters(row.detail) + 1u64 }
@@ -215,6 +225,15 @@ priv fn bt_draw_file_row(row: BtFileRow, n: u64, cfg: BtConfig, pal: ChPalette, 
         let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 13.0)
         if row.mark is .Some(on) {
             v.button_box("mark", if on { "\u{2611}" } else { "\u{2610}" }, .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.Files(row.act))
+        }
+        if entry is .Some(what) {
+            let (icon, tint) = bt_file_icon(what.0, what.1)
+            let ink: ui.Color = match tint { .Some(rgb) => bt_rgb(if pal.is_dark { rgb.0 } else { rgb.1 }), .None => bt_ink(pal, 0.6) }
+            v.row("sort", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fill, align: .Center, justify: .End }) { mut v =>
+                v.on_click(BtMsg.Files(row.act))
+                v.describe(0u8, row.text)
+                bt_draw_icon(m, mut v, "icon", icon, 15.0, ink)
+            }
         }
         v.button_box("row", ch_truncate_utf8(row.text, letters), .Fill, .Fill, bt_files_text(pal, row.look, cfg.files_font_size, cfg.files_mono, mut v), BtMsg.Files(row.act))
         if !row.detail.is_empty() {

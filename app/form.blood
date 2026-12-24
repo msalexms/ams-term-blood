@@ -15,6 +15,8 @@ pub enum BtFormFor {
     /// The values that snippet number `n` asks for.
     Snippet { n: u64 },
     SnippetEdit { id: str },
+    /// The name of the tab whose number is `id`.
+    TabName { id: u64 },
     /// What the file panel needs to do `act`: a name, a folder or the permissions.
     File { act: BtFileAct },
 }

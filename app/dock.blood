@@ -55,8 +55,18 @@ priv fn bt_dock_bar_width(m: BtWinModel) -> f32 {
     bt_dock_items(m).len().to_f32() * (BT_DOCK_SMALL_PT + 2.0) + 12.0
 }
 
-/// Paints `icon` in a square of `size`.
-priv fn bt_draw_icon(mut v: ui.View<BtMsg>, key: str, icon: icons.Icon, style: icons.Style, size: f32, ink: ui.Color) {
+/// The colour of the text for an icon. Lines cross each other, so it can't let anything through.
+priv fn bt_ink(pal: ChPalette, strong: f32) -> ui.Color { ui.Color.over_srgb(ch_bg(pal, 1.0), ch_fg(pal, 1.0), strong) }
+
+/// Paints `icon` in a square of `size`. `ink` is for the sets without colours of their own.
+priv fn bt_draw_icon(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, icon: icons.Icon, size: f32, ink: ui.Color) {
+    let place: u64 = bt_icon_index(icon) + if size > BT_ART_SMALL_PT { icons.ALL.len() } else { 0u64 }
+    if m.art_of == m.cfg.icons && place < m.art.len() && !m.art[place].is_none() {
+        v.image(key, ui.Size { w: size, h: size }, m.art[place])
+        v.decorative()
+        return
+    }
+    let style: icons.Style = m.cfg.icons.lines() ?? .Signal
     let k: f32 = size / icons.GRID
     let width: f32 = style.stroke(size)
     v.canvas_static(key, ui.Size { w: size, h: size }, { (mut c: ui.canvas.Ctx) -> () =>
@@ -92,6 +102,24 @@ priv fn bt_draw_icon(mut v: ui.View<BtMsg>, key: str, icon: icons.Icon, style: i
     v.decorative()
 }
 
+/// The icon of what runs in the terminal in front of a tab.
+priv fn bt_tab_icon(m: BtWinModel, tab: LyTab) -> icons.Icon {
+    match bt_find_pane_idx(m.panes.view_of(), tab.focused) { .Some(i) => bt_program_icon(m.panes[i].program), .None => .Console }
+}
+
+/// The icon of a launch target.
+priv fn bt_launch_icon(m: BtWinModel, i: u64) -> icons.Icon { if i < m.side_icons.len() { m.side_icons[i] } else { .Console } }
+
+/// A row with an icon: all of it is one button.
+priv fn bt_icon_button(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, icon: icons.Icon, ink: ui.Color, label: str, row_st: ui.StyleId, text_st: ui.StyleId, move msg: BtMsg) {
+    v.row(key, ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        bt_draw_icon(m, mut v, "icon", icon, 15.0, ink)
+        v.text_box("text", label, .Fill, .Hug, text_st)
+    }
+}
+
 priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, side: f32, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if item.active { ch_accent(0.18) } else { ui.Color.clear() }),
@@ -99,12 +127,10 @@ priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: 
         pressed_bg: .Some(ch_fg(pal, 0.16)),
         radius: 7.0,
     })
-    // Lines cross each other, so their colour can't let anything through.
-    let ink: ui.Color = ui.Color.over_srgb(ch_bg(pal, 1.0), ch_fg(pal, 1.0), if item.active { 0.98 } else { 0.66 })
     v.row_ix(n, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
         v.on_click(BtMsg.Act(item.act))
         v.describe(0u8, item.label)
-        bt_draw_icon(mut v, "icon", item.icon, m.cfg.icons, side * 0.6, ink)
+        bt_draw_icon(m, mut v, "icon", item.icon, side * 0.6, bt_ink(pal, if item.active { 0.98 } else { 0.66 }))
     }
 }
 
@@ -126,7 +152,7 @@ priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.Vie
     v.row("bt_dock_row", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
         let n: u64 = 0u64
         for item in bt_dock_items(m) {
-            if item.apart { v.spacer_styled("apart", .Fixed { pt: 1.0 }, .Fixed { pt: side * 0.6 }, line) }
+            if item.apart { v.rect("apart", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: side * 0.6 } }) }
             bt_draw_dock_button(m, pal, item, n, side, mut v)
             n += 1u64
         }
@@ -155,7 +181,7 @@ priv fn bt_settings_dock(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     v.col("grp_dock", box) { mut v =>
         ch_settings_cycle(mut v, "dock", pal, "Where They Are", "Sidebar, files, snippets, tunnels, AI Hub and settings", bt_dock_label(m.cfg.dock), BtMsg.Act(.CycleDock))
         ch_hairline_h(mut v, "dock_line", pal, 0.06)
-        ch_settings_cycle(mut v, "icons", pal, "Icon Style", "", if m.cfg.icons == .Soft { "Soft" } else { "Signal" }, BtMsg.CycleIcons)
+        ch_settings_cycle(mut v, "icons", pal, "Icon Style", "", m.cfg.icons.label(), BtMsg.CycleIcons)
     }
 }
 

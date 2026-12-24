@@ -1,0 +1,315 @@
+/// The buttons of the mouse that the toolkit doesn't tell about: the right one pastes or opens a
+/// menu and the middle one closes tabs, as in the Rust ams-term.
+namespace amsterm
+
+/// On Linux nothing wakes the window up with such a click, so it is looked for this often.
+priv const BT_CLICK_WAIT_MS: u64 = 40u64
+
+/// Learns which window of the system each of ours is, the first time it has the keyboard.
+priv fn bt_native_turn(mut app: BtApp) needs { clicks.ClickSys } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), app.focused_win_id) else { return }
+    if app.mice.is_empty() || app.wins[wi].native != 0u64 { return }
+    let front: u64 = app.mice[0u64].front()
+    if front == 0u64 { return }
+    for w in app.wins { if w.native == front { return } }
+    let all: Vec<u64> = [front]
+    for w in app.wins { if w.native != 0u64 { all.push(w.native) } }
+    app.mice[0u64].keep(all.view_of())
+    app.wins[wi].native = front
+    let _ = app.mice[0u64].watch(front)
+}
+
+priv fn bt_clicks_wait_ms(app: BtApp, wait_ms: u64) -> u64 {
+    if wait_ms <= BT_CLICK_WAIT_MS || std.os.target() is .Windows || app.mice.is_empty() { return wait_ms }
+    for w in app.wins { if w.native != 0u64 && w.model.is_focused { return BT_CLICK_WAIT_MS } }
+    wait_ms
+}
+
+priv fn bt_clicks_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { clicks.ClickSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.is_headless { return }
+    bt_native_turn(mut app)
+    while !app.mice.is_empty() {
+        let .Some(click) = app.mice[0u64].take() else { return }
+        for wi in 0u64..app.wins.len() {
+            if app.wins[wi].native != click.window { continue }
+            let scale: f32 = dm_window_scale(app.wins[wi].sh, false)
+            bt_clicked(mut app, app.wins[wi].model.win_id, click, click.x.to_f32() / scale, click.y.to_f32() / scale, mux, now_ns)
+            break
+        }
+        if app.quitting { return }
+    }
+}
+
+/// What the left button would do at a point of the chrome, without doing it.
+priv fn bt_msg_under(mut win: BtWin, x: f32, y: f32) -> Option<BtMsg> {
+    let before: Vec<BtMsg> = std.mem.replace(mut win.model.pending_msgs, Vec.new<BtMsg>())
+    for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        let _ = bt_scene_input(mut win, ui.engine.HostEvent { kind, mods: 0u32, a: bt_pt_to_fx(x), b: bt_pt_to_fx(y), t_ns: 0u64 }, x, y)
+    }
+    let said: Vec<BtMsg> = std.mem.replace(mut win.model.pending_msgs, move before)
+    win.model.dirty = true
+    if said.is_empty() { .None } else { .Some(said[0u64]) }
+}
+
+/// The saved session that launch target `shell` is: they are the last ones, in the same order.
+priv fn bt_saved_index(shells: u64, saved: u64, shell: u64) -> Option<u64> {
+    if saved > shells || shell < shells - saved || shell >= shells { .None } else { .Some(shell - (shells - saved)) }
+}
+
+/// The saved session that `msg` opens or is about.
+priv fn bt_msg_session(app: BtApp, wi: u64, msg: BtMsg) -> Option<u64> {
+    match msg {
+        .SideShell(shell) => bt_saved_index(app.shells.len(), app.sessions.len(), shell),
+        .SideFiles(n) => if n < app.sessions.len() { .Some(n) } else { .None },
+        .HomePick(row) => {
+            let query: str = match app.wins[wi].model.overlay { .Home { query, .. } => query.clone(), _ => return .None }
+            let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.home_meta.view_of(), query)
+            if row >= rows.len() { return .None }
+            match rows[row].hit { .Shell(shell) => bt_saved_index(app.shells.len(), app.sessions.len(), shell), .Address(_) => .None }
+        }
+        _ => .None,
+    }
+}
+
+priv fn bt_menu_show(mut m: BtWinModel, x: f32, y: f32, move rows: Vec<BtMenuRow>) {
+    m.menu = .Some(BtMenu { x, y, rows })
+    m.menu_at = .None
+    m.dirty = true
+}
+
+priv fn bt_menu_hide(mut m: BtWinModel) {
+    if m.menu is .None { return }
+    m.menu = .None
+    m.dirty = true
+}
+
+priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let right: bool = click.button == clicks.Button.Right
+    if !right && click.button != clicks.Button.Middle { return }
+    bt_menu_hide(mut app.wins[wi].model)
+    let at_home: bool = app.wins[wi].model.overlay is .Home { .. }
+    // Over a form, the settings or the palette there is nothing to open.
+    if !at_home && !(app.wins[wi].model.overlay is .None) { return }
+    let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
+    if !at_home && y >= bar_h && !bt_over_side(app.wins[wi].model, x) {
+        bt_clicked_pane(mut app, win_id, click, x, y, mux, now_ns)
+        return
+    }
+    let msg: BtMsg = bt_msg_under(mut app.wins[wi], x, y) ?? BtMsg.Noop
+    let tab: Option<u64> = match msg { .SelectTab(i) => .Some(i), .CloseTab(i) => .Some(i), _ => .None }
+    if tab is .Some(i) {
+        if !right {
+            bt_handle_msg(mut app, win_id, BtMsg.CloseTab(i), mux, now_ns)
+        } else if i < app.wins[wi].model.ws.tabs.len() {
+            let rows: Vec<BtMenuRow> = bt_tab_menu(i, app.wins[wi].model.ws.tabs.len(), app.wins[wi].model.ws.tabs[i].title is .Some(_))
+            bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+        }
+        return
+    }
+    if !right { return }
+    if bt_msg_session(app, wi, msg) is .Some(n) {
+        let rows: Vec<BtMenuRow> = bt_session_menu(n, app.sessions[n].favorite, app.sessions[n].protocol != "local")
+        bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+        return
+    }
+    let files: f32 = bt_files_width(app.wins[wi].model)
+    if files > 0.0 && x >= app.wins[wi].model.win_w - files && !app.browsers.is_empty() {
+        if bt_files_right(app.browsers[0u64], msg) is .Some(act) { bt_handle_msg(mut app, win_id, BtMsg.Files(act), mux, now_ns) }
+    }
+}
+
+/// What the right button does in the file panel, where the left one would do `msg`: the menu of an
+/// entry, of all the marked ones when it is one of them, or of the folder.
+priv fn bt_files_right(b: BtBrowser, msg: BtMsg) -> Option<BtFileAct> {
+    if !(b.view is .Listing) { return .None }
+    match msg {
+        .Files(act) => match act {
+            .Open(i) | .Menu(i) | .Mark(i) => {
+                if i >= b.entries.len() { return .None }
+                .Some(if b.marked.contains(b.entries[i].path) { BtFileAct.MenuMarked } else { BtFileAct.Menu(i) })
+            }
+            .Nothing => .Some(.Here),
+            _ => .None,
+        },
+        .Noop => .Some(.Here),
+        _ => .None,
+    }
+}
+
+/// A click on a terminal. A program that uses the mouse gets it, unless Shift is down.
+priv fn bt_clicked_pane(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bt_ws_bounds(app.wins[wi].model), BT_DIVIDER_PT)
+    let .Some(pr) = bt_hit_pane(res.panes.view_of(), x, y) else { return }
+    if ly_active_pane(app.wins[wi].model.ws) != .Some(pr.pane) && ly_focus_pane(mut app.wins[wi].model.ws, pr.pane) {
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) else { return }
+    if !(app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.None) { return }
+    let right: bool = click.button == clicks.Button.Right
+    if !click.shift && !(app.wins[wi].model.panes[pi].state.term.modes().mouse_tracking is vt.MouseTracking.None) {
+        bt_click_program(mut app, win_id, wi, pi, right, click.ctrl, x - pr.rect.x, y - pr.rect.y, mux, now_ns)
+        return
+    }
+    if !right { return }
+    if app.cfg.right_click_paste && !click.shift {
+        if app.wins[wi].model.panes[pi].state.selection is .Some(_) {
+            bt_copy_and_clear(mut app, win_id, wi, pi, mux, now_ns)
+        } else {
+            bt_exec_action(mut app, win_id, BtAction.Paste, mux, now_ns)
+        }
+        return
+    }
+    let rows: Vec<BtMenuRow> = bt_pane_menu(res.panes.len() > 1u64, app.wins[wi].model.broadcast, app.wins[wi].model.panes[pi].recording, app.wins[wi].model.palette_entries.view_of())
+    bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+}
+
+/// Tells the program in a pane about the click, as the terminal does with the left button.
+priv fn bt_click_program(mut app: BtApp, win_id: u64, wi: u64, pi: u64, right: bool, ctrl: bool, x: f32, y: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    let button: vt.MouseButton = if right { .Right } else { .Middle }
+    let mods = vt.KeyMods { ctrl }
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: bt_pt_to_fx(x), b: bt_pt_to_fx(y), t_ns: now_ns }
+    let .Some(inp) = bt_translate_pane_ev(mut app.wins[wi], pi, ev, x, y, app.platform, "") else { return }
+    if inp is .PointerDown { col, row, x_pt, y_pt, clicks: times, .. } {
+        bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.PointerDown { button, col, row, x_pt, y_pt, clicks: times, mods }, mux, now_ns)
+        bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.PointerUp { button, col, row, x_pt, y_pt, mods }, mux, now_ns)
+    }
+}
+
+/// While a menu is open everything goes to it. Whether it was.
+priv fn bt_menu_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let rows: u64 = match app.wins[wi].model.menu { .Some(menu) => menu.rows.len(), .None => return false }
+    let at: Option<u64> = app.wins[wi].model.menu_at
+    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        let x: f32 = ev.a.to_f32() / 16.0
+        let y: f32 = ev.b.to_f32() / 16.0
+        app.wins[wi].has_ptr = true
+        app.wins[wi].pointer_x = x
+        app.wins[wi].pointer_y = y
+        let _ = bt_scene_input(mut app.wins[wi], ev, x, y)
+        app.wins[wi].model.dirty = true
+        bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        return true
+    }
+    if ev.kind == ui.engine.EV_KEY {
+        if ev.a == ui.engine.HOST_KEY_ESCAPE {
+            bt_menu_hide(mut app.wins[wi].model)
+        } else if ev.a == ui.engine.HOST_KEY_UP || ev.a == ui.engine.HOST_KEY_DOWN {
+            app.wins[wi].model.menu_at = bt_menu_step(rows, at, ev.a == ui.engine.HOST_KEY_DOWN)
+            app.wins[wi].model.dirty = true
+        } else if ev.a == ui.engine.HOST_KEY_ENTER && (ev.mods & ui.engine.MOD_REPEAT) == 0u32 {
+            if at is .Some(n) { bt_handle_msg(mut app, win_id, BtMsg.MenuPick(n), mux, now_ns) }
+        }
+        return true
+    }
+    if ev.kind == ui.engine.EV_MODS {
+        bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
+        return true
+    }
+    ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
+}
+
+/// Row `n` of the open menu, which goes away.
+priv fn bt_menu_pick(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let (msg, x, y) = match app.wins[wi].model.menu {
+        .Some(menu) => if n < menu.rows.len() { (menu.rows[n].msg, menu.x, menu.y) } else { return },
+        .None => return,
+    }
+    bt_menu_hide(mut app.wins[wi].model)
+    match msg {
+        // These two are menus as well, in the same place.
+        .Saved(i, .Colors) => if i < app.sessions.len() { bt_menu_show(mut app.wins[wi].model, x, y, bt_color_menu(i, app.sessions[i].color)) },
+        .Saved(i, .Folders) => {
+            let folders: Vec<str> = bt_session_folders(app.sessions.view_of())
+            bt_menu_show(mut app.wins[wi].model, x, y, bt_folder_menu(i, folders.view_of()))
+        }
+        _ => bt_handle_msg(mut app, win_id, msg, mux, now_ns),
+    }
+}
+
+/// Does `act` with tab `i`, which comes to the front.
+priv fn bt_tab_do(mut app: BtApp, win_id: u64, i: u64, act: BtAction, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    bt_leave_home(mut app, win_id)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if i >= app.wins[wi].model.ws.tabs.len() { return }
+    if ly_select_tab(mut app.wins[wi].model.ws, i) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
+    bt_exec_action(mut app, win_id, act, mux, now_ns)
+}
+
+/// Asks for the name of tab `i`.
+priv fn bt_tab_name(mut app: BtApp, win_id: u64, i: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if i >= app.wins[wi].model.ws.tabs.len() { return }
+    let tab: LyTab = app.wins[wi].model.ws.tabs[i].clone()
+    let now: str = bt_tab_label(app.wins[wi].model, tab, i)
+    bt_open_form(mut app, win_id, BtForm {
+        purpose: .TabName { id: ly_tab_raw(tab.id) },
+        title: "Rename tab",
+        fields: [bt_field("name", "NAME", .Text, now, "Empty for the one its program gives")],
+        focus: 0u64,
+        buttons: ["Rename"],
+        message: "",
+    })
+}
+
+/// Gives a name to the tab whose number is `id`, or takes it away when `name` is empty.
+priv fn bt_tab_named(mut app: BtApp, wi: u64, id: u64, name: str) {
+    for i in 0u64..app.wins[wi].model.ws.tabs.len() {
+        if ly_tab_raw(app.wins[wi].model.ws.tabs[i].id) != id { continue }
+        let _ = ly_rename_tab(mut app.wins[wi].model.ws, i, if name.trim().is_empty() { .None } else { .Some(name.trim()) })
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// Does something with saved session `i`.
+priv fn bt_saved_do(mut app: BtApp, win_id: u64, i: u64, what: BtSavedDo, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if i >= app.sessions.len() || app.shells.len() < app.sessions.len() { return }
+    let shell: u64 = app.shells.len() - app.sessions.len() + i
+    match what {
+        .Open => bt_handle_msg(mut app, win_id, BtMsg.SideShell(shell), mux, now_ns),
+        .SplitRight | .SplitDown => {
+            bt_leave_home(mut app, win_id)
+            let dir: SplitDir = if what == BtSavedDo.SplitRight { .Horizontal } else { .Vertical }
+            let _ = bt_split_with(mut app, win_id, dir, .Some(shell), "", mux, now_ns)
+        }
+        .Files => {
+            bt_leave_home(mut app, win_id)
+            bt_exec_action(mut app, win_id, BtAction.Files(i), mux, now_ns)
+        }
+        .Edit => bt_edit_session(mut app, win_id, .Some(i)),
+        .Star => {
+            let why: str = bt_change_session(bt_config_file("sessions.toml"), app.sessions[i].id, .Favorite(!app.sessions[i].favorite))
+            bt_saved_done(mut app, win_id, why, now_ns)
+        }
+        .Copy => {
+            let why: str = bt_copy_session(app.sessions[i])
+            bt_saved_done(mut app, win_id, why, now_ns)
+        }
+        .Color(n) => {
+            let s: sessions.Session = app.sessions[i].clone()
+            s.color = n
+            bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), now_ns)
+        }
+        .Folder(n) => {
+            let folders: Vec<str> = bt_session_folders(app.sessions.view_of())
+            let names: Vec<str> = bt_folder_names(folders.view_of())
+            if n > names.len() { return }
+            let s: sessions.Session = app.sessions[i].clone()
+            s.folder = if n == 0u64 { "" } else { names[n - 1u64].clone() }
+            bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), now_ns)
+        }
+        .Delete => {
+            bt_leave_home(mut app, win_id)
+            app.delete_pick = i
+            bt_ask_delete_session(mut app, win_id)
+        }
+        .Colors | .Folders => {}
+    }
+}
+
+/// Shows the sessions as they are now, or why they didn't change.
+priv fn bt_saved_done(mut app: BtApp, win_id: u64, why: str, now_ns: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
+    if why.is_empty() { bt_reload_sessions(mut app) } else { bt_set_toast(mut app, win_id, why, now_ns) }
+}

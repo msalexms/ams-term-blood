@@ -14,20 +14,14 @@ priv fn bt_drop_to(x: f32, win_w: f32, panel_w: f32, on_server: bool) -> BtDropT
     if panel_w > 0.0 && x >= win_w - panel_w { .Panel } else if on_server { .Server } else { .Editor }
 }
 
-/// Lets files be dropped on the window in front, and does what was dropped on any.
-priv fn bt_drops_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { filedrop.DropSys, BtIconSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+/// Lets files be dropped on the windows, and does what was dropped on any.
+priv fn bt_drops_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { filedrop.DropSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if !(std.os.target() is .Windows) || app.is_headless { return }
-    if bt_find_win_idx(app.wins.view_of(), app.focused_win_id) is .Some(wi) {
-        if app.wins[wi].drop_window == 0u64 {
-            let front: u64 = BtIconSys.active_window()
-            let taken: bool = false
-            for w in app.wins { if w.drop_window == front { taken = true } }
-            if front != 0u64 && !taken && filedrop.accept(front) { app.wins[wi].drop_window = front }
-        }
-    }
     for wi in 0u64..app.wins.len() {
-        if app.wins[wi].drop_window == 0u64 { continue }
-        if move filedrop.take(app.wins[wi].drop_window) is .Some(drop) {
+        if app.wins[wi].native == 0u64 { continue }
+        // Doing it again changes nothing.
+        let _ = filedrop.accept(app.wins[wi].native)
+        if move filedrop.take(app.wins[wi].native) is .Some(drop) {
             let x: f32 = drop.x.to_f32() / dm_window_scale(app.wins[wi].sh, false)
             bt_dropped(mut app, app.wins[wi].model.win_id, drop.paths.view_of(), x, mux, now_ns)
             return

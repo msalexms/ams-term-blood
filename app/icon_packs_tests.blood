@@ -1,0 +1,38 @@
+namespace amsterm
+
+test "every set of icons has a name, a label and all its pixels" {
+    let set: BtIcons = .Signal
+    for i in 0u64..BT_ICONS.len() {
+        assert set == BT_ICONS[i] && bt_parse_icons(set.name()) == .Some(set) && !set.label().is_empty()
+        let pixels: Vec<u8> = bt_art_pixels(set)
+        if set.lines() is .Some(_) {
+            assert pixels.is_empty()
+        } else {
+            // Something is seen in every icon, small and large.
+            assert pixels.len() == 43u64 * 5120u64
+            let at: u64 = 0u64
+            for side in [BT_ART_SMALL, BT_ART_LARGE] {
+                for _ in 0u64..icons.ALL.len() {
+                    let seen: u64 = 0u64
+                    for p in 0u64..side * side { if pixels[at + p * 4u64 + 3u64] > 0u8 { seen += 1u64 } }
+                    assert seen > side
+                    at += side * side * 4u64
+                }
+            }
+        }
+        set = set.next()
+    }
+    assert set == .Signal
+    assert bt_parse_icons("apple_cupertino") == .Some(BtIcons.Soft) && bt_parse_icons("nope").is_none()
+}
+
+test "a program and a file have their icon" {
+    assert bt_program_icon("pwsh") == .PowerShell && bt_program_icon("cmd") == .Console && bt_program_icon("WSL") == .Wsl
+    assert bt_program_icon("ssh") == .Server && bt_program_icon("zsh") == .Bash
+    assert bt_file_icon("..", true).0 == .ParentFolder && bt_file_icon("src", true).0 == .Folder
+    assert bt_file_icon("main.rs", false).0 == .FileCode && bt_file_icon("Makefile", false).0 == .FileCode
+    assert bt_file_icon("a.tar.gz", false).0 == .FileArchive && bt_file_icon("a.EXE", false).0 == .FileBinary
+    let log = bt_file_icon("app.log.1", false)
+    assert log.0 == .FileText && log.1.is_some()
+    assert bt_file_icon(".gz", false).0 == .FileText && bt_file_icon("", false).1.is_none()
+}

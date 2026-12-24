@@ -11,6 +11,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -45,12 +46,15 @@ function Focus {
 function Keys([string]$text) { Focus; [Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 700 }
 # Writes over the field with the focus, and in the next one after a Tab.
 function Fill([string]$text) { Keys '{END}{BACKSPACE 60}'; if ($text) { Keys ($text -replace '([+^%~(){}\[\]])', '{$1}') } }
-# Presses the left button of the mouse at a place of the window, counted as in its pictures.
-function Click([int]$x, [int]$y) {
+# Presses a button of the mouse at a place of the window, counted as in its pictures.
+function Click([int]$x, [int]$y, [string]$button = 'left', [switch]$Shift) {
     Focus
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     [void][Win]::SetCursorPos($r.L + $x, $r.T + $y); Start-Sleep -Milliseconds 150
-    [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+    $down = @{ left = 2; right = 8; middle = 32 }[$button]
+    if ($Shift) { [Win]::keybd_event(0x10, 0, 0, [IntPtr]::Zero) }
+    [Win]::mouse_event($down, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Win]::mouse_event($down * 2, 0, 0, 0, [IntPtr]::Zero)
+    if ($Shift) { Start-Sleep -Milliseconds 60; [Win]::keybd_event(0x10, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 500
 }
 function Palette([string]$command) {

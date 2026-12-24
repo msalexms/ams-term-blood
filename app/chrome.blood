@@ -123,6 +123,7 @@ priv enum BtMsg {
     ToggleShellIntegration,
     CycleOptionAsAlt,
     ToggleCopyOnSelect,
+    ToggleRightPaste,
     CycleClipboardWrite,
     CycleCursor,
     ToggleFilesRoomy,
@@ -160,6 +161,15 @@ priv enum BtMsg {
     FormNext(u64),
     FormPress(u64),
     FormCancel,
+    /// A row of the menu of the right button.
+    MenuPick(u64),
+    MenuClose,
+    /// Something done with a tab, which may not be the one in front.
+    TabDo(u64, BtAction),
+    TabName(u64),
+    TabNoName(u64),
+    /// Something done with a saved session.
+    Saved(u64, BtSavedDo),
 }
 
 priv struct BtPaneEntry {
@@ -205,6 +215,11 @@ priv struct BtWinModel {
     /// What is typed goes to every pane of the tab.
     broadcast: bool = false,
     side_titles: Vec<str>,
+    /// The icon of each of them.
+    side_icons: Vec<icons.Icon> = [],
+    /// The pictures of the icons, when they are made of pixels, and the set that they are of.
+    art: Vec<ui.ImageId> = [],
+    art_of: BtIcons = .Signal,
     /// The address of each saved session, for Home.
     home_meta: Vec<str>,
     /// The docked file panel: the session shown and the browser rows; empty when closed.
@@ -253,6 +268,10 @@ priv struct BtWinModel {
     key_query: str = "",
     key_asking: Option<u64> = .None,
     editor: BtEditorPage = BtEditorPage {},
+    /// The open menu of the right button.
+    menu: Option<BtMenu> = .None,
+    /// Its row chosen with the keyboard.
+    menu_at: Option<u64> = .None,
     key_message: str = "",
 }
 
@@ -507,7 +526,7 @@ priv fn ch_icon_btn_style(mut v: ui.View<BtMsg>, pal: ChPalette, size_pt: f32) -
 
 priv fn ch_hairline_h(mut v: ui.View<BtMsg>, key: str, pal: ChPalette, alpha: f32) {
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, alpha)) })
-    v.spacer_styled(key, .Fill, .Fixed { pt: 1.0 }, st)
+    v.rect(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 1.0 } })
 }
 
 priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette) {
@@ -668,7 +687,7 @@ priv fn bt_draw_tab_strip(
     let max_chars: u64 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 {
         let strip_w: f32 = std.f32.max(80.0, m.win_w - left_pad - right_pad - CH_BAR_ACTIONS_W_PT - bt_dock_bar_width(m) - 12.0)
         let per_tab: f32 = std.f32.min(CH_TAB_MAX_W_PT, strip_w / tab_count.to_f32())
-        let est: u64 = (std.f32.max(21.0, per_tab - 38.0) / 7.0).to_u64()
+        let est: u64 = (std.f32.max(21.0, per_tab - 58.0) / 7.0).to_u64()
         if est < 3u64 { 3u64 } else if est > 32u64 { 32u64 } else { est }
     } else {
         24u64
@@ -697,6 +716,7 @@ priv fn bt_draw_tab_strip(
                     v.rect("tab_dot", ui.Box { style: dot_st, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
                     v.decorative()
                 }
+                bt_draw_icon(m, mut v, "tab_icon", bt_tab_icon(m, m.ws.tabs[i]), 14.0, bt_ink(pal, if is_active { 0.95 } else { 0.56 }))
                 let lbl_st: ui.StyleId = if is_active { lbl_active_st } else { lbl_idle_st }
                 v.text_box("tab_lbl", shown_label, .Fill, .Hug, lbl_st)
                 let cls_st: ui.StyleId = if is_active { close_active_st } else { close_idle_st }
@@ -787,7 +807,7 @@ priv fn bt_draw_split_node(
                     let sp: LySpanSplit = ly_split_span(w_pt, ratio, div_px)
                     v.row_ix(split_key, ui.Box { style: clip_st, w: w_sz, h: h_sz }) { mut v =>
                         bt_draw_split_node(m, pal, nodes, first, sp.first_len, h_pt, depth + 1u64, mut v)
-                        v.spacer_styled("div", .Fixed { pt: sp.div_len }, .Fill, div_st)
+                        v.rect("div", ui.Box { style: div_st, w: .Fixed { pt: sp.div_len }, h: .Fill })
                         bt_draw_split_node(m, pal, nodes, second, sp.second_len, h_pt, depth + 1u64, mut v)
                     }
                 }
@@ -795,7 +815,7 @@ priv fn bt_draw_split_node(
                     let sp: LySpanSplit = ly_split_span(h_pt, ratio, div_px)
                     v.col_ix(split_key, ui.Box { style: clip_st, w: w_sz, h: h_sz }) { mut v =>
                         bt_draw_split_node(m, pal, nodes, first, w_pt, sp.first_len, depth + 1u64, mut v)
-                        v.spacer_styled("div", .Fill, .Fixed { pt: sp.div_len }, div_st)
+                        v.rect("div", ui.Box { style: div_st, w: .Fill, h: .Fixed { pt: sp.div_len } })
                         bt_draw_split_node(m, pal, nodes, second, w_pt, sp.second_len, depth + 1u64, mut v)
                     }
                 }
@@ -1771,6 +1791,16 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             m.cfg.copy_on_select,
             BtMsg.ToggleCopyOnSelect,
         )
+        ch_hairline_h(mut v, "l1b", pal, 0.06)
+        ch_settings_toggle(
+            mut v,
+            "right_paste",
+            pal,
+            "Right Click Pastes",
+            "With Shift, or with this off, it opens a menu",
+            m.cfg.right_click_paste,
+            BtMsg.ToggleRightPaste,
+        )
         ch_hairline_h(mut v, "l2", pal, 0.06)
         ch_settings_cycle(
             mut v,
@@ -2106,7 +2136,7 @@ priv fn bt_draw_settings(
                     v.button_box("done", "Done", .Fill, .Fixed { pt: 28.0 }, done_st, BtMsg.CloseOverlay)
                 }
                 let sep_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.09)) })
-                v.spacer_styled("side_sep", .Fixed { pt: 1.0 }, .Fill, sep_st)
+                v.rect("side_sep", ui.Box { style: sep_st, w: .Fixed { pt: 1.0 }, h: .Fill })
                 v.col("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     let hdr_box: ui.Box = ui.Box {
                         w: .Fill,
@@ -2334,7 +2364,8 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 bt_draw_sidebar(m, pal, avail_h, mut v)
             }
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
-                bt_draw_workspace(m, pal, std.f32.max(0.0, avail_w - side_w - bt_files_width(m)), avail_h, mut v)
+                // The page lets the backdrop through, so the terminals can't be under it.
+                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, std.f32.max(0.0, avail_w - side_w - bt_files_width(m)), avail_h, mut v) }
                 if m.overlay is .Home { query, selected } {
                     bt_draw_home(m, pal, query, selected, mut v)
                 }
@@ -2375,5 +2406,6 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)
             }
         }
+        if m.menu is .Some(menu) { bt_draw_menu(m, menu, pal, mut v) }
     }
 }

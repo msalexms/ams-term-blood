@@ -1,0 +1,121 @@
+/// The sets of icons: two are drawn with lines and six are pixels, the same ones as in the Rust
+/// ams-term. Which icon stands for a program or a file is here too.
+namespace amsterm
+
+priv const BT_ART_SMALL: u64 = 16u64
+priv const BT_ART_LARGE: u64 = 32u64
+/// The small drawings are for icons up to this size, in points.
+priv const BT_ART_SMALL_PT: f32 = 18.0
+
+@derive(Copy, Eq, Show)
+pub enum BtIcons { Signal, Soft, Win2k, IsoBeos, IndieAseprite, Pc98, CrtDither, Anomaly }
+
+priv const BT_ICONS: [BtIcons; 8] = [.Signal, .Soft, .Win2k, .IsoBeos, .IndieAseprite, .Pc98, .CrtDither, .Anomaly]
+
+/// As written in the configuration.
+pub fn BtIcons.name(set: BtIcons) -> str {
+    match set {
+        .Signal => "signal",
+        .Soft => "soft",
+        .Win2k => "win2k_classic",
+        .IsoBeos => "iso_beos",
+        .IndieAseprite => "indie_aseprite",
+        .Pc98 => "pc98_hardware",
+        .CrtDither => "crt_dither",
+        .Anomaly => "anomaly_editorial",
+    }
+}
+
+pub fn BtIcons.label(set: BtIcons) -> str {
+    match set {
+        .Signal => "Signal",
+        .Soft => "Cupertino SF",
+        .Win2k => "Win2K Classic",
+        .IsoBeos => "Isometric BeOS",
+        .IndieAseprite => "Indie Aseprite",
+        .Pc98 => "PC-98 Enamel",
+        .CrtDither => "CRT Dither",
+        .Anomaly => "Anomaly Editorial",
+    }
+}
+
+/// The name of the configuration, or that of the Rust program.
+priv fn bt_parse_icons(name: str) -> Option<BtIcons> {
+    if name == "apple_cupertino" { return .Some(.Soft) }
+    for set in BT_ICONS { if set.name() == name { return .Some(set) } }
+    .None
+}
+
+pub fn BtIcons.next(set: BtIcons) -> BtIcons {
+    for i in 0u64..BT_ICONS.len() { if BT_ICONS[i] == set { return BT_ICONS[(i + 1u64) % BT_ICONS.len()] } }
+    .Signal
+}
+
+/// How the lines are drawn; `.None` for the sets made of pixels.
+pub fn BtIcons.lines(set: BtIcons) -> Option<icons.Style> {
+    match set { .Signal => .Some(.Signal), .Soft => .Some(.Soft), _ => .None }
+}
+
+/// The pixels of a set: every icon of `icons.ALL` 16 pixels wide, and then every one 32 wide.
+/// Empty for the sets made of lines.
+priv fn bt_art_pixels(set: BtIcons) -> Vec<u8> {
+    let packed: str = match set {
+        .Signal | .Soft => return [],
+        .Win2k => BT_ART_0,
+        .IsoBeos => BT_ART_1,
+        .IndieAseprite => BT_ART_2,
+        .Pc98 => BT_ART_3,
+        .CrtDither => BT_ART_4,
+        .Anomaly => BT_ART_5,
+    }
+    let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(packed), .Standard) ?? []
+    let most: u64 = icons.ALL.len() * (BT_ART_SMALL * BT_ART_SMALL + BT_ART_LARGE * BT_ART_LARGE) * 4u64
+    let pixels: Vec<u8> = std.compress.deflate.inflate_zlib(bytes.view_of(), std.compress.deflate.Options { max_out: most }) ?? []
+    if pixels.len() == most { pixels } else { [] }
+}
+
+/// Where an icon is in `icons.ALL`.
+priv fn bt_icon_index(icon: icons.Icon) -> u64 {
+    for i in 0u64..icons.ALL.len() { if icons.ALL[i] == icon { return i } }
+    0u64
+}
+
+/// The icon of a shell by its program, without folder or `.exe`.
+priv fn bt_program_icon(program: str) -> icons.Icon {
+    match program.ascii_lower_str() {
+        "powershell" | "pwsh" => .PowerShell,
+        "wsl" => .Wsl,
+        "bash" | "sh" | "zsh" | "fish" | "dash" | "ksh" => .Bash,
+        "ssh" => .Server,
+        _ => .Console,
+    }
+}
+
+/// The icon of a file and its colours over a dark and over a light window; without them, the
+/// colour of the text.
+priv fn bt_file_icon(name: str, dir: bool) -> (icons.Icon, Option<(u32, u32)>) {
+    let lower: str = name.trim().ascii_lower_str()
+    if lower == ".." { return (.ParentFolder, .None) }
+    if dir { return (.Folder, .Some((0xE6B450u32, 0xB07800u32))) }
+    let dot: u64 = 0u64
+    for i in 1u64..lower.len() { if lower.byte(i) == '.' { dot = i } }
+    let ext: str = if dot == 0u64 { "" } else { lower[dot + 1u64..lower.len()].clone() }
+    let log: (u32, u32) = (0x56B6C2u32, 0x0E7490u32)
+    match ext {
+        "sh" | "bash" | "zsh" | "fish" | "ps1" | "psm1" | "bat" | "cmd" => return (.FileCode, .Some((0x98C379u32, 0x2E7D32u32))),
+        "json" | "jsonc" | "yaml" | "yml" | "toml" | "xml" | "ini" | "cfg" | "conf" => return (.FileCode, .Some((0xD19A66u32, 0xA3510Fu32))),
+        "env" | "properties" => return (.FileText, .Some((0xD19A66u32, 0xA3510Fu32))),
+        "log" | "out" | "err" | "trace" | "history" => return (.FileText, .Some(log)),
+        "zip" | "tar" | "gz" | "gzip" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" | "lz4" | "cab" | "jar" | "whl" | "deb" | "rpm" => return (.FileArchive, .Some((0xC678DDu32, 0x7E3FA8u32))),
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" | "mp4" | "mkv" | "avi" | "mp3" | "wav" | "flac" => return (.FileText, .Some((0xE06C9Fu32, 0xB0306Bu32))),
+        "bin" | "exe" | "dll" | "so" | "dylib" | "o" | "obj" | "a" | "lib" | "class" | "pyc" | "pyo" | "pdb" | "dmg" | "msi" | "wasm" | "dat" | "iso" | "img" => return (.FileBinary, .Some((0xE06C75u32, 0xB3261Eu32))),
+        "rs" | "py" | "pyw" | "pyi" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "go" | "java" | "kt" | "kts" | "cs" | "rb" | "php" | "pl" | "pm" | "psd1" | "html" | "htm" | "css" | "scss" | "sass" | "less" | "sql" | "vue" | "svelte" | "lua" | "swift" | "dart" | "scala" | "gradle" | "dockerfile" | "makefile" | "mk" | "blood" => return (.FileCode, .Some((0x61AFEFu32, 0x1F6FB5u32))),
+        _ => {}
+    }
+    match lower {
+        "makefile" | "dockerfile" | "cmakelists.txt" | "cargo.lock" | "justfile" | "rakefile" | "gemfile" | "vagrantfile" | "procfile" => return (.FileCode, .Some((0x61AFEFu32, 0x1F6FB5u32))),
+        _ => {}
+    }
+    if lower.contains("history") || lower.contains(".log") { return (.FileText, .Some(log)) }
+    (.FileText, .None)
+}
