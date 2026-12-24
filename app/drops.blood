@@ -1,0 +1,69 @@
+/// Files dropped from the Explorer. On the file panel they are uploaded to the folder it shows;
+/// anywhere else they open in the editor, as in the Rust ams-term.
+namespace amsterm
+
+/// Files opened at most from one drop.
+priv const BT_DROP_OPENS: u64 = 5u64
+
+@derive(Copy, Eq, Show)
+priv enum BtDropTo { Panel, Server, Editor }
+
+/// Where a drop at `x` points from the left goes. Over the terminal of a server nothing says
+/// whether to upload or to open, so it is asked to drop on the panel.
+priv fn bt_drop_to(x: f32, win_w: f32, panel_w: f32, on_server: bool) -> BtDropTo {
+    if panel_w > 0.0 && x >= win_w - panel_w { .Panel } else if on_server { .Server } else { .Editor }
+}
+
+/// Lets files be dropped on the window in front, and does what was dropped on any.
+priv fn bt_drops_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { filedrop.DropSys, BtIconSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if !bt_windows() || app.is_headless { return }
+    if bt_find_win_idx(app.wins.view_of(), app.focused_win_id) is .Some(wi) {
+        if app.wins[wi].drop_window == 0u64 {
+            let front: u64 = BtIconSys.active_window()
+            let taken: bool = false
+            for w in app.wins { if w.drop_window == front { taken = true } }
+            if front != 0u64 && !taken && filedrop.accept(front) { app.wins[wi].drop_window = front }
+        }
+    }
+    for wi in 0u64..app.wins.len() {
+        if app.wins[wi].drop_window == 0u64 { continue }
+        if move filedrop.take(app.wins[wi].drop_window) is .Some(drop) {
+            let x: f32 = drop.x.to_f32() / dm_window_scale(app.wins[wi].sh, false)
+            bt_dropped(mut app, app.wins[wi].model.win_id, drop.paths.view_of(), x, mux, now_ns)
+            return
+        }
+    }
+}
+
+priv fn bt_dropped(mut app: BtApp, win_id: u64, paths: [str], x: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if paths.is_empty() { return }
+    let on_server: bool = bt_front_session(app.wins[wi].model) is .Some(_)
+    match bt_drop_to(x, app.wins[wi].model.win_w, bt_files_width(app.wins[wi].model), on_server) {
+        .Panel => {
+            if app.browsers.is_empty() {
+                bt_set_toast(mut app, win_id, "The files are not connected yet", now_ns)
+                return
+            }
+            let notice: str = bt_browser_upload(mut app.browsers[0u64], paths)
+            bt_show_files(mut app, win_id, notice)
+        }
+        .Server => {
+            if app.wins[wi].model.panel_rows.is_empty() { bt_files_here(mut app, win_id, mux, now_ns) }
+            bt_set_toast(mut app, win_id, "Drop them on the files panel to upload them", now_ns)
+        }
+        .Editor => {
+            let n: u64 = 0u64
+            for path in paths {
+                if n == BT_DROP_OPENS {
+                    bt_set_toast(mut app, win_id, "Only the first $n were opened", now_ns)
+                    return
+                }
+                bt_leave_home(mut app, win_id)
+                let said: str = bt_open_here(mut app, win_id, path, 0u64, mux, now_ns)
+                if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+                n += 1u64
+            }
+        }
+    }
+}

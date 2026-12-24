@@ -55,6 +55,11 @@ function Test-Link {
     Start-Sleep -Seconds 3; Keys 'x'; Keys '^s'; Shot 'link-editor'
     Check 'a clicked path of the server is edited there' { [IO.File]::ReadAllText("$remote\docs\enlace.txt") -eq "uno`nxdos`n" }
     Keys '^q'
+    # Dropped on the panel, at the right, a file goes to the folder it shows.
+    [IO.File]::WriteAllText("$root\home\soltado $([char]0xF1).txt", "soltado", $utf8)
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+    Focus; Drop-File "$root\home\soltado $([char]0xF1).txt" ($r.R - $r.L - 150 * $s) (400 * $s); Shot 'dropped-there'
+    Check 'a file dropped on the panel is uploaded' { @(Get-ChildItem $remote -Recurse -Filter 'soltado*').Count -eq 1 }
 }
 
 $savedText = if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText() }

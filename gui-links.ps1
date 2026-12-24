@@ -54,6 +54,11 @@ try {
     if ($Shots) { Shot 'link-missing' }
     Check 'a path that is not there opens nothing' { @(Editors).Count -eq 0 }
 
+    Focus; Drop-File "$root\home\notes.txt" (500 * $s) (300 * $s)
+    if ($Shots) { Shot 'dropped-here' }
+    Check 'a dropped file opens in the editor' { @(Editors).Count -eq 1 -and @(Editors)[0].CommandLine -match 'notes\.txt' }
+    Focus; Keys '^q'
+
     Palette 'caret'
     if ($Shots) { Shot 'setting' }
     Keys '{ESC}'; Palette 'transparency'

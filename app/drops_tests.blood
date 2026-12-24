@@ -1,0 +1,10 @@
+namespace amsterm
+
+test "where dropped files go" {
+    assert bt_drop_to(900.0, 1000.0, 300.0, true) == BtDropTo.Panel
+    assert bt_drop_to(700.0, 1000.0, 300.0, false) == BtDropTo.Panel
+    assert bt_drop_to(699.0, 1000.0, 300.0, false) == BtDropTo.Editor
+    assert bt_drop_to(100.0, 1000.0, 300.0, true) == BtDropTo.Server
+    // With the panel closed.
+    assert bt_drop_to(1000.0, 1000.0, 0.0, false) == BtDropTo.Editor
+}

@@ -79,3 +79,20 @@ function Answer-Dialog([string]$path) {
     }
     Write-Host '      the window to choose a file did not come to the front'
 }
+# Drags a file with the mouse, as from the Explorer, and lets it go at a place of the window. What
+# is dragged is a small window of another process in the corner of the screen.
+function Drop-File([string]$path, [int]$x, [int]$y) {
+    $source = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$f = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; TopMost = `$true; ShowInTaskbar = `$false; StartPosition = 'Manual'; Left = 0; Top = 0; Width = 60; Height = 60; BackColor = 'Orange' }; `$f.Add_MouseDown({ `$d = New-Object Windows.Forms.DataObject; `$l = New-Object Collections.Specialized.StringCollection; [void]`$l.Add('$($path.Replace("'", "''"))'); `$d.SetFileDropList(`$l); [void]`$f.DoDragDrop(`$d, 'Copy'); `$f.Close() }); [void]`$f.ShowDialog()"
+    $from = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($source)))
+    try {
+        Start-Sleep -Seconds 3
+        $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+        [void][Win]::SetCursorPos(30, 30); Start-Sleep -Milliseconds 200
+        [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300
+        # A drag starts when the mouse moves.
+        for ($i = 1; $i -le 10; $i++) { [void][Win]::SetCursorPos(30 + ($r.L + $x - 30) * $i / 10, 30 + ($r.T + $y - 30) * $i / 10); [Win]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+        Start-Sleep -Milliseconds 300
+    } finally { [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+    Start-Sleep -Seconds 1
+    if (-not $from.HasExited) { Stop-Process -Id $from.Id -Force }
+}
