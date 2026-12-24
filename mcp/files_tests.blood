@@ -25,7 +25,7 @@ test "file tools list, move, refuse to overwrite and delete" {
             std.sys.Fs.make_dir_all(dir)?
             let unix: str = dir.replace("\\", "/")
             let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
-            let root: str = "/$drive${unix[2u64..unix.len()]}"
+            let root: str = if std.os.target() is .Windows { "/$drive${unix[2u64..unix.len()]}" } else { dir }
             let here: str = std.json.encode("$dir/local.txt")
 
             assert attempt("sftp_list", "{\"path\":\"$root\"}") == "Empty folder."

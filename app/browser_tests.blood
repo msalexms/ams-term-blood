@@ -249,7 +249,7 @@ test "browser lists a real sftp-server, opens folders and downloads without over
             // The MSYS server names `C:\x` as `/c/x`.
             let unix: str = source.replace("\\", "/")
             let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
-            bt_browser_exercise("/${drive}${unix[2u64..unix.len()]}", local)?
+            bt_browser_exercise(if bt_windows() { "/${drive}${unix[2u64..unix.len()]}" } else { source }, local)?
             assert std.sys.Fs.read_text("${local}/note copy.txt")? == "hello"
             let sent: Vec<u8> = std.sys.Fs.read("${source}/docs/big.bin")?
             assert std.bytes.eq(sent, big.view_of())
