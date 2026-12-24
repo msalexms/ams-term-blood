@@ -1,0 +1,24 @@
+namespace amsterm
+
+test "a recording has whole lines without colours" {
+    let r = BtRecording { mux_id: 1u64, path: "", rest: std.bytes.Bytes.new() }
+    // The sequence that sets the colour arrives in two pieces.
+    assert bt_record_take(mut r, std.bytes.of_str("one\r\n\x1b[3")) == "one\n"
+    assert bt_record_take(mut r, std.bytes.of_str("2mtwo\x1b[0m")) == ""
+    assert bt_record_take(mut r, std.bytes.of_str("\r\nthree\r\nfo")) == "two\nthree\n"
+    assert termstream.strip_ansi(r.rest.view_of()) == "fo"
+}
+
+test "a line without end is not kept forever" {
+    let r = BtRecording { mux_id: 1u64, path: "", rest: std.bytes.Bytes.new() }
+    let long = std.bytes.Bytes.new()
+    long.resize(REC_LINE_MAX, 'x')
+    assert bt_record_take(mut r, long.view_of()).len() == REC_LINE_MAX
+    assert r.rest.len() == 0u64
+}
+
+test "names of files" {
+    assert bt_file_word("root@10.0.0.1:22") == "root_10_0_0_1_22"
+    assert bt_file_word("año") == "año"
+    assert bt_file_word("") == "terminal"
+}

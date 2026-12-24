@@ -168,6 +168,9 @@ priv fn ly_alloc_seq(mut ws: LyWorkspace) -> u64 {
     seq
 }
 
+/// The split made last.
+priv fn ly_last_split(ws: LyWorkspace) -> SplitId { SplitId { raw: ws.next_split - 1u64 } }
+
 priv fn ly_clamp_ratio(ratio: f32) -> f32 {
     if !std.f32.is_finite(ratio) {
         LY_DEFAULT_RATIO

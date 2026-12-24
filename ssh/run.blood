@@ -127,7 +127,7 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
 
 /// Everything after connecting. Gives the exit status.
 fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.Poller, keys: std.sync.Channel<Vec<u8>>, screen: console.Console) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, console.ConsoleSys, std.os.Libc, credentials.WinCredSys }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, console.ConsoleSys, std.os.Libc, credentials.WinCredSys, std.sys.Unix }
     fails { ssh.SshError } {
     let events = Vec.new<std.sys.PollEvent>()
     let input = std.bytes.Bytes.new()

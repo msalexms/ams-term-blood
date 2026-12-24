@@ -74,6 +74,9 @@ if (-not $NoGui) {
     $gui = Run "$PSScriptRoot\gui-test.ps1" @()
     $gui | ForEach-Object { Write-Host "      $_" }
     Add-Result 'window' ($gui -contains 'gui: all passed') "$(@($gui -match '^ok ').Count) checks"
+    $panes = Run "$PSScriptRoot\gui-panes.ps1" @()
+    $panes | ForEach-Object { Write-Host "      $_" }
+    Add-Result 'panes, recording and last tabs' ($panes -contains 'gui-panes: all passed') "$(@($panes -match '^ok ').Count) checks"
     & $Python -c 'import asyncssh' 2>$null
     if ($LASTEXITCODE -eq 0) {
         $ssh = Run "$PSScriptRoot\ssh-test\ssh-test.ps1" @('-Python', $Python)

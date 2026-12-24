@@ -28,6 +28,12 @@ priv enum BtAction {
     FocusDown,
     EqualizeSplits,
     ToggleZoom,
+    /// What is typed goes to every pane of the tab.
+    Broadcast,
+    /// Leaves the pane with the focus out of that, or in again.
+    BroadcastSkip,
+    RecordOutput,
+    SaveOutput,
     ResizeLeft,
     ResizeRight,
     ResizeUp,
@@ -308,6 +314,10 @@ priv fn km_parse_action(raw: str, mut send_texts: Vec<str>) -> Option<BtAction> 
         "join_previous_tab" => .Some(BtAction.JoinPreviousTab),
         "equalize_splits" => .Some(BtAction.EqualizeSplits),
         "toggle_split_zoom" => .Some(BtAction.ToggleZoom),
+        "toggle_broadcast" => .Some(BtAction.Broadcast),
+        "toggle_broadcast_pane" => .Some(BtAction.BroadcastSkip),
+        "record_output" => .Some(BtAction.RecordOutput),
+        "save_output" => .Some(BtAction.SaveOutput),
         "toggle_sidebar" => .Some(BtAction.ToggleSidebar),
         "resize_split:left" => .Some(BtAction.ResizeLeft),
         "resize_split:right" => .Some(BtAction.ResizeRight),
@@ -428,6 +438,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Ctrl+Shift+Up", platform, .FocusUp)
             km_set_default(mut bindings, "Ctrl+Shift+Down", platform, .FocusDown)
             km_set_default(mut bindings, "Ctrl+Shift+Z", platform, .ToggleZoom)
+            km_set_default(mut bindings, "Ctrl+Shift+I", platform, .Broadcast)
             km_set_default(mut bindings, "Ctrl+Shift+B", platform, .ToggleSidebar)
             km_set_default(mut bindings, "Ctrl+Shift+N", platform, .NewWindow)
             km_set_default(mut bindings, "Ctrl+,", platform, .OpenSettings)
@@ -555,6 +566,10 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .SplitDown
         | .EqualizeSplits
         | .ToggleZoom
+        | .Broadcast
+        | .BroadcastSkip
+        | .RecordOutput
+        | .SaveOutput
         | .ToggleSidebar
         | .SaveSession
         | .SaveSnippet
@@ -783,6 +798,10 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Join with the Previous Tab", "Panes", .JoinPreviousTab, "", "")
     km_push_palette_cmd(mut out, is_mac, "Equalize Splits", "Panes", .EqualizeSplits, "⌘⇧E", "")
     km_push_palette_cmd(mut out, is_mac, "Toggle Split Zoom", "Panes", .ToggleZoom, "⌘⇧↩", "Ctrl+Shift+Z")
+    km_push_palette_cmd(mut out, is_mac, "Type in All Panes of the Tab", "Panes", .Broadcast, "", "Ctrl+Shift+I")
+    km_push_palette_cmd(mut out, is_mac, "Leave This Pane Out of Typing in All", "Panes", .BroadcastSkip, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Record This Terminal to a File...", "Panes", .RecordOutput, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Save the Output of This Terminal...", "Panes", .SaveOutput, "", "")
     km_push_palette_cmd(mut out, is_mac, "Toggle Sidebar", "View", .ToggleSidebar, "", "Ctrl+Shift+B")
     km_push_palette_cmd(mut out, is_mac, "New Session (SSH, local or WSL)...", "Config", .SaveSession, "", "")
     km_push_palette_cmd(mut out, is_mac, "New Snippet...", "Config", .SaveSnippet, "", "")

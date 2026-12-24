@@ -1,0 +1,148 @@
+/// The tabs kept from one run to the next: which terminals were open, how they were split, and in
+/// which folder. Only what can be opened again: shells and saved sessions.
+///
+/// One tab in each line, with its fields separated by tabs: `1` for the tab in front, the place of
+/// the pane with the focus, the name of the tab, and then the splits before what they contain, as
+/// `h:500` or `v:500` (thousandths for the first half) and `p:shell|folder`.
+namespace amsterm
+
+@derive(std.Eq)
+priv enum BtSavedNode {
+    Pane { shell: str, cwd: str }
+    Split { dir: SplitDir, parts: u64 }
+}
+
+priv struct BtSavedTab {
+    front: bool,
+    focus: u64,
+    title: str,
+    nodes: Vec<BtSavedNode>,
+}
+
+/// Without what separates the fields of a line.
+priv fn bt_plain_field(text: str) -> str { text.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+
+/// What to open again for a pane; `None` when it can't be.
+priv fn bt_saved_pane(p: BtPaneEntry) -> Option<BtSavedNode> {
+    let .Some(shell) = p.launch else { return .Some(BtSavedNode.Pane { shell: "", cwd: p.cwd.clone() }) }
+    if shell.id == "edit" || shell.id == "tunnel" || shell.id == "ssh:home" || shell.id.is_empty() { return .None }
+    // The folder of a server means nothing here.
+    .Some(BtSavedNode.Pane { shell: shell.id.clone(), cwd: if shell.id.starts_with("ssh:") { "" } else { p.cwd.clone() } })
+}
+
+/// The nodes from `idx` on. A split that loses one side is left as the other.
+priv fn bt_saved_nodes(m: BtWinModel, tab: LyTab, idx: u64, depth: u64) -> Vec<BtSavedNode> {
+    if depth > LY_MAX_PANES_PER_TAB || idx >= tab.nodes.len() { return [] }
+    match tab.nodes[idx] {
+        LyNode.Leaf { pane } => {
+            if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) {
+                if bt_saved_pane(m.panes[pi]) is .Some(node) { return [node.clone()] }
+            }
+            []
+        }
+        LyNode.Split { dir, ratio, first, second, .. } => {
+            let a: Vec<BtSavedNode> = bt_saved_nodes(m, tab, first, depth + 1u64)
+            let b: Vec<BtSavedNode> = bt_saved_nodes(m, tab, second, depth + 1u64)
+            if a.is_empty() { return b }
+            if b.is_empty() { return a }
+            let out: Vec<BtSavedNode> = [BtSavedNode.Split { dir, parts: (ly_clamp_ratio(ratio) * 1000.0 + 0.5).to_u64() }]
+            for n in a { out.push(n.clone()) }
+            for n in b { out.push(n.clone()) }
+            out
+        }
+    }
+}
+
+priv fn bt_saved_line(t: BtSavedTab) -> str {
+    let out: str = "${if t.front { "1" } else { "0" }}\t${t.focus}\t${bt_plain_field(t.title)}"
+    for n in t.nodes {
+        match n {
+            .Pane { shell, cwd } => out.push("\tp:${bt_plain_field(shell)}|${bt_plain_field(cwd)}"),
+            .Split { dir, parts } => out.push("\t${if dir is .Horizontal { "h" } else { "v" }}:$parts"),
+        }
+    }
+    out
+}
+
+/// Where the subtree that starts at `at` ends; `None` when it is cut short.
+priv fn bt_saved_end(nodes: [BtSavedNode], at: u64) -> Option<u64> {
+    let missing: u64 = 1u64
+    let i: u64 = at
+    while missing > 0u64 {
+        if i >= nodes.len() { return .None }
+        if nodes[i] is .Split { .. } { missing += 1u64 } else { missing -= 1u64 }
+        i += 1u64
+    }
+    .Some(i)
+}
+
+priv fn bt_read_saved(line: str) -> Option<BtSavedTab> {
+    let fields: Vec<str> = []
+    for f in line.split("\t") { fields.push(f.clone()) }
+    if fields.len() < 4u64 { return .None }
+    let nodes: Vec<BtSavedNode> = []
+    for i in 3u64..fields.len() {
+        let field: str = fields[i].clone()
+        if field.len() < 2u64 { return .None }
+        let rest: str = field[2u64..field.len()].clone()
+        if field.starts_with("p:") {
+            let bar: u64 = try { rest.find("|")? } catch { _ => return .None }
+            nodes.push(BtSavedNode.Pane { shell: rest[0u64..bar].clone(), cwd: rest[bar + 1u64..rest.len()].clone() })
+        } else if field.starts_with("h:") || field.starts_with("v:") {
+            let .Some(parts) = bt_number(rest) else { return .None }
+            nodes.push(BtSavedNode.Split { dir: if field.starts_with("h:") { .Horizontal } else { .Vertical }, parts: parts.to_u64() })
+        } else {
+            return .None
+        }
+    }
+    if nodes.len() > LY_MAX_PANES_PER_TAB * 2u64 || bt_saved_end(nodes.view_of(), 0u64) != .Some(nodes.len()) { return .None }
+    .Some(BtSavedTab { front: fields[0u64] == "1", focus: (bt_number(fields[1u64]) ?? 0i64).to_u64(), title: fields[2u64].clone(), nodes })
+}
+
+/// The tabs open now, a line for each.
+priv fn bt_workspace_text(app: BtApp) -> str {
+    let out: str = ""
+    for w in app.wins {
+        if w.model.is_quick { continue }
+        for t in 0u64..w.model.ws.tabs.len() {
+            let nodes: Vec<BtSavedNode> = bt_saved_nodes(w.model, w.model.ws.tabs[t], w.model.ws.tabs[t].root, 0u64)
+            if nodes.is_empty() { continue }
+            let focus: u64 = 0u64
+            let seen: u64 = 0u64
+            for pid in ly_tab_panes(w.model.ws.tabs[t]) {
+                if bt_find_pane_idx(w.model.panes.view_of(), pid) is .Some(pi) {
+                    if bt_saved_pane(w.model.panes[pi]) is .None { continue }
+                    if pid == w.model.ws.tabs[t].focused { focus = seen }
+                    seen += 1u64
+                }
+            }
+            let name: str = if w.model.ws.tabs[t].title is .Some(own) { own.clone() } else { "" }
+            let line: str = bt_saved_line(BtSavedTab { front: t == w.model.ws.active, focus, title: name, nodes })
+            out.push("$line\n")
+        }
+    }
+    out
+}
+
+priv fn bt_workspace_file() -> str needs { std.sys.Env } {
+    let dir: str = bt_agent_dir()
+    if dir.is_empty() { "" } else { "$dir\\tabs.txt" }
+}
+
+/// Writes the open tabs when they have changed. The windows are still open when this is called, so
+/// quitting leaves the last ones.
+priv fn bt_workspace_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Env, std.sys.Fs } {
+    if app.is_headless || !app.cfg.restore_tabs || now_ns < app.workspace_ns { return }
+    app.workspace_ns = now_ns + 1000000000u64
+    let text: str = bt_workspace_text(app)
+    if text == app.workspace { return }
+    let file: str = bt_workspace_file()
+    if file.is_empty() { return }
+    let _ = try { std.sys.Fs.write(file, std.bytes.of_str(text))?; true } catch { _ => false }
+    app.workspace = text
+}
+
+priv fn bt_shell_by_id(shells: [winshells.Shell], id: str) -> Option<u64> {
+    for i in 0u64..shells.len() { if shells[i].id == id { return .Some(i) } }
+    .None
+}

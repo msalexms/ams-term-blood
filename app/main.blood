@@ -1785,6 +1785,11 @@ priv struct BtApp {
     trusted_pick: str = "",
     /// The connection being tried from a session's form, at most one.
     tests: Vec<BtTest> = [],
+    /// The terminals being recorded.
+    recordings: Vec<BtRecording> = [],
+    /// The tabs as they were last written, and when to look again.
+    workspace: str = "",
+    workspace_ns: u64 = 0u64,
     /// Forms covered by a question about a server's key.
     under: Vec<BtForm> = [],
     /// When to look next for those questions.
@@ -2895,13 +2900,14 @@ priv fn bt_dispatch_pane_actions(
                     if app.wins[wi].sh.clipboard_read() is .Some(clip) && clip.len() > 0u64 {
                         let follow: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
                         app.wins[wi].model.panes[pi].state.handle_input(
-                            ui.terminal.PaneInput.Paste(clip),
+                            ui.terminal.PaneInput.Paste(clip.clone()),
                             now_ns,
                             mut follow,
                         )
                         if follow.len() > 0u64 {
                             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut follow, mux, now_ns, false, true)
                         }
+                        bt_broadcast_input(mut app, win_id, pane_id, ui.terminal.PaneInput.Paste(clip), mux, now_ns)
                     }
                 }
             }
@@ -4122,7 +4128,7 @@ priv fn bt_open_tab_in(
 }
 
 priv fn bt_exec_split(mut app: BtApp, win_id: u64, dir: SplitDir, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let _ = bt_split_with(mut app, win_id, dir, .None, mux, now_ns)
+    let _ = bt_split_with(mut app, win_id, dir, .None, bt_focused_cwd(app, win_id), mux, now_ns)
 }
 
 /// Splits the focused pane and runs `shell` in the new half; whether it started.
@@ -4131,11 +4137,11 @@ priv fn bt_split_with(
     win_id: u64,
     dir: SplitDir,
     shell: Option<u64>,
+    cwd: str,
     mux: view BtMux,
     now_ns: u64,
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
-    let cwd: str = bt_focused_cwd(app, win_id)
     let .Some(new_pane) = ly_split(mut app.wins[wi].model.ws, dir) else { return false }
     let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
     let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bounds, BT_DIVIDER_PT)
@@ -4161,6 +4167,78 @@ priv fn bt_split_with(
     true
 }
 
+/// Opens the tabs of the last time. False when there was none.
+priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if !app.cfg.restore_tabs { return false }
+    let file: str = bt_workspace_file()
+    let text: str = try { std.sys.Fs.read_text(file)? } catch { _ => return false }
+    let front: u64 = 0u64
+    let opened: u64 = 0u64
+    for line in text.split("\n") {
+        let .Some(tab) = bt_read_saved(line) else { continue }
+        // The first terminal of the tab, and then the splits.
+        let lead: BtSavedNode = bt_first_saved(tab.nodes.view_of(), 0u64)
+        let .Pane { shell, cwd } = lead else { continue }
+        let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
+        // A session that was deleted, or a shell that was uninstalled.
+        if idx is .None && !shell.is_empty() { continue }
+        if !bt_open_tab_in(mut app, win_id, idx, bt_real_folder(cwd), mux, now_ns) { continue }
+        opened += 1u64
+        if tab.front { front = opened }
+        bt_restore_splits(mut app, win_id, tab.nodes.view_of(), 0u64, mux, now_ns)
+        let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
+        let at: u64 = app.wins[wi].model.ws.active
+        if !tab.title.is_empty() { app.wins[wi].model.ws.tabs[at].title = .Some(tab.title.clone()) }
+        let panes: Vec<PaneId> = ly_tab_panes(app.wins[wi].model.ws.tabs[at])
+        if tab.focus < panes.len() { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panes[tab.focus]) }
+    }
+    if opened == 0u64 { return false }
+    // The window came with a terminal of its own.
+    bt_close_tab_force(mut app, win_id, 0u64, mux, now_ns)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
+    let _ = ly_select_tab(mut app.wins[wi].model.ws, if front > 0u64 { front - 1u64 } else { 0u64 })
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    true
+}
+
+/// Splits the pane with the focus as the node `at` says; it already has the first terminal.
+priv fn bt_restore_splits(mut app: BtApp, win_id: u64, nodes: [BtSavedNode], at: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if at >= nodes.len() { return }
+    let .Split { dir, parts } = nodes[at] else { return }
+    let .Some(middle) = bt_saved_end(nodes, at + 1u64) else { return }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(here) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let lead: BtSavedNode = bt_first_saved(nodes, middle)
+    let there: Option<PaneId> = .None
+    if lead is .Pane { shell, cwd } {
+        let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
+        if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, bt_real_folder(cwd), mux, now_ns) {
+            let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            there = ly_active_pane(app.wins[w].model.ws)
+            let _ = ly_resize_split(mut app.wins[w].model.ws, ly_last_split(app.wins[w].model.ws), parts.to_f32() / 1000.0)
+        }
+    }
+    if there is .Some(pane) {
+        bt_restore_splits(mut app, win_id, nodes, middle, mux, now_ns)
+        let _ = pane
+    }
+    let .Some(w2) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let _ = ly_focus_pane(mut app.wins[w2].model.ws, here)
+    bt_restore_splits(mut app, win_id, nodes, at + 1u64, mux, now_ns)
+}
+
+/// The terminal at the top left of the subtree that starts at `at`.
+priv fn bt_first_saved(nodes: [BtSavedNode], at: u64) -> BtSavedNode {
+    for i in at..nodes.len() { if nodes[i] is .Pane { .. } { return nodes[i].clone() } }
+    BtSavedNode.Pane { shell: "", cwd: "" }
+}
+
+/// `path` if it is still there.
+priv fn bt_real_folder(path: str) -> str needs { std.sys.Fs } {
+    let there: bool = try { !path.is_empty() && std.sys.Fs.exists(path)? } catch { _ => false }
+    if there { path.clone() } else { "" }
+}
+
 priv fn bt_send_focused_input(
     mut app: BtApp,
     win_id: u64,
@@ -4175,10 +4253,11 @@ priv fn bt_send_focused_input(
         app.wins[wi].model.panes[pi].state.flush_snapshot()
     }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-    app.wins[wi].model.panes[pi].state.handle_input(inp, now_ns, mut actions)
+    app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
     if actions.len() > 0u64 {
         bt_dispatch_pane_actions(mut app, win_id, pid, mut actions, mux, now_ns, true, true)
     }
+    bt_broadcast_input(mut app, win_id, pid, inp, mux, now_ns)
 }
 
 priv fn bt_exec_action(
@@ -4322,6 +4401,10 @@ priv fn bt_exec_action(
                 }
             }
         }
+        .Broadcast => bt_toggle_broadcast(mut app, win_id, now_ns),
+        .BroadcastSkip => bt_toggle_skip(mut app, win_id, now_ns),
+        .RecordOutput => bt_toggle_recording(mut app, win_id, now_ns),
+        .SaveOutput => bt_save_output(mut app, win_id, now_ns),
         .ResizeLeft => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if bt_nudge_split(mut app.wins[wi].model.ws, SplitDir.Horizontal, -0.05) {
@@ -4817,6 +4900,12 @@ priv fn bt_handle_msg(
             bt_persist_field(mut app, win_id, "notify_long_commands", raw, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
+        .ToggleRestoreTabs => {
+            app.cfg.restore_tabs = !app.cfg.restore_tabs
+            let raw: str = if app.cfg.restore_tabs { "true" } else { "false" }
+            bt_persist_field(mut app, win_id, "restore_tabs", raw, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
         .ToggleReconnect => {
             app.cfg.auto_reconnect = !app.cfg.auto_reconnect
             let raw: str = if app.cfg.auto_reconnect { "true" } else { "false" }
@@ -5155,10 +5244,11 @@ priv fn bt_forward_ev_to_pane(
             app.wins[wi].model.panes[pi].watch.input()
         }
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-        app.wins[wi].model.panes[pi].state.handle_input(inp, now_ns, mut actions)
+        app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
         if actions.len() > 0u64 {
             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, true, true)
         }
+        bt_broadcast_input(mut app, win_id, pane_id, inp, mux, now_ns)
     }
 }
 
@@ -6060,7 +6150,7 @@ priv fn bt_apply_mux_events(
     move events: Vec<BtMuxEvent>,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.Log } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Fs, std.Log } {
     if events.len() == 0u64 {
         return
     }
@@ -6080,6 +6170,7 @@ priv fn bt_apply_mux_events(
                     if app.agent_mode != 0u8 {
                         let _ = app.wins[wi].model.panes[pi].output.push(bytes.view_of())
                     }
+                    bt_record(mut app, win_id, mux_id, bytes.view_of(), now_ns)
                     app.wins[wi].model.panes[pi].state.feed_local_deferred(
                         bytes.view_of(),
                         now_ns,
@@ -6241,6 +6332,11 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
         if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) {
             app.wins[wi2].model.panes[pi2].tries = tries
+            // The same terminal for whoever is recording it.
+            if bt_recording_at(app, mux_id) is .Some(r) {
+                app.recordings[r].mux_id = app.wins[wi2].model.panes[pi2].mux_id
+                app.wins[wi2].model.panes[pi2].recording = true
+            }
         }
         app.wins[wi2].model.dirty = true
     }
@@ -6292,7 +6388,7 @@ priv fn bt_tunnel_title(label: str, open: u64) -> str {
 
 /// Shows in the tab of each tunnel how many connections it carries. A tab the user renamed
 /// keeps its name.
-priv fn bt_count_tunnels(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, tunnel.WinTcpSys } {
+priv fn bt_count_tunnels(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, tunnel.WinTcpSys, std.sys.Fs } {
     if now_ns < app.tunnel_check_ns {
         return
     }
@@ -6578,7 +6674,7 @@ priv fn bt_run_app_inner(
     }
     if bt_find_win_idx(app.wins.view_of(), first_id) is .Some(wi) {
         if !app.is_headless && app.initial_cmd.is_empty() {
-            bt_show_home(mut app.wins[wi])
+            if !bt_restore_tabs(mut app, first_id, mux, now0) { bt_show_home(mut app.wins[wi]) }
             match bt_first_run() {
                 .No => {}
                 .First => bt_welcome_show(mut app, first_id),
@@ -6681,6 +6777,8 @@ priv fn bt_run_app_inner(
         bt_tick_windows(mut app, mux, post_ns)
         bt_watch_panes(mut app, mux, post_ns)
         bt_count_tunnels(mut app, post_ns)
+        if !app.recordings.is_empty() { bt_sweep_recordings(mut app, false) }
+        bt_workspace_turn(mut app, post_ns)
         bt_test_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
@@ -6709,6 +6807,7 @@ priv fn bt_run_app_inner(
         }
         bt_reconcile_hotkey_and_liveness(mut app, mux, post_ns)
     }
+    bt_sweep_recordings(mut app, true)
     bt_close_all(mut app, mux)
     0u8
 }
@@ -6958,7 +7057,7 @@ priv fn bt_local_mode(shells: [winshells.Shell], shell: Option<u64>, command: st
 
 /// The launch target of a saved local session: one of the shells found here, in its folder.
 priv fn bt_local_target(s: sessions.Session, shells: [winshells.Shell]) -> Option<winshells.Shell> {
-    let wanted: str = if s.shell.starts_with("wsl") { "wsl" } else if s.shell == "bash" { "git-bash" } else { s.shell.clone() }
+    let wanted: str = if s.shell.starts_with("wsl") { "wsl" } else { s.shell.clone() }
     for shell in shells {
         if shell.id == wanted || (wanted.is_empty() && shell.id == "powershell") {
             return .Some(winshells.Shell { id: "ssh:${s.id}", label: s.name.clone(), program: shell.program.clone(), args: bt_local_args(s.shell, shell.args.view_of(), s.cwd, s.startup_command) })
@@ -7733,7 +7832,7 @@ priv fn bt_open_editor(mut app: BtApp, win_id: u64, path: str, beside: bool, mux
     } else {
         false
     }
-    if !beside || !room || !bt_split_with(mut app, win_id, SplitDir.Horizontal, editor, mux, now_ns) {
+    if !beside || !room || !bt_split_with(mut app, win_id, SplitDir.Horizontal, editor, bt_focused_cwd(app, win_id), mux, now_ns) {
         bt_exec_new_tab(mut app, win_id, editor, mux, now_ns)
     }
     try { let _ = app.shells.pop()? } catch { _ => {} }

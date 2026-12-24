@@ -1,0 +1,160 @@
+/// What a terminal prints, kept in files: recorded as it runs, or saved at once.
+namespace amsterm
+
+/// A line that never ends is written in pieces of this size.
+priv const REC_LINE_MAX: u64 = 65536
+
+/// A terminal being recorded.
+priv struct BtRecording {
+    mux_id: u64,
+    path: str,
+    /// What has no end of line yet: a control sequence could be cut there.
+    rest: std.bytes.Bytes,
+}
+
+/// The text that can be written now: whole lines, without colours nor other sequences.
+priv fn bt_record_take(mut r: BtRecording, bytes: [u8]) -> str {
+    r.rest.push_bytes(bytes)
+    let end: u64 = r.rest.len()
+    while end > 0u64 && r.rest.view_of()[end - 1u64] != '\n' { end -= 1u64 }
+    if end == 0u64 {
+        if r.rest.len() < REC_LINE_MAX { return "" }
+        end = r.rest.len()
+    }
+    let text: str = termstream.strip_ansi(r.rest.view_range(0u64, end))
+    let left = std.bytes.Bytes.new()
+    left.push_bytes(r.rest.view_range(end, r.rest.len()))
+    r.rest = left
+    text
+}
+
+/// `name` with only what every system takes in a file name.
+priv fn bt_file_word(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(name) {
+        let fine: bool = b >= 0x80u8 || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        out.push_byte(if fine { b } else { '_' })
+    }
+    let word: str = out.into_str_lossy()
+    if word.is_empty() { "terminal" } else { word }
+}
+
+/// The date and time as `20261224-153000`, or with separators for people.
+priv fn bt_stamp(plain: bool) -> str needs { std.sys.Clock } {
+    let text: str = try {
+        let now = std.time.local(std.sys.Clock.wall())?
+        "${std.time.format_date(now.date)} ${bt_two(now.time.hour.to_u64())}:${bt_two(now.time.minute.to_u64())}:${bt_two(now.time.second.to_u64())}"
+    } catch { _ => "" }
+    if plain { text.replace("-", "").replace(":", "").replace(" ", "-") } else { text }
+}
+
+priv fn bt_two(n: u64) -> str { if n < 10u64 { "0$n" } else { "$n" } }
+
+priv fn bt_append(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .Append)?
+        defer { let _ = try { std.sys.Fs.close(move fd)?; true } catch { _ => false } }
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+        true
+    } catch { _ => false }
+}
+
+/// Where a pane is, by the terminal's own number.
+priv fn bt_recording_at(app: BtApp, mux_id: u64) -> Option<u64> {
+    for i in 0u64..app.recordings.len() { if app.recordings[i].mux_id == mux_id { return .Some(i) } }
+    .None
+}
+
+priv fn bt_pane_label(m: BtWinModel, pi: u64) -> str {
+    if m.panes[pi].launch is .Some(shell) { return shell.label.clone() }
+    m.panes[pi].title.clone()
+}
+
+/// Starts recording the terminal with the focus, or stops if it was being recorded.
+priv fn bt_toggle_recording(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desktop.Host, std.sys.Fs, std.sys.Clock } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
+    let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+    if bt_recording_at(app, mux_id) is .Some(_) {
+        bt_stop_recording(mut app, mux_id)
+        bt_set_toast(mut app, win_id, "Stopped recording the terminal", now_ns)
+        return
+    }
+    let label: str = bt_pane_label(app.wins[wi].model, pi)
+    let picked: Option<str> = bt_ask_where(mut app, win_id, "Record this terminal to", "${bt_file_word(label)}-${bt_stamp(true)}.log", now_ns)
+    let .Some(path) = picked else { return }
+    if !bt_append(path, "# AMS Term session log - $label - ${bt_stamp(false)}\n") {
+        bt_set_toast(mut app, win_id, "Could not write $path", now_ns)
+        return
+    }
+    app.recordings.push(BtRecording { mux_id, path: path.clone(), rest: std.bytes.Bytes.new() })
+    bt_mark_recording(mut app, mux_id, true)
+    bt_set_toast(mut app, win_id, "Recording this terminal to $path", now_ns)
+}
+
+/// Writes what is left and forgets the recording, also when the terminal closes.
+priv fn bt_stop_recording(mut app: BtApp, mux_id: u64) needs { std.sys.Fs } {
+    let .Some(i) = bt_recording_at(app, mux_id) else { return }
+    let rest: str = termstream.strip_ansi(app.recordings[i].rest.view_of())
+    if !rest.is_empty() { let _ = bt_append(app.recordings[i].path, "$rest\n") }
+    let _ = app.recordings.try_remove(i)
+    bt_mark_recording(mut app, mux_id, false)
+}
+
+priv fn bt_mark_recording(mut app: BtApp, mux_id: u64, on: bool) {
+    if bt_find_pane_by_mux(app.wins.view_of(), mux_id) is .Some((win_id, pane_id)) {
+        let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
+        app.wins[wi].model.panes[pi].recording = on
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// Adds to the file what the terminal has just printed.
+priv fn bt_record(mut app: BtApp, win_id: u64, mux_id: u64, bytes: [u8], now_ns: u64) needs { std.sys.Fs } {
+    if app.recordings.is_empty() { return }
+    let .Some(i) = bt_recording_at(app, mux_id) else { return }
+    let text: str = bt_record_take(mut app.recordings[i], bytes)
+    if text.is_empty() || bt_append(app.recordings[i].path, text) { return }
+    let path: str = app.recordings[i].path.clone()
+    let _ = app.recordings.try_remove(i)
+    bt_mark_recording(mut app, mux_id, false)
+    bt_set_toast(mut app, win_id, "Stopped recording: could not write $path", now_ns)
+}
+
+/// Saves everything the terminal with the focus still remembers.
+priv fn bt_save_output(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desktop.Host, std.sys.Fs, std.sys.Clock } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
+    let screen: agent.Screen = bt_agent_screen(app, wi, pi, 0xFFFFFFFFu64)
+    let lines: Vec<str> = screen.scrollback_tail ?? []
+    for line in screen.lines { lines.push(line.clone()) }
+    // The empty rows under the last line aren't output.
+    let count: u64 = lines.len()
+    while count > 0u64 && lines[count - 1u64].trim().is_empty() { count -= 1u64 }
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..count { out.push_str("${lines[i].trim_end()}\n") }
+    let name: str = "${bt_file_word(bt_pane_label(app.wins[wi].model, pi))}-${bt_stamp(true)}.log"
+    let picked: Option<str> = bt_ask_where(mut app, win_id, "Save the output of this terminal", name, now_ns)
+    let .Some(path) = picked else { return }
+    let saved: bool = try { std.sys.Fs.write(path, out.into_vec())?; true } catch { _ => false }
+    bt_set_toast(mut app, win_id, if saved { "Saved the output to $path" } else { "Could not write $path" }, now_ns)
+}
+
+priv fn bt_ask_where(mut app: BtApp, win_id: u64, title: str, name: str, now_ns: u64) -> Option<str> needs { ui.desktop.Host } {
+    try { ui.desktop.save_file(ui.desktop.SaveFileOptions { title: .Some(title.clone()), default_name: .Some(name.clone()) })? } catch { _ => {
+        bt_set_toast(mut app, win_id, "The window to choose a file could not open", now_ns)
+        .None
+    } }
+}
+
+/// Ends the recordings of terminals that have been closed; all of them when `all`.
+priv fn bt_sweep_recordings(mut app: BtApp, all: bool) needs { std.sys.Fs } {
+    let gone: Vec<u64> = []
+    for r in app.recordings {
+        if all || bt_find_pane_by_mux(app.wins.view_of(), r.mux_id) is .None { gone.push(r.mux_id) }
+    }
+    for mux_id in gone { bt_stop_recording(mut app, mux_id) }
+}

@@ -122,6 +122,7 @@ test "cfg_clone deep-copies all fields independently" {
         bell_visual: false,
         bell_haptic: false,
         notify_long_commands: false,
+        restore_tabs: false,
         auto_reconnect: false,
         backdrop: "lava",
         cursor_blink: false,

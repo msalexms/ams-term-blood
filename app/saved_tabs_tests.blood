@@ -1,0 +1,24 @@
+namespace amsterm
+
+test "a tab with splits comes back from its line" {
+    let line: str = "1\t2\tMy tab\th:300\tp:cmd|C:\\a b\tv:500\tp:|\tp:ssh:x1|"
+    let .Some(tab) = bt_read_saved(line) else { assert false; return }
+    assert tab.front && tab.focus == 2u64 && tab.title == "My tab"
+    assert tab.nodes.len() == 5u64
+    assert tab.nodes[1u64] == BtSavedNode.Pane { shell: "cmd", cwd: "C:\\a b" }
+    assert tab.nodes[4u64] == BtSavedNode.Pane { shell: "ssh:x1", cwd: "" }
+    assert bt_saved_end(tab.nodes.view_of(), 1u64) == .Some(2u64)
+    assert bt_saved_end(tab.nodes.view_of(), 2u64) == .Some(5u64)
+    assert bt_saved_line(tab) == line
+}
+
+test "lines that were cut or changed are left out" {
+    for bad in ["", "1\t0\tx", "1\t0\tx\th:500\tp:cmd|", "1\t0\tx\tp:cmd|\tp:cmd|", "1\t0\tx\tq:1", "1\t0\tx\tp:cmd", "1\t0\tx\th:-5\tp:|\tp:|"] {
+        assert bt_read_saved(bad) is .None
+    }
+}
+
+test "names can't break a line" {
+    let line: str = bt_saved_line(BtSavedTab { front: false, focus: 0u64, title: "a\tb\nc", nodes: [BtSavedNode.Pane { shell: "cmd", cwd: "" }] })
+    assert line == "0\t0\ta b c\tp:cmd|"
+}

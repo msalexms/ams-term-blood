@@ -131,6 +131,7 @@ priv enum BtMsg {
     ToggleBellVisual,
     ToggleBellHaptic,
     ToggleNotifyLong,
+    ToggleRestoreTabs,
     ToggleReconnect,
     PickFontPreset(u64),
     PickHotkeyPreset(u64),
@@ -172,6 +173,9 @@ priv struct BtPaneEntry {
     is_remote: bool,
     notif_buf: Vec<DmNotifPending>,
     a11y_tracker: DmA11yTracker,
+    recording: bool = false,
+    /// Doesn't get what is typed for all the panes.
+    skips_typing: bool = false,
 }
 
 priv struct BtWinModel {
@@ -181,6 +185,8 @@ priv struct BtWinModel {
     glow_pick: u64,
     win_id: u64,
     sidebar_open: bool,
+    /// What is typed goes to every pane of the tab.
+    broadcast: bool = false,
     side_titles: Vec<str>,
     /// The address of each saved session, for Home.
     home_meta: Vec<str>,
@@ -676,6 +682,46 @@ priv fn bt_draw_tab_strip(
     }
 }
 
+/// What is going on in a pane besides its program: typing in all of them, or recording.
+priv fn bt_pane_mark(broadcast: bool, panes: u64, skips: bool, recording: bool) -> str {
+    let typing: str = if !broadcast || panes < 2u64 { "" } else if skips { "SKIPPED" } else { "TYPING IN ALL" }
+    if !recording { typing } else if typing.is_empty() { "REC" } else { "REC   $typing" }
+}
+
+priv fn bt_draw_marked_pane(m: BtWinModel, pal: ChPalette, pi: u64, mut v: ui.View<BtMsg>) {
+    let panes: u64 = if m.ws.active < m.ws.tabs.len() { ly_tab_panes(m.ws.tabs[m.ws.active]).len() } else { 0u64 }
+    let mark: str = bt_pane_mark(m.broadcast, panes, m.panes[pi].skips_typing, m.panes[pi].recording)
+    if mark.is_empty() {
+        ui.terminal.view_pane(m.panes[pi].state, mut v)
+        return
+    }
+    let warn: ui.Color = ui.Color.srgb(240, 158, 41, 1.0)
+    v.stack("bt_marks", ui.Box.fill()) { mut v =>
+        ui.terminal.view_pane(m.panes[pi].state, mut v)
+        let on: bool = mark.ends_with("ALL")
+        let edge: ui.StyleId = v.style(ui.Style {
+            border: if on { .Some(warn) } else { .None },
+            border_w: if on { 2.0 } else { 0.0 },
+            pad: ui.Insets { left: 0.0, top: 8.0, right: 14.0, bottom: 0.0 },
+        })
+        v.col("bt_mark_edge", ui.Box { style: edge, w: .Fill, h: .Fill, align: .End, justify: .Start }) { mut v =>
+            v.decorative()
+            let pill: ui.StyleId = v.style(ui.Style {
+                bg: .Some(ui.Color.over_srgb(ch_bg(pal, 0.92), warn, 0.16)),
+                border: .Some(warn),
+                border_w: 1.0,
+                radius: 6.0,
+                pad: ui.Insets.xy(7.0, 3.0),
+            })
+            v.row("bt_mark_pill", ui.Box { style: pill, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                v.decorative()
+                let text: ui.StyleId = v.style(ui.Style { color: .Some(warn), font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD), text_trim: .Cap })
+                v.text("lbl", mark, text)
+            }
+        }
+    }
+}
+
 priv fn bt_draw_split_node(
     m: BtWinModel,
     pal: ChPalette,
@@ -695,9 +741,7 @@ priv fn bt_draw_split_node(
     match nodes[node_idx] {
         LyNode.Leaf { pane } => {
             v.col_ix(ly_pane_raw(pane), ui.Box { style: clip_st, w: w_sz, h: h_sz }) { mut v =>
-                if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) {
-                    ui.terminal.view_pane(m.panes[pi].state, mut v)
-                }
+                if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) { bt_draw_marked_pane(m, pal, pi, mut v) }
             }
         }
         LyNode.Split { id, dir, ratio, first, second } => {
@@ -742,9 +786,7 @@ priv fn bt_draw_workspace(
         if ly_find_pane_in_tab(m.ws.tabs[active], zp) is .Some(_) {
             v.stack("bt_zoom_stack", ui.Box.fill()) { mut v =>
                 v.col_ix(ly_pane_raw(zp), ui.Box.fill()) { mut v =>
-                    if bt_find_pane_idx(m.panes.view_of(), zp) is .Some(pi) {
-                        ui.terminal.view_pane(m.panes[pi].state, mut v)
-                    }
+                    if bt_find_pane_idx(m.panes.view_of(), zp) is .Some(pi) { bt_draw_marked_pane(m, pal, pi, mut v) }
                 }
                 let wrap_st: ui.StyleId = v.style(ui.Style {
                     pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 10.0 },
@@ -1728,6 +1770,16 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             "When its terminal is not in front and it printed for 10 seconds or more",
             m.cfg.notify_long_commands,
             BtMsg.ToggleNotifyLong,
+        )
+        ch_hairline_h(mut v, "l3b", pal, 0.06)
+        ch_settings_toggle(
+            mut v,
+            "restore_tabs",
+            pal,
+            "Open the Tabs of the Last Time",
+            "Shells and saved sessions, with their splits and folders",
+            m.cfg.restore_tabs,
+            BtMsg.ToggleRestoreTabs,
         )
         ch_hairline_h(mut v, "l4", pal, 0.06)
         ch_settings_toggle(

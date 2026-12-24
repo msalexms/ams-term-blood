@@ -69,7 +69,7 @@ priv fn first_line() -> str needs { std.sys.Stdio } {
 }
 
 /// Saves, looks for or deletes the secret of a session. For `has`, 0 is yes and 1 no.
-priv fn secret_work(what: str, id: str) -> u8 needs { std.sys.Stdio, credentials.WinCredSys } {
+priv fn secret_work(what: str, id: str) -> u8 needs { std.sys.Stdio, credentials.WinCredSys, std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Random } {
     if id.is_empty() {
         show(USAGE)
         return 2
@@ -133,7 +133,7 @@ fn why_of(e: ssh.SshError) -> str {
 }
 
 priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str, screen: console.Console) -> u8
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys }
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys, std.sys.Unix }
     fails { ssh.SshError } {
     let dir = config_dir()
     let forward: Option<tunnel.Forward> = if mode == .Tunnel { tunnel.parse(spec) } else { .None }
@@ -173,7 +173,7 @@ priv fn watch_all(fd: std.os.Fd, door: Option<i32>) -> (std.sys.Poller, std.sys.
 /// Reads the keys in a task of its own, runs the connection and ends the program. It doesn't wait
 /// for that task, which may be in the middle of a read.
 priv fn work(mut run: Run, fd: std.os.Fd, door: Option<i32>, keys: std.sync.Channel<Vec<u8>>, screen: console.Console) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys, std.sys.Unix }
     fails { ssh.SshError } {
     let (poller, waker) = watch_all(fd, door)?
     let code: u8 = scope {

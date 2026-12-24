@@ -1,0 +1,73 @@
+# Drives the real window: typing in all the panes, recording a terminal and the tabs of the last time.
+# Uses a throwaway profile. Leave the keyboard alone while it runs (less than a minute).
+#   powershell -ExecutionPolicy Bypass -File gui-panes.ps1
+param([string]$Exe = "$PSScriptRoot\ams-term.exe", [string]$Shots)
+$ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path $Exe).Path
+. "$PSScriptRoot\gui-lib.ps1"
+
+$root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
+$config = "$root\appdata\ams-term-blood"
+New-Item -ItemType Directory -Force $config, "$root\home\docs", "$root\local" | Out-Null
+[IO.File]::WriteAllText("$config\welcomed", '9.9.9')
+$old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
+function Open-App {
+    $env:APPDATA = "$root\appdata"; $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\local"; $env:SHELL = $null
+    try { $script:app = Start-Process $Exe -PassThru -WorkingDirectory "$root\home" }
+    finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
+    for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
+    Start-Sleep -Seconds 2
+}
+function Shells([string]$name) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='$name'").Count }
+function Lines([string]$file) { if (Test-Path $file) { @(Get-Content $file).Count } else { 0 } }
+function Tabs { if (Test-Path "$config\tabs.txt") { [IO.File]::ReadAllText("$config\tabs.txt") } else { '' } }
+
+try {
+    Open-App
+    Keys '{ESC}'; Keys '{ESC}'
+    if ((Title) -notmatch 'PowerShell|pwsh') { Write-Host "      started as: $(Title)" }
+    Palette 'New Tab: Command'
+    Palette 'Split Right'
+    Check 'a second terminal beside the first' { (Shells 'cmd.exe') + (Shells 'powershell.exe') + (Shells 'pwsh.exe') -ge 3 }
+
+    # Every pane writes a line in the same file, each in its own shell's way.
+    Palette 'Type in All Panes'
+    if ($Shots) { Shot 'typing-in-all' }
+    Keys "echo both>> $root\both.txt{ENTER}"
+    Check 'what is typed goes to both panes' { (Lines "$root\both.txt") -eq 2 }
+    Palette 'Leave This Pane Out'
+    if ($Shots) { Shot 'skipped' }
+    Palette 'Type in All Panes'
+    Keys "echo one>> $root\one.txt{ENTER}"; Start-Sleep -Seconds 1
+    Check 'turned off, only the pane with the focus gets it' { (Lines "$root\one.txt") -eq 1 }
+
+    Palette 'Record This Terminal'; Start-Sleep -Seconds 2
+    [Windows.Forms.SendKeys]::SendWait("$root\rec.log{ENTER}"); Start-Sleep -Seconds 1
+    Check 'the recording has its header' { (Test-Path "$root\rec.log") -and (Get-Content -Raw "$root\rec.log") -match '# AMS Term session log' }
+    if ($Shots) { Shot 'recording' }
+    Keys 'echo recorded-line{ENTER}'
+    Check 'the output is recorded without control sequences' { $t = Get-Content -Raw "$root\rec.log"; $t -match '(?m)^recorded-line' -and $t -notmatch "\x1b" }
+    Palette 'Record This Terminal'
+    Keys 'echo not-in-it{ENTER}'; Start-Sleep -Seconds 1
+    Check 'stopping the recording stops it' { (Get-Content -Raw "$root\rec.log") -notmatch 'not-in-it' }
+
+    Palette 'Save the Output'; Start-Sleep -Seconds 2
+    [Windows.Forms.SendKeys]::SendWait("$root\saved.log{ENTER}")
+    Check 'everything printed is saved' { (Test-Path "$root\saved.log") -and (Get-Content -Raw "$root\saved.log") -match 'not-in-it' }
+
+    Check 'the tabs are written as they change' { (Tabs) -match "`th:500`t" -and (Tabs) -match 'p:cmd\|' }
+    $before = Tabs
+    Stop-Process -Id $app.Id -Force; Start-Sleep -Seconds 1
+    Open-App
+    Check 'the tabs and the split come back' { (Tabs) -eq $before -and (Shells 'cmd.exe') -ge 1 }
+    if ($Shots) { Shot 'restored' }
+    Keys "echo back> $root\back.txt{ENTER}"
+    Check 'and their terminals work' { (Lines "$root\back.txt") -eq 1 }
+}
+finally {
+    if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    Start-Sleep -Seconds 1
+    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+}
+if ($script:failed) { Write-Host "$script:failed check(s) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'gui-panes: all passed'

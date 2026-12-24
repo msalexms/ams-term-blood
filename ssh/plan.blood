@@ -37,13 +37,13 @@ fn home_dir() -> str needs { std.sys.Env } {
 }
 
 /// The password or passphrase saved with a session, or nothing.
-fn saved_secret(id: str) -> str needs { credentials.WinCredSys } {
+fn saved_secret(id: str) -> str needs { credentials.WinCredSys, std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Random } {
     if id.is_empty() { return "" }
     try { credentials.get("ams-term", id)? ?? "" } catch { _ => "" }
 }
 
 /// Reads the sessions in `file` and prepares the way to the one called `id`. Why not, as an error.
-fn plan_for(id: str, dir: str, file: str, secret: str) -> Plan needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
+fn plan_for(id: str, dir: str, file: str, secret: str) -> Plan needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys, std.sys.Unix, std.sys.Net, std.sys.Random } fails { ssh.SshError } {
     let text = try { std.sys.Fs.read_text(file)? } catch { _ => {
         if !id.contains("@") { fail ssh.SshError.Transport { message: "the saved sessions can't be read" } }
         ""
@@ -63,7 +63,7 @@ fn plan_for(id: str, dir: str, file: str, secret: str) -> Plan needs { std.sys.E
     Plan { session, hops }
 }
 
-priv fn hop_for(s: sessions.Session, known: str, given: str) -> Hop needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
+priv fn hop_for(s: sessions.Session, known: str, given: str) -> Hop needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys, std.sys.Unix, std.sys.Net, std.sys.Random } fails { ssh.SshError } {
     let host: str = s.host.trim().clone()
     if s.port < 1 || s.port > 65535 { fail ssh.SshError.Transport { message: "bad port ${s.port}" } }
     let user: str = if s.username.trim().is_empty() { "root" } else { s.username.trim().clone() }

@@ -1,5 +1,5 @@
 {
- "updated": "24/12/2026 10:23",
+ "updated": "24/12/2026 12:36",
  "components": [
   {
    "name": "ams-core",
@@ -116,20 +116,20 @@
     {
      "name": "auth",
      "lines": 455,
-     "state": "curso",
-     "note": "La hace ssh.exe; sin contraseñas guardadas."
+     "state": "hecho",
+     "note": "Contraseña, clave, preguntas y contraseñas guardadas, con el mismo formato que la versión Rust."
     },
     {
      "name": "handler",
      "lines": 164,
-     "state": "pend",
-     "note": "Depende de russh."
+     "state": "hecho",
+     "note": "En blood-ssh."
     },
     {
      "name": "known_hosts",
      "lines": 563,
-     "state": "pend",
-     "note": "Lo gestiona OpenSSH con su propio archivo."
+     "state": "hecho",
+     "note": "Pregunta la primera vez, avisa si la clave cambia, y lista los servidores de confianza para olvidarlos."
     },
     {
      "name": "lib",
@@ -147,13 +147,13 @@
      "name": "transport",
      "lines": 483,
      "state": "hecho",
-     "note": "Se usa ssh.exe de Windows. Probado contra un servidor SSH real en local."
+     "note": "Librería blood-ssh: SSH 2 escrito en Blood, sin OpenSSH. Probado contra OpenSSH y AsyncSSH."
     },
     {
      "name": "tunnel",
      "lines": 233,
      "state": "hecho",
-     "note": "ssh -L en su propia pestaña. Probado con tráfico real. La pestaña dice cuántas conexiones lleva. Sin contador de bytes."
+     "note": "Túnel en su propia pestaña, con nuestro SSH. Probado con tráfico real. La pestaña dice cuántas conexiones lleva. Sin contador de bytes."
     }
    ]
   },
@@ -357,7 +357,7 @@
      "name": "tiling",
      "lines": 1073,
      "state": "hecho",
-     "note": "Dividir, redimensionar, mover paneles, sacarlos a una pestaña y juntar pestañas; también arrastrando con Ctrl+Alt."
+     "note": "Escribir en todos a la vez, dividir, redimensionar, mover paneles, sacarlos a una pestaña y juntar pestañas; también arrastrando con Ctrl+Alt."
     },
     {
      "name": "watch",
@@ -448,10 +448,14 @@
    ]
   },
   {
-   "title": "Librerías independientes (18 repos públicos)",
+   "title": "Librerías independientes (21 repos públicos)",
    "items": [
     {
-     "text": "blood-sftp: cliente SFTP sobre OpenSSH",
+     "text": "blood-ssh: SSH 2 completo, sin programas externos",
+     "done": true
+    },
+    {
+     "text": "blood-sftp: cliente SFTP sobre cualquier conexión SSH",
      "done": true
     },
     {
@@ -467,7 +471,7 @@
      "done": true
     },
     {
-     "text": "blood-winshells: shells instaladas en Windows",
+     "text": "blood-winshells: shells instaladas en Windows y Linux",
      "done": true
     },
     {
@@ -475,7 +479,7 @@
      "done": true
     },
     {
-     "text": "blood-mcp: servidor MCP por stdio",
+     "text": "blood-mcp: servidor MCP por stdio y HTTP",
      "done": true
     },
     {
@@ -520,6 +524,14 @@
     },
     {
      "text": "blood-backdrop: fondos de color",
+     "done": true
+    },
+    {
+     "text": "blood-console: el terminal donde corre un programa",
+     "done": true
+    },
+    {
+     "text": "blood-credentials: contraseñas guardadas",
      "done": true
     },
     {
@@ -582,6 +594,39 @@
    ]
   },
   {
+   "title": "Linux",
+   "items": [
+    {
+     "text": "19 librerías pasan sus tests en Linux, con cada cambio",
+     "done": true
+    },
+    {
+     "text": "SSH contra un servidor OpenSSH real en Linux",
+     "done": true
+    },
+    {
+     "text": "SFTP sobre nuestro SSH: subir, listar y descargar",
+     "done": true
+    },
+    {
+     "text": "Contraseñas guardadas en el Secret Service",
+     "done": true
+    },
+    {
+     "text": "blood-sessions en Linux",
+     "done": false
+    },
+    {
+     "text": "blood-edit en Linux",
+     "done": false
+    },
+    {
+     "text": "La app en Linux",
+     "done": false
+    }
+   ]
+  },
+  {
    "title": "Paridad con la versión Rust",
    "items": [
     {
@@ -613,7 +658,7 @@
      "done": true
     },
     {
-     "text": "Tests de la app: 93 de 93",
+     "text": "Tests de la app: 107 de 107",
      "done": true
     },
     {
@@ -666,7 +711,7 @@
     },
     {
      "text": "Contraseñas guardadas",
-     "done": false
+     "done": true
     },
     {
      "text": "Pantalla Home, carpetas y acceso para agentes",
@@ -701,7 +746,39 @@
      "done": true
     },
     {
-     "text": "Ajustes y sesiones persistentes",
+     "text": "Formularios de sesiones, snippets y túneles",
+     "done": true
+    },
+    {
+     "text": "Servidores de confianza: ver y olvidar",
+     "done": true
+    },
+    {
+     "text": "Escribir en varios terminales a la vez (falta probarlo en la ventana)",
+     "done": false
+    },
+    {
+     "text": "Grabar un terminal y guardar su salida (falta probarlo en la ventana)",
+     "done": false
+    },
+    {
+     "text": "Recordar las pestañas al reiniciar (falta probarlo en la ventana)",
+     "done": false
+    },
+    {
+     "text": "Cambiar los atajos desde Ajustes",
+     "done": false
+    },
+    {
+     "text": "Panel de archivos: permisos, favoritos, selección múltiple y arrastrar",
+     "done": false
+    },
+    {
+     "text": "MCP por HTTP y sus 19 herramientas",
+     "done": false
+    },
+    {
+     "text": "Estilos de iconos y posición de la barra",
      "done": false
     },
     {
@@ -756,6 +833,10 @@
   }
  ],
  "log": [
+  "Escribir en varios terminales, grabar la salida y recordar las pestañas: hecho y con tests; falta la prueba en la ventana.",
+  "Publicadas blood-console y blood-credentials. 19 librerías se prueban solas en Linux.",
+  "Publicada blood-ssh. La app ya no usa OpenSSH: terminal, archivos, túneles y saltos van con nuestro SSH.",
+  "Formularios para sesiones, snippets, túneles y claves de servidores, y contraseñas guardadas como en Rust.",
   "Publicadas las 18 librerías en GitHub, con README, licencia y versión. Probadas instalándolas desde fuera.",
   "Probada la app entera con las librerías nuevas: 93 tests, 61 comprobaciones de la ventana y 26 contra un servidor SSH real.",
   "MCP completo para servidores, Include y Match en ssh_config, túneles -R y -D, y HTTP troceado. Todo guardado en git.",
