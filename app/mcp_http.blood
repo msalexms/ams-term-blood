@@ -1,0 +1,594 @@
+/// The socket side of the app's MCP server: HTTP/1.1 (RFC 9110, RFC 9112) on 127.0.0.1, polled
+/// from the app's own loop. It never waits. Who may ask is decided here (Host, Origin and bearer
+/// token, RFC 6750); what is asked, by the `mcp` library and `mcp_tools.blood`.
+namespace amsterm
+
+/// Connections served at once. When all are taken, the one that has waited longest without
+/// showing the token leaves its place to a new one.
+priv const BT_MCP_SLOTS: u64 = 64u64
+/// How long a client has to send its headers, then its body, and to take each part of the reply.
+priv const BT_MCP_HEAD_NS: u64 = 10000000000u64
+priv const BT_MCP_BODY_NS: u64 = 30000000000u64
+priv const BT_MCP_DRAIN_NS: u64 = 2000000000u64
+/// Largest request body.
+priv const BT_MCP_BODY_MAX: u64 = 4194304u64
+/// Bytes that the sizes, extensions and trailers of a chunked body may take, besides eight for
+/// each byte of the body.
+priv const BT_MCP_CHUNK_EXTRA: u64 = 16384u64
+priv const BT_MCP_LINE_MAX: u64 = 4096u64
+/// Parts of 64 KiB moved for one connection each turn, so that none holds the window.
+priv const BT_MCP_PARTS: u64 = 8u64
+priv const BT_MCP_PART: u64 = 65536u64
+
+/// What a client gets: the status, headers other than the ones every reply has, and the body.
+priv struct BtMcpReply {
+    status: u64,
+    headers: Vec<mcp.Header>,
+    body: str,
+}
+
+/// Where a chunked body goes (RFC 9112, section 7.1).
+@derive(std.Eq, Copy)
+priv enum BtMcpPart {
+    Size,
+    Data,
+    DataEnd,
+    Trailer,
+}
+
+/// What came of the bytes so far.
+priv enum BtMcpStep {
+    /// Read more.
+    More,
+    /// Tell the client to send the body, then read more.
+    Continue,
+    /// Answer with this and close.
+    Refuse { reply: BtMcpReply },
+    Ask { request: mcp.HttpRequest },
+}
+
+/// One request being received.
+priv struct BtMcpIntake {
+    input: std.bytes.Bytes,
+    head: Option<agent.Head>,
+    body: std.bytes.Bytes,
+    part: BtMcpPart,
+    /// Bytes left of the current chunk.
+    left: u64,
+    /// Bytes spent in framing.
+    extra: u64,
+    continued: bool,
+}
+
+/// A request for the app: answer it with `bt_mcp_reply` and the same `conn`.
+priv struct BtMcpAsk {
+    conn: u64,
+    request: mcp.HttpRequest,
+}
+
+priv fn bt_mcp_intake() -> BtMcpIntake {
+    BtMcpIntake { input: std.bytes.Bytes.new(), head: .None, body: std.bytes.Bytes.new(), part: .Size, left: 0u64, extra: 0u64, continued: false }
+}
+
+priv fn bt_mcp_error(status: u64, message: str, code: str) -> BtMcpReply {
+    BtMcpReply {
+        status,
+        headers: [mcp.Header { name: "Content-Type", value: "application/json" }],
+        body: "{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}",
+    }
+}
+
+/// The 401 of RFC 6750, section 3: `error` is only for a client that did give a token.
+priv fn bt_mcp_unauthorized(gave: bool) -> BtMcpReply {
+    let out: BtMcpReply = bt_mcp_error(401u64, "Unauthorized: missing or invalid agent token", "unauthorized")
+    let error: str = if gave { ", error=\"invalid_token\"" } else { "" }
+    out.headers.push(mcp.Header { name: "WWW-Authenticate", value: "Bearer realm=\"ams-term\"$error" })
+    out
+}
+
+/// The bearer token of an `Authorization` header, or `""` for another scheme.
+priv fn bt_mcp_bearer(value: str) -> str {
+    let clear: str = value.trim().clone()
+    if clear.len() < 8u64 || clear[0u64..6u64].clone().ascii_lower_str() != "bearer" || clear.byte(6u64) != ' ' {
+        return ""
+    }
+    clear[7u64..clear.len()].clone().trim().clone()
+}
+
+/// Why this request is not served, judged by its headers alone. The host and the origin go first:
+/// a web page must learn nothing, not even whether its token is good.
+priv fn bt_mcp_refusal(head: agent.Head, token: str) -> Option<BtMcpReply> {
+    let hosts: Vec<str> = agent.header_values(head, "host")
+    if hosts.len() != 1u64 || !agent.host_is_loopback(hosts[0u64]) {
+        return .Some(bt_mcp_error(403u64, "Forbidden: invalid Host header", "forbidden_host"))
+    }
+    if !agent.header_values(head, "origin").is_empty() {
+        return .Some(bt_mcp_error(403u64, "Forbidden: cross-origin browser requests are not allowed", "forbidden_origin"))
+    }
+    let given: Vec<str> = agent.header_values(head, "authorization")
+    if given.len() > 1u64 {
+        return .Some(bt_mcp_error(400u64, "Repeated Authorization header", "invalid_request"))
+    }
+    if given.is_empty() {
+        return .Some(bt_mcp_unauthorized(false))
+    }
+    let secret: str = bt_mcp_bearer(given[0u64])
+    // An empty token would let anybody in.
+    if token.is_empty() || !agent.constant_time_eq(secret, token) {
+        return .Some(bt_mcp_unauthorized(!secret.is_empty()))
+    }
+    if head.path != "/mcp" {
+        return .Some(bt_mcp_error(404u64, "Not found: the MCP endpoint is /mcp", "not_found"))
+    }
+    if head.method != "POST" {
+        let out: BtMcpReply = bt_mcp_error(405u64, "Method not allowed: use POST", "method_not_allowed")
+        out.headers.push(mcp.Header { name: "Allow", value: "POST" })
+        return .Some(out)
+    }
+    let types: Vec<str> = agent.header_values(head, "content-type")
+    let kind: str = if types.len() == 1u64 { types[0u64].split(";")[0u64].trim().clone().ascii_lower_str().clone() } else { "" }
+    if kind != "application/json" {
+        return .Some(bt_mcp_error(415u64, "Content-Type must be application/json", "unsupported_media_type"))
+    }
+    if !agent.header_values(head, "content-encoding").is_empty() {
+        return .Some(bt_mcp_error(415u64, "Content-Encoding is not supported", "unsupported_media_type"))
+    }
+    .None
+}
+
+priv fn bt_mcp_bad_chunk() -> Option<BtMcpStep> {
+    .Some(.Refuse { reply: bt_mcp_error(400u64, "Malformed chunked body", "bad_request") })
+}
+
+priv fn bt_mcp_hex(b: u8) -> u64 {
+    if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10u64 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10u64 } else { 16u64 }
+}
+
+/// The size a chunk's first line gives, without its extension. `.None` if it is not one; one too
+/// large to be true comes back as more than any body may have.
+priv fn bt_mcp_chunk_size(line: [u8]) -> Option<u64> {
+    let size: u64 = 0u64
+    let i: u64 = 0u64
+    while i < line.len() && bt_mcp_hex(line[i]) < 16u64 {
+        size = if size > BT_MCP_BODY_MAX { size } else { size * 16u64 + bt_mcp_hex(line[i]) }
+        i += 1u64
+    }
+    if i == 0u64 {
+        return .None
+    }
+    while i < line.len() && (line[i] == ' ' || line[i] == '\t') {
+        i += 1u64
+    }
+    if i < line.len() && line[i] != ';' { .None } else { .Some(size) }
+}
+
+/// Moves what `input` has of a chunked body to `body`. `.None` when it is whole.
+priv fn bt_mcp_unchunk(mut from: BtMcpIntake) -> Option<BtMcpStep> {
+    let at: u64 = 0u64
+    let done: bool = false
+    while !done {
+        let have: u64 = from.input.len() - at
+        if from.part == .Data {
+            let take: u64 = std.num.min(have, from.left)
+            from.body.push_bytes(from.input.view_of()[at..at + take])
+            at += take
+            from.left -= take
+            if from.left > 0u64 {
+                break
+            }
+            from.part = .DataEnd
+            continue
+        }
+        if from.part == .DataEnd {
+            if have < 2u64 {
+                break
+            }
+            if from.input.view_of()[at] != '\r' || from.input.view_of()[at + 1u64] != '\n' {
+                return bt_mcp_bad_chunk()
+            }
+            at += 2u64
+            from.extra += 2u64
+            from.part = .Size
+            continue
+        }
+        let end: u64 = at
+        while end < from.input.len() && from.input.view_of()[end] != '\n' && end - at <= BT_MCP_LINE_MAX {
+            end += 1u64
+        }
+        if end - at > BT_MCP_LINE_MAX {
+            return bt_mcp_bad_chunk()
+        }
+        if end == from.input.len() {
+            break
+        }
+        // A line ends in CR LF, and has no other CR.
+        if end == at || from.input.view_of()[end - 1u64] != '\r' {
+            return bt_mcp_bad_chunk()
+        }
+        for i in at..end - 1u64 {
+            if from.input.view_of()[i] == '\r' {
+                return bt_mcp_bad_chunk()
+            }
+        }
+        from.extra += end + 1u64 - at
+        if from.extra > BT_MCP_CHUNK_EXTRA + from.body.len() * 8u64 {
+            return bt_mcp_bad_chunk()
+        }
+        if from.part == .Trailer {
+            done = end - at == 1u64
+        } else {
+            let .Some(size) = bt_mcp_chunk_size(from.input.view_of()[at..end - 1u64]) else { return bt_mcp_bad_chunk() }
+            if size > BT_MCP_BODY_MAX - from.body.len() {
+                return .Some(.Refuse { reply: bt_mcp_error(413u64, "Request body too large", "too_large") })
+            }
+            from.left = size
+            from.part = if size == 0u64 { .Trailer } else { .Data }
+        }
+        at = end + 1u64
+    }
+    from.input.consume(at)
+    if done { .None } else { .Some(.More) }
+}
+
+/// Judges what has been received. Call it each time `input` grows.
+priv fn bt_mcp_step(mut from: BtMcpIntake, token: str) -> BtMcpStep {
+    if from.head.is_none() {
+        match agent.parse_head(from.input.view_of(), agent.Limits {}) {
+            .Incomplete => return .More,
+            .Refused { response } => {
+                let reply: BtMcpReply = BtMcpReply { status: response.status.to_u64(), headers: [mcp.Header { name: "Content-Type", value: "application/json" }], body: response.body.clone() }
+                return .Refuse { reply: move reply }
+            }
+            .Complete { head } => {
+                if bt_mcp_refusal(head, token) is .Some(reply) {
+                    return .Refuse { reply }
+                }
+                from.input.consume(head.size)
+                from.head = .Some(head.clone())
+            }
+        }
+    }
+    let .Some(head) = from.head else { return .More }
+    let whole: bool = false
+    if head.chunked {
+        match bt_mcp_unchunk(mut from) {
+            .Some(step) => match step {
+                .More => {}
+                _ => return step,
+            },
+            .None => whole = true,
+        }
+    } else {
+        let take: u64 = std.num.min(from.input.len(), head.body_len - from.body.len())
+        from.body.push_bytes(from.input.view_of()[0u64..take])
+        from.input.consume(take)
+        whole = from.body.len() == head.body_len
+    }
+    if !whole {
+        if head.expects_continue && !from.continued && from.body.is_empty() && from.input.is_empty() {
+            from.continued = true
+            return .Continue
+        }
+        return .More
+    }
+    let text: str = try { std.text.from_utf8_slice(from.body.view_of())? } catch {
+        _ => return .Refuse { reply: bt_mcp_error(400u64, "The body is not UTF-8", "bad_request") },
+    }
+    let headers: Vec<mcp.Header> = []
+    for one in head.headers {
+        // The token ends here: nothing after this needs it.
+        if one.name != "authorization" {
+            headers.push(mcp.Header { name: one.name.clone(), value: one.value.clone() })
+        }
+    }
+    .Ask { request: mcp.HttpRequest { method: head.method.clone(), headers: move headers, body: move text } }
+}
+
+priv fn bt_mcp_reason(status: u64) -> str {
+    let table: [(u64, str); 15] = [
+        (200u64, "OK"), (202u64, "Accepted"), (400u64, "Bad Request"), (401u64, "Unauthorized"), (403u64, "Forbidden"),
+        (404u64, "Not Found"), (405u64, "Method Not Allowed"), (408u64, "Request Timeout"), (413u64, "Content Too Large"),
+        (415u64, "Unsupported Media Type"), (417u64, "Expectation Failed"), (431u64, "Request Header Fields Too Large"),
+        (501u64, "Not Implemented"), (503u64, "Service Unavailable"), (505u64, "HTTP Version Not Supported"),
+    ]
+    for i in 0u64..15u64 {
+        if table[i].0 == status {
+            return table[i].1.clone()
+        }
+    }
+    // The phrase is optional, not the space before it.
+    ""
+}
+
+/// The bytes of `reply`. The connection closes after them.
+priv fn bt_mcp_encode(reply: BtMcpReply, date: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("HTTP/1.1 ${reply.status} ${bt_mcp_reason(reply.status)}\r\nDate: $date\r\n")
+    let cached: bool = false
+    for one in reply.headers {
+        out.push_str("${one.name}: ${one.value}\r\n")
+        if one.name == "Cache-Control" { cached = true }
+    }
+    if !cached {
+        out.push_str("Cache-Control: no-store\r\n")
+    }
+    out.push_str("Content-Length: ${reply.body.len()}\r\nConnection: close\r\n\r\n")
+    out.push_str(reply.body)
+    out
+}
+
+@derive(std.Eq, Copy)
+priv enum BtMcpPhase {
+    Free,
+    Reading,
+    /// The app has the request.
+    Waiting,
+    Writing,
+    /// The reply is out: discard what still comes, so that closing does not reset it.
+    Draining,
+}
+
+priv struct BtMcpSlot {
+    phase: BtMcpPhase,
+    conn: u64,
+    intake: BtMcpIntake,
+    output: std.bytes.Bytes,
+    sent: u64,
+    deadline: u64,
+}
+
+priv linear struct BtMcpServer {
+    listener: std.os.Fd,
+    fds: Vec<Option<std.os.Fd>>,
+    slots: Vec<BtMcpSlot>,
+    port: u16,
+    next_conn: u64,
+}
+
+priv fn bt_mcp_slot() -> BtMcpSlot {
+    BtMcpSlot { phase: .Free, conn: 0u64, intake: bt_mcp_intake(), output: std.bytes.Bytes.new(), sent: 0u64, deadline: 0u64 }
+}
+
+priv fn bt_mcp_listen(port: u16) -> std.os.Fd from {} needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+}
+
+/// Listens on 127.0.0.1 at `port`, or at a free one when it is taken.
+priv fn bt_mcp_open(port: u16) -> BtMcpServer needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener: std.os.Fd = try { bt_mcp_listen(port)? } catch {
+        std.sys.IoError { .. } => bt_mcp_listen(0u16)?
+    }
+    let bound: u16 = 0u16
+    try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        bound = std.sys.Net.local_port(listener)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Net.close_quiet(move listener)
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    let slots: Vec<BtMcpSlot> = []
+    for _ in 0u64..BT_MCP_SLOTS {
+        fds.push_linear(.None)
+        slots.push(bt_mcp_slot())
+    }
+    BtMcpServer { listener: move listener, fds: move fds, slots: move slots, port: bound, next_conn: 1u64 }
+}
+
+priv fn bt_mcp_drop(mut server: BtMcpServer, i: u64) needs { std.sys.Net } {
+    let taken = std.mem.replace<Option<std.os.Fd>>(mut server.fds[i], .None)
+    if move taken is .Some(fd) {
+        std.sys.Net.close_quiet(move fd)
+    }
+    server.slots[i] = bt_mcp_slot()
+}
+
+/// A free place, making one of the client that has kept its headers waiting longest.
+priv fn bt_mcp_place(mut server: BtMcpServer) -> Option<u64> needs { std.sys.Net } {
+    let oldest: Option<u64> = .None
+    for i in 0u64..server.slots.len() {
+        if server.slots[i].phase == .Free {
+            return .Some(i)
+        }
+        if server.slots[i].phase == .Reading && server.slots[i].intake.head.is_none() || server.slots[i].phase == .Draining {
+            let older: bool = match oldest {
+                .Some(o) => server.slots[i].conn < server.slots[o].conn,
+                .None => true,
+            }
+            if older { oldest = .Some(i) }
+        }
+    }
+    if oldest is .Some(i) { bt_mcp_drop(mut server, i) }
+    oldest
+}
+
+priv fn bt_mcp_accept(mut server: BtMcpServer, now: u64) needs { std.sys.Net } {
+    // As many as places each turn, so that a flood can't keep the loop here.
+    for _ in 0u64..BT_MCP_SLOTS {
+        let accepted: Option<std.os.Fd> = try { .Some(std.sys.Net.accept_nonblocking(server.listener)?) } catch {
+            std.sys.IoError { .. } => .None
+        }
+        let .Some(fd) = move accepted else { return }
+        match bt_mcp_place(mut server) {
+            .Some(i) => {
+                let before = std.mem.replace<Option<std.os.Fd>>(mut server.fds[i], .Some(move fd))
+                if move before is .Some(old) {
+                    std.sys.Net.close_quiet(move old)
+                }
+                server.slots[i] = bt_mcp_slot()
+                server.slots[i].phase = .Reading
+                server.slots[i].conn = server.next_conn
+                server.slots[i].deadline = now + BT_MCP_HEAD_NS
+                server.next_conn += 1u64
+            }
+            .None => std.sys.Net.close_quiet(move fd),
+        }
+    }
+}
+
+/// Reads one part of what is ready: how much, or `.None` when the client has gone.
+priv fn bt_mcp_receive(mut server: BtMcpServer, i: u64) -> Option<u64> needs { std.sys.Net } {
+    let .Some(fd) = server.fds[i] else { return .None }
+    try {
+        let got: u64 = std.sys.Net.recv_upto(fd, mut server.slots[i].intake.input, BT_MCP_PART)?
+        if got == 0u64 { .None } else { .Some(got) }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock { .Some(0u64) } else { .None },
+    }
+}
+
+priv fn bt_mcp_start(mut server: BtMcpServer, i: u64, reply: BtMcpReply, now: u64) needs { std.sys.Clock } {
+    server.slots[i].output = bt_mcp_encode(reply, agent.http_date(std.sys.Clock.wall()))
+    server.slots[i].intake = bt_mcp_intake()
+    server.slots[i].sent = 0u64
+    server.slots[i].phase = .Writing
+    server.slots[i].deadline = now + BT_MCP_BODY_NS
+}
+
+/// Sends what the socket takes. `false` when the client has gone.
+priv fn bt_mcp_flush(mut server: BtMcpServer, i: u64, now: u64) -> bool needs { std.sys.Net } {
+    let .Some(fd) = server.fds[i] else { return false }
+    try {
+        for _ in 0u64..BT_MCP_PARTS {
+            if server.slots[i].sent == server.slots[i].output.len() {
+                break
+            }
+            server.slots[i].sent += std.sys.Net.send_from(fd, server.slots[i].output, server.slots[i].sent)?
+            server.slots[i].deadline = now + BT_MCP_BODY_NS
+        }
+        if server.slots[i].sent == server.slots[i].output.len() {
+            std.sys.Net.shutdown_write(fd)?
+            server.slots[i].phase = .Draining
+            server.slots[i].deadline = now + BT_MCP_DRAIN_NS
+            server.slots[i].output = std.bytes.Bytes.new()
+        }
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => kind is .WouldBlock
+    }
+}
+
+/// Receives and judges what is ready in place `i`: the request once it is whole.
+priv fn bt_mcp_read(mut server: BtMcpServer, i: u64, token: str, now: u64) -> Option<mcp.HttpRequest> needs { std.sys.Net, std.sys.Clock } {
+    for _ in 0u64..BT_MCP_PARTS {
+        let .Some(got) = bt_mcp_receive(mut server, i) else {
+            bt_mcp_drop(mut server, i)
+            return .None
+        }
+        if got == 0u64 {
+            return .None
+        }
+        let headless: bool = server.slots[i].intake.head.is_none()
+        match bt_mcp_step(mut server.slots[i].intake, token) {
+            .More => {}
+            .Continue => {
+                let note = std.bytes.Bytes.new()
+                note.push_str(agent.CONTINUE)
+                // A few bytes, the first on this connection: they fit in its buffer.
+                let told: bool = match server.fds[i] {
+                    .Some(fd) => try { std.sys.Net.send_from(fd, note, 0u64)? == note.len() } catch { std.sys.IoError { .. } => false },
+                    .None => false,
+                }
+                if !told {
+                    bt_mcp_drop(mut server, i)
+                    return .None
+                }
+            }
+            .Refuse { reply } => {
+                bt_mcp_start(mut server, i, reply, now)
+                return .None
+            }
+            .Ask { request } => {
+                server.slots[i].phase = .Waiting
+                server.slots[i].intake = bt_mcp_intake()
+                return .Some(request)
+            }
+        }
+        if headless && server.slots[i].intake.head.is_some() {
+            server.slots[i].deadline = now + BT_MCP_BODY_NS
+        }
+    }
+    .None
+}
+
+/// Accepts, reads and writes what is ready, and returns the requests for the app. The refused
+/// are answered here.
+priv fn bt_mcp_poll(mut server: BtMcpServer, token: str) -> Vec<BtMcpAsk> needs { std.sys.Net, std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    bt_mcp_accept(mut server, now)
+    let out: Vec<BtMcpAsk> = []
+    for i in 0u64..server.slots.len() {
+        let phase: BtMcpPhase = server.slots[i].phase
+        if phase == .Free {
+            continue
+        }
+        if phase == .Waiting || phase == .Draining {
+            // Nothing more is expected; notice when the client hangs up.
+            let gone: bool = bt_mcp_receive(mut server, i).is_none()
+            server.slots[i].intake.input.clear()
+            if gone || (phase == .Draining && now >= server.slots[i].deadline) {
+                bt_mcp_drop(mut server, i)
+            }
+            continue
+        }
+        if phase == .Reading {
+            if bt_mcp_read(mut server, i, token, now) is .Some(request) {
+                out.push(BtMcpAsk { conn: server.slots[i].conn, request })
+                continue
+            }
+            if server.slots[i].phase == .Reading && now >= server.slots[i].deadline {
+                bt_mcp_start(mut server, i, bt_mcp_error(408u64, "The request took too long", "timeout"), now)
+            }
+        }
+        if server.slots[i].phase == .Writing && (now >= server.slots[i].deadline || !bt_mcp_flush(mut server, i, now)) {
+            bt_mcp_drop(mut server, i)
+        }
+    }
+    out
+}
+
+/// Whether the client of `conn` still waits for its answer.
+priv fn bt_mcp_waits(server: BtMcpServer, conn: u64) -> bool {
+    for i in 0u64..server.slots.len() {
+        if server.slots[i].phase == .Waiting && server.slots[i].conn == conn {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether some client is being served, so the loop should come back soon.
+priv fn bt_mcp_busy(server: BtMcpServer) -> bool {
+    for i in 0u64..server.slots.len() {
+        if server.slots[i].phase == .Reading && server.slots[i].intake.head.is_some() || server.slots[i].phase == .Writing || server.slots[i].phase == .Waiting {
+            return true
+        }
+    }
+    false
+}
+
+/// Answers `conn`. One already answered or gone is ignored.
+priv fn bt_mcp_reply(mut server: BtMcpServer, conn: u64, reply: BtMcpReply) needs { std.sys.Net, std.sys.Clock } {
+    for i in 0u64..server.slots.len() {
+        if server.slots[i].phase == .Waiting && server.slots[i].conn == conn {
+            let now: u64 = std.sys.Clock.now()
+            bt_mcp_start(mut server, i, reply, now)
+            if !bt_mcp_flush(mut server, i, now) {
+                bt_mcp_drop(mut server, i)
+            }
+            return
+        }
+    }
+}
+
+priv fn bt_mcp_close(move server: BtMcpServer) needs { std.sys.Net } {
+    let BtMcpServer { listener, fds, slots: _, port: _, next_conn: _ } = move server
+    std.sys.Net.close_quiet(move listener)
+    fds.drain_with({ move slot =>
+        if move slot is .Some(fd) {
+            std.sys.Net.close_quiet(move fd)
+        }
+    })
+}

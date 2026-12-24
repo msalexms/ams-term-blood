@@ -45,6 +45,7 @@ Package {
         Batch { name: "browser", include: ["apps/amsterm/browser.blood", "apps/amsterm/transfers.blood", "apps/amsterm/remote_edit.blood", "apps/amsterm/local.blood"] }
         Batch { name: "store", include: ["apps/amsterm/store.blood"] }
         Batch { name: "worker", include: ["apps/amsterm/worker.blood"] }
+        Batch { name: "mcp", include: ["apps/amsterm/mcp_http.blood"] }
         Batch { name: "amsterm", marks: [.Leaf], include: ["apps/amsterm/main.blood", "apps/amsterm/agent_host.blood", "apps/amsterm/forms.blood", "apps/amsterm/output_files.blood", "apps/amsterm/broadcast.blood", "apps/amsterm/saved_tabs.blood", "apps/amsterm/shortcuts_host.blood"] }
         Batch { name: "tests", marks: [.Test, .Leaf], include: ["apps/amsterm/*_tests.blood"] }
     ]

@@ -1,0 +1,243 @@
+namespace amsterm
+
+priv const BT_T_GOOD: str = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7878\r\nAuthorization: Bearer secret\r\nContent-Type: application/json\r\n"
+
+/// What the server says to `text` when it arrives at once: a status, `ask:BODY`, or `more`.
+priv fn bt_t_say(step: BtMcpStep) -> str {
+    match step {
+        .More => "more",
+        .Continue => "continue",
+        .Refuse { reply } => "${reply.status}",
+        .Ask { request } => "ask:${request.body}",
+    }
+}
+
+priv fn bt_t_feed(text: str) -> str {
+    let intake: BtMcpIntake = bt_mcp_intake()
+    intake.input.push_str(text)
+    bt_t_say(bt_mcp_step(mut intake, "secret"))
+}
+
+/// The same one byte at a time, as the slowest client would send it.
+priv fn bt_t_drip(text: str) -> str {
+    let intake: BtMcpIntake = bt_mcp_intake()
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    for b in bytes {
+        intake.input.push_byte(b)
+        let said: str = bt_t_say(bt_mcp_step(mut intake, "secret"))
+        if said != "more" { return said }
+    }
+    "more"
+}
+
+priv fn bt_t_head(line: str, host: str, more: str) -> str {
+    bt_t_feed("$line HTTP/1.1\r\nHost: $host\r\n${more}\r\n")
+}
+
+test "mcp: a whole request reaches the app, however it is cut" {
+    let text: str = "${BT_T_GOOD}Content-Length: 5\r\n\r\nhello"
+    assert bt_t_feed(text) == "ask:hello"
+    assert bt_t_drip(text) == "ask:hello"
+    assert bt_t_feed("${BT_T_GOOD}Content-Length: 5\r\n\r\nhel") == "more"
+    // What follows the body is not part of it.
+    assert bt_t_feed("${text}POST /x") == "ask:hello"
+}
+
+test "mcp: the token is needed, whole, and never goes on to the app" {
+    let type_: str = "Content-Type: application/json\r\nContent-Length: 0\r\n"
+    assert bt_t_head("POST /mcp", "127.0.0.1", type_) == "401"
+    for bad in ["Bearer secre", "Bearer secrets", "Bearer Secret", "Bearer", "Bearer ", "Basic secret", "secret", ""] {
+        assert bt_t_head("POST /mcp", "127.0.0.1", "Authorization: $bad\r\n$type_") == "401"
+    }
+    assert bt_t_head("POST /mcp", "127.0.0.1", "Authorization: Bearer secret\r\nAuthorization: Bearer secret\r\n$type_") == "400"
+    // The scheme has no case (RFC 9110, section 11.1).
+    assert bt_t_head("POST /mcp", "127.0.0.1", "authorization: bearer  secret \r\n$type_") == "ask:"
+    // Nobody gets in while there is no token.
+    let intake: BtMcpIntake = bt_mcp_intake()
+    intake.input.push_str("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \r\n$type_\r\n")
+    assert bt_t_say(bt_mcp_step(mut intake, "")) == "401"
+    let good: BtMcpIntake = bt_mcp_intake()
+    good.input.push_str("${BT_T_GOOD}Content-Length: 0\r\n\r\n")
+    let BtMcpStep.Ask { request } = bt_mcp_step(mut good, "secret") else { assert false; return }
+    for one in request.headers {
+        assert one.name != "authorization"
+    }
+}
+
+test "mcp: a 401 asks for the bearer token as RFC 6750 says" {
+    let none: str = std.text.from_utf8_lossy(bt_mcp_encode(bt_mcp_unauthorized(false), "D").view_of())
+    assert none.starts_with("HTTP/1.1 401 Unauthorized\r\nDate: D\r\n")
+    assert none.contains("\r\nWWW-Authenticate: Bearer realm=\"ams-term\"\r\n")
+    let wrong: str = std.text.from_utf8_lossy(bt_mcp_encode(bt_mcp_unauthorized(true), "D").view_of())
+    assert wrong.contains("\r\nWWW-Authenticate: Bearer realm=\"ams-term\", error=\"invalid_token\"\r\n")
+}
+
+test "mcp: only loopback hosts, and no web page" {
+    let rest: str = "Authorization: Bearer secret\r\nContent-Type: application/json\r\nContent-Length: 0\r\n"
+    for good in ["127.0.0.1", "127.0.0.1:7878", "localhost:1", "[::1]:80", "LOCALHOST"] {
+        assert bt_t_head("POST /mcp", good, rest) == "ask:"
+    }
+    for bad in ["evil.example", "127.0.0.1.evil.example", "localhost.evil.example:7878", "192.168.1.2", "0.0.0.0", ""] {
+        assert bt_t_head("POST /mcp", bad, rest) == "403"
+    }
+    for origin in ["https://evil.example", "http://localhost:7878", "null"] {
+        assert bt_t_head("POST /mcp", "localhost", "Origin: $origin\r\n$rest") == "403"
+        assert bt_t_head("OPTIONS /mcp", "localhost", "Origin: $origin\r\n") == "403"
+    }
+    // The host written in the target counts too, and HTTP/1.0 without one is not trusted.
+    assert bt_t_feed("POST http://evil.example/mcp HTTP/1.1\r\nHost: localhost\r\n$rest\r\n") == "403"
+    assert bt_t_feed("POST /mcp HTTP/1.0\r\n$rest\r\n") == "403"
+}
+
+test "mcp: the path, the method and the type of the body" {
+    let token: str = "Authorization: Bearer secret\r\n"
+    let type_: str = "Content-Type: application/json\r\n"
+    assert bt_t_head("POST /", "localhost", "$token$type_") == "404"
+    assert bt_t_head("POST /mcp/", "localhost", "$token$type_") == "404"
+    assert bt_t_head("POST /mcp", "localhost", "$token$type_") == "ask:"
+    for method in ["GET", "DELETE", "HEAD", "PUT"] {
+        assert bt_t_head("$method /mcp", "localhost", token) == "405"
+    }
+    assert bt_t_head("POST /mcp", "localhost", token) == "415"
+    assert bt_t_head("POST /mcp", "localhost", "${token}Content-Type: text/plain\r\n") == "415"
+    assert bt_t_head("POST /mcp", "localhost", "${token}Content-Type: Application/JSON; charset=utf-8\r\n") == "ask:"
+    assert bt_t_head("POST /mcp", "localhost", "$token${type_}Content-Encoding: gzip\r\n") == "415"
+    // Without the token the path is not told.
+    assert bt_t_head("GET /secret", "localhost", "") == "401"
+}
+
+test "mcp: broken requests are refused" {
+    assert bt_t_feed("hello\r\n\r\n") == "400"
+    assert bt_t_feed("POST /mcp HTTP/2.0\r\nHost: localhost\r\n\r\n") == "505"
+    assert bt_t_feed("POST /mcp HTTP/1.1\r\n\r\n") == "400"
+    assert bt_t_feed("POST /mcp HTTP/1.1\r\nHost: localhost\r\nHost: localhost\r\n\r\n") == "400"
+    assert bt_t_feed("${BT_T_GOOD}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n") == "400"
+    assert bt_t_feed("${BT_T_GOOD}Content-Length: -1\r\n\r\n") == "400"
+    assert bt_t_feed("${BT_T_GOOD}Transfer-Encoding: gzip\r\n\r\n") == "501"
+    let intake: BtMcpIntake = bt_mcp_intake()
+    intake.input.push_str("${BT_T_GOOD}Content-Length: 2\r\n\r\n")
+    intake.input.push_byte(255u8)
+    intake.input.push_byte(254u8)
+    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "400"
+}
+
+test "mcp: heads and bodies have a limit" {
+    assert bt_t_feed("${BT_T_GOOD}Content-Length: 4194304\r\n\r\n") == "more"
+    assert bt_t_feed("${BT_T_GOOD}Content-Length: 4194305\r\n\r\n") == "413"
+    assert bt_t_feed("${BT_T_GOOD}Content-Length: 99999999999999999999999\r\n\r\n") == "413"
+    let long: str = "a"
+    while long.len() < 20000u64 { long = "$long$long" }
+    assert bt_t_feed("${BT_T_GOOD}X-Long: $long\r\n\r\n") == "431"
+    assert bt_t_feed("${BT_T_GOOD}X-Long: $long") == "431"
+}
+
+test "mcp: chunked bodies" {
+    let head: str = "${BT_T_GOOD}Transfer-Encoding: chunked\r\n\r\n"
+    for good in ["5\r\nhello\r\n0\r\n\r\n", "2\r\nhe\r\n03 ; a=\"b\"\r\nllo\r\n0;x\r\nTrailer: 1\r\n\r\n"] {
+        assert bt_t_feed("$head$good") == "ask:hello"
+        assert bt_t_drip("$head$good") == "ask:hello"
+    }
+    assert bt_t_feed("${head}0\r\n\r\n") == "ask:"
+    assert bt_t_feed("${head}5\r\nhel") == "more"
+    for bad in ["x\r\n", "\r\n", "5\nhello", "5\r\nhelloXX", "-1\r\n", "5 5\r\n", "0x5\r\n", "5\rA\r\n"] {
+        assert bt_t_feed("$head$bad") == "400"
+    }
+    assert bt_t_feed("${head}400001\r\n") == "413"
+    assert bt_t_feed("${head}ffffffffffffffffffffffffffff\r\n") == "413"
+    // Several that together are too many.
+    assert bt_t_feed("${head}1\r\na\r\n400000\r\n") == "413"
+    // A size line or trailers without end.
+    let long: str = ";"
+    while long.len() < 5000u64 { long = "$long$long" }
+    assert bt_t_feed("${head}1$long") == "400"
+    let trailers: str = "0\r\n"
+    for _ in 0u64..3000u64 { trailers.push("a: b\r\n") }
+    assert bt_t_feed("$head$trailers") == "400"
+}
+
+test "mcp: the client is told once to send the body" {
+    let intake: BtMcpIntake = bt_mcp_intake()
+    intake.input.push_str("${BT_T_GOOD}Expect: 100-continue\r\nContent-Length: 2\r\n\r\n")
+    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "continue"
+    intake.input.push_str("h")
+    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "more"
+    intake.input.push_str("i")
+    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "ask:hi"
+    // Not to one that is refused.
+    assert bt_t_feed("POST /mcp HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n") == "401"
+}
+
+test "mcp: replies carry their length and close" {
+    let made = BtMcpReply { status: 200u64, headers: [mcp.Header { name: "Content-Type", value: "application/json" }], body: "{\"a\":\"\u{e9}\"}" }
+    let text: str = std.text.from_utf8_lossy(bt_mcp_encode(made, "Sun, 06 Nov 1994 08:49:37 GMT").view_of())
+    assert text == "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{\"a\":\"\u{e9}\"}"
+}
+
+priv fn bt_t_dial(port: u16, text: str) -> std.os.Fd from {} needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    try {
+        std.sys.Net.send(fd, std.bytes.of_str(text).view_of())?
+        std.sys.Net.set_nonblocking(fd, true)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Net.close_quiet(move fd)
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    fd
+}
+
+/// Polls until the server closes `client` or two seconds go by, echoing each body back.
+priv fn bt_t_serve(mut server: BtMcpServer, client: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+    let data = std.bytes.Bytes.new()
+    for _ in 0u64..2000u64 {
+        for one in bt_mcp_poll(mut server, "secret") {
+            bt_mcp_reply(mut server, one.conn, BtMcpReply { status: 200u64, headers: [], body: "got ${one.request.body}" })
+            // A second answer is ignored.
+            bt_mcp_reply(mut server, one.conn, BtMcpReply { status: 500u64, headers: [], body: "" })
+        }
+        let open: bool = try { std.sys.Net.recv_upto(client, mut data, 65536u64)? > 0u64 } catch { std.sys.IoError { kind, .. } => kind is .WouldBlock }
+        if !open { break }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    std.text.from_utf8_lossy(data.view_of())
+}
+
+priv fn bt_t_sockets(mut server: BtMcpServer) -> Vec<str> needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    // More clients that never finish than places there are, then a good one.
+    let slow = Vec.new_linear<std.os.Fd>()
+    defer slow.drain_with({ move fd => std.sys.Net.close_quiet(move fd) })
+    for _ in 0u64..BT_MCP_SLOTS + 6u64 {
+        let fd = bt_t_dial(server.port, "POST /mcp HT")?
+        slow.push_linear(move fd)
+        let _ = bt_mcp_poll(mut server, "secret")
+    }
+    let good = bt_t_dial(server.port, "${BT_T_GOOD}Content-Length: 5\r\n\r\nhello")?
+    defer std.sys.Net.close_quiet(move good)
+    out.push(bt_t_serve(mut server, good))
+    // Refused with most of its body still to come: it gets the answer all the same.
+    let wrong = bt_t_dial(server.port, "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4000000\r\n\r\nxxxx")?
+    defer std.sys.Net.close_quiet(move wrong)
+    out.push(bt_t_serve(mut server, wrong))
+    out
+}
+
+test "mcp: slow clients do not keep the good ones out" {
+    provide { std.sys.Host } {
+        let server: BtMcpServer = try { bt_mcp_open(0u16)? } catch { _ => { assert false; return } }
+        let said: Vec<str> = try { bt_t_sockets(mut server)? } catch { _ => [] }
+        let another: bool = try {
+            // A port that is taken is not a reason to stay closed.
+            let second: BtMcpServer = bt_mcp_open(server.port)?
+            let free: bool = second.port != server.port && second.port != 0u16
+            bt_mcp_close(move second)
+            free
+        } catch { _ => false }
+        bt_mcp_close(move server)
+        assert said.len() == 2u64
+        assert said[0u64].starts_with("HTTP/1.1 200 OK\r\n") && said[0u64].ends_with("\r\n\r\ngot hello")
+        assert said[1u64].starts_with("HTTP/1.1 401 Unauthorized\r\n")
+        assert another
+    }
+}

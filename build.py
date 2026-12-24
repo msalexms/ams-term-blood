@@ -10,7 +10,7 @@
 It needs a checkout of Blood 0.0.19 with its `blood` program (BLOOD_PORT_ROOT/blood, by default
 ~/blood-port/blood) and the library repositories (BLOOD_LIBS, by default ../../blood-libs).
 
-The app is built in a small workspace, BLOOD_PORT_ROOT/mini, with copies of the app, its libraries
+The app is built in a small workspace, BLOOD_PORT_ROOT/mini (or BLOOD_MINI), with copies of the app, its libraries
 and the packages of Blood that they use. Blood refuses its own UI packages' C sources in an
 external dependency on Windows, and its whole repository takes a minute more to read.
 """
@@ -145,7 +145,7 @@ def main():
     options.add_argument("--only", help="one program, such as ams-term-ssh")
     mine, rest = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
     args = options.parse_args(mine)
-    workspace = os.path.join(ROOT, "mini")
+    workspace = os.environ.get("BLOOD_MINI") or os.path.join(ROOT, "mini")
     os.makedirs(workspace, exist_ok=True)
     changed = lay_out(workspace)
     env = environment()
