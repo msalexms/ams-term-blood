@@ -1,0 +1,48 @@
+/// How busy the server is: a small program of its own shell says it every few seconds on another
+/// channel of the same connection, and it is left in a file for ams-term's window.
+namespace amstermssh
+
+/// Ends by itself where there is no `/proc`. A line with a dot ends each account.
+priv const LOAD_COMMAND: str = "[ -r /proc/loadavg ] || exit 0; while :; do awk 'NR==1{print \"L\",$1}' /proc/loadavg; awk '/^(MemTotal|MemAvailable|MemFree):/{print $1,$2}' /proc/meminfo; awk '{print \"U\",$1}' /proc/uptime; df -P / 2>/dev/null | awk 'NR==2{print \"D\",$5}'; echo .; sleep 5; done"
+/// More than this without a dot isn't an account.
+priv const LOAD_MOST: u64 = 4096
+
+/// Asks for it, once the terminal is open. A server that refuses only leaves it unknown.
+fn Run.watch_load(mut r: Run) needs { std.sys.Random } fails { ssh.SshError } {
+    if r.load_file.is_empty() { return }
+    let last: u64 = r.route.last()
+    let id: u32 = r.route.clients[last].open_session()?
+    r.route.clients[last].exec(id, LOAD_COMMAND)?
+    r.route.clients[last].finish(id)?
+    r.load_channel = .Some(id)
+}
+
+/// Whether `event` was of that channel, and then it is done with.
+fn Run.load_event(mut r: Run, event: ssh.Event) -> bool needs { std.sys.Fs } {
+    let .Some(mine) = r.load_channel else { return false }
+    match event {
+        .Data { channel, bytes } => {
+            if channel != mine { return false }
+            r.load.push_bytes(bytes.view_of())
+            let text: str = std.text.from_utf8_lossy(r.load.view_of())
+            if text.ends_with("\n.\n") {
+                let _ = try {
+                    std.sys.Fs.write("${r.load_file}.tmp", std.bytes.of_str(text))?
+                    std.sys.Fs.rename("${r.load_file}.tmp", r.load_file)?
+                    true
+                } catch { _ => false }
+                r.load.clear()
+            } else if r.load.len() > LOAD_MOST {
+                r.load.clear()
+            }
+            true
+        },
+        .Closed { channel } | .OpenRefused { channel, .. } => {
+            if channel != mine { return false }
+            r.load_channel = .None
+            true
+        },
+        .Opened { channel } | .ErrorData { channel, .. } | .Accepted { channel, .. } | .Refused { channel, .. } | .ExitStatus { channel, .. } | .ExitSignal { channel, .. } | .Eof { channel } => channel == mine,
+        _ => false,
+    }
+}

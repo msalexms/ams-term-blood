@@ -1804,6 +1804,8 @@ priv struct BtApp {
     tests: Vec<BtTest> = [],
     /// The program that lists the distributions of WSL while it runs, and what it says.
     distros: Vec<sftp.Process> = [],
+    /// When to look at the load of the servers next.
+    load_ns: u64 = 0u64,
     distros_said: std.bytes.Bytes = std.bytes.Bytes.new(),
     /// The terminals being recorded.
     recordings: Vec<BtRecording> = [],
@@ -4939,6 +4941,11 @@ priv fn bt_handle_msg(
             bt_persist_field(mut app, win_id, "notify_long_commands", raw, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
+        .ToggleServerLoad => {
+            app.cfg.server_load = !app.cfg.server_load
+            app.load_ns = 0u64
+            bt_persist_field(mut app, win_id, "server_load", if app.cfg.server_load { "true" } else { "false" }, false, now_ns)
+        }
         .ToggleRestoreTabs => {
             app.cfg.restore_tabs = !app.cfg.restore_tabs
             let raw: str = if app.cfg.restore_tabs { "true" } else { "false" }
@@ -6709,6 +6716,7 @@ priv fn bt_run_headless_demo(
                 app.wins[wi].model.side_titles = ["New Tab: PowerShell", "SSH: Web server", "SSH: Lab one", "SSH: Lab two"]
                 app.wins[wi].model.side_folders = ["", "Lab", "Lab"]
                 app.wins[wi].model.side_colors = [5i64, 0i64, 4i64]
+                app.wins[wi].model.load_text = "Load 0.42 · RAM 37% · Disk 71%"
                 app.wins[wi].model.panel_title = "Web server"
                 app.wins[wi].model.panel_head = BtFilesHead { path: "/home/demo", back: true, starred: true }
                 app.wins[wi].model.panel_rows = [
@@ -6877,6 +6885,7 @@ priv fn bt_run_app_inner(
         bt_workspace_turn(mut app, post_ns)
         bt_test_turn(mut app, post_ns)
         bt_distros_turn(mut app)
+        bt_load_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
         if !app.open_outside.is_empty() {
@@ -7556,7 +7565,7 @@ priv fn bt_ssh_target(session: sessions.Session, program: str) -> Option<winshel
         id: "ssh:${session.id}",
         label: session.name.clone(),
         program: program.clone(),
-        args: ["shell", session.id.clone(), "--ask", bt_ask_dir()],
+        args: ["shell", session.id.clone(), "--ask", bt_ask_dir(), "--load", bt_load_file(session.id)],
     })
 }
 

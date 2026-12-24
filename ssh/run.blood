@@ -43,6 +43,10 @@ struct Run {
     terminal: bool
     /// What to run, for `Command`.
     command: str
+    /// Where to leave how busy the server is, or nothing, and the channel that says it.
+    load_file: str
+    load_channel: Option<u32>
+    load: std.bytes.Bytes
     /// Where questions are left for ams-term's window, or nothing.
     ask_dir: str
     cols: u32
@@ -114,6 +118,9 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
         typed: std.bytes.Bytes.new()
         terminal
         command: ""
+        load_file: ""
+        load_channel: .None
+        load: std.bytes.Bytes.new()
         ask_dir: ask_dir.clone()
         cols: cols.to_u32()
         rows: rows.to_u32()
@@ -324,6 +331,7 @@ priv fn Run.finish(mut r: Run, code: u8) needs { std.sys.Random } fails { ssh.Ss
 
 priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sys.Random, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.os.Libc } fails { ssh.SshError } {
     if !r.ready { r.pinged = std.sys.Clock.now() }
+    if hop == r.route.last() && r.load_event(event) { return }
     match event {
         .HostKey { key } => r.check_key(hop, key)?,
         .Ready => {
@@ -416,6 +424,7 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
             let command = r.plan.session.startup_command.trim()
             if !command.is_empty() { r.route.clients[last].send(id, std.bytes.of_str("$command\n"))? }
             r.channel = .Some(id)
+            r.watch_load()?
         },
     }
 }

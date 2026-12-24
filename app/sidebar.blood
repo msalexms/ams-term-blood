@@ -146,7 +146,7 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
     })
     let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 12.0)
     let rows: Vec<BtSideRow> = bt_side_rows(m.side_titles.view_of(), m.side_folders.view_of())
-    let fits: u64 = (std.f32.max(0.0, height - 16.0) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
+    let fits: u64 = (std.f32.max(0.0, height - 16.0 - if m.load_text.is_empty() { 0.0 } else { BT_SIDE_ROW_PT + 2.0 }) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
     v.col("bt_sidebar", ui.Box { style: panel_st, w: .Fixed { pt: width }, h: .Fill, gap: 2.0 }) { mut v =>
         for n in m.side_scroll..rows.len() {
             if n - m.side_scroll >= fits {
@@ -173,6 +173,16 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
                     }
                 }
             }
+        }
+        if !m.load_text.is_empty() {
+            let foot_st: ui.StyleId = v.style(ui.Style {
+                color: .Some(if m.load_warn { bt_rgb(0xF08A24u32) } else { ch_fg(pal, 0.55) }),
+                font: ui.Font.sized(10.0, ui.FACE_REGULAR),
+                pad: ui.Insets.xy(6.0, 0.0),
+                text_trim: .Cap,
+            })
+            v.spacer("foot_gap", .Fill, .Fill)
+            v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v => v.text("load", m.load_text, foot_st) }
         }
     }
 }

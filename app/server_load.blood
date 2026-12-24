@@ -1,0 +1,103 @@
+/// How busy the server of the terminal in front is, at the foot of the sidebar. `ams-term-ssh`
+/// asks the server over the connection of the terminal and leaves the answer in a file.
+namespace amsterm
+
+/// How often the file is looked at, and how old it can be.
+priv const BT_LOAD_NS: u64 = 2_000_000_000u64
+priv const BT_LOAD_OLD_NS: i64 = 16_000_000_000i64
+
+@derive(Eq, Show)
+priv struct BtServerLoad {
+    /// Hundredths.
+    load: u64
+    memory: u64
+    disk: u64
+}
+
+/// `12.34` in hundredths.
+priv fn bt_hundredths(text: str) -> Option<u64> {
+    let n: u64 = 0u64
+    let after: u64 = 0u64
+    let dot: bool = false
+    if text.is_empty() || text.len() > 12u64 { return .None }
+    for i in 0u64..text.len() {
+        let b: u8 = text.byte(i)
+        if b == '.' && !dot { dot = true; continue }
+        if b < '0' || b > '9' { return .None }
+        if dot && after == 2u64 { continue }
+        n = n * 10u64 + (b - '0').to_u64()
+        if dot { after += 1u64 }
+    }
+    while after < 2u64 { n = n * 10u64; after += 1u64 }
+    .Some(n)
+}
+
+/// What the server said, or nothing if something is missing.
+priv fn bt_load_read(text: str) -> Option<BtServerLoad> {
+    let load: Option<u64> = .None
+    let total: u64 = 0u64
+    let free: Option<u64> = .None
+    let disk: u64 = 0u64
+    for line in text.split("\n") {
+        let gap: u64 = try { line.find(" ")? } catch { _ => continue }
+        let value: str = line[gap + 1u64..line.len()].trim().clone()
+        match line[0u64..gap].clone() {
+            "L" => load = bt_hundredths(value),
+            "MemTotal:" => total = (bt_hundredths(value) ?? 0u64) / 100u64,
+            "MemAvailable:" => free = bt_hundredths(value),
+            // Old kernels don't say what is available.
+            "MemFree:" => if free is .None { free = bt_hundredths(value) },
+            "D" => disk = (bt_hundredths(value.replace("%", "")) ?? 0u64) / 100u64,
+            _ => {},
+        }
+    }
+    let .Some(busy) = load else { return .None }
+    if total == 0u64 { return .None }
+    let left: u64 = std.num.min((free ?? 0u64) / 100u64, total)
+    .Some(BtServerLoad { load: busy, memory: (total - left) * 100u64 / total, disk: std.num.min(disk, 100u64) })
+}
+
+priv fn bt_load_text(l: BtServerLoad) -> str { "Load ${l.load / 100u64}.${bt_pad2(l.load % 100u64)} · RAM ${l.memory}% · Disk ${l.disk}%" }
+
+/// Where the client of the session `id` leaves it.
+priv fn bt_load_file(id: str) -> str needs { std.sys.Env } {
+    let name = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(id) { name.push_byte(if std.text.is_ascii_alnum(b) || b == '-' || b == '_' { b } else { '_' }) }
+    bt_under(bt_ask_dir(), "load-${std.text.from_utf8_lossy(name.view_of())}.txt")
+}
+
+/// Brings the foot of every sidebar up to date.
+priv fn bt_load_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if now_ns < app.load_ns { return }
+    app.load_ns = now_ns + BT_LOAD_NS
+    for wi in 0u64..app.wins.len() {
+        let text: str = ""
+        let warn: bool = false
+        if app.cfg.server_load { if bt_front_session(app.wins[wi].model) is .Some(id) {
+            let file: str = bt_load_file(id)
+            let said: str = try {
+                let written: i64 = std.sys.Fs.stat(file)?.modified.ns
+                let wall: i64 = std.time.wall_ns()
+                if wall - written < BT_LOAD_OLD_NS { std.sys.Fs.read_text(file)? } else { "" }
+            } catch { _ => "" }
+            if bt_load_read(said) is .Some(l) {
+                text = bt_load_text(l)
+                warn = l.memory >= 85u64 || l.disk >= 90u64
+            }
+        } }
+        if app.wins[wi].model.load_text != text {
+            app.wins[wi].model.load_text = text
+            app.wins[wi].model.load_warn = warn
+            app.wins[wi].model.dirty = true
+        }
+    }
+}
+
+/// The id of the saved session that the terminal in front runs, if it runs.
+priv fn bt_front_session(m: BtWinModel) -> Option<str> {
+    let .Some(pid) = ly_active_pane(m.ws) else { return .None }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return .None }
+    if !m.panes[pi].running || m.panes[pi].program != "ssh" { return .None }
+    let .Some(shell) = m.panes[pi].launch else { return .None }
+    if shell.id.starts_with("ssh:") { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None }
+}

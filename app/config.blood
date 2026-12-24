@@ -48,6 +48,8 @@ priv struct BtConfig {
     bell_visual: bool = true,
     bell_haptic: bool = true,
     notify_long_commands: bool = true,
+    /// How busy the server is, at the foot of the sidebar.
+    server_load: bool = true,
     /// Opens the tabs of the last time.
     restore_tabs: bool = true,
     auto_reconnect: bool = true,
@@ -308,6 +310,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "restore_tabs" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.restore_tabs = v
+        },
+        "server_load" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.server_load = v
         },
         "notify_long_commands" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.notify_long_commands = v
@@ -840,6 +845,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "bell_visual", cfg.bell_visual)
     cfg_push_kv_bool(mut out, "bell_haptic", cfg.bell_haptic)
     cfg_push_kv_bool(mut out, "notify_long_commands", cfg.notify_long_commands)
+    cfg_push_kv_bool(mut out, "server_load", cfg.server_load)
     cfg_push_kv_bool(mut out, "restore_tabs", cfg.restore_tabs)
     cfg_push_kv_bool(mut out, "auto_reconnect", cfg.auto_reconnect)
     cfg_push_kv_str(mut out, "backdrop", cfg.backdrop)
