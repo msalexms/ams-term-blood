@@ -50,6 +50,7 @@ struct Run {
     code: u8
     forward: Option<tunnel.Forward>
     visitors: Vec<Visitor>
+    agents: Vec<AgentTalk>
     pinged: u64
     unanswered: u64
 }
@@ -118,6 +119,7 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
         code: 0
         forward: forward.clone()
         visitors: Vec.new<Visitor>()
+        agents: Vec.new<AgentTalk>()
         pinged: 0
         unanswered: 0
     }
@@ -125,7 +127,7 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
 
 /// Everything after connecting. Gives the exit status.
 fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.Poller, keys: std.sync.Channel<Vec<u8>>, screen: console.Console) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, console.ConsoleSys, credentials.WinCredSys }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, console.ConsoleSys, std.os.Libc, credentials.WinCredSys }
     fails { ssh.SshError } {
     let events = Vec.new<std.sys.PollEvent>()
     let input = std.bytes.Bytes.new()
@@ -266,6 +268,8 @@ priv fn Run.key_bytes(mut r: Run, bytes: [u8]) needs { std.sys.Random, std.sys.S
         return
     }
     let seen: bool = r.typing_is_seen()
+    // Together: half a character can't be written.
+    let echo = std.bytes.Bytes.new()
     for b in bytes {
         if b == 3 {
             tell("")
@@ -273,7 +277,7 @@ priv fn Run.key_bytes(mut r: Run, bytes: [u8]) needs { std.sys.Random, std.sys.S
             return
         }
         if b == 13 || b == 10 {
-            tell("")
+            tell(std.text.from_utf8_lossy(echo.view_of()))
             let line = std.text.from_utf8_lossy(r.typed.view_of())
             r.typed.zeroize()
             r.typed.clear()
@@ -288,13 +292,14 @@ priv fn Run.key_bytes(mut r: Run, bytes: [u8]) needs { std.sys.Random, std.sys.S
                 n -= 1
                 while n > 0 && r.typed.byte(n) & 0xC0 == 0x80 { n -= 1 }
                 r.typed.truncate(n)
-                if seen { show("\u{8} \u{8}") }
+                if seen { echo.push_bytes(std.bytes.of_str("\u{8} \u{8}")) }
             }
         } else if b >= 32 {
             r.typed.push_byte(b)
-            if seen { show(std.text.from_utf8_lossy([b])) }
+            if seen { echo.push_byte(b) }
         }
     }
+    if echo.len() > 0 { show(std.text.from_utf8_lossy(echo.view_of())) }
 }
 
 priv fn Run.typing_is_seen(r: Run) -> bool {
@@ -313,7 +318,7 @@ priv fn Run.finish(mut r: Run, code: u8) needs { std.sys.Random } fails { ssh.Ss
     r.route.clients[r.route.clients.len() - 1].disconnect(11, "")?
 }
 
-priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sys.Random, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { ssh.SshError } {
+priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sys.Random, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.os.Libc } fails { ssh.SshError } {
     if !r.ready { r.pinged = std.sys.Clock.now() }
     match event {
         .HostKey { key } => r.check_key(hop, key)?,
@@ -337,6 +342,7 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
         .PasswordExpired { text } => fail lost("the password of ${r.plan.hops[hop].user} has expired: $text"),
         .LoggedIn => { if hop == r.route.last() { r.logged_in()? } },
         .Data { bytes, channel } => {
+            if r.agent_data(channel, bytes.view_of())? { return }
             if r.mode == .Tunnel { r.to_visitor(channel, bytes.view_of()) } else { r.shown.push_bytes(bytes.view_of()) }
         },
         .ErrorData { bytes, .. } => {
@@ -344,13 +350,18 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
         },
         .Refused { request, .. } => {
             if request == "shell" || request == "subsystem" { fail lost(if request == "shell" { "the server gives no shell" } else { "the server has no SFTP" }) }
+            if request == "auth-agent-req@openssh.com" { tell("The server doesn't take our ssh-agent.") }
             if request == "pty-req" { tell("The server gives no terminal: some programs won't work well.") }
         },
         .ExitStatus { code, .. } => { if r.mode != .Tunnel { r.code = (code & 255).to_u8() } },
         .ExitSignal { signal, .. } => { if r.mode != .Tunnel { tell("The program ended by the signal $signal.") } },
-        .Eof { channel } => { if r.mode == .Tunnel { r.visitor_finished(channel) } },
+        .Eof { channel } => {
+            if r.mode == .Tunnel { r.visitor_finished(channel) }
+            for a in r.agents { if a.channel == channel { r.route.clients[hop].close(channel)? } }
+        },
         .Closed { channel } => {
-            if r.mode == .Tunnel { r.visitor_closed(channel) } else { r.finish(r.code)? }
+            if r.agent_closed(channel) { return }
+            if r.mode == .Tunnel { r.visitor_closed(channel) } else if (r.channel ?? channel) == channel { r.finish(r.code)? }
         },
         .Opened { channel } => { if r.mode == .Tunnel { r.visitor_opened(channel) } },
         .OpenRefused { channel, message, .. } => {
@@ -358,7 +369,7 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
             if r.forward is .Some(f) { tell("${f.host}:${f.port}: $message") }
             r.visitor_closed(channel)
         },
-        .Agent { channel } => r.route.clients[hop].close(channel)?,
+        .Agent { channel } => r.agent_opened(channel)?,
         .Pong => r.unanswered = 0,
         _ => {},
     }
@@ -383,6 +394,7 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
         .Shell => {
             let id: u32 = r.route.clients[last].open_session()?
             r.route.clients[last].pty(id, "xterm-256color", r.window(), [])?
+            if r.plan.session.agent_forwarding { r.route.clients[last].forward_agent(id)? }
             r.route.clients[last].shell(id)?
             let command = r.plan.session.startup_command.trim()
             if !command.is_empty() { r.route.clients[last].send(id, std.bytes.of_str("$command\n"))? }
@@ -395,17 +407,24 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
 priv fn Run.refused(mut r: Run, hop: u64, methods: [str]) needs { std.sys.Random, std.sys.Stdio } fails { ssh.SshError } {
     if r.plan.hops[hop].login.refused(mut r.route.clients[hop], methods)? { return }
     let by_password: bool = false
+    let by_questions: bool = false
     let list: str = ""
     for m in methods {
-        if m == "password" || m == "keyboard-interactive" { by_password = true }
+        if m == "password" { by_password = true }
+        if m == "keyboard-interactive" { by_questions = true }
         if !list.is_empty() { list.push(", ") }
         list.push(m)
     }
     let who: str = "${r.plan.hops[hop].user}@${r.plan.hops[hop].host}"
     let notes: str = r.plan.hops[hop].notes.clone()
-    if by_password && r.terminal && r.plan.hops[hop].asked < 3 {
+    if (by_password || by_questions) && r.terminal && r.plan.hops[hop].asked < 3 {
         if r.plan.hops[hop].asked == 0 { if !notes.is_empty() { tell("Note: $notes.") } } else { tell("Permission denied, try again.") }
         r.plan.hops[hop].asked += 1
+        if !by_password {
+            // The server asks what it wants, and the person answers.
+            r.route.clients[hop].login_interactive(r.plan.hops[hop].user)?
+            return
+        }
         show("$who's password: ")
         r.asking = Asking.Password { hop }
         return
@@ -436,8 +455,7 @@ priv fn Run.answered(mut r: Run, line: str) needs { std.sys.Random, std.sys.Stdi
         },
         .Password { hop } => {
             r.plan.hops[hop].login.add(ssh.Way.Password { password: line.clone() })
-            // A password is taken by whichever of the two methods the server has.
-            if !r.plan.hops[hop].login.refused(mut r.route.clients[hop], ["password", "keyboard-interactive"])? { fail lost("no way in") }
+            if !r.plan.hops[hop].login.go_on(mut r.route.clients[hop])? { fail lost("no way in") }
         },
         .Passphrase { hop } => {
             let ok: bool = line.is_empty() || try {
@@ -478,7 +496,7 @@ priv fn Run.check_key(mut r: Run, hop: u64, key: ssh.PublicKey) needs { std.sys.
     }
     let old: str = try { ssh.PublicKey.parse_line(kept)?.fingerprint() } catch { _ => kept.clone() }
     let what: str = if kept.is_empty() { "unknown" } else { "changed" }
-    if !r.terminal && r.ask_dir.is_empty() { fail ssh.SshError.HostKey { message: "the key of $name is $what (${key.fingerprint()}): open the session in a terminal first to accept it" } }
+    if !r.terminal && r.ask_dir.is_empty() { fail ssh.SshError.HostKey { message: "the key of $name ${if kept.is_empty() { "is unknown" } else { "has changed" }} (${key.fingerprint()}): open the session in a terminal first to accept it" } }
     let file: str = ""
     if !r.ask_dir.is_empty() {
         file = join_path(r.ask_dir, "${std.sys.Clock.now()}-$hop")

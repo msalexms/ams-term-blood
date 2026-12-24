@@ -79,7 +79,7 @@ priv fn render_snippet(arguments: str) -> str needs { std.sys.Env, std.sys.Fs } 
     fail mcp.ToolError { message: "no snippet named '$name'" }
 }
 
-priv layer mcp.Tools.AmsTerm(): mcp.Tools needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, sftp.WinPipeSys } {
+priv layer mcp.Tools.AmsTerm(): mcp.Tools needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, sftp.WinPipeSys } {
     fn list() -> Vec<mcp.Tool> {
         let out: Vec<mcp.Tool> = [
             mcp.Tool { name: "list_saved_sessions", description: "Saved SSH sessions: id, name, user, host and port", input_schema: NO_ARGS.clone() },

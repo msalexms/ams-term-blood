@@ -1,0 +1,183 @@
+"""Builds ams-term (Blood) on Windows and Linux.
+
+    python build.py                 the programs, beside this file
+    python build.py check           only says whether everything is well typed
+    python build.py test            the tests of the app, its MCP server and its SSH client
+    python build.py --dev           builds sooner, runs slower
+    python build.py --out DIR       somewhere else
+    python build.py -- VERB ...     anything else for `blood`, in the same workspace
+
+It needs a checkout of Blood 0.0.19 with its `blood` program (BLOOD_PORT_ROOT/blood, by default
+~/blood-port/blood) and the library repositories (BLOOD_LIBS, by default ../../blood-libs).
+
+The app is built in a small workspace, BLOOD_PORT_ROOT/mini, with copies of the app, its libraries
+and the packages of Blood that they use. Blood refuses its own UI packages' C sources in an
+external dependency on Windows, and its whole repository takes a minute more to read.
+"""
+import argparse
+import glob
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get("BLOOD_PORT_ROOT") or os.path.expanduser("~/blood-port")
+LIBS = os.environ.get("BLOOD_LIBS") or os.path.join(HERE, "..", "..", "blood-libs")
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+# Program, entry point and folder. The app goes last: it takes the longest.
+PROGRAMS = [
+    ("ams-term-ssh", "amstermssh.main", "apps/amstermssh", os.path.join(HERE, "ssh")),
+    ("ams-term-mcp", "amstermmcp.main", "apps/amstermmcp", os.path.join(HERE, "mcp")),
+    ("ams-term-edit", "edit.main", "apps/edit", os.path.join(LIBS, "blood-edit")),
+    ("ams-term", "amsterm.main", "apps/amsterm", os.path.join(HERE, "app")),
+]
+
+
+def manifest(folder):
+    with open(os.path.join(folder, "package.blood"), encoding="utf8") as f:
+        return f.read()
+
+
+def dependencies(text):
+    return re.findall(r'Dep \{ name: "([^"]+)"', text)
+
+
+def packages():
+    """Every folder that goes in the workspace, by its place there."""
+    blood = os.path.join(ROOT, "blood")
+    ours = {os.path.basename(d)[len("blood-"):]: d for d in glob.glob(os.path.join(LIBS, "blood-*"))
+            if os.path.exists(os.path.join(d, "package.blood"))}
+    known = {}
+    for path in glob.glob(os.path.join(blood, "pkg", "**", "package.blood"), recursive=True):
+        folder = os.path.dirname(path)
+        place = os.path.relpath(folder, blood).replace("\\", "/")
+        if place[len("pkg/"):] in ours:
+            continue
+        text = manifest(folder)
+        known[re.search(r'name: "([^"]+)"', text).group(1)] = (place, folder, text)
+    for name, folder in ours.items():
+        known[name] = ("pkg/" + name, folder, manifest(folder))
+    found, waiting, seen = {}, [], set()
+    for _, _, place, folder in PROGRAMS:
+        found[place] = folder
+        waiting += dependencies(manifest(folder))
+    while waiting:
+        name = waiting.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name not in known:
+            sys.exit(f"the package {name} is neither in {LIBS} nor in {blood}")
+        place, folder, text = known[name]
+        found[place] = folder
+        waiting += dependencies(text)
+    return found
+
+
+def lay_out(workspace):
+    """Copies what has changed, so that Blood keeps what it already knows about the rest."""
+    found, keep = packages(), set()
+    for place, folder in found.items():
+        for here, folders, files in os.walk(folder):
+            inside = os.path.relpath(here, folder)
+            if inside != "." and "package.blood" in files:
+                # Another package: it has its own place if it is needed.
+                folders[:] = []
+                continue
+            folders[:] = [f for f in folders if f not in (".git", ".blood", ".github")]
+            for name in files:
+                if name == "package.lock" or name.endswith(".exe"):
+                    continue
+                target = os.path.normpath(os.path.join(workspace, place, inside, name))
+                keep.add(target)
+                with open(os.path.join(here, name), "rb") as f:
+                    data = f.read()
+                if name == "package.blood":
+                    # Here they are all siblings.
+                    data = re.sub(rb", source: \.Blood|, source: \.Git \{[^}]*\}", b"", data)
+                if os.path.exists(target):
+                    with open(target, "rb") as f:
+                        if f.read() == data:
+                            continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "wb") as f:
+                    f.write(data)
+    for top in ("apps", "pkg"):
+        for here, folders, files in os.walk(os.path.join(workspace, top)):
+            folders[:] = [f for f in folders if f != ".blood"]
+            for name in files:
+                path = os.path.normpath(os.path.join(here, name))
+                if path not in keep and name != "package.lock":
+                    os.remove(path)
+    members = ", ".join(f'"{place}"' for place in sorted(found))
+    text = "Workspace {\n    members: [" + members + "]\n}\n"
+    path = os.path.join(workspace, "workspace.blood")
+    if not os.path.exists(path) or open(path, encoding="utf8").read() != text:
+        with open(path, "w", encoding="utf8", newline="\n") as f:
+            f.write(text)
+        return True
+    return False
+
+
+def environment():
+    env = dict(os.environ, BLOOD_STD_STORE=os.path.join(ROOT, "blood", "std-store"))
+    env.setdefault("TMPDIR", tempfile.gettempdir())
+    # The compiler and the linker that Blood looks for on Windows, when they aren't on the path.
+    setup = os.path.join(ROOT, "env.ps1")
+    if WINDOWS and os.path.exists(setup):
+        script = f". '{setup}' *> $null; Get-ChildItem env: | ForEach-Object {{ \"$($_.Name)=$($_.Value)\" }}"
+        out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+                             capture_output=True, encoding="utf8", errors="replace", env=env).stdout
+        env.update(line.split("=", 1) for line in out.splitlines() if re.match(r"\w+=", line))
+        git = r"C:\Program Files\Git\mingw64"
+        env["Path" if "Path" in env else "PATH"] = rf"{git}\libexec\git-core;{git}\bin;" + env.get("Path", env.get("PATH", ""))
+    return env
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    options.add_argument("what", nargs="?", choices=["build", "check", "test"], default="build")
+    options.add_argument("--dev", action="store_true")
+    options.add_argument("--out", default=HERE)
+    options.add_argument("--only", help="one program, such as ams-term-ssh")
+    mine, rest = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
+    args = options.parse_args(mine)
+    workspace = os.path.join(ROOT, "mini")
+    os.makedirs(workspace, exist_ok=True)
+    changed = lay_out(workspace)
+    env = environment()
+    blood = os.path.join(ROOT, "blood", "blood" + EXE)
+
+    def run(*words):
+        p = subprocess.run([blood, *words], cwd=workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        text = p.stdout.decode("utf8", "replace")
+        # Blood looks for Visual Studio with a program that not everybody has.
+        print("\n".join(l for l in text.splitlines() if "vswhere" not in l and "por lotes" not in l), flush=True)
+        return p.returncode
+
+    if changed:
+        run("pkg", "lock")
+    if rest:
+        return run(*rest)
+    programs = [p for p in PROGRAMS if args.only in (None, p[0])]
+    if args.what == "check":
+        return run("check", *[place for _, _, place, _ in programs])
+    if args.what == "test":
+        return max(run("test", place) for _, _, place, _ in programs if place != "apps/edit")
+    out = os.path.abspath(args.out)
+    os.makedirs(out, exist_ok=True)
+    for name, entry, _, _ in programs:
+        speed = ["--dev"] if args.dev else ["--release"] if name == "ams-term-ssh" else []
+        code = run("build", entry, "-o", os.path.join(out, name + EXE), *speed)
+        if code:
+            return code
+    if WINDOWS and args.only in (None, "ams-term"):
+        return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "set-icon.ps1"),
+                               "-Exe", os.path.join(out, "ams-term.exe"), "-Icon", os.path.join(HERE, "icon.ico")]).returncode
+    return 0
+
+
+sys.exit(main())

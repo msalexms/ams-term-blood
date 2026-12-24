@@ -48,7 +48,7 @@ $env:LOCALAPPDATA = $place
 [void](Run "$PSScriptRoot\install.ps1" @('-Menu', "$place\menu"))
 [void](Run "$PSScriptRoot\install.ps1" @('-Menu', "$place\menu"))
 $to = "$place\Programs\ams-term-blood"
-$same = -not ('ams-term.exe', 'ams-term-mcp.exe', 'ams-term-edit.exe' | Where-Object { -not (Test-Path "$to\$_") -or (Get-FileHash "$to\$_").Hash -ne (Get-FileHash "$PSScriptRoot\$_").Hash })
+$same = -not ('ams-term.exe', 'ams-term-mcp.exe', 'ams-term-ssh.exe', 'ams-term-edit.exe' | Where-Object { -not (Test-Path "$to\$_") -or (Get-FileHash "$to\$_").Hash -ne (Get-FileHash "$PSScriptRoot\$_").Hash })
 $goes = "$((New-Object -ComObject WScript.Shell).CreateShortcut("$place\menu\ams-term (Blood).lnk").TargetPath)" -eq "$to\ams-term.exe"
 $says = if ($same) { & "$to\ams-term.exe" --version | Out-String }
 [void](Run "$PSScriptRoot\install.ps1" @('-Uninstall', '-Menu', "$place\menu"))

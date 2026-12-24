@@ -135,8 +135,16 @@ priv fn check_allowed(name: str) needs { std.sys.Env, std.sys.Fs, std.sys.Net, s
     }
 }
 
+/// Our own SSH client, beside this program.
+priv fn ssh_program() -> str needs { std.sys.Process } {
+    let own: str = try { std.sys.Process.self_path()? } catch { _ => "" }
+    let cut: u64 = 0
+    for i in 0u64..own.len() { if own.byte(i) == '\\' || own.byte(i) == '/' { cut = i + 1 } }
+    "${own[0u64..cut]}ams-term-ssh${if std.os.target() is .Windows { ".exe" } else { "" }}"
+}
+
 /// Whether `name` is one of these tools, and its answer.
-priv fn call_file(name: str, text: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, sftp.WinPipeSys } fails { mcp.ToolError } {
+priv fn call_file(name: str, text: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, sftp.WinPipeSys } fails { mcp.ToolError } {
     if !name.starts_with("sftp_") {
         return .None
     }
@@ -148,9 +156,9 @@ priv fn call_file(name: str, text: str) -> Option<str> needs { std.sys.Env, std.
         if s.id != wanted {
             continue
         }
-        let .Some(target) = sessions.target(s) else { fail mcp.ToolError { message: "this session can't be used for files" } }
+        if s.protocol != "ssh" { fail mcp.ToolError { message: "this session can't be used for files" } }
         return .Some(try {
-            let server: sftp.Process = sftp.Process.ssh_with(target.options.view_of(), target.destination)?
+            let server: sftp.Process = sftp.Process.spawn(ssh_program(), ["sftp", s.id.clone()])?
             defer server.close()
             provide { sftp.Stream.Process(server) } { file_action(name, arguments)? }
         } catch {

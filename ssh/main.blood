@@ -1,6 +1,6 @@
 namespace amstermssh
 
-priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh tunnel ID [address:]port:host:port\n\nID is that of a session saved in ams-term.\n"
+priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n\nID is that of a session saved in ams-term, or user@host:port. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--secret-in       the secret to use is the first line of the standard input\n"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, console.ConsoleSys, credentials.WinCredSys, std.tasks.PoolTasks, std.os.Libc } {
@@ -9,13 +9,34 @@ pub fn main() -> u8 {
             "sftp" => .Files,
             "test" => .Test,
             "tunnel" => .Tunnel,
+            "secret" => return secret_work(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? ""),
             _ => {
                 show(USAGE)
                 return 2
             },
         }
         let screen = if mode == .Shell || mode == .Tunnel { console.Console.enter() } else { console.Console.look() }
-        let code: u8 = try { connect(mode, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "", screen)? } catch { e => {
+        let words = Vec.new<str>()
+        let ask: str = std.sys.Env.var_non_empty("AMS_TERM_ASK") ?? ""
+        let file: str = ""
+        let secret_in: bool = false
+        let i: u64 = 1
+        while std.sys.Env.arg(i) is .Some(word) {
+            if word == "--ask" {
+                ask = std.sys.Env.arg(i + 1) ?? ""
+                i += 1
+            } else if word == "--sessions" {
+                file = std.sys.Env.arg(i + 1) ?? ""
+                i += 1
+            } else if word == "--secret-in" {
+                secret_in = true
+            } else {
+                words.push(word.clone())
+            }
+            i += 1
+        }
+        let secret: str = if secret_in { first_line() } else { "" }
+        let code: u8 = try { connect(mode, if words.len() > 0 { words[0] } else { "" }, if words.len() > 1 { words[1] } else { "" }, ask, file, secret, screen)? } catch { e => {
             tell("ams-term: ${why_of(e)}")
             // Different from what a program would give, as with ssh.
             255u8
@@ -24,6 +45,46 @@ pub fn main() -> u8 {
         std.os.exit(code)
         code
     }
+}
+
+/// The first line of the standard input, without its end.
+priv fn first_line() -> str needs { std.sys.Stdio } {
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        for i in 0..bytes.len() {
+            if bytes.byte(i) == 10 { return std.text.from_utf8_lossy(bytes.view_range(0, i)).trim_end().clone() }
+        }
+        let more: bool = try { std.sys.Stdio.read_in(mut bytes)? > 0 } catch { _ => false }
+        if !more { return std.text.from_utf8_lossy(bytes.view_of()).clone() }
+    }
+}
+
+/// Saves, looks for or deletes the secret of a session. For `has`, 0 is yes and 1 no.
+priv fn secret_work(what: str, id: str) -> u8 needs { std.sys.Stdio, credentials.WinCredSys } {
+    if id.is_empty() {
+        show(USAGE)
+        return 2
+    }
+    try {
+        match what {
+            "set" => {
+                credentials.set("ams-term", id, first_line())?
+                0
+            },
+            "has" => if (credentials.get("ams-term", id)? ?? "").is_empty() { 1 } else { 0 },
+            "delete" => {
+                let _ = credentials.delete("ams-term", id)?
+                0
+            },
+            _ => {
+                show(USAGE)
+                2
+            },
+        }
+    } catch { credentials.CredentialError { message, .. } => {
+        tell("ams-term: $message")
+        3
+    } }
 }
 
 fn why_of(e: ssh.SshError) -> str {
@@ -35,19 +96,19 @@ fn why_of(e: ssh.SshError) -> str {
     }
 }
 
-priv fn connect(mode: Mode, id: str, spec: str, screen: console.Console) -> u8
+priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str, screen: console.Console) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys }
     fails { ssh.SshError } {
     let dir = config_dir()
     let forward: Option<tunnel.Forward> = if mode == .Tunnel { tunnel.parse(spec) } else { .None }
     if mode == .Tunnel && forward is .None { fail ssh.SshError.Transport { message: "'$spec' isn't a tunnel: write port:host:port" } }
-    let plan = plan_for(id, dir)?
+    let plan = plan_for(id, dir, if file.is_empty() { join_path(dir, "sessions.toml") } else { file.clone() }, secret)?
     // The port here first: without it there is nothing to connect for.
     let door: Option<i32> = if forward is .Some(f) { .Some(listen_on(f)?) } else { .None }
     let first: str = plan.hops[0].host.clone()
     let port: u32 = plan.hops[0].port
     let (cols, rows) = screen.size()
-    let run = new_run(mode, dir, plan, forward, screen.input_is_terminal && mode != .Files && mode != .Test, cols, rows, std.sys.Env.var_non_empty("AMS_TERM_ASK") ?? "")?
+    let run = new_run(mode, dir, plan, forward, screen.input_is_terminal && mode != .Files && mode != .Test, cols, rows, ask)?
     let fd = ssh.dial(first, port, CONNECT_MS)?
     let keys = std.sync.Channel.new<Vec<u8>>(64)
     let ended: std.Result<u8, ssh.SshError> = try work(mut run, fd, door, keys, screen)

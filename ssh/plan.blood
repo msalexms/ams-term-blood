@@ -42,30 +42,35 @@ fn saved_secret(id: str) -> str needs { credentials.WinCredSys } {
     try { credentials.get("ams-term", id)? ?? "" } catch { _ => "" }
 }
 
-/// Reads the sessions and prepares the way to the one called `id`. Why not, as an error.
-fn plan_for(id: str, dir: str) -> Plan needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
-    let text = try { std.sys.Fs.read_text(join_path(dir, "sessions.toml"))? } catch { _ => fail ssh.SshError.Transport { message: "the saved sessions can't be read" } }
+/// Reads the sessions in `file` and prepares the way to the one called `id`. Why not, as an error.
+fn plan_for(id: str, dir: str, file: str, secret: str) -> Plan needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
+    let text = try { std.sys.Fs.read_text(file)? } catch { _ => {
+        if !id.contains("@") { fail ssh.SshError.Transport { message: "the saved sessions can't be read" } }
+        ""
+    } }
+    // An address that isn't saved can be used too, also when nothing is.
     let list = try { sessions.parse(text)? } catch { sessions.Invalid { message } => fail ssh.SshError.Transport { message: "sessions.toml: $message" } }
     let found: Option<sessions.Session> = .None
     for s in list { if s.id == id { found = .Some(s.clone()) } }
+    if found is .None && id.contains("@") { found = sessions.from_address(id, "") }
     let .Some(session) = found else { fail ssh.SshError.Transport { message: "there is no session $id" } }
     if session.protocol != "ssh" { fail ssh.SshError.Transport { message: "${session.name} isn't an SSH session" } }
     let .Some(chain) = sessions.jump_chain(session, list.view_of()) else { fail ssh.SshError.Transport { message: "the jump host '${session.jump_host}' isn't a saved session or an address, or it goes in circles" } }
     let known: str = read_or_empty(trusted_path(dir))
     let hops = Vec.new<Hop>()
-    for one in chain { hops.push(hop_for(one, known)?) }
-    hops.push(hop_for(session, known)?)
+    for one in chain { hops.push(hop_for(one, known, "")?) }
+    hops.push(hop_for(session, known, secret)?)
     Plan { session, hops }
 }
 
-priv fn hop_for(s: sessions.Session, known: str) -> Hop needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
+priv fn hop_for(s: sessions.Session, known: str, given: str) -> Hop needs { std.sys.Env, std.sys.Fs, credentials.WinCredSys } fails { ssh.SshError } {
     let host: str = s.host.trim().clone()
     if s.port < 1 || s.port > 65535 { fail ssh.SshError.Transport { message: "bad port ${s.port}" } }
     let user: str = if s.username.trim().is_empty() { "root" } else { s.username.trim().clone() }
     let port: u32 = s.port.to_u32()
     let name = trusted_name(host, port)
     let hop = Hop { host, port, user, name, kept: trusted_key(known, name), login: ssh.Login.new(user, Vec.new<ssh.Way>()), locked: "", locked_path: "", notes: "", asked: 0, said_methods: false }
-    let secret = saved_secret(s.id)
+    let secret: str = if given.is_empty() { saved_secret(s.id) } else { given.clone() }
     if s.auth_method == "password" {
         hop.offer_password(secret)
         hop.offer_file(s.key_path, secret)

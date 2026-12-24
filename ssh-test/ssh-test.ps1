@@ -96,7 +96,9 @@ $knownBefore = if (Test-Path $known) { (Get-FileHash $known).Hash }
 try {
     Start-Server
     $port = Get-Content "$run\port"
-    [IO.File]::WriteAllText("$config\sessions.toml", "[[sessions]]`nid = `"r1`"`nname = `"Real`"`nhost = `"127.0.0.1`"`nport = $port`nusername = `"demo`"`nauth_method = `"key_file`"`nkey_path = '$run\id'`nknown_hosts = '$run\known_hosts'`n`n[[sessions]]`nid = `"r2`"`nname = `"Clave`"`nhost = `"127.0.0.1`"`nport = $port`nusername = `"clave`"`nauth_method = `"password`"`nknown_hosts = '$run\known_hosts'`n", $utf8)
+    [IO.File]::WriteAllText("$config\sessions.toml", "[[sessions]]`nid = `"r1`"`nname = `"Real`"`nhost = `"127.0.0.1`"`nport = $port`nusername = `"demo`"`nauth_method = `"key_file`"`nkey_path = '$run\id'`n`n[[sessions]]`nid = `"r2`"`nname = `"Clave`"`nhost = `"127.0.0.1`"`nport = $port`nusername = `"clave`"`nauth_method = `"password`"`n", $utf8)
+    $line = (Get-Content "$run\known_hosts" -TotalCount 1) -split ' ', 2
+    [IO.File]::WriteAllText("$config\known_hosts.toml", "`"127.0.0.1:$port`" = `"$($line[1].Trim())`"`n", $utf8)
     $env:APPDATA = "$root\appdata"; $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\local"; $env:SHELL = $null
     try { $app = Start-Process $Exe -PassThru -WorkingDirectory "$root\home" }
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }

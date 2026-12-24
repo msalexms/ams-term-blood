@@ -1,0 +1,91 @@
+/// The ssh-agent of this computer, for the programs of a session that is allowed to use it.
+namespace amstermssh
+
+/// A program of the server talking to the agent. Each has a connection of its own, because the
+/// agent remembers what is said in it (`session-bind@openssh.com`).
+struct AgentTalk {
+    channel: u32
+    fd: i32
+    asked: std.bytes.Bytes
+}
+
+/// The longest message, the same limit as OpenSSH's agent.
+priv const AGENT_LIMIT: u64 = 262144
+
+priv fn agent_open() -> Option<i32> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let place: str = std.sys.Env.var_non_empty("SSH_AUTH_SOCK") ?? ""
+    if std.os.target() is .Windows {
+        // Other agents may set it to a kind of socket that only their own programs open.
+        if !place.starts_with("\\\\.\\pipe\\") { place = "\\\\.\\pipe\\openssh-ssh-agent" }
+        return try { Option.Some(std.os.into_raw(std.sys.Fs.open(place, std.sys.OpenHow.ReadWrite)?)) } catch { _ => .None }
+    }
+    if place.is_empty() { return .None }
+    try { Option.Some(std.os.into_raw(std.os.unix_connect(place)?)) } catch { _ => .None }
+}
+
+fn Run.agent_opened(mut r: Run, channel: u32) needs { std.sys.Random, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.os.Libc } fails { ssh.SshError } {
+    match agent_open() {
+        .Some(fd) => r.agents.push(AgentTalk { channel, fd, asked: std.bytes.Bytes.new() }),
+        .None => {
+            tell("ams-term: there is no ssh-agent running here to lend to the server.")
+            r.route.clients[r.route.last()].close(channel)?
+        },
+    }
+}
+
+/// Whether the channel was one of these. Each whole question is passed on and its answer waited
+/// for: the agent is on this computer.
+fn Run.agent_data(mut r: Run, channel: u32, bytes: [u8]) -> bool needs { std.sys.Random, std.sys.Fs } fails { ssh.SshError } {
+    let at: u64 = 0
+    while at < r.agents.len() && r.agents[at].channel != channel { at += 1 }
+    if at == r.agents.len() { return false }
+    r.agents[at].asked.push_bytes(bytes)
+    let last: u64 = r.route.last()
+    while r.agents[at].asked.len() >= 4 {
+        let size: u64 = 4 + size_at(r.agents[at].asked.view_of())
+        if size > AGENT_LIMIT {
+            r.route.clients[last].close(channel)?
+            return true
+        }
+        if r.agents[at].asked.len() < size { break }
+        let answer = std.bytes.Bytes.new()
+        let fd = std.os.from_raw(r.agents[at].fd)
+        let ok: bool = try {
+            std.sys.Fs.write_all(fd, r.agents[at].asked.view_of()[0..size])?
+            while answer.len() < 4 || answer.len() < 4 + size_at(answer.view_of()) {
+                let n: u64 = std.sys.Fs.read_some(fd, mut answer)?
+                if n == 0 || answer.len() > AGENT_LIMIT { break }
+            }
+            answer.len() >= 4 && answer.len() == 4 + size_at(answer.view_of())
+        } catch { _ => false }
+        let _ = std.os.into_raw(move fd)
+        r.agents[at].asked.consume(size)
+        if !ok {
+            r.route.clients[last].close(channel)?
+            return true
+        }
+        r.route.clients[last].send(channel, answer.view_of())?
+    }
+    true
+}
+
+/// Whether the channel was one of these.
+fn Run.agent_closed(mut r: Run, channel: u32) -> bool needs { std.sys.Fs } {
+    let i: u64 = 0
+    while i < r.agents.len() {
+        if r.agents[i].channel == channel {
+            let _ = try {
+                std.sys.Fs.close(std.os.from_raw(r.agents[i].fd))?
+                true
+            } catch { _ => false }
+            let end: u64 = r.agents.len() - 1
+            r.agents.swap(i, end)
+            r.agents.truncate(end)
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn size_at(b: [u8]) -> u64 { (b[0].to_u64() << 24) | (b[1].to_u64() << 16) | (b[2].to_u64() << 8) | b[3].to_u64() }

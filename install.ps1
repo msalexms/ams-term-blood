@@ -10,7 +10,7 @@ $link = Join-Path $Menu 'ams-term (Blood).lnk'
 if ($Uninstall) {
     # Only the files this script creates; settings in %APPDATA%\ams-term-blood stay.
     if (Test-Path $link) { Remove-Item $link }
-    foreach ($name in 'ams-term.exe', 'ams-term-mcp.exe', 'ams-term-edit.exe') {
+    foreach ($name in 'ams-term.exe', 'ams-term-mcp.exe', 'ams-term-ssh.exe', 'ams-term-edit.exe') {
         if (Test-Path "$dir\$name") { Remove-Item "$dir\$name" }
     }
     if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force)) { Remove-Item $dir }
@@ -21,7 +21,7 @@ if ($Uninstall) {
 if (-not (Test-Path $Exe)) { throw "Not found: $Exe. Run build.ps1 first." }
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item -Force $Exe "$dir\ams-term.exe"
-foreach ($name in 'ams-term-mcp.exe', 'ams-term-edit.exe') {
+foreach ($name in 'ams-term-mcp.exe', 'ams-term-ssh.exe', 'ams-term-edit.exe') {
     $beside = Join-Path (Split-Path -Parent $Exe) $name
     if (Test-Path $beside) { Copy-Item -Force $beside "$dir\$name" }
 }
