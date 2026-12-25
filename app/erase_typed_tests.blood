@@ -32,6 +32,26 @@ test "erasing what is selected of the typed line moves there and erases" {
     assert ett_how("PS> a \u{65e5}\u{672c} b", ett_sel(6u64, 9u64, .Char), "") == "<2 2"
 }
 
+test "erasing a word between colours" {
+    let line: str = "PS> \x1b[33mecho\x1b[m keep gone > \x1b[32m$$env:X\x1b[m\\er.txt"
+    assert ett_how(line, ett_sel(14u64, 14u64, .Word), "gone") == "<16 4"
+}
+
+test "the keys for a word selected with the mouse" {
+    let s: ui.terminal.PaneState = ui.terminal.PaneState.new(4u64, 90u64, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    s.feed(std.bytes.of_str("PS C:\\> \x1b[93mecho \x1b[37mkeep gone > \x1b[92m$$env:USERPROFILE\x1b[37m\\er.txt"), 1u64, mut actions)
+    s.selection = .Some(ett_sel(20u64, 20u64, .Word))
+    s.term.set_selection(ett_sel(20u64, 20u64, .Word))
+    s.flush_snapshot()
+    let .Some(keys) = bt_erase_keys(s, .Key(vt.KeyEvent { key: .Backspace })) else { assert false; return }
+    let lefts: u64 = 0u64
+    for k in keys.1 { if k is .Key(ev) { if ev.key == vt.Key.Left { lefts += 1u64 } } }
+    // Each one is pressed and let go.
+    assert lefts == 52u64
+    assert keys.1.len() == 60u64
+}
+
 test "what isn't being typed isn't erased" {
     assert ett_how("one\r\ntwo", ett_sel(0u64, 2u64, .Char), "") == ""
     assert ett_how("\x1b[?1049hone", ett_sel(0u64, 2u64, .Char), "") == ""

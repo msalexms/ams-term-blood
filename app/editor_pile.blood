@@ -166,7 +166,12 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
             return
         }
         .List => {
-            let rows: Vec<BtMenuRow> = bt_docs_menu(bt_docs(app.wins[wi].model, pane).view_of(), pane)
+            let docs: Vec<BtDoc> = bt_docs(app.wins[wi].model, pane)
+            for n in 0u64..docs.len() {
+                // The editor of a file of a server has a copy.
+                if bt_file_edit(app, docs[n].path) is .Some(e) { docs[n].place = bt_doc_place_of(bt_far_name(app, app.browsers[0u64].session), app.browsers[0u64].edits[e].remote) }
+            }
+            let rows: Vec<BtMenuRow> = bt_docs_menu(docs.view_of(), pane)
             bt_menu_show(mut app.wins[wi].model, x, y, move rows)
             return
         }
@@ -280,4 +285,10 @@ priv fn bt_pile_again(mut app: BtApp, win_id: u64, first: str, rest: [str], fron
     if bt_pane_with(app.wins[w].model, front) is .Some(pane) { ly_show(mut app.wins[w].model.ws, pane) }
     if focus != host { let _ = ly_focus_pane(mut app.wins[w].model.ws, focus) }
     let _ = ly_select_tab(mut app.wins[w].model.ws, tab)
+}
+
+/// The name of the session that the panel shows.
+priv fn bt_far_name(app: BtApp, session: str) -> str {
+    for s in app.sessions { if s.id == session { return s.name.clone() } }
+    if session == BT_PC { bt_pc_title() } else if bt_is_wsl(session) { bt_wsl_title(session) } else { "" }
 }

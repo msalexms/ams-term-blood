@@ -87,6 +87,13 @@ priv fn bt_erases(inp: ui.terminal.PaneInput) -> Option<bool> {
     }
 }
 
+/// A key pressed and let go: a console of Windows that isn't told the second takes one press too many
+/// from several in a row.
+priv fn bt_tap(mut out: Vec<ui.terminal.PaneInput>, key: vt.Key) {
+    out.push(ui.terminal.PaneInput.Key(vt.KeyEvent { key }))
+    out.push(ui.terminal.PaneInput.Key(vt.KeyEvent { key, action: .Release }))
+}
+
 /// The keys that stand for `inp`, or nothing when it is as it was. What Ctrl+X copies goes first.
 priv fn bt_erase_keys(state: ui.terminal.PaneState, inp: ui.terminal.PaneInput) -> Option<(str, Vec<ui.terminal.PaneInput>)> {
     let copies: bool = bt_erases(inp)?
@@ -94,7 +101,7 @@ priv fn bt_erase_keys(state: ui.terminal.PaneState, inp: ui.terminal.PaneInput) 
     let text: str = state.term.selected_text()
     let how: BtErase = bt_erase_of(state.snap, sel, text)?
     let out: Vec<ui.terminal.PaneInput> = Vec.new<ui.terminal.PaneInput>()
-    for i in 0u64..how.steps { out.push(ui.terminal.PaneInput.Key(vt.KeyEvent { key: if how.right { .Right } else { .Left } })) }
-    for i in 0u64..how.gone { out.push(ui.terminal.PaneInput.Key(vt.KeyEvent { key: .Backspace })) }
+    for i in 0u64..how.steps { bt_tap(mut out, if how.right { .Right } else { .Left }) }
+    for i in 0u64..how.gone { bt_tap(mut out, .Backspace) }
     .Some((if copies { text } else { "" }, move out))
 }

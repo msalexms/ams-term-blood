@@ -1,0 +1,65 @@
+/// Which note shows, from what is under the pointer.
+namespace amsterm
+
+/// What the pointer has rested on, and since when.
+priv struct BtHintWatch {
+    on: BtHint = BtHint { text: "", at: LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } },
+    since_ns: u64 = 0u64,
+    /// It was pressed: nothing more to say until the pointer goes to something else.
+    pressed: bool = false,
+}
+
+/// The description under the pointer that is worth showing.
+priv fn bt_hint_under(win: BtWin) -> Option<BtHint> {
+    let (x, y) = (win.pointer_x, win.pointer_y)
+    let found: Option<BtHint> = .None
+    for mark in win.scene.slab.v.decl.marks {
+        if mark.value_len == 0u32 { continue }
+        let n: u64 = mark.node.to_u64()
+        if n >= win.scene.slab.shown.presented.len() { continue }
+        let r: ui.Rect = win.scene.slab.shown.presented[n]
+        if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h { continue }
+        let from: u64 = mark.value_at.to_u64()
+        let bytes: [u8] = win.scene.slab.v.decl.bytes.view_of()
+        let text: str = std.text.from_utf8_lossy(bytes[from..from + mark.value_len.to_u64()])
+        let told: bool = text.starts_with(BT_HINT_MARK)
+        if told { text = text[BT_HINT_MARK.len()..text.len()].clone() }
+        found = if told || r.w <= BT_HINT_ICON_PT { .Some(BtHint { text, at: LyRect { x: r.x, y: r.y, w: r.w, h: r.h } }) } else { .None }
+    }
+    found
+}
+
+/// Shows the note of what the pointer rests on, or takes it away.
+priv fn bt_hints_turn(mut app: BtApp, now_ns: u64) {
+    for wi in 0u64..app.wins.len() {
+        let quiet: bool = !app.wins[wi].has_ptr || !app.wins[wi].model.is_focused || app.wins[wi].model.menu.is_some() || app.wins[wi].model.side_drag.is_some()
+        let found: Option<BtHint> = if quiet { .None } else { bt_hint_under(app.wins[wi]) }
+        match found {
+            .None => {
+                app.wins[wi].hints = BtHintWatch {}
+                bt_hint_set(mut app.wins[wi], .None)
+            }
+            .Some(hint) => {
+                if hint != app.wins[wi].hints.on {
+                    let warm: bool = app.wins[wi].model.hint.is_some()
+                    app.wins[wi].hints = BtHintWatch { on: hint, since_ns: if warm { 0u64 } else { now_ns } }
+                    if !warm { continue }
+                }
+                let due: bool = !app.wins[wi].hints.pressed && now_ns >= app.wins[wi].hints.since_ns + BT_HINT_NS
+                let shown: Option<BtHint> = if due { .Some(app.wins[wi].hints.on.clone()) } else { .None }
+                bt_hint_set(mut app.wins[wi], shown)
+            }
+        }
+    }
+}
+
+priv fn bt_hint_set(mut win: BtWin, hint: Option<BtHint>) {
+    if win.model.hint == hint { return }
+    win.model.hint = hint.clone()
+    win.model.dirty = true
+}
+
+/// When the note of a window has to show.
+priv fn bt_hint_deadline(win: BtWin) -> Option<u64> {
+    if win.hints.on.text.is_empty() || win.hints.pressed || win.model.hint.is_some() { .None } else { .Some(win.hints.since_ns + BT_HINT_NS) }
+}

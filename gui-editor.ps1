@@ -59,11 +59,11 @@ try {
     Check 'and so does the list of files' { (Place 'b.log') -eq 9 -and (Place 'a.log') -eq 7 }
     Keys '{F9}'
     if ($Shots) { Shot 'files-side' }
-    More 1037 8 'more'
+    More 1037 11 'more'
     Typed '6'
     if ($Shots) { Start-Sleep 1; Shot 'sync' }
     Check 'moving in one log moves the other to the same time' { (Place 'b.log') -eq 6 -and (Place 'a.log') -eq 16 }
-    More 1037 8 'more-ticked'; Typed '11'
+    More 1037 11 'more-ticked'; Typed '11'
     Check 'asked again, it leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
     Keys '{F9}'; Keys '{F6}'; Keys 'echo here> there.txt{ENTER}'
     if ($Shots) { Shot 'only-terminal' }

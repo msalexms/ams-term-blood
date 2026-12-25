@@ -269,6 +269,12 @@ priv fn bt_panel_button(key: str, text: str, label: str, on: bool, tone: ui.term
     v.describe(0u8, label)
 }
 
+/// What a snippet says while the pointer rests on it: what it is for, and the whole command.
+priv fn bt_snip_about(s: BtSnip) -> str {
+    let about: str = s.about.trim().clone()
+    if about.is_empty() { s.command.clone() } else { "$about\n${s.command}" }
+}
+
 priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64, width: f32, mut v: ui.View<BtMsg>) {
     let quiet: ui.StyleId = bt_panel_text(pal, 10.0, ui.FACE_REGULAR, 0.5, mut v)
     let mono: ui.StyleId = bt_panel_text(pal, 10.0, ui.FACE_MONO, 0.55, mut v)
@@ -319,6 +325,7 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                     }
                     v.text("command", ch_truncate_utf8(m.snips[i].command.replace("\n", " "), bt_letters_in(28u64, BT_SIDEBAR_W_PT, width)), mono)
                 }
+                v.describe(0u8, bt_tip(bt_snip_about(m.snips[i])))
             }
             .NewTunnel => bt_panel_button("new", "New local forward (-L)\u{2026}", "Opens a tunnel through a saved session", true, pal.accent, .Fill, pal, BtMsg.Side(.Tunnel), mut v),
             .Tunnel(i) => {

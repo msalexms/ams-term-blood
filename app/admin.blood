@@ -1,0 +1,45 @@
+/// Terminals of this computer that run as administrator. Windows asks the person each time, and the
+/// shell runs in another process: `ams-term-ssh admin` starts it and passes on what goes and comes.
+/// Agents never see them, they aren't opened again by themselves, and their files have normal rights.
+namespace amsterm
+
+priv const BT_ADMIN: str = "admin:"
+
+priv fn bt_is_admin(launch: Option<winshells.Shell>) -> bool { match launch { .Some(shell) => shell.id.starts_with(BT_ADMIN), .None => false } }
+
+/// Whether an agent can't know of a terminal: one that only shows its own jobs, or an administrator's.
+priv fn bt_agent_blind(launch: Option<winshells.Shell>) -> bool { bt_is_agent_view(launch) || bt_is_admin(launch) }
+
+/// Whether launch target `i`, one of `shells` shells and then `saved` sessions, can run as administrator.
+priv fn bt_can_admin(shells: u64, saved: u64, i: u64) -> bool { i < shells && bt_saved_index(shells, saved, i).is_none() }
+
+/// The program and arguments that take a terminal in `cwd` to `shell` as administrator.
+priv fn bt_admin_mode(shell: winshells.Shell, helper: str, cwd: str) -> DmMode {
+    let args: Vec<str> = ["admin", cwd.clone(), shell.program.clone()]
+    for a in shell.args { args.push(a.clone()) }
+    DmMode.Shell { program: helper.clone(), args }
+}
+
+/// The menu of local shell `i`.
+priv fn bt_shell_menu(i: u64) -> Vec<BtMenuRow> {
+    [bt_menu_row("Open", .SideShell(i)), bt_menu_row("Open as administrator", .AdminShell(i))]
+}
+
+/// The shells to open as administrator.
+priv fn bt_admin_menu(titles: [str]) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [bt_menu_title("Open as administrator")]
+    for i in 0u64..titles.len { if titles[i].starts_with("New Tab: ") { out.push(bt_menu_row(titles[i][9u64..titles[i].len()].clone(), .AdminShell(i))) } }
+    out
+}
+
+priv fn bt_open_admin(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if !bt_can_admin(app.shells.len(), app.sessions.len(), i) { return }
+    let shell: winshells.Shell = bt_copy_shell(app.shells[i])
+    shell.id = "$BT_ADMIN${shell.id}"
+    shell.label = "${shell.label} (admin)"
+    bt_leave_home(mut app, win_id)
+    // A one-off launch target.
+    app.shells.push(move shell)
+    let _ = bt_open_tab_in(mut app, win_id, .Some(app.shells.len() - 1u64), bt_focused_cwd(app, win_id), mux, now_ns)
+    try { let _ = app.shells.pop()? } catch { _ => {} }
+}

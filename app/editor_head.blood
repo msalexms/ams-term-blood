@@ -51,6 +51,8 @@ priv struct BtDoc {
     pane: PaneId,
     name: str,
     path: str,
+    /// Where it is, as the user knows it.
+    place: str = "",
     /// Changes that are not saved, and whether what is added to it shows by itself.
     dirty: bool = false,
     live: bool = false,
@@ -98,6 +100,7 @@ priv fn bt_doc(p: BtPaneEntry) -> Option<BtDoc> {
     .Some(BtDoc {
         pane: p.id,
         name: if view { "$name \u{b7} view" } else { name },
+        place: if view { "View of another tab" } else if shell.args.contains(BT_READ_ONLY) { "Filtered view" } else { bt_doc_place_of(bt_shell_option(shell, "--origin=") ?? "", path) },
         path,
         // The editor says it in its title.
         dirty: p.running && p.title.starts_with("\u{25cf} "),
@@ -105,6 +108,15 @@ priv fn bt_doc(p: BtPaneEntry) -> Option<BtDoc> {
         view: fixed,
         ink: match bt_shell_option(shell, "--origin-color=") { .Some(c) => bt_hex_ink(c), .None => .None },
     })
+}
+
+/// Where the file `path` is, `origin` being what its editor says of that. Only the folder in this computer.
+priv fn bt_doc_place_of(origin: str, path: str) -> str {
+    let at: u64 = 0u64
+    for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i } }
+    let folder: str = if at == 0u64 { path[0u64..1u64].clone() } else { path[0u64..at].clone() }
+    let from: str = origin.replace("\u{25cf} ", "")
+    if from.is_empty() || from == bt_pc_title() { folder } else { "$from  \u{b7}  $folder" }
 }
 
 /// The files that share the place of `pane`, in order.
@@ -175,7 +187,7 @@ priv fn bt_docs_room(docs: [BtDoc], here: BtDoc, w: f32, several: bool) -> f32 {
 /// The rows of the list of files.
 priv fn bt_docs_menu(docs: [BtDoc], front: PaneId) -> Vec<BtMenuRow> {
     let out: Vec<BtMenuRow> = [bt_menu_title("${docs.len()} open files")]
-    for d in docs { out.push(BtMenuRow { ticked: d.pane == front, keys: if d.dirty { "\u{25cf}" } else { "" }, ..bt_menu_row(ch_truncate_utf8(d.name, 34u64), .File(d.pane, .Show)) }) }
+    for d in docs { out.push(BtMenuRow { ticked: d.pane == front, under: bt_short_path(d.place, 44u64), keys: if d.dirty { "\u{25cf}" } else { "" }, ..bt_menu_row(ch_truncate_utf8(d.name, 34u64), .File(d.pane, .Show)) }) }
     out
 }
 
@@ -296,10 +308,10 @@ priv fn bt_draw_doc(m: BtWinModel, pal: ChPalette, d: BtDoc, on: bool, front: bo
     let own: ui.Color = match d.ink { .Some(c) => bt_rgb(c), .None => bt_ink(pal, if on { 0.6 } else { 0.35 }) }
     v.stack_ix(ly_pane_raw(d.pane), ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: BT_DOC_H_PT } }) { mut v =>
         v.on_click(BtMsg.File(d.pane, .Show))
-        v.describe(0u8, d.path)
+        v.describe(0u8, bt_tip(d.path))
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, BT_DOC_H_PT - 2.5, w - 18.0, 2.0), fill: ui.Color.with_alpha(own, if on { 0.95 } else { 0.4 }), radius: 1.0 })
         v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            bt_draw_icon(m, mut v, "icon", .FileCode, 13.0, if d.ink.is_some() { own } else { bt_ink(pal, if on { 0.9 } else { 0.55 }) })
+            bt_draw_file_icon(m, mut v, "icon", d.name, 13.0, if d.ink.is_some() { own } else { bt_ink(pal, if on { 0.9 } else { 0.55 }) })
             let name_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if on && front { 0.96 } else if on { 0.8 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
             v.text_box("name", ch_truncate_utf8(d.name, BT_DOC_NAME_MAX), .Fill, .Hug, name_st)
             let end_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), radius: 5.0 })

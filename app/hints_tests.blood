@@ -1,0 +1,16 @@
+namespace amsterm
+
+test "a note is cut between words" {
+    assert bt_hint_lines("Close Tab") == ["Close Tab"]
+    let long: Vec<str> = bt_hint_lines("Save the changes of this file and send it back to the server where it came from\nls -la")
+    assert long.len() == 3u64 && long[0u64].starts_with("Save the") && !long[0u64].ends_with(" ") && long[2u64] == "ls -la"
+    for line in long { assert std.text.char_count(line) <= BT_HINT_LINE }
+    assert bt_hint_lines("a\nb\nc\nd\ne\nf\ng\nh\ni\nj").len() == 8u64
+}
+
+test "a note stays inside of the window" {
+    let button: LyRect = LyRect { x: 100.0, y: 50.0, w: 20.0, h: 20.0 }
+    assert bt_hint_place(button, 60.0, 26.0, 800.0, 600.0) == (80.0, 76.0)
+    assert bt_hint_place(LyRect { x: 780.0, y: 580.0, ..button }, 60.0, 26.0, 800.0, 600.0) == (734.0, 548.0)
+    assert bt_hint_place(LyRect { x: 0.0, ..button }, 60.0, 26.0, 800.0, 600.0).0 == 6.0
+}

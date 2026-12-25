@@ -23,8 +23,9 @@ test "where a dragged tab goes" {
 
 test "the menus of the top bar" {
     let titles: Vec<str> = ["New Tab: Bash", "SSH: web", "New Tab: sh"]
-    let rows: Vec<BtMenuRow> = bt_new_tab_menu(titles.view_of())
+    let rows: Vec<BtMenuRow> = bt_new_tab_menu(titles.view_of(), false)
     assert rows.len() == 3u64 && rows[0u64].text == "Bash" && rows[1u64].msg == BtMsg.SideShell(2u64) && rows[2u64].apart
+    assert bt_new_tab_menu(titles.view_of(), true)[2u64].msg == BtMsg.AdminMenu
     let none: Vec<BtPaletteEntry> = []
     assert bt_layout_menu(1u64, false, false, none.view_of()).len() == 5u64
     let several: Vec<BtMenuRow> = bt_layout_menu(2u64, true, true, none.view_of())

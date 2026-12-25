@@ -56,17 +56,20 @@ priv fn bt_saved_index(shells: u64, saved: u64, shell: u64) -> Option<u64> {
     if saved > shells || shell < shells - saved || shell >= shells { .None } else { .Some(shell - (shells - saved)) }
 }
 
+/// The launch target in row `row` of the start page.
+priv fn bt_home_shell(app: BtApp, wi: u64, row: u64) -> Option<u64> {
+    let query: str = match app.wins[wi].model.overlay { .Home { query, .. } => query.clone(), _ => return .None }
+    let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.saved.view_of(), query)
+    if row >= rows.len() { return .None }
+    match rows[row].hit { .Shell(shell) => .Some(shell), .Address(_) => .None }
+}
+
 /// The saved session that `msg` opens or is about.
 priv fn bt_msg_session(app: BtApp, wi: u64, msg: BtMsg) -> Option<u64> {
     match msg {
         .SideShell(shell) => bt_saved_index(app.shells.len(), app.sessions.len(), shell),
         .Saved(n, _) => if n < app.sessions.len() { .Some(n) } else { .None },
-        .HomePick(row) => {
-            let query: str = match app.wins[wi].model.overlay { .Home { query, .. } => query.clone(), _ => return .None }
-            let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.saved.view_of(), query)
-            if row >= rows.len() { return .None }
-            match rows[row].hit { .Shell(shell) => bt_saved_index(app.shells.len(), app.sessions.len(), shell), .Address(_) => .None }
-        }
+        .HomePick(row) => match bt_home_shell(app, wi, row) { .Some(shell) => bt_saved_index(app.shells.len(), app.sessions.len(), shell), .None => .None },
         _ => .None,
     }
 }
@@ -117,6 +120,15 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
     if bt_msg_session(app, wi, msg) is .Some(n) {
         let rows: Vec<BtMenuRow> = bt_session_menu(n, app.sessions[n].favorite, app.sessions[n].protocol != "local")
         bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+        return
+    }
+    let local: Option<u64> = match msg {
+        .SideShell(i) => .Some(i),
+        .HomePick(row) => bt_home_shell(app, wi, row),
+        _ => .None,
+    }
+    if local is .Some(i) && bt_windows() && bt_can_admin(app.shells.len(), app.sessions.len(), i) {
+        bt_menu_show(mut app.wins[wi].model, x, y, bt_shell_menu(i))
         return
     }
     if bt_over_files(bt_columns(app.wins[wi].model), x) && !app.browsers.is_empty() {

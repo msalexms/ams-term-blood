@@ -9,6 +9,15 @@ test "paths of this computer in the panel" {
     assert bt_pc_native("/home/me", false) == "/home/me"
 }
 
+test "the folder of a shell that doesn't say it" {
+    assert bt_shell_folder("PS C:\\src\\a b> cd one", true, "", "") == "C:\\src\\a b" && bt_shell_folder("C:\\>", true, "", "") == "C:\\"
+    assert bt_shell_folder("building a > b", true, "", "") == ""
+    assert bt_shell_folder("me@box:~/src$ ls", false, "/home/me", "box") == "/home/me/src" && bt_shell_folder("me@box:/etc$", false, "/home/me", "box") == "/etc"
+    // One that connects to another computer by itself.
+    assert bt_shell_folder("me@far:~/src$ ls", false, "/home/me", "box") == ""
+    assert bt_title_folder("MINGW64:/c/Users/me") == "C:\\Users\\me" && bt_title_folder("MINGW64:/usr/bin") == "" && bt_title_folder("vim") == ""
+}
+
 test "going to a folder in each shell" {
     assert bt_pc_cd_line("C:\\Windows\\System32\\cmd.exe", "/C:/My Docs", true) == "cd /d \"C:\\My Docs\""
     assert bt_pc_cd_line("cmd.exe", "/D:", true) == "cd /d D:\\"

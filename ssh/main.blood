@@ -3,7 +3,7 @@ namespace amstermssh
 priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh exec ID COMMAND\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n       ams-term-ssh trusted [forget HOST:PORT]\n       ams-term-ssh find FOLDER inside|names TEXT\n\nID is that of a session saved in ams-term, or user@host:port. For sftp and exec it can also be\nwsl or wsl:DISTRIBUTION, and for sftp folder:PATH or pc, this computer. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--load FILE       with shell, keeps there how busy the server is; with tunnel, its\n                  connections and the bytes that it has carried\n--secret-in       the secret to use is the first line of the standard input; with shell,\n                  asked with `password?` once it will not be shown\n--job             with exec and no COMMAND: the standard input brings a line with two lengths,\n                  the command and then its input. What it prints comes together, and why\n                  it could not run, apart. It is ended when the standard input is closed\n"
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, console.ConsoleSys, credentials.WinCredSys, std.tasks.PoolTasks, std.os.Libc } {
+    provide { std.sys.Host, console.ConsoleSys, credentials.WinCredSys, std.tasks.PoolTasks, std.os.Libc, elevate.ElevateSys, pty.PtySys } {
         let mode: Mode = match std.sys.Env.arg(0) ?? "" {
             "shell" => .Shell,
             "sftp" => .Files,
@@ -12,6 +12,8 @@ pub fn main() -> u8 {
             "tunnel" => .Tunnel,
             "secret" => return secret_work(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? ""),
             "trusted" => return trusted_work(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? ""),
+            "admin-shell" => return admin_shell(std.sys.Env.arg(1) ?? ""),
+            "admin" => return admin_main(),
             "find" => return find_work(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) != .Some("names"), std.sys.Env.arg(3) ?? ""),
             _ => {
                 show(USAGE)
@@ -65,6 +67,18 @@ pub fn main() -> u8 {
         std.os.exit(code)
         code
     }
+}
+
+priv fn admin_main() -> u8 needs { elevate.ElevateSys, console.ConsoleSys, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Process, std.sys.Env } {
+    let words = Vec.new<str>()
+    while std.sys.Env.arg(words.len() + 1) is .Some(word) { words.push(word.clone()) }
+    let screen = console.Console.enter()
+    let code: u8 = try { admin_work(words.view_of(), mut screen)? } catch { e => {
+        tell("ams-term: ${why_of(e)}")
+        255u8
+    } }
+    screen.leave()
+    code
 }
 
 /// An answer for the program that asks.

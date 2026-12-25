@@ -356,9 +356,10 @@ priv fn bt_draw_tab_line(key: str, color: ui.Color, wide: f32, thick: f32, foot:
 }
 
 /// The menu of the new tab button: a tab with each shell, or a new session.
-priv fn bt_new_tab_menu(titles: [str]) -> Vec<BtMenuRow> {
+priv fn bt_new_tab_menu(titles: [str], admin: bool) -> Vec<BtMenuRow> {
     let out: Vec<BtMenuRow> = []
     for i in 0u64..titles.len { if titles[i].starts_with("New Tab: ") { out.push(bt_menu_row(titles[i][9u64..titles[i].len()].clone(), .SideShell(i))) } }
+    if admin && !out.is_empty() { out.push(BtMenuRow { keys: "\u{203A}", ..bt_menu_row("Open as administrator", .AdminMenu) }) }
     out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("New SSH session...", .Act(.SaveSession)) })
     out
 }

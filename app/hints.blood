@@ -1,0 +1,67 @@
+/// What a button does, in a small note beside it while the pointer rests on it.
+namespace amsterm
+
+/// How long the pointer rests before the note shows. The next ones come at once while one shows.
+priv const BT_HINT_NS: u64 = 500000000u64
+/// Up to this wide, a button only has an icon and its description is worth showing.
+priv const BT_HINT_ICON_PT: f32 = 46.0
+priv const BT_HINT_LINE: u64 = 58u64
+/// At the start of a description that shows whatever the size of what has it.
+priv const BT_HINT_MARK: str = "\u{200B}"
+
+/// A note and what it is about.
+@derive(Eq)
+priv struct BtHint { text: str, at: LyRect }
+
+/// A description that also shows over something wide.
+priv fn bt_tip(text: str) -> str { "$BT_HINT_MARK$text" }
+
+/// `text` in lines of `BT_HINT_LINE` letters, cut between words, and at most 8 of them.
+priv fn bt_hint_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let now: str = ""
+        for word in line.split(" ") {
+            let bare: str = ch_truncate_utf8(word, BT_HINT_LINE)
+            if !now.is_empty() && std.text.char_count(now) + std.text.char_count(bare) >= BT_HINT_LINE {
+                out.push(std.mem.replace(mut now, ""))
+            }
+            now = if now.is_empty() { bare } else { "$now $bare" }
+        }
+        out.push(now)
+        if out.len() >= 8u64 { break }
+    }
+    while out.len() > 8u64 { let _ = out.try_remove(8u64) }
+    out
+}
+
+/// The corner of a note of `w` x `h` for what is at `r`: under it, or over it at the foot.
+priv fn bt_hint_place(r: LyRect, w: f32, h: f32, win_w: f32, win_h: f32) -> (f32, f32) {
+    let x: f32 = std.f32.max(6.0, std.f32.min(r.x + r.w * 0.5 - w * 0.5, win_w - w - 6.0))
+    let under: f32 = r.y + r.h + 6.0
+    if under + h <= win_h - 4.0 { (x, under) } else { (x, std.f32.max(4.0, r.y - h - 6.0)) }
+}
+
+priv fn bt_draw_hint(m: BtWinModel, hint: BtHint, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let lines: Vec<str> = bt_hint_lines(hint.text)
+    let most: u64 = 0u64
+    for line in lines { most = std.num.max(most, std.text.char_count(line)) }
+    // A little more than what the text takes: only its place depends on it.
+    let w: f32 = most.to_f32() * 6.1 + 20.0
+    let h: f32 = lines.len().to_f32() * 16.0 + 10.0
+    let (left, top) = bt_hint_place(hint.at, w, h, m.win_w, m.win_h)
+    let over_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+    v.col("bt_hint", ui.Box { style: over_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.decorative()
+        let card_st: ui.StyleId = v.style(ui.Style {
+            bg: .Some(ch_surface(pal, 0.12, 1.0)), border: .Some(ch_fg(pal, 0.18)), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(9.0, 5.0),
+            shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.30,
+        })
+        let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.92)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
+        v.col("card", ui.Box { style: card_st, w: .Hug, h: .Fixed { pt: h } }) { mut v =>
+            for n in 0u64..lines.len() {
+                v.row_ix(n, ui.Box { w: .Hug, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v => v.text("line", lines[n], text_st) }
+            }
+        }
+    }
+}

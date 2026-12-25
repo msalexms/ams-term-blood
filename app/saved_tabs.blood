@@ -31,7 +31,7 @@ priv fn bt_saved_pane(p: BtPaneEntry) -> Option<BtSavedNode> {
         let file: str = shell.args[shell.args.len() - 1u64].clone()
         return if bt_server_copy(file) { .None } else { .Some(BtSavedNode.Pane { shell: "edit", cwd: file }) }
     }
-    if shell.id == "tunnel" || shell.id == "ssh:home" || shell.id.is_empty() || bt_is_agent_view(p.launch) { return .None }
+    if shell.id == "tunnel" || shell.id == "ssh:home" || shell.id.is_empty() || bt_agent_blind(p.launch) { return .None }
     // Until it has connected, a server's terminal is still going where it was.
     let far: str = if p.back_to.is_empty() { p.far_cwd.clone() } else { p.back_to.clone() }
     .Some(BtSavedNode.Pane { shell: shell.id.clone(), cwd: if bt_far_files(shell) is .Some(_) { if bt_back_line(far) is .Some(_) { far } else { "" } } else { p.cwd.clone() } })

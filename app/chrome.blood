@@ -100,6 +100,9 @@ priv enum BtMsg {
     FindSetting,
     OpenPalette,
     SideShell(u64),
+    /// The same as administrator, and the shells to choose from.
+    AdminShell(u64),
+    AdminMenu,
     /// The field of the sidebar, its address, a new session, and the menu of files with sessions.
     SideFind,
     SideConnect,
@@ -273,6 +276,8 @@ priv struct BtPaneEntry {
     ghost_room: u64 = 0u64,
     ghost_whole: Option<str> = .None,
     ghost_seen: u64 = 0u64,
+    /// The picture of the screen, plus one, whose prompt was looked at for its folder.
+    cwd_seen: u64 = 0u64,
     /// Only an agent types in it, and when the user last tried.
     agent_only: bool = false,
     refused_ns: u64 = 0u64,
@@ -387,6 +392,8 @@ priv struct BtWinModel {
     menu: Option<BtMenu> = .None,
     /// Its row chosen with the keyboard.
     menu_at: Option<u64> = .None,
+    /// What says the thing that the pointer rests on.
+    hint: Option<BtHint> = .None,
     key_message: str = "",
 }
 
@@ -2383,5 +2390,6 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
         }
         if m.side_drag is .Some(held) { bt_draw_held(held.0, held.1, held.2, pal, mut v) }
         if m.menu is .Some(menu) { bt_draw_menu(m, menu, pal, mut v) }
+        if m.hint is .Some(hint) { bt_draw_hint(m, hint, pal, mut v) }
     }
 }

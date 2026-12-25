@@ -50,6 +50,49 @@ priv fn bt_pc_native(path: str, windows: bool) -> str {
     if there.len() == 2u64 { "$there\\" } else { there }
 }
 
+/// The folder that the prompt `line` of a local shell has, for those that don't say it otherwise.
+/// Where prompts have the name of the computer it has to be this one, `host`.
+priv fn bt_shell_folder(line: str, windows: bool, home: str, host: str) -> str {
+    if windows { return bt_prompt_cwd(line, false) }
+    if host.is_empty() || !line.contains("@$host") { return "" }
+    let dir: str = bt_prompt_cwd(line, true)
+    if dir.starts_with("/") { return dir }
+    if home.is_empty() || !dir.starts_with("~") { "" } else { "$home${dir[1u64..dir.len()]}" }
+}
+
+/// The folder in the title that Git Bash puts, `MINGW64:/c/src`.
+priv fn bt_title_folder(title: str) -> str {
+    if !(title.starts_with("MINGW") || title.starts_with("MSYS") || title.starts_with("UCRT")) { return "" }
+    let colon: u64 = std.text.find_byte_in(title, 0u64, title.len(), ':')
+    if colon + 1u64 >= title.len() { return "" }
+    let there: str = bt_pc_path(title[colon + 1u64..title.len()].clone(), true)
+    let native: str = bt_pc_native(there, true)
+    // Git Bash writes the drive in lower case.
+    if native == there { "" } else { "${native[0u64..1u64].clone().ascii_upper_str()}${native[1u64..native.len()]}" }
+}
+
+/// Notes the folder of the shell in front of each window when its prompt has another.
+priv fn bt_folders_turn(mut app: BtApp) needs { ui.WindowHost } {
+    for wi in 0u64..app.wins.len() {
+        let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { continue }
+        let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { continue }
+        let seen: u64 = app.wins[wi].model.panes[pi].state.snap.generation + 1u64
+        if app.wins[wi].model.panes[pi].cwd_seen == seen || !app.wins[wi].model.panes[pi].running { continue }
+        app.wins[wi].model.panes[pi].cwd_seen = seen
+        if (bt_pane_files(app.wins[wi].model.panes[pi]) ?? "") != BT_PC { continue }
+        let dir: str = bt_shell_folder(bt_cursor_line(app.wins[wi].model.panes[pi]), bt_windows(), app.wins[wi].model.home, app.local_host)
+        bt_pane_at(mut app.wins[wi], pi, dir)
+    }
+}
+
+/// The shell of pane `pi` is in `dir`, unless it is empty.
+priv fn bt_pane_at(mut win: BtWin, pi: u64, dir: str) needs { ui.WindowHost } {
+    if dir.is_empty() || dir == win.model.panes[pi].cwd { return }
+    win.model.panes[pi].cwd = dir.clone()
+    win.model.dirty = true
+    bt_sync_native_title(mut win)
+}
+
 /// What takes the shell `program` to `path` of the panel. `cmd` needs `/d` to change of drive, and
 /// has no quote that fits inside its own; the space keeps the line out of what bash remembers.
 priv fn bt_pc_cd_line(program: str, path: str, windows: bool) -> str {

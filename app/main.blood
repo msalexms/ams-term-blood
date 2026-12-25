@@ -1779,6 +1779,7 @@ priv struct BtWin {
     has_ptr: bool = false,
     pointer_x: f32 = 0.0,
     pointer_y: f32 = 0.0,
+    hints: BtHintWatch = BtHintWatch {},
     bell_until_ns: u64 = 0u64,
     toast_until_ns: u64 = 0u64,
     prev_app_pid: i32 = 0i32,
@@ -3030,6 +3031,7 @@ priv fn bt_dispatch_pane_actions(
             }
             .TitleChanged(raw_title) => {
                 if far && bt_remote_cwd(raw_title) is .Some(dir) { bt_far_at(mut app, wi, pi, dir, mux) }
+                if !far && is_windows { bt_pane_at(mut app.wins[wi], pi, bt_title_folder(raw_title)) }
                 let next_title: str = bt_tab_title(dm_sanitize_title(raw_title))
                 if next_title != app.wins[wi].model.panes[pi].title {
                     app.wins[wi].model.panes[pi].title = move next_title
@@ -3040,11 +3042,7 @@ priv fn bt_dispatch_pane_actions(
             .CwdChanged(raw_cwd) => {
                 if far && bt_remote_cwd(raw_cwd) is .Some(dir) { bt_far_at(mut app, wi, pi, dir, mux) }
                 if bt_decode_osc7_cwd(raw_cwd, is_windows, app.local_host) is .Some(dir) {
-                    if dir != app.wins[wi].model.panes[pi].cwd {
-                        app.wins[wi].model.panes[pi].cwd = dir.clone()
-                        app.wins[wi].model.dirty = true
-                        bt_sync_native_title(mut app.wins[wi])
-                    }
+                    bt_pane_at(mut app.wins[wi], pi, dir)
                 }
             }
             .TmuxControl(_) => {}
@@ -3099,6 +3097,7 @@ priv fn bt_spawn_pane(
     if !back_to.is_empty() && shell is .Some(at) { if bt_program_stem(app.shells[at].program) == "wsl" {
         mode = DmMode.Shell { program: app.shells[at].program.clone(), args: bt_wsl_args_in(app.shells[at].args.view_of(), back_to) }
     } }
+    if shell is .Some(at) && at < app.shells.len() && app.shells[at].id.starts_with(BT_ADMIN) { mode = bt_admin_mode(app.shells[at], bt_ssh_program(), cwd) }
     let login_shell: bool = !app.is_demo && std.os.target_os() == 1u8
     let enable_si: bool = app.cfg.shell_integration && !app.is_demo
     state.term.feed_str(cfg_cursor_code(app.cfg.cursor_style))
@@ -3128,6 +3127,7 @@ priv fn bt_spawn_pane(
             } else {
                 bt_local_mode(app.shells.view_of(), shell, cmd)
             }
+            if shell is .Some(at) && at < app.shells.len() && app.shells[at].id.starts_with(BT_ADMIN) { retry_mode = bt_admin_mode(app.shells[at], bt_ssh_program(), "") }
             let retry_tr: Option<DmTransport> = dm_open_transport_in(
                 retry_mode,
                 .None,
@@ -4872,6 +4872,11 @@ priv fn bt_handle_msg(
         .OpenSettings => bt_exec_action(mut app, win_id, BtAction.OpenSettings, mux, now_ns),
         .OpenPalette => bt_exec_action(mut app, win_id, BtAction.OpenPalette, mux, now_ns),
         .SideShell(idx) => bt_side_open(mut app, win_id, idx, mux, now_ns),
+        .AdminShell(idx) => bt_open_admin(mut app, win_id, idx, mux, now_ns),
+        .AdminMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            let rows: Vec<BtMenuRow> = bt_admin_menu(app.wins[wi].model.side_titles.view_of())
+            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
+        },
         .SideFind => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             app.wins[wi].model.typing = .Side
             app.wins[wi].model.dirty = true
@@ -4949,7 +4954,7 @@ priv fn bt_handle_msg(
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
         .TabName(i) => bt_tab_name(mut app, win_id, i),
         .NewTabMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-            let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of())
+            let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of(), bt_windows())
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
         },
         .TabRest(i) => bt_close_tabs(mut app, win_id, i, true, mux, now_ns),
@@ -6107,6 +6112,8 @@ priv fn bt_handle_host_event(
         return ev.kind != ui.engine.EV_MODS
     }
     if ev.kind == ui.engine.EV_DOWN {
+        app.wins[wi].hints.pressed = true
+        bt_hint_set(mut app.wins[wi], .None)
         let px: f32 = ev.a.to_f32() / 16.0
         let py: f32 = ev.b.to_f32() / 16.0
         app.wins[wi].has_ptr = true
@@ -7018,6 +7025,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
         return 0u64
     }
     let wait: u64 = if w.scene.wants_frame() && cur_wait > 16u64 { 16u64 } else { cur_wait }
+    if bt_hint_deadline(w) is .Some(at) { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(at)) }
     if w.model.dock.ticked_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.dock.ticked_ns + dm_MIN_FRAME_NS)) }
     if w.model.bell_flash {
         wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.bell_until_ns))
@@ -7361,6 +7369,8 @@ priv fn bt_run_app_inner(
         bt_tick_windows(mut app, mux, post_ns)
         bt_watch_panes(mut app, mux, post_ns)
         bt_history_turn(mut app)
+        bt_folders_turn(mut app)
+        bt_hints_turn(mut app, post_ns)
         bt_count_tunnels(mut app, post_ns)
         if !app.recordings.is_empty() { bt_sweep_recordings(mut app, false) }
         bt_workspace_turn(mut app, post_ns)

@@ -77,11 +77,24 @@ priv fn bt_draw_icon(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, icon: icons
         return
     }
     let style: icons.Style = m.cfg.icons.lines() ?? .Signal
+    bt_draw_parts(mut v, key, icon.parts(style), style, size, ink)
+}
+
+/// The icon of a file. The sets made of pixels only have a few.
+priv fn bt_draw_file_icon(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, name: str, size: f32, ink: ui.Color) {
+    match m.cfg.icons.lines() {
+        .Some(style) => bt_draw_parts(mut v, key, icons.FileKind.of(name).parts(), style, size, ink),
+        .None => bt_draw_icon(m, mut v, key, bt_file_icon(name, false).0, size, ink),
+    }
+}
+
+priv fn bt_draw_parts(mut v: ui.View<BtMsg>, key: str, move parts: Vec<icons.Part>, style: icons.Style, size: f32, ink: ui.Color) {
     let k: f32 = size / icons.GRID
     let width: f32 = style.stroke(size)
     v.canvas_static(key, ui.Size { w: size, h: size }, { (mut c: ui.canvas.Ctx) -> () =>
-        for part in icon.parts(style) {
-            let own: ui.Color = match part.ink { .Some(rgb) => bt_rgb(rgb), .None => ink }
+        for part in parts {
+            let full: ui.Color = match part.ink { .Some(rgb) => bt_rgb(rgb), .None => ink }
+            let own: ui.Color = if part.faint { ui.Color.with_alpha(full, icons.FAINT) } else { full }
             let edge: Vec<icons.Point> = part.outline()
             let first: ui.canvas.Pt = ui.canvas.Pt.new(edge[0u64].x * k, edge[0u64].y * k)
             if part.filled() {

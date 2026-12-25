@@ -505,7 +505,7 @@ priv fn bt_draw_file_row(m: BtWinModel, row: BtFileRow, n: u64, pal: ChPalette, 
         if entry {
             let (icon, tint) = bt_file_icon(row.text, row.look == .Folder)
             let own: ui.Color = match tint { .Some(rgb) => bt_rgb(if pal.is_dark { rgb.0 } else { rgb.1 }), .None => bt_ink(pal, 0.6) }
-            bt_draw_icon(m, mut v, "icon", icon, 15.0, own)
+            if row.look == .Folder || row.text == ".." { bt_draw_icon(m, mut v, "icon", icon, 15.0, own) } else { bt_draw_file_icon(m, mut v, "icon", row.text, 15.0, own) }
             left -= 20.0
             if row.look == .Plain && tint.is_some() { ink = ui.Color.over_srgb(ch_fg(pal, 0.9), own, 0.3) }
         }

@@ -25,9 +25,29 @@ try {
     New-Item -ItemType Directory -Force "$home_\one\two", "$home_\far away" | Out-Null
     [IO.File]::WriteAllText("$home_\one\note.txt", "first`nsecond needle`n")
     [IO.File]::WriteAllBytes("$home_\one\data.bin", [byte[]](0..255))
+    [void][Win]::SetCursorPos(0, 0)
     Keys '{F8}'; Start-Sleep 3; Shot 'files-open'
     Keys 'cd one{ENTER}'; Start-Sleep 2; Shot 'files-followed'
-    Check 'the panel lists the folder of the terminal' { $true }
+    # Its rows: the folder above, "two", data.bin and note.txt.
+    Press 850 252; Start-Sleep 2; Keys 'zz^s'; Start-Sleep 1; Shot 'files-text'
+    Check 'the panel follows the terminal, and a file of it is opened and saved itself' { (Get-Content -Raw "$home_\one\note.txt").StartsWith('zz') }
+    Press 850 224; Start-Sleep 2; Shot 'files-bytes'
+    Keys '^w'; Keys '^w'; Start-Sleep 1
+    Keys '{F8}'; Start-Sleep 1
+
+    # The commands of the shell lose the part that is selected.
+    Keys "cd \{ENTER}"; Keys 'cls{ENTER}'; Start-Sleep 1
+    Keys 'echo keep gone > $env:USERPROFILE\er.txt'
+    $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+    [void][Win]::SetCursorPos($r.L + [int](447 * $k), $r.T + [int](59 * $k)); Start-Sleep -Milliseconds 700
+    foreach ($i in 1, 2) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+    Start-Sleep -Milliseconds 400; Shot 'files-word'
+    Keys '{BACKSPACE}'; Start-Sleep -Milliseconds 500; Shot 'files-erased'; Keys '{ENTER}'
+    Check 'Backspace erases the selected part of the command' { $said = Get-Content -Raw "$home_\er.txt" -ErrorAction SilentlyContinue; $said -match 'keep' -and $said -notmatch 'gone' }
+
+    # Resting on an icon says what it does.
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
+    [void][Win]::SetCursorPos($r.L + [int](23 * $k), $r.T + [int](98 * $k)); Start-Sleep -Milliseconds 100; [void][Win]::SetCursorPos($r.L + [int](24 * $k), $r.T + [int](99 * $k)); Start-Sleep 1; Shot 'files-hint'
     }
 finally {
     if ($app -and -not $app.HasExited) { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Stop-Process -Id $app.Id -Force }
