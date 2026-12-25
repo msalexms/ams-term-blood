@@ -104,7 +104,7 @@ NOTES = {
     "ams-pty/wsl_files": "Falta: el panel de archivos no abre todavía los de una distribución de WSL.",
     "ams-app/winfx": "Falta: la ventana translúcida. El toolkit de Blood todavía no la admite en Windows y el ajuste no hace efecto allí.",
     "ams-mcp/build": "Falta ponerle el icono a ams-term-mcp.exe.",
-    "ams-app/build": "El icono lo pone set-icon.ps1 al compilar.",
+    "ams-app/build": "El icono lo pone set-resources.ps1 al compilar.",
     "ams-mcp/tests/integration": "Tests de blood-mcp y blood-agent, y mcp-http-test.py con la app abierta.",
     "ams-app/actions": "Los mensajes de la app.",
     "ams-app/app": "La ventana y su estado, repartidos en varios archivos.",

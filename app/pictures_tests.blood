@@ -30,8 +30,8 @@ test "it gets bigger and smaller, and is dragged no further than its edges" {
 }
 
 test "the menu of a file in the editor" {
-    let one: Vec<BtMenuRow> = bt_file_tab_menu(0u64, BtFileTab { tabs: 1u64, panes: 1u64, picture: false, server: false })
+    let one: Vec<BtMenuRow> = bt_file_tab_menu(0u64, BtFileTab { tabs: 1u64, panes: 1u64, single: false, server: false })
     assert one.len() == 4u64 && one[1u64].text == "Show it twice, side by side" && one[2u64].msg == BtMsg.TabPath(0u64)
-    let mid: Vec<BtMenuRow> = bt_file_tab_menu(1u64, BtFileTab { tabs: 3u64, panes: 1u64, picture: true, server: true })
+    let mid: Vec<BtMenuRow> = bt_file_tab_menu(1u64, BtFileTab { tabs: 3u64, panes: 1u64, single: true, server: true })
     assert mid[2u64].msg == BtMsg.TabRest(1u64) && mid[3u64].msg == BtMsg.TabDo(1u64, .JoinPreviousTab) && mid[5u64].msg == BtMsg.TabServer(1u64)
 }

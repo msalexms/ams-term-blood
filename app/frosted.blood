@@ -1,0 +1,28 @@
+/// What shows through the windows where their backdrop is not solid.
+namespace amsterm
+
+@derive(Copy, std.Eq)
+priv struct BtFrosted {
+    behind: frost.Behind,
+    dark: bool,
+    windows: u64,
+}
+
+/// What the configuration asks for.
+priv fn bt_frosted(cfg: BtConfig, dark: bool, windows: u64) -> BtFrosted {
+    BtFrosted { behind: if cfg.glass && bt_effective_bg_alpha(cfg) < 0.99 { .Acrylic } else { .Clear }, dark, windows }
+}
+
+/// Asks for it when it changed or there is another window.
+priv fn bt_frost_turn(mut app: BtApp) needs { frost.FrostSys } {
+    if !bt_windows() || app.wins.is_empty() { return }
+    let shown: u64 = 0u64
+    for wi in 0u64..app.wins.len() { if !app.wins[wi].model.is_quick { shown += 1u64 } }
+    let wanted: BtFrosted = bt_frosted(app.cfg, app.wins[0u64].model.is_dark, shown)
+    if shown == 0u64 || (app.frosted is .Some(last) && last == wanted) { return }
+    let windows: Vec<u64> = frost.windows()
+    // One may still be on its way.
+    if windows.len() < shown { return }
+    for w in windows { let _ = frost.put(w, wanted.behind, wanted.dark) }
+    app.frosted = .Some(wanted)
+}

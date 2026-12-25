@@ -52,6 +52,14 @@ test "a file is edited by the rules of its kind" {
     assert std.text.join(bt_editor_rule_args(own, "102030", "a", 0u64), "|") == "--spaces=3|--no-indent|--trim|--no-numbers|--no-map|a"
 }
 
+test "a second editor shows what the first one has" {
+    let one: winshells.Shell = winshells.Shell { id: "edit", label: "a", program: "e", args: ["--mirror=C:\\m 1", "--positions=p", "+7", "--wrap", "--mirror=x"] }
+    assert bt_shell_option(one, BT_MIRROR) == .Some("C:\\m 1") && bt_shell_option(one, BT_VIEW).is_none()
+    assert std.text.join(bt_view_args(one.args.view_of(), "C:\\m 1"), "|") == "--view=C:\\m 1|--wrap|--mirror=x"
+    let file: winshells.Shell = winshells.Shell { id: "edit", label: "a", program: "e", args: ["--view=x"] }
+    assert bt_shell_option(file, BT_VIEW).is_none()
+}
+
 test "the cursor of the settings" {
     for one in CFG_CURSORS { assert cfg_parse_cursor(cfg_cursor_str(one.1)) == .Some(one.1) }
     assert cfg_parse_cursor("BLOCK") == .Some(BtCursor.Block)

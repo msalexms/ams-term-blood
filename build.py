@@ -35,6 +35,19 @@ PROGRAMS = [
     ("ams-term", "amsterm.main", "apps/amsterm", os.path.join(HERE, "app")),
 ]
 
+# What Windows says each program is, in its properties and in the Task Manager.
+ABOUT = {
+    "ams-term": "ams-term \u2014 Fast Minimalist AI-Native Terminal & SSH/SFTP Client",
+    "ams-term-mcp": "ams-term MCP CLI & Stdio Bridge",
+    "ams-term-ssh": "ams-term SSH connections",
+    "ams-term-edit": "ams-term editor",
+}
+
+
+def version():
+    with open(os.path.join(HERE, "app", "args.blood"), encoding="utf8") as f:
+        return re.search(r'VERSION_TRIPLE: str = "([^"]+)"', f.read()).group(1)
+
 
 def manifest(folder):
     with open(os.path.join(folder, "package.blood"), encoding="utf8") as f:
@@ -174,9 +187,13 @@ def main():
         code = run("build", entry, "-o", os.path.join(out, name + EXE), *speed)
         if code:
             return code
-    if WINDOWS and args.only in (None, "ams-term"):
-        return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "set-icon.ps1"),
-                               "-Exe", os.path.join(out, "ams-term.exe"), "-Icon", os.path.join(HERE, "icon.ico")]).returncode
+    for name, about in ABOUT.items() if WINDOWS else ():
+        if args.only in (None, name):
+            code = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "set-resources.ps1"),
+                                   "-Exe", os.path.join(out, name + EXE), "-Icon", os.path.join(HERE, "icon.ico"),
+                                   "-About", about, "-Version", version()]).returncode
+            if code:
+                return code
     return 0
 
 

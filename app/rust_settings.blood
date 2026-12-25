@@ -5,7 +5,17 @@ namespace amsterm
 /// Until this app has its own config file, take what was chosen in the Rust ams-term. The whole
 /// configuration is written with the first change.
 priv fn bt_import_rust_settings(mut cfg: BtConfig, platform: ui.terminal.HostPlatform) needs { std.sys.Env, std.sys.Fs } {
-    if bt_rust_settings() is .Some(theirs) { bt_take_rust_settings(mut cfg, theirs, platform) }
+    let theirs: Option<settings.Settings> = bt_rust_settings()
+    // Frosted from the start, as the Rust one, where the system does it.
+    if bt_windows() { bt_take_rust_glass(mut cfg, theirs ?? settings.parse("")) }
+    if theirs is .Some(s) { bt_take_rust_settings(mut cfg, s, platform) }
+}
+
+priv fn bt_take_rust_glass(mut cfg: BtConfig, theirs: settings.Settings) {
+    let solid: f32 = bt_round_2(ch_clamp_f32(theirs.backdrop_opacity, 0.2, 1.0))
+    // There, a solid backdrop is never frosted.
+    cfg.glass = theirs.frosted_glass && solid < 0.99
+    cfg.background_opacity = solid
 }
 
 priv fn bt_rust_settings() -> Option<settings.Settings> needs { std.sys.Env, std.sys.Fs } {

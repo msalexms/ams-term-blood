@@ -106,3 +106,15 @@ test "the editor keeps the keys that it needs" {
     assert km_editor_byte(rst_chord("ctrl+shift+z")) == 25u8 && km_editor_byte(rst_chord("ctrl+shift+k")) == 11u8 && km_editor_byte(rst_chord("ctrl+z")) == 0u8
     for text in ["ctrl+k", "ctrl+v", "ctrl+shift+w", "ctrl+alt+left", "ctrl+tab", "f9"] { assert !km_for_editor(rst_chord(text)) }
 }
+
+test "its frosted glass" {
+    for one in [("", true, 0.62f32), ("backdrop_opacity = 1.0", false, 1.0f32), ("frosted_glass = false\nbackdrop_opacity = 0.5", false, 0.5f32), ("backdrop_opacity = 0.05", true, 0.2f32)] {
+        let cfg: BtConfig = cfg_default()
+        bt_take_rust_glass(mut cfg, settings.parse(one.0))
+        assert cfg.glass == one.1 && cfg.background_opacity == one.2
+    }
+    let cfg: BtConfig = cfg_default()
+    assert bt_frosted(cfg, true, 1u64).behind == .Clear
+    cfg.glass = true
+    assert bt_frosted(cfg, true, 1u64) == BtFrosted { behind: .Acrylic, dark: true, windows: 1u64 }
+}

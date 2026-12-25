@@ -19,6 +19,10 @@ function Write-Log([string]$file, [int]$from) {
 # The line where a file is, as the editor keeps it while it is open.
 function Place([string]$name) { if ((Read-Config 'editor-places.txt') -match "(?m)^(\d+)`t.*$([regex]::Escape($name))") { [int]$Matches[1] } else { 0 } }
 function Text([string]$file) { if (Test-Path $file) { [IO.File]::ReadAllText($file) } else { '' } }
+function Set-Setting([string]$key, [string]$value) {
+    $kept = @((Read-Config 'config.toml') -split '\r?\n' | Where-Object { $_ -notmatch "^$key\s*=" })
+    [IO.File]::WriteAllText("$config\config.toml", "$key = $value`n" + ($kept -join "`n"))
+}
 $offer = (& $Exe --check-update) -like 'new *'
 
 try {
@@ -74,6 +78,14 @@ try {
     Tab-Do 3 'menu-file'
     Check 'and shows a file twice' { (Editors) -eq $before + 1 }
     if ($Shots) { Shot 'twice' }
+    # The second one shows what is typed in the first, also before it is saved, and goes with it.
+    function Shared { (Get-ChildItem "$root\local\ams-term-blood" -Filter 'mirror-*' -ErrorAction SilentlyContinue | ForEach-Object { Text $_.FullName }) -join '' }
+    Keys 'x'; Palette 'Focus Left'; Keys '^{HOME}'; Keys 'unsaved '
+    Check 'the first one leaves its text for the second' { (Shared) -match '^\d+\nunsaved 2026' }
+    if ($Shots) { Start-Sleep 1; Shot 'twice-live' }
+    Tab-Do 3 'menu-twin'
+    Check 'asking again goes to the same one' { (Editors) -eq $before + 1 }
+    Palette 'Focus Left'; Keys '^z'
     # The letters of a file are not those of the terminals.
     function Blood-Config { Read-Config 'config.toml' }
     Wheel ([int](830 * $s)) ([int](300 * $s)) 2 -Ctrl
@@ -81,6 +93,16 @@ try {
     if ($Shots) { Shot 'letters' }
     Keys '^0'
     Check 'and Ctrl+0 brings them back' { (Blood-Config) -match 'editor_font_size = 13' }
+
+    Keys '^q'; Keys '^q'
+    Check 'both close together' { (Editors) -eq $before - 1 -and -not (Shared) }
+
+    # The desktop shows through blurred, until the settings say otherwise.
+    function Backdrop { $v = 0; [void][Win]::DwmGetWindowAttribute($app.MainWindowHandle, 38, [ref]$v, 4); $v }
+    Check 'the window is frosted from the start' { (Backdrop) -eq 3 }
+    if ($Shots) { Shot 'frosted' }
+    Set-Setting 'glass' 'false'
+    Check 'and stops when the settings say so' { (Backdrop) -eq 1 }
 
     Palette 'Wrap Long Lines'
     if ($Shots) { Shot 'editor-page' }

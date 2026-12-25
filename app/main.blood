@@ -40,7 +40,7 @@ priv shareable extern service DmHostPostSys {
     fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
 }
 
-/// Gives the windows the icon that `set-icon.ps1` puts in the exe.
+/// Gives the windows the icon that `set-resources.ps1` puts in the exe.
 priv extern service BtIconSys {
     @target(os = "windows")
     fn active_window() -> u64 = "GetActiveWindow";
@@ -1778,6 +1778,8 @@ priv struct BtApp {
     is_demo: bool,
     /// The session last opened from the sidebar, and when.
     last_dial: Option<(u64, u64)> = .None,
+    /// The files that are shown in a second editor.
+    mirrors: Vec<BtMirror> = [],
     is_headless: bool,
     default_cols: u64,
     default_rows: u64,
@@ -1841,6 +1843,8 @@ priv struct BtApp {
     /// When to look next for those questions.
     ask_ns: u64 = 0u64,
     icon_set: bool = false,
+    /// What was last asked to show through the windows.
+    frosted: Option<BtFrosted> = .None,
     /// The clicks of the other buttons of the mouse, where they can be known; at most one.
     mice: Vec<clicks.Clicks> = [],
     /// A copy of a server's file to open with its own program.
@@ -7044,7 +7048,7 @@ priv fn bt_run_app_inner(
     mut app: BtApp,
     parsed: DmArgs,
     mux: view BtMux,
-) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let now0: u64 = std.sys.Clock.now()
     app.last_cfg_poll_ns = now0
     if app.is_demo {
@@ -7180,6 +7184,7 @@ priv fn bt_run_app_inner(
         bt_drift(mut app, post_ns)
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)
+        bt_mirrors_turn(mut app)
         if !app.open_outside.is_empty() {
             if !bt_open_outside(app.open_outside) { bt_set_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
             app.open_outside = ""
@@ -7188,6 +7193,7 @@ priv fn bt_run_app_inner(
         bt_art_turn(mut app)
         bt_clicks_turn(mut app, mux, post_ns)
         bt_drops_turn(mut app, mux, post_ns)
+        bt_frost_turn(mut app)
         if !app.icon_set {
             app.icon_set = bt_set_icon()
         }
@@ -7216,6 +7222,7 @@ priv fn bt_run_app_inner(
     bt_sweep_recordings(mut app, true)
     for i in 0u64..app.mice.len() { app.mice[i].close() }
     bt_close_all(mut app, mux)
+    bt_mirrors_turn(mut app)
     0u8
 }
 
@@ -7243,7 +7250,7 @@ priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, sftp.
 }
 
 priv fn bt_run_app(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     let is_demo: bool = parsed.mode is DmMode.Demo
     let is_headless: bool = parsed.screenshot is .Some(_)
@@ -7384,7 +7391,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
 }
 
 priv fn dm_run(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     if parsed.error is .Some(msg) {
         dm_write_stderr(std.text.concat("ams-term: ", std.text.concat(msg, "\n")))
@@ -7426,6 +7433,7 @@ pub fn main() -> u8 {
         BtIconSys,
         clicks.ClickSys,
         filedrop.DropSys,
+        frost.FrostSys,
         ui.terminal.KittyTransferSys,
         ui.WindowHost,
         ui.desktop.DesktopSys,
@@ -8299,9 +8307,11 @@ priv fn bt_line_color(app: BtApp, win_id: u64) -> str {
 }
 
 /// What runs for `path` in the editor, at `line` or where it was left with 0.
-priv fn bt_editor_shell(app: BtApp, win_id: u64, path: str, line: u64) -> Option<winshells.Shell> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn bt_editor_shell(app: BtApp, win_id: u64, path: str, line: u64) -> Option<winshells.Shell> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let .Some(program) = bt_companion("ams-term-edit") else { return .None }
-    .Some(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: if bt_is_picture(path) { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) } })
+    let args: Vec<str> = if bt_is_picture(path) { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) }
+    if !bt_is_picture(path) { try { args.insert(0u64, "$BT_MIRROR${bt_under(bt_scratch_dir(), "mirror-${std.sys.Clock.now()}")}")? } catch { _ => {} } }
+    .Some(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: move args })
 }
 
 /// The same, with the cursor on `line`; 0 for the start.
@@ -8310,7 +8320,15 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-edit")} was not found next to ams-term")
         return
     }
-    let picture: bool = bt_is_picture(path)
+    bt_run_editor(mut app, win_id, one, beside, mux, now_ns)
+    if !bt_is_picture(path) { return }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        if ly_active_pane(app.wins[wi].model.ws) is .Some(pane) && bt_picture_of(app.wins[wi].model, pane).is_none() { bt_picture_open(mut app.wins[wi], pane, path) }
+    }
+}
+
+/// The editor `one` in a tab or beside the focused terminal.
+priv fn bt_run_editor(mut app: BtApp, win_id: u64, one: winshells.Shell, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     // A one-off launch target: it is not offered in the palette or the sidebar.
     app.shells.push(one.clone())
     let editor: Option<u64> = .Some(app.shells.len() - 1u64)
@@ -8324,10 +8342,6 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         bt_exec_new_tab(mut app, win_id, editor, mux, now_ns)
     }
     try { let _ = app.shells.pop()? } catch { _ => {} }
-    if !picture { return }
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        if ly_active_pane(app.wins[wi].model.ws) is .Some(pane) && bt_picture_of(app.wins[wi].model, pane).is_none() { bt_picture_open(mut app.wins[wi], pane, path) }
-    }
 }
 
 /// Shows `dir` in the palette; if it can't be listed, the picker stays where it was.

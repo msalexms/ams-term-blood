@@ -26,7 +26,8 @@ priv fn bt_plain_field(text: str) -> str { text.replace("\t", " ").replace("\n",
 priv fn bt_saved_pane(p: BtPaneEntry) -> Option<BtSavedNode> {
     let .Some(shell) = p.launch else { return .Some(BtSavedNode.Pane { shell: "", cwd: p.cwd.clone() }) }
     if shell.id == "edit" {
-        if shell.args.is_empty() || p.exited_banner { return .None }
+        // What shows another editor goes with it.
+        if shell.args.is_empty() || p.exited_banner || bt_shell_option(shell, BT_VIEW).is_some() { return .None }
         let file: str = shell.args[shell.args.len() - 1u64].clone()
         return if bt_server_copy(file) { .None } else { .Some(BtSavedNode.Pane { shell: "edit", cwd: file }) }
     }
@@ -162,7 +163,7 @@ priv fn bt_shell_by_id(shells: [winshells.Shell], id: str) -> Option<u64> {
 
 /// The shell to open again for what was saved, if it still can be. A file gets an entry of its own
 /// at the end of the list, that `bt_restored` takes away.
-priv fn bt_saved_shell(mut app: BtApp, win_id: u64, shell: str, cwd: str) -> Option<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn bt_saved_shell(mut app: BtApp, win_id: u64, shell: str, cwd: str) -> Option<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if shell == "edit" {
         let .Some(one) = bt_editor_shell(app, win_id, cwd, 0u64) else { return .None }
         if bt_real_folder(cwd).is_empty() { return .None }

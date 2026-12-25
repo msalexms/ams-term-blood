@@ -1,9 +1,10 @@
 /// The menu of a tab with a file in the editor, with the same things as in the Rust ams-term.
 namespace amsterm
 
-/// What the menu needs to know about the tab.
+/// What the menu needs to know about the tab. `single` when it can't be shown twice: a
+/// picture, or what already shows another editor.
 @derive(Copy)
-priv struct BtFileTab { tabs: u64, panes: u64, picture: bool, server: bool }
+priv struct BtFileTab { tabs: u64, panes: u64, single: bool, server: bool }
 
 priv fn bt_file_tab_menu(i: u64, t: BtFileTab) -> Vec<BtMenuRow> {
     let out: Vec<BtMenuRow> = [BtMenuRow { keys: "Ctrl+W", ..bt_menu_row("Close", .CloseTab(i)) }]
@@ -14,7 +15,7 @@ priv fn bt_file_tab_menu(i: u64, t: BtFileTab) -> Vec<BtMenuRow> {
     } else if i > 0u64 {
         out.push(BtMenuRow { apart: true, ..bt_menu_row("Put beside the previous tab", .TabDo(i, .JoinPreviousTab)) })
     }
-    if !t.picture { out.push(BtMenuRow { apart: t.panes < 2u64 && i == 0u64, ..bt_menu_row("Show it twice, side by side", .TabTwin(i)) }) }
+    if !t.single { out.push(BtMenuRow { apart: t.panes < 2u64 && i == 0u64, ..bt_menu_row("Show it twice, side by side", .TabTwin(i)) }) }
     out.push(BtMenuRow { apart: true, ..bt_menu_row("Copy path", .TabPath(i)) })
     if t.server { out.push(bt_menu_row("Go to its terminal", .TabServer(i))) }
     out.push(BtMenuRow { apart: true, ..bt_menu_row("Rename tab...", .TabName(i)) })
@@ -43,17 +44,100 @@ priv fn bt_file_edit(app: BtApp, local: str) -> Option<u64> {
 priv fn bt_file_menu_of(app: BtApp, wi: u64, i: u64) -> Option<Vec<BtMenuRow>> {
     let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return .None }
     .Some(bt_file_tab_menu(i, BtFileTab {
-        tabs: app.wins[wi].model.ws.tabs.len(), panes: ly_pane_count(app.wins[wi].model.ws.tabs[i]), picture: bt_is_picture(path), server: bt_file_edit(app, path).is_some(),
+        tabs: app.wins[wi].model.ws.tabs.len(), panes: ly_pane_count(app.wins[wi].model.ws.tabs[i]), single: bt_is_picture(path) || bt_tab_option(app.wins[wi].model, i, BT_VIEW).is_some(), server: bt_file_edit(app, path).is_some(),
     }))
 }
 
-/// The same file in another editor, at its side.
+/// The options of ams-term-edit for a file in two editors: the first leaves its text where the
+/// second, that only shows it, asks for it.
+priv const BT_MIRROR: str = "--mirror="
+priv const BT_VIEW: str = "--view="
+
+/// A file that is in two editors.
+priv struct BtMirror {
+    /// Where one leaves the text for the other.
+    file: str,
+    /// Whether the second one is open.
+    viewed: bool,
+}
+
+/// The value of the option of `shell` that starts with `name`.
+priv fn bt_shell_option(shell: winshells.Shell, name: str) -> Option<str> {
+    if shell.id != "edit" { return .None }
+    for i in 0u64..shell.args.len() {
+        // The last one is the file.
+        if i + 1u64 < shell.args.len() && shell.args[i].starts_with(name) { return .Some(shell.args[i][name.len()..shell.args[i].len()].clone()) }
+    }
+    .None
+}
+
+/// The same, for the pane with the focus in tab `i`.
+priv fn bt_tab_option(m: BtWinModel, i: u64, name: str) -> Option<str> {
+    if i >= m.ws.tabs.len() { return .None }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), m.ws.tabs[i].focused) else { return .None }
+    let .Some(shell) = m.panes[pi].launch else { return .None }
+    bt_shell_option(shell, name)
+}
+
+/// The window and pane of the open editor whose option `name` is `file`.
+priv fn bt_editor_with(app: BtApp, name: str, file: str) -> Option<(u64, PaneId)> {
+    for wi in 0u64..app.wins.len() {
+        for p in app.wins[wi].model.panes {
+            if p.running && p.launch is .Some(shell) && (bt_shell_option(shell, name) ?? "") == file { return .Some((app.wins[wi].model.win_id, p.id)) }
+        }
+    }
+    .None
+}
+
+/// The arguments of the editor that shows what `shell` has, also before it is saved.
+priv fn bt_view_args(args: [str], file: str) -> Vec<str> {
+    let out: Vec<str> = ["$BT_VIEW$file"]
+    // It keeps no place of its own.
+    for i in 0u64..args.len {
+        let a: str = args[i].clone()
+        if i + 1u64 == args.len || !(a.starts_with(BT_MIRROR) || a.starts_with("--positions=") || a.starts_with("+")) { out.push(a) }
+    }
+    out
+}
+
+/// What is in the editor of tab `i`, in another at its side: goes to it when it is there already.
 priv fn bt_tab_twin(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
+    let .Some(file) = bt_tab_option(app.wins[wi].model, i, BT_MIRROR) else { return }
+    if bt_editor_with(app, BT_VIEW, file) is .Some((there, pane)) {
+        if there == win_id { bt_go_pane(mut app, win_id, pane, mux, now_ns) }
+        return
+    }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), app.wins[wi].model.ws.tabs[i].focused) else { return }
+    let .Some(shell) = app.wins[wi].model.panes[pi].launch else { return }
+    let one: winshells.Shell = winshells.Shell { id: "edit", label: "${bt_short_path(path, 22u64)} \u{b7} view", program: shell.program.clone(), args: bt_view_args(shell.args.view_of(), file) }
     bt_leave_home(mut app, win_id)
     if ly_select_tab(mut app.wins[wi].model.ws, i) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
-    bt_open_editor_at(mut app, win_id, path, 0u64, true, mux, now_ns)
+    bt_run_editor(mut app, win_id, one, true, mux, now_ns)
+    let known: bool = false
+    for n in 0u64..app.mirrors.len() {
+        if app.mirrors[n].file == file {
+            app.mirrors[n].viewed = true
+            known = true
+        }
+    }
+    if !known { app.mirrors.push(BtMirror { file: file.clone(), viewed: true }) }
+}
+
+/// Editors closed from here have no time to take away what they share: without it, the one that
+/// shows the text closes, and the other stops leaving it.
+priv fn bt_mirrors_turn(mut app: BtApp) needs { std.sys.Fs } {
+    let n: u64 = app.mirrors.len()
+    while n > 0u64 {
+        n -= 1u64
+        let file: str = app.mirrors[n].file.clone()
+        let open: bool = bt_editor_with(app, BT_MIRROR, file).is_some()
+        let viewed: bool = bt_editor_with(app, BT_VIEW, file).is_some()
+        if !open || (app.mirrors[n].viewed && !viewed) { try { std.sys.Fs.remove(file)? } catch { _ => {} } }
+        app.mirrors[n].viewed = viewed
+        if !open { let _ = app.mirrors.try_remove(n) }
+    }
 }
 
 /// Of a file of the server, its path there.
