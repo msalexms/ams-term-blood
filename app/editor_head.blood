@@ -177,7 +177,12 @@ priv fn bt_docs_menu(docs: [BtDoc], front: PaneId) -> Vec<BtMenuRow> {
 
 /// What the menus of a file need to know. `other` is whether there is another editor in the tab.
 @derive(Copy)
-priv struct BtDocPlace { files: u64, last: bool, other: bool, beside: bool, server: bool
+priv struct BtDocPlace {
+    files: u64,
+    last: bool,
+    other: bool,
+    beside: bool,
+    server: bool,
     /// The editors move together by time.
     synced: bool = false,
 }
