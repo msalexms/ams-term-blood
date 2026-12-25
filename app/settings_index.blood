@@ -11,6 +11,7 @@ priv enum BtSettingsTab {
     Editor,
     Keybindings,
     Agents,
+    About,
 }
 
 priv struct BtSetting {
@@ -21,7 +22,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 62] = [
+priv const BT_SETTINGS: [BtSetting; 64] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
@@ -67,7 +68,7 @@ priv const BT_SETTINGS: [BtSetting; 62] = [
     BtSetting { title: "Open the Tabs of the Last Time", words: "restore session startup", tab: .Behavior },
     BtSetting { title: "Reopen Dropped SSH Connections", words: "reconnect network", tab: .Behavior },
     BtSetting { title: "Show How Busy the Server Is", words: "telemetry load memory disk cpu monitor", tab: .Behavior },
-    BtSetting { title: "Check for New Versions", words: "update upgrade download startup", tab: .Behavior },
+    BtSetting { title: "Check for New Versions", words: "update upgrade download startup", tab: .About },
     BtSetting { title: "Quick Terminal Hotkey", words: "global drop down quake", tab: .Behavior },
     BtSetting { title: "Line Numbers", words: "editor gutter", tab: .Editor },
     BtSetting { title: "Highlight the Current Line", words: "editor cursor row", tab: .Editor },
@@ -83,6 +84,8 @@ priv const BT_SETTINGS: [BtSetting; 62] = [
     BtSetting { title: "Require Bearer Token", words: "mcp ai agents password security", tab: .Agents },
     BtSetting { title: "Connect a Client", words: "mcp ai agents claude code cursor opencode setup config", tab: .Agents },
     BtSetting { title: "Tools Agents Can Use", words: "mcp ai switch off disable", tab: .Agents },
+    BtSetting { title: "Guided Tour", words: "help welcome tutorial learn shortcuts", tab: .About },
+    BtSetting { title: "What's New", words: "news changes version release notes", tab: .About },
     BtSetting { title: "Keyboard Shortcuts", words: "keys bindings hotkeys rebind", tab: .Keybindings },
 ]
 

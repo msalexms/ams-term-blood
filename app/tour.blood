@@ -1,0 +1,390 @@
+/// The guided tour: one animated scene for each part of the program, drawn with the user's own
+/// theme, and the real shortcuts to try. While it is open the keys go to the tour. And the note
+/// with what is new, shown once after an update.
+namespace amsterm
+
+/// Goes up when the tour changes enough to be worth showing again.
+priv const BT_TOUR_VERSION: str = "1"
+/// Between two frames of a scene: about 30 a second.
+priv const BT_TOUR_FRAME_NS: u64 = 33000000u64
+/// What is under the scene.
+priv const BT_TOUR_TEXT_H: f32 = 214.0
+priv const BT_TOUR_THEMES: u64 = 8u64
+
+priv struct BtTourPage {
+    title: str,
+    lead: str,
+    /// One in each line.
+    points: str,
+    /// A command to try, and what its shortcut does.
+    act: Option<BtAction>,
+    does: str,
+    /// Seconds that the scene takes before starting over.
+    period: f32,
+}
+
+priv const BT_TOUR: [BtTourPage; 10] = [
+    BtTourPage {
+        title: "Welcome to AMS Term", lead: "Terminals, servers, files and AI agents, all in one window.",
+        points: "This tour takes a minute. Move with Next or the arrow keys.\nTry the shortcuts as they come up: here they are only practice.",
+        act: .None, does: "", period: 3600.0,
+    },
+    BtTourPage {
+        title: "Split it your way", lead: "PowerShell, Command Prompt, Git Bash, WSL and SSH, side by side.",
+        points: "Press + for a new tab. Right-click a shell to open it as administrator.\nDrag a pane by its header to move it, or drop a tab on another to join them.\nClose whenever you like: your tabs come back in the same folders.",
+        act: .Some(.SplitRight), does: "splits the terminal", period: 8.0,
+    },
+    BtTourPage {
+        title: "Your servers, one click away", lead: "Save a server once and connect with a click.",
+        points: "Paste user@host:port and the fields fill themselves in.\nFolders and colors tell servers apart. Red for production is a good habit.\nPasswords go to the Windows Credential Manager, never to a file.",
+        act: .Some(.SessionsPanel), does: "shows your sessions", period: 7.0,
+    },
+    BtTourPage {
+        title: "Files that follow you", lead: "The Files panel goes to the folder your terminal is in.",
+        points: "Drop files from Windows to upload them, whole folders too.\nCtrl+click a path in the terminal to open that file.\nRight-click for the rest: rename, permissions, download\u{2026}",
+        act: .Some(.FilesHere), does: "shows the files", period: 6.5,
+    },
+    BtTourPage {
+        title: "An editor for everything", lead: "Code, Markdown, PDFs, images and video open in a tab, even from a server.",
+        points: "Saving a remote file writes it straight back to the server.\nHuge logs stay fast: follow them live, or keep only the errors.\nCtrl+G goes to a line or, in a log, to a time.",
+        act: .Some(.EditFile), does: "opens a file", period: 10.0,
+    },
+    BtTourPage {
+        title: "Type once, run everywhere", lead: "Broadcast sends what you type to every terminal in the tab.",
+        points: "Handy to run the same check on several servers.\nStart typing a command you used before and press Tab: it writes the rest.\nKeep the ones you repeat most as snippets, with blanks to fill in.",
+        act: .Some(.Broadcast), does: "turns broadcast on", period: 7.0,
+    },
+    BtTourPage {
+        title: "Let an agent lend a hand", lead: "Claude Code, Cursor and others can use your terminals, if you let them.",
+        points: "You choose: full access, read only or none, and which tools.\nThe AI Hub shows every request and its answer.\nConnect yours in Settings \u{2192} AI agents.",
+        act: .Some(.AiHub), does: "opens the AI Hub", period: 9.0,
+    },
+    BtTourPage {
+        title: "Lost? Just type", lead: "The command palette finds servers, tabs, snippets and every action.",
+        points: "Type a few letters and press Enter.\nIf you learn one shortcut, make it this one.",
+        act: .Some(.OpenPalette), does: "opens the palette", period: 9.0,
+    },
+    BtTourPage {
+        title: "Make it yours", lead: "Click a theme: the whole app changes right now.",
+        points: "Icon styles, glass and spacing are in Settings \u{2192} Appearance.\nEvery shortcut can be changed in Settings \u{2192} Shortcuts.",
+        act: .None, does: "", period: 3600.0,
+    },
+    BtTourPage { title: "You're all set", lead: "You can take this tour again in Settings \u{2192} About.", points: "", act: .None, does: "", period: 3600.0 },
+]
+
+priv fn bt_tour_points(page: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in BT_TOUR[page].points.split("\n") { if !line.is_empty() { out.push(line.clone()) } }
+    out
+}
+
+/// What is new in this version: icon, title and what it does.
+priv const BT_NEWS: [(icons.Icon, str, str); 6] = [
+    (icons.Icon.Play, "A guided tour", "Ten short scenes with everything the app can do. It stays in Settings \u{2192} About."),
+    (icons.Icon.Settings, "Bars at your size", "Bigger, clearer icons. Set the size of the dock and of the top bar in Settings \u{2192} Appearance."),
+    (icons.Icon.Star, "New light themes", "All six redone, now light in the terminal too, with colours that read well."),
+    (icons.Icon.Server, "Simpler session dialog", "Only what a session needs. Paste user@host:port and the fields fill in."),
+    (icons.Icon.PowerShell, "It remembers your commands", "Start typing one you used before and the rest shows in grey: Tab writes it."),
+    (icons.Icon.Robot, "Agents under control", "The AI Hub shows each request and its answer, and you choose which tools they get."),
+]
+
+/// The tour or the note that is open.
+@derive(Eq, Show)
+pub struct BtGuide {
+    page: u64 = 0u64,
+    /// The last step went back: the page comes in from the other side.
+    back: bool = false,
+    /// When the page came in.
+    since_ns: u64 = 0u64,
+    /// When the shortcut of each page was pressed.
+    tried: Vec<u64> = [],
+    /// Opened by itself: it has to be accepted, so skipping leads to the last page.
+    first: bool = false,
+    /// It opened over Home, and goes back there.
+    home: bool = false,
+    /// The shortcut of each page, and those worth keeping, as the user has them.
+    keys: Vec<str> = [],
+    keep: Vec<str> = [],
+}
+
+@derive(Copy, Eq, Show)
+pub enum BtGuideDo {
+    Next,
+    Back,
+    Page(u64),
+    /// Escape, or the button of the corner.
+    Skip,
+    Done,
+    /// The buttons of the last page.
+    NewServer,
+    ImportSsh,
+    News,
+    Tour,
+}
+
+priv const BT_TOUR_LAST: u64 = 9u64
+
+/// Goes to a page. False when it is already there.
+pub fn BtGuide.go(mut g: BtGuide, page: u64, now_ns: u64) -> bool {
+    let to: u64 = std.num.min(page, BT_TOUR_LAST)
+    if to == g.page { return false }
+    g.back = to < g.page
+    g.page = to
+    g.since_ns = now_ns
+    true
+}
+
+/// Moves through the tour. True when it ends here, accepted.
+pub fn BtGuide.press(mut g: BtGuide, what: BtGuideDo, now_ns: u64) -> bool {
+    match what {
+        .Next => if g.page == BT_TOUR_LAST { return true } else { let _ = g.go(g.page + 1u64, now_ns) },
+        .Back => if g.page > 0u64 { let _ = g.go(g.page - 1u64, now_ns) },
+        .Page(n) => { let _ = g.go(n, now_ns) },
+        .Skip => if g.first && g.page != BT_TOUR_LAST { let _ = g.go(BT_TOUR_LAST, now_ns) } else { return true },
+        _ => return true,
+    }
+    false
+}
+
+/// Seconds since `from`.
+priv fn bt_since(from: u64, now_ns: u64) -> f32 { (now_ns.saturating_sub(from) / 100000u64).to_f32() / 10000.0 }
+
+/// The size of the card of the tour and of its scene.
+priv fn bt_tour_size(win_w: f32, win_h: f32) -> (f32, f32) {
+    let w: f32 = std.f32.min(920.0, std.f32.min(win_w - 48.0, (win_h - 32.0 - BT_TOUR_TEXT_H) / BT_SCENE_H * BT_SCENE_W))
+    w = std.f32.min(std.f32.max(560.0, w), win_w - 8.0)
+    (w, w * BT_SCENE_H / BT_SCENE_W)
+}
+
+/// The card in the middle of the window, over everything. Closed by `bt_leave_card`.
+priv linear struct BtGuideCard { back: ui.Group, anchor: ui.Group, card: ui.Group }
+
+priv fn bt_guide_card(pal: ChPalette, ink: BtInks, name: str, w: f32, h: f32, mut v: ui.View<BtMsg>) -> BtGuideCard {
+    let scrim: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, if pal.is_dark { 0.66 } else { 0.42 })) })
+    let back: ui.Group = v.open_stack("bt_guide", ui.Box { style: scrim, w: .Fill, h: .Fill })
+    let anchor: ui.Group = v.open_col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
+    let st: ui.StyleId = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(bt_soft(ink.surface, 1.0)), border: .Some(bt_soft(ink.line, 1.0)), border_w: 1.0, radius: 18.0, clip_children: true,
+        shadow_blur: 40.0, shadow_dy: 18.0, shadow_alpha: if pal.is_dark { 0.55 } else { 0.28 },
+    })
+    let card: ui.Group = v.open_stack("card", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+    v.describe_dialog()
+    v.describe(0u8, name)
+    BtGuideCard { back: move back, anchor: move anchor, card: move card }
+}
+
+priv fn bt_leave_card(move c: BtGuideCard, mut v: ui.View<BtMsg>) {
+    let BtGuideCard { back, anchor, card } = move c
+    v.end(move card)
+    v.end(move anchor)
+    v.end(move back)
+}
+
+priv fn bt_draw_tour(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = bt_guide_inks(m, pal)
+    let g: BtGuide = m.guide.clone()
+    let at: u64 = std.num.min(g.page, BT_TOUR_LAST)
+    let (w, scene_h) = bt_tour_size(m.win_w, m.win_h)
+    let h: f32 = scene_h + BT_TOUR_TEXT_H
+    let t: f32 = bt_since(g.since_ns, m.frame_ns)
+    let clock: f32 = (m.frame_ns / 1000000u64 % 3600000u64).to_f32() / 1000.0
+    let combo: str = if at < g.keys.len() { g.keys[at].clone() } else { "" }
+    let tried: Option<f32> = if at < g.tried.len() && g.tried[at] > 0u64 { .Some(bt_since(g.tried[at], m.frame_ns)) } else { .None }
+    let enter: f32 = bt_ease(t, 0.0, 0.35)
+    let shift: f32 = (1.0 - enter) * (if g.back { -36.0 } else { 36.0 })
+    let period: f32 = BT_TOUR[at].period
+    let local: f32 = t - (t / period).to_u64().to_f32() * period
+    let fade: f32 = if period < 100.0 { std.f32.min(bt_ease(local, 0.0, 0.3), 1.0 - bt_ease(local, period - 0.35, period)) } else { 1.0 }
+    let card: BtGuideCard = bt_guide_card(pal, ink, "Guided tour", w, h, mut v)
+    let k: f32 = w / BT_SCENE_W
+    let light: Option<(f32, f32, f32, f32)> = match at {
+        0u64 => .Some((0.5, 0.5, 170.0 * k * bt_ease(t, 0.1, 0.9), 0.4 + 0.06 * std.f32.sin(t * 2.0))),
+        9u64 => .Some((196.0 / BT_SCENE_W, 142.0 / BT_SCENE_H, 150.0 * k * bt_ease(t, 0.0, 0.5), 0.36)),
+        _ => .None,
+    }
+    let clip: ui.StyleId = v.style(ui.Style { clip_children: true })
+    v.stack("stage", ui.Box { style: clip, w: .Fixed { pt: w }, h: .Fixed { pt: scene_h } }) { mut v =>
+        bt_draw_stage(ink, w, scene_h, clock, light, mut v)
+        let seen: ui.StyleId = v.style(ui.Style { opacity: enter * fade })
+        v.stack("scene", ui.Box { style: seen, w: .Fill, h: .Fill }) { mut v =>
+            bt_draw_scene(BtStage { x: shift, y: 0.0, k, t: local, ink }, m, at, mut v)
+            if at == BT_TOUR_THEMES { bt_draw_theme_grid(m, ink, w, scene_h, mut v) }
+        }
+    }
+    bt_plate(0.0, scene_h, w, 1.0, 0.0, bt_soft(ink.line, 1.0), ui.Color.clear(), 0.0, 0.0, mut v)
+    // What it is.
+    let try_w: f32 = if combo.is_empty() { 0.0 } else { 226.0 }
+    let text_w: f32 = w - 68.0 - if try_w > 0.0 { try_w + 28.0 } else { 0.0 }
+    let soft: ui.StyleId = v.style(ui.Style { opacity: enter })
+    v.col("words", ui.Box { style: soft, ..bt_spot(34.0 + shift * 0.4, scene_h + 20.0) }) { mut v =>
+        let title: ui.StyleId = v.style(ui.Style { color: .Some(bt_soft(ink.fg, 1.0)), font: ui.Font.sized(22.0, ui.FACE_REGULAR), text_trim: .Cap })
+        let lead: ui.StyleId = v.style(ui.Style { color: .Some(bt_soft(ink.fg, 1.0)), font: ui.Font.sized(13.5, ui.FACE_REGULAR), text_trim: .Cap })
+        let point: ui.StyleId = v.style(ui.Style { color: .Some(bt_soft(ink.muted, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+        v.row("title_at", ui.Box { w: .Fixed { pt: text_w }, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v => v.text("title", BT_TOUR[at].title, title) }
+        v.row("lead_at", ui.Box { w: .Fixed { pt: text_w }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v => v.text("lead", BT_TOUR[at].lead, lead) }
+        let points: Vec<str> = bt_tour_points(at)
+        for i in 0u64..points.len() {
+            let n: f32 = i.to_f32()
+            let faint: ui.StyleId = v.style(ui.Style { opacity: bt_ease(t, 0.12 + n * 0.08, 0.45 + n * 0.08) })
+            v.row_ix(i, ui.Box { style: faint, w: .Fixed { pt: text_w }, h: .Hug, gap: 10.0, pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 2.0 } }) { mut v =>
+                let bullet: ui.StyleId = v.style(ui.Style { bg: .Some(bt_soft(ink.accent, 1.0)), radius: 2.2 })
+                v.col("bullet", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("dot", ui.Box { style: bullet, w: .Fixed { pt: 4.4 }, h: .Fixed { pt: 4.4 } }) }
+                v.text_box("point", points[i], .Fill, .Hug, point)
+            }
+        }
+    }
+    if at == BT_TOUR_LAST {
+        v.col("ideas", bt_spot(34.0, scene_h + 92.0)) { mut v =>
+            v.row("row", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                bt_guide_button("server", "Add a server", false, pal, BtMsg.Guide(.NewServer), mut v)
+                bt_guide_button("import", "Import ~/.ssh/config", false, pal, BtMsg.Guide(.ImportSsh), mut v)
+                bt_guide_button("news", "What's new in this version", false, pal, BtMsg.Guide(.News), mut v)
+            }
+        }
+    }
+    if !combo.is_empty() { bt_draw_try(ink, w - 34.0 - try_w, scene_h + 24.0, try_w, combo, BT_TOUR[at].does, tried, enter, clock, mut v) }
+    // The foot: how far it is, and the buttons.
+    v.row("dots", ui.Box { w: .Fill, h: .Fixed { pt: h - 22.0 }, align: .End, justify: .Center }) { mut v =>
+        for i in 0u64..BT_TOUR.len() {
+            v.col_ix(i, ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.Guide(.Page(i)))
+                v.describe(0u8, BT_TOUR[i].title)
+                let st: ui.StyleId = v.style(ui.Style { bg: .Some(if i <= at { bt_soft(ink.accent, 1.0) } else { bt_soft(ink.muted, 0.4) }), radius: 3.0 })
+                v.rect("dot", ui.Box { style: st, w: .Fixed { pt: if i == at { 15.0 } else { 6.0 } }, h: .Fixed { pt: 6.0 } })
+            }
+        }
+    }
+    v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: h - 18.0 }, align: .End, gap: 8.0, pad: ui.Insets.xy(26.0, 0.0) }) { mut v =>
+        if at != BT_TOUR_LAST {
+            let quiet: ui.StyleId = v.style(ui.Style {
+                bg: .Some(ui.Color.clear()), color: .Some(bt_soft(ink.muted, 1.0)), hover_color: .Some(bt_soft(ink.fg, 1.0)), pad: ui.Insets.xy(8.0, 0.0), radius: 7.0,
+                font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+            })
+            v.button_box("skip", if g.first { "Skip tour" } else { "Close" }, .Hug, .Fixed { pt: 32.0 }, quiet, BtMsg.Guide(.Skip))
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if at > 0u64 { bt_guide_button("back", "Back", false, pal, BtMsg.Guide(.Back), mut v) }
+        let next: str = if at == 0u64 { "Let's go" } else if at != BT_TOUR_LAST { "Next" } else if g.first { "Got it, start" } else { "Done" }
+        bt_guide_button("next", next, true, pal, BtMsg.Guide(.Next), mut v)
+    }
+    bt_leave_card(move card, mut v)
+}
+
+/// The card with the shortcut to try.
+priv fn bt_draw_try(ink: BtInks, x: f32, y: f32, w: f32, combo: str, does: str, tried: Option<f32>, enter: f32, clock: f32, mut v: ui.View<BtMsg>) {
+    let c: ui.terminal.Srgb = if tried.is_some() { ink.ok } else { ink.accent }
+    let edge: f32 = if tried.is_some() { 0.6 } else { 0.35 + 0.25 * std.f32.sin(clock * 3.0) }
+    let soft: ui.StyleId = v.style(ui.Style { opacity: enter })
+    v.stack("try", ui.Box { style: soft, w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        bt_plate(x, y, w, 104.0, 12.0, bt_soft(bt_blend(ink.panel, c, 0.08), 1.0), bt_soft(bt_blend(ink.panel, c, edge), 1.0), 1.0, 0.0, mut v)
+        let middle: f32 = x + w * 0.5
+        let _ = bt_words(middle, y + 16.0, 0.5, if tried.is_some() { "\u{2713} Nice!" } else { "Try it now" }, ui.Font.sized(12.0, ui.FACE_REGULAR), bt_soft(c, 1.0), mut v)
+        let down: f32 = if tried is .Some(t) { 1.0 - bt_ease(t, 0.05, 0.3) } else { 0.0 }
+        bt_key_caps(middle, y + 53.0, combo, if combo.len() > 14u64 { 11.0 } else { 13.0 }, down, if tried.is_some() { c } else { ink.fg }, ink, mut v)
+        let _ = bt_words(middle, y + 89.0, 0.5, does, ui.Font.sized(11.5, ui.FACE_REGULAR), bt_soft(ink.muted, 1.0), mut v)
+        if tried is .Some(t) {
+            if t < 1.4 {
+                v.canvas_static("sparks", ui.Size { w: x + w + 34.0, h: y + 190.0 }, { (mut c: ui.canvas.Ctx) -> () => bt_burst(mut c, middle, y + 52.0, t, 1.0, ink) })
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// Every theme as a tiny window; a click applies it.
+priv fn bt_draw_theme_grid(m: BtWinModel, now: BtInks, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let count: u64 = BT_THEME_NAMES.len() - BT_FIRST_AMS_THEME
+    let cols: u64 = 7u64
+    let rows: u64 = (count + cols - 1u64) / cols
+    let gap: f32 = 10.0
+    let cell_w: f32 = (w - 68.0 - gap * (cols - 1u64).to_f32()) / cols.to_f32()
+    let cell_h: f32 = (h - 40.0 - gap * (rows - 1u64).to_f32()) / rows.to_f32()
+    v.col("themes", ui.Box { gap, ..bt_spot(34.0, 20.0) }) { mut v =>
+        for r in 0u64..rows {
+            v.row_ix(r, ui.Box { w: .Hug, h: .Fixed { pt: cell_h }, gap }) { mut v =>
+                for c in 0u64..cols {
+                    let i: u64 = r * cols + c
+                    if i >= count { continue }
+                    let name: str = BT_THEME_NAMES[BT_FIRST_AMS_THEME + i].clone()
+                    let t: settings.Theme = settings.theme(bt_ams_theme_name(BT_FIRST_AMS_THEME + i))
+                    let on: bool = m.cfg.theme.eq_ignore_ascii_case(name)
+                    let st: ui.StyleId = v.style(ui.Style {
+                        bg: .Some(bt_soft(bt_ams_rgb(t.bg_terminal), 1.0)), radius: 9.0, clip_children: true, border_w: if on { 2.0 } else { 1.0 },
+                        border: .Some(bt_soft(if on { now.accent } else { now.line }, 1.0)), hover_border: .Some(bt_soft(if on { now.accent } else { now.fg }, 1.0)),
+                    })
+                    v.stack_ix(c, ui.Box { style: st, w: .Fixed { pt: cell_w }, h: .Fixed { pt: cell_h } }) { mut v =>
+                        v.on_click(BtMsg.PickTheme(BT_FIRST_AMS_THEME + i))
+                        bt_plate(0.0, 0.0, cell_w, 13.0, 0.0, bt_soft(bt_ams_rgb(t.bg_ribbon), 1.0), ui.Color.clear(), 0.0, 0.0, mut v)
+                        bt_plate(7.0, 4.5, 4.4, 4.4, 2.2, bt_soft(bt_ams_rgb(t.accent), 1.0), ui.Color.clear(), 0.0, 0.0, mut v)
+                        let bars: [(f32, settings.Rgb); 3] = [(0.34, t.accent), (0.62, t.term_fg), (0.46, t.ansi[2])]
+                        for n in 0u64..3u64 {
+                            let y: f32 = 21.0 + n.to_f32() * 8.0
+                            if y < cell_h - 22.0 { bt_plate(8.0, y, (cell_w - 16.0) * bars[n].0, 3.0, 1.0, bt_soft(bt_ams_rgb(bars[n].1), 1.0), ui.Color.clear(), 0.0, 0.0, mut v) }
+                        }
+                        let _ = bt_words(8.0, cell_h - 11.0, 0.0, name[4u64..name.len()].clone(), ui.Font.sized(10.5, ui.FACE_REGULAR), bt_soft(bt_ams_rgb(t.term_fg), 1.0), mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The note with what is new.
+priv fn bt_draw_news(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = bt_guide_inks(m, pal)
+    // It comes in once and then stays still, so it costs nothing while it is read.
+    let t: f32 = bt_since(m.guide.since_ns, m.frame_ns)
+    let (pad, gap, tile): (f32, f32, f32) = (26.0, 10.0, 38.0)
+    let w: f32 = std.f32.min(ch_clamp_f32(m.win_w - 48.0, 520.0, 780.0), m.win_w - 8.0)
+    let cell_w: f32 = (w - pad * 2.0 - gap) * 0.5
+    let cell_h: f32 = 80.0
+    let grid_h: f32 = cell_h * 3.0 + gap * 2.0
+    let head_h: f32 = ch_clamp_f32(m.win_h - 32.0 - grid_h - 106.0, 84.0, 156.0)
+    let h: f32 = head_h + grid_h + 106.0
+    let card: BtGuideCard = bt_guide_card(pal, ink, "What's new", w, h, mut v)
+    let side: f32 = std.f32.min(head_h * 0.5, 68.0)
+    let (cx, cy): (f32, f32) = (pad + side * 0.5 + 6.0, head_h * 0.5)
+    let clip: ui.StyleId = v.style(ui.Style { clip_children: true })
+    v.stack("head", ui.Box { style: clip, w: .Fixed { pt: w }, h: .Fixed { pt: head_h } }) { mut v =>
+        bt_draw_stage(ink, w, head_h, 0.0, .Some((cx / w, 0.5, side * 1.5, 0.28)), mut v)
+        v.canvas_static("rings", ui.Size { w, h: head_h }, { (mut c: ui.canvas.Ctx) -> () =>
+            for i in 0u64..3u64 {
+                let n: f32 = i.to_f32()
+                c.arc(ui.canvas.Pt.new(cx, cy), side * (0.85 + n * 0.55), 0.0, BT_TAU, ui.canvas.StrokeStyle { width: 1.0, ink: bt_soft(ink.fg, 0.16 - n * 0.045) })
+            }
+        })
+        v.decorative()
+        let s: BtStage = BtStage { x: 0.0, y: 0.0, k: 1.0, t: 0.0, ink }
+        s.logo(m, cx, cy, side, mut v)
+        let x: f32 = cx + side * 0.5 + 24.0
+        let _ = s.text(x, cy - 13.0, "What's new", 25.0, bt_soft(ink.fg, 1.0), mut v)
+        let version: str = "AMS Term $VERSION_TRIPLE"
+        let font: ui.Font = ui.Font.sized(11.5, ui.FACE_REGULAR)
+        let wide: f32 = v.measure_text(version, font) + 18.0
+        s.card(x, cy + 8.0, wide, 22.0, 11.0, bt_soft(ink.accent, 0.13), bt_soft(ink.accent, 0.4), 1.0, mut v)
+        s.middle(x + wide * 0.5, cy + 19.0, version, 11.5, bt_soft(ink.accent, 1.0), mut v)
+    }
+    bt_plate(0.0, head_h, w, 1.0, 0.0, bt_soft(ink.line, 1.0), ui.Color.clear(), 0.0, 0.0, mut v)
+    let colours: [u64; 6] = [4u64, 5u64, 3u64, 2u64, 6u64, 1u64]
+    for i in 0u64..BT_NEWS.len() {
+        let n: f32 = i.to_f32()
+        let a: f32 = bt_ease(t, 0.05 + n * 0.07, 0.4 + n * 0.07)
+        let s: BtStage = BtStage { x: pad + (i % 2u64).to_f32() * (cell_w + gap), y: head_h + 20.0 + (i / 2u64).to_f32() * (cell_h + gap) + (1.0 - a) * 14.0, k: 1.0, t, ink }
+        let c: ui.terminal.Srgb = ink.ansi[colours[i]]
+        let seen: ui.StyleId = v.style(ui.Style { opacity: a })
+        v.stack_at("news", i, ui.Box { style: seen, w: .Fill, h: .Fill }) { mut v =>
+            s.card(0.0, 0.0, cell_w, cell_h, 12.0, bt_soft(ink.panel, 1.0), bt_soft(ink.line, 1.0), 1.0, mut v)
+            s.card(13.0, 13.0, tile, tile, 10.0, bt_soft(c, 0.14), bt_soft(c, 0.45), 1.0, mut v)
+            s.icon(m, BT_NEWS[i].0, 13.0 + tile * 0.5, 13.0 + tile * 0.5, 22.0, c, 1.0, mut v)
+            let _ = s.text(26.0 + tile, 21.0, BT_NEWS[i].1, 14.0, bt_soft(ink.fg, 1.0), mut v)
+            let body: ui.StyleId = v.style(ui.Style { color: .Some(bt_soft(ink.muted, 1.0)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+            v.col("body_at", bt_spot(s.x + 26.0 + tile, s.y + 34.0)) { mut v => v.text_box("body", BT_NEWS[i].2, .Fixed { pt: cell_w - tile - 40.0 }, .Hug, body) }
+        }
+    }
+    v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: h - 15.0 }, align: .End, justify: .End, gap: 8.0, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        bt_guide_button("tour", "Take the tour", false, pal, BtMsg.Guide(.Tour), mut v)
+        bt_guide_button("ok", "Got it", true, pal, BtMsg.Guide(.Done), mut v)
+    }
+    bt_leave_card(move card, mut v)
+}

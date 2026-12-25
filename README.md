@@ -98,7 +98,7 @@ Los paneles se mueven desde la paleta: «Move Pane Left/Right/Up/Down» lo cambi
 lo saca a su pestaña y «Join with the Previous Tab» junta dos pestañas. Con el ratón: Ctrl+Alt y arrastrar un panel sobre
 otro; cerca de un borde se pone a ese lado y en el centro se intercambian.
 
-La primera vez se abre una bienvenida con lo principal; luego está en la paleta como «Welcome and Shortcuts».
+La primera vez se abre una guía animada de un minuto; luego está en Settings → About y en la paleta como «Guided Tour».
 
 Si una conexión SSH que estabas usando se corta, se vuelve a abrir sola en el mismo sitio (hasta tres intentos, a los 2, 5 y 12
 segundos); la contraseña se pide otra vez. Con R se reconecta a mano. Si un comando largo termina en un terminal que no

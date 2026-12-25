@@ -12,6 +12,13 @@ test "a tab with splits comes back from its line" {
     assert bt_saved_line(tab) == line
 }
 
+test "the panels of a tab are kept with it" {
+    let line: str = "1s-\t0\t\tp:cmd|"
+    let .Some(tab) = bt_read_saved(line) else { assert false; return }
+    assert tab.front && tab.panels == .Some((true, false)) && bt_saved_line(tab) == line
+    assert bt_read_panels("0-f") == .Some((false, true)) && bt_read_panels("1").is_none()
+}
+
 test "lines that were cut or changed are left out" {
     for bad in ["", "1\t0\tx", "1\t0\tx\th:500\tp:cmd|", "1\t0\tx\tp:cmd|\tp:cmd|", "1\t0\tx\tq:1", "1\t0\tx\tp:cmd", "1\t0\tx\th:-5\tp:|\tp:|"] {
         assert bt_read_saved(bad) is .None

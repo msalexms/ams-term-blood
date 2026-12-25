@@ -1,0 +1,353 @@
+/// What the guided tour and the note of news are drawn with: a canvas of its own size that grows
+/// with the window, with shapes, words, icons and small terminals on it.
+namespace amsterm
+
+/// The size of the canvas of a scene, in its own points.
+priv const BT_SCENE_W: f32 = 820.0
+priv const BT_SCENE_H: f32 = 300.0
+priv const BT_TAU: f32 = 6.2831853
+
+/// The colours of the user's theme that the scenes need.
+@derive(Copy)
+pub struct BtInks {
+    rail: ui.terminal.Srgb,
+    panel: ui.terminal.Srgb,
+    surface: ui.terminal.Srgb,
+    hover: ui.terminal.Srgb,
+    screen: ui.terminal.Srgb,
+    line: ui.terminal.Srgb,
+    fg: ui.terminal.Srgb,
+    muted: ui.terminal.Srgb,
+    term_fg: ui.terminal.Srgb,
+    term_muted: ui.terminal.Srgb,
+    accent: ui.terminal.Srgb,
+    second: ui.terminal.Srgb,
+    ok: ui.terminal.Srgb,
+    warn: ui.terminal.Srgb,
+    err: ui.terminal.Srgb,
+    ansi: [ui.terminal.Srgb; 16],
+    dark: bool,
+}
+
+priv fn bt_guide_inks(m: BtWinModel, pal: ChPalette) -> BtInks {
+    let own: BtInks = BtInks {
+        rail: pal.back, panel: pal.bg, surface: bt_blend(pal.bg, pal.fg, 0.05), hover: bt_blend(pal.bg, pal.fg, 0.12),
+        screen: pal.screen, line: pal.line, fg: pal.fg, muted: bt_blend(pal.fg, pal.bg, 0.4),
+        term_fg: m.theme.fg, term_muted: bt_blend(m.theme.fg, m.theme.bg, 0.45),
+        accent: pal.accent, second: m.theme.ansi[6], ok: pal.ok, warn: pal.warn, err: pal.danger, ansi: m.theme.ansi, dark: pal.is_dark,
+    }
+    let .Some(i) = bt_theme_index(m.cfg.theme) else { return own }
+    if i < BT_FIRST_AMS_THEME { return own }
+    let t: settings.Theme = settings.theme(bt_ams_theme_name(i))
+    if bt_ams_rgb(t.bg_terminal) != m.theme.bg { return own }
+    BtInks {
+        surface: bt_ams_rgb(t.bg_surface), hover: bt_ams_rgb(t.bg_hover), muted: bt_ams_rgb(t.fg_muted),
+        term_fg: bt_ams_rgb(t.term_fg), term_muted: bt_ams_rgb(t.term_muted), second: bt_ams_rgb(t.accent_secondary),
+        ..own
+    }
+}
+
+/// `c`, seen only in part.
+priv fn bt_soft(c: ui.terminal.Srgb, a: f32) -> ui.Color { ui.terminal.srgb_to_ui(c, ch_clamp_f32(a, 0.0, 1.0)) }
+
+/// 0 to 1 between `from` and `to` seconds, slowing down at the end.
+priv fn bt_ease(t: f32, from: f32, to: f32) -> f32 {
+    let left: f32 = 1.0 - ch_clamp_f32((t - from) / (to - from), 0.0, 1.0)
+    1.0 - left * left * left
+}
+
+priv fn bt_lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+/// What is after the point of a number that isn't negative.
+priv fn bt_past_point(x: f32) -> f32 { x - x.to_u64().to_f32() }
+
+/// The part of `text` typed by `t`, at `cps` characters a second from `from`.
+priv fn bt_typed(text: str, t: f32, from: f32, cps: f32) -> str {
+    let most: u64 = std.f32.max(0.0, (t - from) * cps).to_u64()
+    let out: str = ""
+    let n: u64 = 0u64
+    for c: u32 in text.chars() {
+        if n >= most { return out }
+        out.push(std.text.from_scalar(c))
+        n += 1u64
+    }
+    out
+}
+
+/// A scene `t` seconds in: its corner is at `x`, `y` of what it is drawn in, and `k` points of the
+/// window are one of its own.
+@derive(Copy)
+pub struct BtStage {
+    x: f32,
+    y: f32,
+    k: f32,
+    t: f32,
+    ink: BtInks,
+}
+
+/// A part of a scene that hides what goes out of it. `BtStage.leave` closes it.
+pub linear struct BtRoom { stage: BtStage, outer: ui.Group, inner: ui.Group }
+
+/// A box that covers everything and has its only child at `x`, `y`.
+priv fn bt_spot(x: f32, y: f32) -> ui.Box {
+    ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, pad: ui.Insets { left: std.f32.max(0.0, x), top: std.f32.max(0.0, y), right: 0.0, bottom: 0.0 } }
+}
+
+/// A rectangle in points of the window.
+priv fn bt_plate(x: f32, y: f32, w: f32, h: f32, radius: f32, bg: ui.Color, edge: ui.Color, edge_w: f32, shadow: f32, mut v: ui.View<BtMsg>) {
+    if w <= 0.0 || h <= 0.0 { return }
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(bg), border: .Some(edge), border_w: edge_w, radius: std.f32.min(radius, std.f32.min(w, h) * 0.5),
+        shadow_blur: shadow, shadow_dy: shadow * 0.35, shadow_alpha: if shadow > 0.0 { 0.35 } else { 0.0 },
+    })
+    let n: u64 = v.node_count()
+    v.col_ix(n, bt_spot(x, y)) { mut v =>
+        v.decorative()
+        v.rect("plate", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+        v.decorative()
+    }
+}
+
+/// One line of words in points of the window, in the middle of `y`; `side` is the part of its
+/// width that goes before `x`. Returns where it ends.
+priv fn bt_words(x: f32, y: f32, side: f32, text: str, font: ui.Font, ink: ui.Color, mut v: ui.View<BtMsg>) -> f32 {
+    if text.is_empty() { return x }
+    let w: f32 = v.measure_text(text, font)
+    let left: f32 = x - w * side
+    let st: ui.StyleId = v.style(ui.Style { color: .Some(ink), font, text_trim: .Cap })
+    let n: u64 = v.node_count()
+    let tall: f32 = font.effective_pt() * 2.0
+    v.col_ix(n, bt_spot(left, y - tall * 0.5)) { mut v =>
+        v.row("line", ui.Box { w: .Hug, h: .Fixed { pt: tall }, align: .Center }) { mut v => v.text("words", text, st) }
+    }
+    left + w
+}
+
+pub fn BtStage.fill(s: BtStage, x: f32, y: f32, w: f32, h: f32, radius: f32, bg: ui.Color, mut v: ui.View<BtMsg>) {
+    bt_plate(s.x + x * s.k, s.y + y * s.k, w * s.k, h * s.k, radius * s.k, bg, ui.Color.clear(), 0.0, 0.0, mut v)
+}
+
+/// The same with an edge.
+pub fn BtStage.card(s: BtStage, x: f32, y: f32, w: f32, h: f32, radius: f32, bg: ui.Color, edge: ui.Color, edge_w: f32, mut v: ui.View<BtMsg>) {
+    bt_plate(s.x + x * s.k, s.y + y * s.k, w * s.k, h * s.k, radius * s.k, bg, edge, edge_w, 0.0, mut v)
+}
+
+pub fn BtStage.dot(s: BtStage, x: f32, y: f32, r: f32, ink: ui.Color, mut v: ui.View<BtMsg>) { s.fill(x - r, y - r, r * 2.0, r * 2.0, r, ink, mut v) }
+
+pub fn BtStage.ring(s: BtStage, x: f32, y: f32, r: f32, width: f32, ink: ui.Color, mut v: ui.View<BtMsg>) {
+    s.card(x - r, y - r, r * 2.0, r * 2.0, r, ui.Color.clear(), ink, width, mut v)
+}
+
+/// Words from `x` on, in the middle of `y`. Returns where they end, in points of the scene.
+pub fn BtStage.text(s: BtStage, x: f32, y: f32, text: str, size: f32, ink: ui.Color, mut v: ui.View<BtMsg>) -> f32 {
+    (bt_words(s.x + x * s.k, s.y + y * s.k, 0.0, text, ui.Font.sized(size * s.k, ui.FACE_REGULAR), ink, mut v) - s.x) / s.k
+}
+
+pub fn BtStage.middle(s: BtStage, x: f32, y: f32, text: str, size: f32, ink: ui.Color, mut v: ui.View<BtMsg>) {
+    let _ = bt_words(s.x + x * s.k, s.y + y * s.k, 0.5, text, ui.Font.sized(size * s.k, ui.FACE_REGULAR), ink, mut v)
+}
+
+/// Text of a terminal; returns where it ends, in points of the scene.
+pub fn BtStage.mono(s: BtStage, x: f32, y: f32, text: str, ink: ui.Color, mut v: ui.View<BtMsg>) -> f32 {
+    let font: ui.Font = ui.Font.sized(11.0 * s.k, ui.FACE_MONO)
+    let cell: f32 = v.measure_text("MMMMMMMMMM", font) / 10.0
+    let shown: str = text.trim_end().clone()
+    if !shown.is_empty() { let _ = bt_words(s.x + x * s.k, s.y + y * s.k, 0.0, shown, font, ink, mut v) }
+    x + std.text.char_count(text).to_f32() * cell / s.k
+}
+
+/// A prompt with a command typed from `from`. The cursor stays until it runs.
+pub fn BtStage.prompt(s: BtStage, x: f32, y: f32, prompt: str, cmd: str, from: f32, mut v: ui.View<BtMsg>) {
+    let end: f32 = s.mono(x, y, prompt, bt_soft(s.ink.ansi[2], 1.0), mut v)
+    let shown: str = bt_typed(cmd, s.t, from, 22.0)
+    end = s.mono(end, y, shown, bt_soft(s.ink.term_fg, 1.0), mut v)
+    let ends: f32 = from + cmd.len().to_f32() / 22.0 + 0.2
+    if if cmd.is_empty() { bt_past_point(s.t * 1.8) < 0.6 } else { s.t < ends } { s.fill(end + 2.0, y - 7.0, 6.0, 14.0, 1.0, bt_soft(s.ink.accent, 0.9), mut v) }
+}
+
+/// Lines that appear one after another from `from`.
+pub fn BtStage.output(s: BtStage, x: f32, y: f32, from: f32, lines: [(str, ui.terminal.Srgb)], mut v: ui.View<BtMsg>) {
+    for i in 0u64..lines.len() {
+        let n: f32 = i.to_f32()
+        let a: f32 = bt_ease(s.t, from + n * 0.16, from + n * 0.16 + 0.15)
+        if a > 0.0 { let _ = s.mono(x, y + n * 17.0, lines[i].0, bt_soft(lines[i].1, a), mut v) }
+    }
+}
+
+/// `icon` with its middle at `x`, `y`.
+pub fn BtStage.icon(s: BtStage, m: BtWinModel, icon: icons.Icon, x: f32, y: f32, size: f32, ink: ui.terminal.Srgb, a: f32, mut v: ui.View<BtMsg>) {
+    if size * s.k < 1.0 || a <= 0.0 { return }
+    // Its lines cross each other: they fade together.
+    let st: ui.StyleId = v.style(ui.Style { opacity: a })
+    let n: u64 = v.node_count()
+    v.col_ix(n, ui.Box { style: st, ..bt_spot(s.x + (x - size * 0.5) * s.k, s.y + (y - size * 0.5) * s.k) }) { mut v =>
+        bt_draw_icon(m, mut v, "icon", icon, size * s.k, bt_soft(ink, 1.0))
+    }
+}
+
+/// The logo of the program, `size` wide, with its middle at `x`, `y`.
+pub fn BtStage.logo(s: BtStage, m: BtWinModel, x: f32, y: f32, size: f32, mut v: ui.View<BtMsg>) {
+    let .Some(image) = m.logo else { return }
+    let n: u64 = v.node_count()
+    v.col_ix(n, bt_spot(s.x + (x - size * 0.5) * s.k, s.y + (y - size * 0.5) * s.k)) { mut v =>
+        v.image("logo", ui.Size { w: size * s.k, h: size * s.k }, image)
+        v.decorative()
+    }
+}
+
+/// What is drawn until `leave` is inside this rectangle, and `opacity` of it is seen.
+pub fn BtStage.enter(s: BtStage, x: f32, y: f32, w: f32, h: f32, opacity: f32, mut v: ui.View<BtMsg>) -> BtRoom {
+    let st: ui.StyleId = v.style(ui.Style { clip_children: true, opacity, radius: 8.0 * s.k })
+    let n: u64 = v.node_count()
+    let outer: ui.Group = v.open_col_ix(n, bt_spot(s.x + x * s.k, s.y + y * s.k))
+    let inner: ui.Group = v.open_stack("room", ui.Box { style: st, w: .Fixed { pt: std.f32.max(0.0, w * s.k) }, h: .Fixed { pt: std.f32.max(0.0, h * s.k) } })
+    BtRoom { stage: BtStage { x: 0.0 - x * s.k, y: 0.0 - y * s.k, ..s }, outer: move outer, inner: move inner }
+}
+
+priv fn bt_leave(move room: BtRoom, mut v: ui.View<BtMsg>) {
+    let BtRoom { stage: _, outer, inner } = move room
+    v.end(move inner)
+    v.end(move outer)
+}
+
+/// A pane or a panel with its header.
+pub fn BtStage.pane(s: BtStage, m: BtWinModel, x: f32, y: f32, w: f32, h: f32, icon: icons.Icon, title: str, terminal: bool, lit: bool, mut v: ui.View<BtMsg>) {
+    let edge: ui.terminal.Srgb = if lit { s.ink.accent } else { s.ink.line }
+    bt_plate(s.x + x * s.k, s.y + y * s.k, w * s.k, h * s.k, 9.0 * s.k, bt_soft(if terminal { s.ink.screen } else { s.ink.panel }, 1.0), bt_soft(edge, 1.0), if lit { 1.5 } else { 1.0 }, 18.0, mut v)
+    if w < 40.0 || h < 24.0 { return }
+    let room: BtRoom = s.enter(x, y, w, h, 1.0, mut v)
+    room.stage.icon(m, icon, x + 15.0, y + 13.0, 12.0, if lit { s.ink.accent } else { s.ink.muted }, 1.0, mut v)
+    let _ = room.stage.text(x + 26.0, y + 13.0, title, 11.0, bt_soft(s.ink.muted, 1.0), mut v)
+    bt_leave(move room, mut v)
+}
+
+/// The mouse at `x`, `y`, which presses at `click_at`.
+pub fn BtStage.pointer(s: BtStage, x: f32, y: f32, click_at: f32, mut v: ui.View<BtMsg>) {
+    let since: f32 = s.t - click_at
+    let half: f32 = 34.0
+    let k: f32 = s.k
+    let accent: ui.terminal.Srgb = s.ink.accent
+    let size: f32 = if since > -0.08 && since < 0.12 { 0.85 * k } else { k }
+    let n: u64 = v.node_count()
+    v.col_ix(n, bt_spot(s.x + (x - half) * k, s.y + (y - half) * k)) { mut v =>
+        v.canvas_static("mouse", ui.Size { w: half * 2.0 * k, h: half * 2.0 * k }, { (mut c: ui.canvas.Ctx) -> () =>
+            let o: f32 = half * k
+            if since >= 0.0 && since < 0.5 {
+                c.arc(ui.canvas.Pt.new(o, o), (4.0 + 52.0 * since) * k, 0.0, BT_TAU, ui.canvas.StrokeStyle { width: 2.0, ink: bt_soft(accent, 1.0 - since * 2.0) })
+            }
+            let tip: ui.canvas.Pt = ui.canvas.Pt.new(o, o)
+            let foot: ui.canvas.Pt = ui.canvas.Pt.new(o, o + 16.0 * size)
+            let notch: ui.canvas.Pt = ui.canvas.Pt.new(o + 4.2 * size, o + 12.4 * size)
+            let wing: ui.canvas.Pt = ui.canvas.Pt.new(o + 11.2 * size, o + 11.6 * size)
+            let white: ui.Color = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+            c.tri_solid(tip, foot, notch, white, 0u32)
+            c.tri_solid(tip, notch, wing, white, 0u32)
+            let edge: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.srgb(20u8, 20u8, 20u8, 1.0), caps: ui.CAP_ROUND }
+            c.line(tip, foot, edge)
+            c.line(foot, notch, edge)
+            c.line(notch, wing, edge)
+            c.line(wing, tip, edge)
+        })
+        v.decorative()
+    }
+}
+
+/// A small label with a rounded background, its middle at `x`, `y`.
+pub fn BtStage.pill(s: BtStage, x: f32, y: f32, text: str, ink: ui.terminal.Srgb, a: f32, mut v: ui.View<BtMsg>) {
+    if a <= 0.0 { return }
+    let font: ui.Font = ui.Font.sized(11.5 * s.k, ui.FACE_REGULAR)
+    let w: f32 = v.measure_text(text, font) / s.k + 20.0
+    s.fill(x - w * 0.5, y - 12.0, w, 24.0, 12.0, bt_soft(s.ink.surface, a), mut v)
+    s.card(x - w * 0.5, y - 12.0, w, 24.0, 12.0, bt_soft(ink, 0.14 * a), bt_soft(ink, 0.6 * a), 1.0, mut v)
+    s.middle(x, y, text, 11.5, bt_soft(ink, a), mut v)
+}
+
+/// The slow pools of colour behind a scene of `w` x `h`, a grid of dots over them, and one more
+/// light where the scene wants it: its place from 0 to 1, its size in points and how strong it is.
+priv fn bt_draw_stage(ink: BtInks, w: f32, h: f32, t: f32, light: Option<(f32, f32, f32, f32)>, mut v: ui.View<BtMsg>) {
+    let base: backdrop.Rgb = backdrop.Rgb { r: ink.rail.r, g: ink.rail.g, b: ink.rail.b }
+    let glows: Vec<backdrop.Glow> = []
+    let colours: [ui.terminal.Srgb; 4] = [ink.accent, ink.second, ink.ansi[4], ink.ansi[5]]
+    for i in 0u64..4u64 {
+        let f: f32 = i.to_f32()
+        let c: ui.terminal.Srgb = bt_blend(ink.rail, colours[i], if ink.dark { 0.16 } else { 0.2 })
+        glows.push(backdrop.Glow { color: backdrop.Rgb { r: c.r, g: c.g, b: c.b }, x: 0.5 + 0.42 * std.f32.sin(t * 0.11 + f * 1.9), y: 0.5 + 0.5 * std.f32.cos(t * 0.09 + f * 2.7), size: 0.75 })
+    }
+    if light is .Some(at) {
+        let c: ui.terminal.Srgb = bt_blend(ink.rail, ink.accent, ch_clamp_f32(at.3, 0.0, 1.0))
+        glows.push(backdrop.Glow { color: backdrop.Rgb { r: c.r, g: c.g, b: c.b }, x: at.0, y: at.1, size: at.2 * 2.4 / std.f32.max(w, h) })
+    }
+    let inks: Vec<ui.Color> = []
+    for c in (backdrop.Backdrop { base, glows, motion: 0.0 }).grid(w, h, BT_GLOW_COLS, BT_GLOW_ROWS, 0.0f64) { inks.push(ui.Color.srgb(c.r, c.g, c.b, 1.0)) }
+    v.col("pools", ui.Box.fill()) { mut v =>
+        v.decorative()
+        bt_draw_inks(inks.view_of(), w, h, BT_GLOW_COLS, BT_GLOW_ROWS, BT_GLOW_BAND, mut v)
+    }
+    let step: f32 = w / 34.0
+    let speck: ui.Color = bt_soft(ink.muted, 0.17)
+    v.canvas_static("specks", ui.Size { w, h }, { (mut c: ui.canvas.Ctx) -> () =>
+        let y: f32 = step
+        while y < h {
+            // One line of dashes as short as they are thick.
+            c.line(ui.canvas.Pt.new(step - 0.8, y), ui.canvas.Pt.new(w - step + 0.9, y), ui.canvas.StrokeStyle { width: 1.6, ink: speck, dash_period: step, dash_duty: 1.6 / step, caps: ui.CAP_DASH })
+            y += step
+        }
+    })
+    v.decorative()
+}
+
+/// Sparks from `x`, `y`, `t` seconds after they started.
+priv fn bt_burst(mut c: ui.canvas.Ctx, x: f32, y: f32, t: f32, size: f32, ink: BtInks) {
+    if t < 0.0 || t >= 1.4 { return }
+    let colours: [ui.terminal.Srgb; 5] = [ink.accent, ink.ok, ink.warn, ink.ansi[4], ink.ansi[5]]
+    for i in 0u64..34u64 {
+        let f: f32 = i.to_f32()
+        let far: f32 = (70.0 + (i * 37u64 % 90u64).to_f32()) * bt_ease(t, 0.0, 1.1)
+        let at: ui.canvas.Pt = ui.canvas.Pt.new(x + std.f32.cos(f * 2.399) * far * size, y + (std.f32.sin(f * 2.399) * far + 70.0 * t * t) * size)
+        let dot: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: (1.4 + (i % 3u64).to_f32() * 0.7) * size * 2.0, ink: bt_soft(colours[i % 5u64], 1.0 - t / 1.4), caps: ui.CAP_ROUND }
+        c.line(at, ui.canvas.Pt.new(at.x + 0.05, at.y), dot)
+    }
+}
+
+/// A keyboard shortcut as keys, its middle at `x`, `y` in points of the window. `down` presses them.
+priv fn bt_key_caps(x: f32, y: f32, combo: str, size: f32, down: f32, ink: ui.terminal.Srgb, inks: BtInks, mut v: ui.View<BtMsg>) {
+    let caps: Vec<str> = []
+    for part in combo.split("+") { caps.push(if part.is_empty() { "+" } else { part.clone() }) }
+    // "Ctrl++" is the key of the plus.
+    if combo.ends_with("++") { let _ = caps.try_remove(caps.len() - 1u64) }
+    let font: ui.Font = ui.Font.sized(size, ui.FACE_REGULAR)
+    let (gap, h): (f32, f32) = (size * 0.4, size * 2.1)
+    let widths: Vec<f32> = []
+    let all: f32 = 0.0 - gap
+    for cap in caps {
+        let w: f32 = std.f32.max(h, v.measure_text(cap, font) + size * 1.5)
+        widths.push(w)
+        all += w + gap
+    }
+    let left: f32 = x - all * 0.5
+    for i in 0u64..caps.len() {
+        let top: f32 = y - h * 0.5
+        bt_plate(left, top + 3.0, widths[i], h, size * 0.45, bt_soft(ink, 0.35), ui.Color.clear(), 0.0, 0.0, mut v)
+        bt_plate(left, top + 3.0 * down, widths[i], h, size * 0.45, bt_soft(inks.surface, 1.0), bt_soft(ink, 0.7), 1.0, 0.0, mut v)
+        let _ = bt_words(left + widths[i] * 0.5, y + 3.0 * down, 0.5, caps[i], font, bt_soft(ink, 1.0), mut v)
+        left += widths[i] + gap
+    }
+}
+
+/// A button of the guides.
+priv fn bt_guide_button(key: str, label: str, main: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.08) }),
+        hover_bg: .Some(if main { ch_accent(pal, 0.86) } else { ch_fg(pal, 0.15) }),
+        pressed_bg: .Some(if main { ch_accent(pal, 0.74) } else { ch_fg(pal, 0.2) }),
+        border: .Some(if main { ui.Color.clear() } else { ch_fg(pal, 0.16) }),
+        border_w: 1.0,
+        radius: 9.0,
+        pad: ui.Insets.xy(14.0, 0.0),
+        color: .Some(if main { ui.terminal.srgb_to_ui(pal.on_accent, 1.0) } else { ch_fg(pal, 0.94) }),
+        font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center),
+        text_align: .Some(.Center),
+        text_trim: .Cap,
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg)
+}

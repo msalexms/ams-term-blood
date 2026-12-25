@@ -30,12 +30,10 @@ priv fn bt_tab_file(m: BtWinModel, i: u64) -> Option<str> {
     if shell.id != "edit" || shell.args.is_empty() || m.panes[pi].exited_banner { .None } else { .Some(shell.args[shell.args.len() - 1u64].clone()) }
 }
 
-/// Which of the files of the server `local` is the copy of.
-priv fn bt_file_edit(app: BtApp, local: str) -> Option<u64> {
-    if app.browsers.is_empty() { return .None }
-    for n in 0u64..app.browsers[0u64].edits.len() {
-        let e = app.browsers[0u64].edits[n]
-        if e.local == local { return .Some(n) }
+/// Which file of a server `local` is the copy of: the connection and its place there.
+priv fn bt_file_edit(app: BtApp, local: str) -> Option<(u64, u64)> {
+    for b in 0u64..app.browsers.len() {
+        for n in 0u64..app.browsers[b].edits.len() { if app.browsers[b].edits[n].local == local { return .Some((b, n)) } }
     }
     .None
 }
@@ -138,7 +136,7 @@ priv fn bt_mirrors_turn(mut app: BtApp) needs { std.sys.Fs } {
 priv fn bt_tab_path(mut app: BtApp, win_id: u64, i: u64, now_ns: u64) needs { ui.WindowHost } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
-    if bt_file_edit(app, path) is .Some(n) { path = app.browsers[0u64].edits[n].remote.clone() }
+    if bt_file_edit(app, path) is .Some(n) { path = app.browsers[n.0].edits[n.1].remote.clone() }
     let _ = app.wins[wi].sh.clipboard_write(path)
     bt_set_toast(mut app, win_id, "Path copied", now_ns)
 }
@@ -147,8 +145,8 @@ priv fn bt_tab_path(mut app: BtApp, win_id: u64, i: u64, now_ns: u64) needs { ui
 priv fn bt_tab_server(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
-    if bt_file_edit(app, path).is_none() { return }
-    let session: str = app.browsers[0u64].session.clone()
+    let .Some(edit) = bt_file_edit(app, path) else { return }
+    let session: str = app.browsers[edit.0].session.clone()
     let there: Option<PaneId> = .None
     for p in app.wins[wi].model.panes {
         if p.running && (bt_pane_files(p) ?? "") == session { there = .Some(p.id) }

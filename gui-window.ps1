@@ -11,7 +11,7 @@ $Exe = (Resolve-Path $Exe).Path
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\ams-term-blood"
 New-Item -ItemType Directory -Force $config, "$root\home", "$root\local" | Out-Null
-[IO.File]::WriteAllText("$config\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$config\welcomed", "9.9.9`n1")
 $old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
 function Place { $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $r }
 function State { switch ([Win]::GetWindowLongPtr($app.MainWindowHandle, -16).ToInt64() -band 0x21000000) { 0x1000000 { 'maximized' } 0x20000000 { 'minimized' } default { 'normal' } } }

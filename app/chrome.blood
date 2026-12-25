@@ -49,7 +49,7 @@ priv const CH_ACCENT: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 58u8, b
 priv const CH_AMBER: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 168u8, b: 56u8 }
 priv const CH_GREEN: ui.terminal.Srgb = ui.terminal.Srgb { r: 76u8, g: 195u8, b: 118u8 }
 
-priv const CH_SETTINGS_TABS: [BtSettingsTab; 7] = [
+priv const CH_SETTINGS_TABS: [BtSettingsTab; 8] = [
     BtSettingsTab.Appearance,
     BtSettingsTab.Typography,
     BtSettingsTab.Terminal,
@@ -57,6 +57,7 @@ priv const CH_SETTINGS_TABS: [BtSettingsTab; 7] = [
     BtSettingsTab.Editor,
     BtSettingsTab.Keybindings,
     BtSettingsTab.Agents,
+    BtSettingsTab.About,
 ]
 
 @derive(Copy, Eq, Show)
@@ -82,6 +83,9 @@ priv enum BtOverlay {
     Form,
     /// A call of an agent or a job: `BtWinModel.hub.open`.
     Agent,
+    /// The guided tour, and the note with what is new: `BtWinModel.guide`.
+    Tour,
+    News,
 }
 
 @derive(Copy, Eq, Show)
@@ -226,6 +230,8 @@ priv enum BtMsg {
     TabServer(u64),
     /// Something done with a saved session.
     Saved(u64, BtSavedDo),
+    /// A button of the guided tour or of the note of news.
+    Guide(BtGuideDo),
 }
 
 priv struct BtPaneEntry {
@@ -296,6 +302,10 @@ priv struct BtWinModel {
     dock: BtDockTouch = BtDockTouch {},
     /// The glow being changed in Settings.
     glow_pick: u64,
+    guide: BtGuide = BtGuide {},
+    /// When the frame being drawn started: the scene of `ui` has no clock of its own here.
+    frame_ns: u64 = 0u64,
+    logo: Option<ui.ImageId> = .None,
     /// The setting that was looked for, plus one; 0 for none.
     setting_mark: u64 = 0u64,
     win_id: u64,
@@ -640,6 +650,7 @@ priv fn ch_settings_tab_label(tab: BtSettingsTab) -> str {
         .Editor => "Editor",
         .Keybindings => "Keybindings",
         .Agents => "AI agents",
+        .About => "About",
     }
 }
 
@@ -1854,16 +1865,6 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             m.cfg.server_load,
             BtMsg.ToggleServerLoad,
         )
-        ch_hairline_h(mut v, "l6", pal, 0.06)
-        ch_settings_toggle(
-            mut v,
-            "check_updates",
-            pal,
-            "Check for New Versions",
-            "Asks GitHub when the program starts; nothing about you is sent",
-            m.cfg.check_updates,
-            BtMsg.ToggleCheckUpdates,
-        )
     }
     ch_section_label(mut v, "sec_hk", pal, "QUICK TERMINAL HOTKEY")
     let cur_hk: str = m.cfg.quick_terminal_hotkey.trim()
@@ -2149,6 +2150,7 @@ priv fn bt_draw_settings(
                             .Editor => bt_settings_editor(m, pal, mut v),
                             .Keybindings => bt_settings_keybindings(m, pal, mut v),
                             .Agents => bt_settings_agents(m, pal, mut v),
+                            .About => bt_settings_about(m, pal, mut v),
                         }
                     }
                 }
@@ -2327,7 +2329,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
     })
     v.stack("bt_root", ui.Box { style: root_st, w: .Fill, h: .Fill }) { mut v =>
         if glows is .Some(b) {
-            bt_draw_backdrop(b, pal, avail_w, std.f32.max(1.0, m.win_h), root_alpha, mut v)
+            bt_draw_backdrop(b, pal, avail_w, std.f32.max(1.0, m.win_h), root_alpha, m.frame_ns, mut v)
         }
         v.col("bt_main", ui.Box.fill()) { mut v =>
             if bar_h > 0.0 {
@@ -2383,6 +2385,8 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Form => bt_draw_form(m, m.form, pal, mut v),
             .Agent => bt_draw_agent_detail(m, pal, mut v),
+            .Tour => bt_draw_tour(m, pal, mut v),
+            .News => bt_draw_news(m, pal, mut v),
             .Settings { tab } => bt_draw_settings(m, pal, tab, mut v),
             .Confirm { kind, running_count, title } => {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)

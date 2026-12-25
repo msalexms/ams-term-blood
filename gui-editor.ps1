@@ -10,7 +10,7 @@ $Exe = (Resolve-Path $Exe).Path
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\ams-term-blood"
 New-Item -ItemType Directory -Force $config, "$root\home", "$root\local" | Out-Null
-[IO.File]::WriteAllText("$config\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$config\welcomed", "9.9.9`n1")
 $old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
 # Two logs of the same minutes; the second starts later, so the same time is on another line.
 function Write-Log([string]$file, [int]$from) {

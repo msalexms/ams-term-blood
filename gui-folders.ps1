@@ -10,7 +10,7 @@ $Exe = (Resolve-Path $Exe).Path
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\amstech\ams-term\config"; $state = "$root\appdata\ams-term-blood"; $home_ = "$root\home"
 New-Item -ItemType Directory -Force $config, $state, $home_, "$root\local" | Out-Null
-[IO.File]::WriteAllText("$state\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$state\welcomed", "9.9.9`n1")
 [IO.File]::WriteAllText("$config\sessions.toml", @'
 folders = ["Attic"]
 

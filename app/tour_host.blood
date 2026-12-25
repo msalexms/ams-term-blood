@@ -1,0 +1,134 @@
+/// Opening the guided tour and the note of news, their keys and buttons, and when they come up
+/// by themselves.
+namespace amsterm
+
+/// What this user has seen of them: the version of the program, and the version of the tour.
+/// They are ours and not in the settings, which the Rust ams-term also uses.
+priv fn bt_seen_file() -> str needs { std.sys.Env } {
+    let dir: str = bt_own_dir()
+    if dir.is_empty() { "" } else { bt_under(dir, "welcomed") }
+}
+
+priv fn bt_seen_read() -> (str, str) needs { std.sys.Env, std.sys.Fs } {
+    let path: str = bt_seen_file()
+    if path.is_empty() { return (VERSION, BT_TOUR_VERSION) }
+    let text: str = try { if std.sys.Fs.exists(path)? { std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of()) } else { "" } } catch { _ => "" }
+    let lines: Vec<str> = []
+    for line in text.split("\n") { lines.push(line.trim().clone()) }
+    (lines[0u64].clone(), if lines.len() > 1u64 { lines[1u64].clone() } else { "" })
+}
+
+priv fn bt_seen_write(tour: str) needs { std.sys.Env, std.sys.Fs } {
+    let path: str = bt_seen_file()
+    if path.is_empty() { return }
+    try {
+        std.sys.Fs.make_dir_all(bt_own_dir())?
+        std.sys.Fs.write(path, std.bytes.of_str("$VERSION\n$tour\n"))?
+    } catch { _ => {} }
+}
+
+/// Which one to show as the program opens: the tour until it is accepted, and then the news once
+/// in each version.
+priv fn bt_guide_due(seen: (str, str)) -> Option<BtGuideDo> {
+    if seen.1 != BT_TOUR_VERSION { return .Some(.Tour) }
+    // After going back to an older version there is nothing new.
+    let last: str = seen.0.replace("ams-term (Blood) ", "")
+    if update.parse_version(last).is_none() || update.is_newer(VERSION_TRIPLE, last) { .Some(.News) } else { .None }
+}
+
+/// Opens the tour, or the note.
+priv fn bt_guide_open(mut app: BtApp, win_id: u64, what: BtGuideDo, first: bool, now_ns: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    bt_clear_pending_clipboard_if_overlay(mut app, wi)
+    bt_drop_browser(mut app)
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    let guide: BtGuide = BtGuide { first, since_ns: now_ns, home: app.wins[wi].model.overlay is BtOverlay.Home { .. } }
+    for page in BT_TOUR {
+        guide.tried.push(0u64)
+        guide.keys.push(match page.act { .Some(act) => km_find_action_shortcut(app.keymap, act, app.platform), .None => "" })
+    }
+    for one in BT_KEEP { guide.keep.push(km_find_action_shortcut(app.keymap, one.0, app.platform)) }
+    app.wins[wi].model.guide = move guide
+    if app.wins[wi].model.logo.is_none() { app.wins[wi].model.logo = bt_logo_upload(mut app.wins[wi]) }
+    app.wins[wi].model.overlay = if what == BtGuideDo.Tour { BtOverlay.Tour } else { BtOverlay.News }
+    app.wins[wi].model.dirty = true
+}
+
+/// Gives the logo to the screen.
+priv fn bt_logo_upload(mut win: BtWin) -> Option<ui.ImageId> needs { ui.WindowHost } {
+    let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(BT_LOGO), .Standard) ?? []
+    try {
+        let one: image.Image = image.decode(bytes.view_of(), image.Caps.default())?
+        let id: ui.ImageId = win.sh.upload_image(one.pixels.view_of(), one.w.to_u64(), one.h.to_u64())
+        if id.is_none() { .None } else { .Some(id) }
+    } catch { _ => .None }
+}
+
+/// Which action to do after a button of the tour or of the note; what they say themselves is done here.
+priv fn bt_guide_do(mut app: BtApp, win_id: u64, what: BtGuideDo, now_ns: u64) -> Option<BtAction> needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .None }
+    app.wins[wi].model.dirty = true
+    let touring: bool = app.wins[wi].model.overlay is BtOverlay.Tour
+    if !touring && !(app.wins[wi].model.overlay is BtOverlay.News) { return .None }
+    if touring && !app.wins[wi].model.guide.press(what, now_ns) { return .None }
+    bt_seen_write(if touring { BT_TOUR_VERSION } else { bt_seen_read().1 })
+    app.wins[wi].model.overlay = BtOverlay.None
+    match what {
+        .NewServer => .Some(.SaveSession),
+        .ImportSsh => .Some(.ImportSshConfig),
+        .Tour => .Some(.Welcome),
+        .News => .Some(.WhatsNew),
+        _ => {
+            if app.wins[wi].model.guide.home { bt_show_home(mut app.wins[wi]) }
+            .None
+        },
+    }
+}
+
+/// What a key does in them; the shortcut of the page is only practice.
+priv fn bt_guide_key(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent, now_ns: u64) -> Option<BtGuideDo> {
+    if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return .None }
+    let touring: bool = app.wins[wi].model.overlay is BtOverlay.Tour
+    if touring && km_match_event_full(app.keymap, ev, app.platform) is .Matched(action) {
+        let at: u64 = app.wins[wi].model.guide.page
+        if BT_TOUR[at].act == .Some(action) {
+            app.wins[wi].model.guide.tried[at] = now_ns
+            app.wins[wi].model.dirty = true
+            return .None
+        }
+    }
+    if ev.kind != ui.engine.EV_KEY { return .None }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+    if mods.ctrl || mods.alt || mods.shift || mods.super_key { return .None }
+    if ev.a == ui.engine.HOST_KEY_ESCAPE { return .Some(if touring { .Skip } else { .Done }) }
+    if ev.a == ui.engine.HOST_KEY_ENTER { return .Some(if touring { .Next } else { .Done }) }
+    if !touring { return .None }
+    if ev.a == ui.engine.HOST_KEY_RIGHT && app.wins[wi].model.guide.page < BT_TOUR_LAST { return .Some(.Next) }
+    if ev.a == ui.engine.HOST_KEY_LEFT { return .Some(.Back) }
+    .None
+}
+
+/// Whether window `i` has something of these moving: only while someone is looking.
+priv fn bt_guide_moves(m: BtWinModel, now_ns: u64) -> bool {
+    match m.overlay {
+        .Tour => m.is_focused,
+        .News => now_ns < m.guide.since_ns.saturating_add(1000000000u64),
+        _ => false,
+    }
+}
+
+/// Draws the next frame when it is due, and says how long to wait for the one after.
+priv fn bt_guides_turn(mut app: BtApp, now_ns: u64) {
+    for i in 0u64..app.wins.len() {
+        if !bt_guide_moves(app.wins[i].model, now_ns) || now_ns < app.guide_ns { continue }
+        app.wins[i].model.dirty = true
+        app.guide_ns = now_ns + std.num.max(BT_TOUR_FRAME_NS, app.wins[i].pace_ns)
+    }
+}
+
+priv fn bt_guides_wait_ms(app: BtApp, now_ns: u64, wait_ms: u64) -> u64 {
+    for i in 0u64..app.wins.len() {
+        if bt_guide_moves(app.wins[i].model, now_ns) { return std.num.min(wait_ms, app.guide_ns.saturating_sub(now_ns) / 1000000u64 + 1u64) }
+    }
+    wait_ms
+}

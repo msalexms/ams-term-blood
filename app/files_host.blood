@@ -35,7 +35,8 @@ priv fn bt_files_marks(m: BtWinModel, act: BtFileAct) -> BtFileAct {
 
 /// Does what was pressed in the panel.
 priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    if app.browsers.is_empty() || pressed == BtFileAct.Nothing { return }
+    // While it connects, what is in front is another one.
+    if app.browsers.is_empty() || !app.dials.is_empty() || pressed == BtFileAct.Nothing { return }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let act: BtFileAct = bt_files_marks(app.wins[wi].model, pressed)
     // A folder of the menu pressed with Ctrl takes the terminal there too.

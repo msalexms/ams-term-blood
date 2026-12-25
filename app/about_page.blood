@@ -1,0 +1,29 @@
+/// The page of Settings about the program itself: its version, the guides and its folders.
+namespace amsterm
+
+priv fn bt_settings_about(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    ch_section_label(mut v, "sec_ver", pal, "AMS TERM")
+    v.col("grp_ver", ch_group_box(mut v, pal)) { mut v =>
+        v.row("version", bt_agents_row_box()) { mut v =>
+            ch_row_labels(mut v, pal, "Installed Version", "Made in Blood: a native terminal, editor and file browser")
+            let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_accent(pal, 1.0)), font: ui.Font.sized(12.5, ui.FACE_MONO), text_trim: .Cap })
+            v.text("number", "v$VERSION_TRIPLE", st)
+        }
+        ch_hairline_h(mut v, "a1", pal, 0.06)
+        ch_settings_toggle(mut v, "check_updates", pal, "Check for New Versions", "Asks GitHub when the program starts; nothing about you is sent", m.cfg.check_updates, BtMsg.ToggleCheckUpdates)
+        ch_hairline_h(mut v, "a2", pal, 0.06)
+        bt_agents_row("now", pal, "Look for One Now", "", "Check now", BtMsg.Act(.CheckUpdates), mut v)
+    }
+    ch_section_label(mut v, "sec_help", pal, "HELP & LOCAL DATA")
+    v.col("grp_help", ch_group_box(mut v, pal)) { mut v =>
+        bt_agents_row("tour", pal, "Guided Tour", "A minute through what the app can do, with shortcuts to try", "Start tour", BtMsg.Act(.Welcome), mut v)
+        ch_hairline_h(mut v, "b1", pal, 0.06)
+        bt_agents_row("news", pal, "What's New", "Highlights from recent releases", "What's new", BtMsg.Act(.WhatsNew), mut v)
+        ch_hairline_h(mut v, "b2", pal, 0.06)
+        bt_agents_row("backups", pal, "Backups Folder", "Sessions and settings are backed up daily (last 7 kept)", "Open backups", BtMsg.Act(.BackupsFolder), mut v)
+        ch_hairline_h(mut v, "b3", pal, 0.06)
+        bt_agents_row("folder", pal, "Settings Folder", "Contains settings.toml, sessions.toml and known_hosts.toml", "Open folder", BtMsg.Act(.SettingsFolder), mut v)
+        ch_hairline_h(mut v, "b4", pal, 0.06)
+        bt_agents_row("reload", pal, "Reload from Disk", "Applies what was changed outside the app, without restarting", "Reload", BtMsg.Act(.ReloadConfig), mut v)
+    }
+}

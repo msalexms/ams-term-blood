@@ -370,7 +370,7 @@ try:
         free = s.getsockname()[1]
     settings = f"# mine\nagent_port = {free}\nfont_size = 15.0\n"
     (config / "settings.toml").write_text(settings)
-    (own / "welcomed").write_text("1")
+    (own / "welcomed").write_text("1\n1")
 
     # Without a word on it, agents may do everything, as in the Rust program.
     app = start("")

@@ -1,0 +1,407 @@
+/// The scenes of the guided tour, the same as those of the Rust ams-term.
+namespace amsterm
+
+priv fn bt_draw_scene(s: BtStage, m: BtWinModel, page: u64, mut v: ui.View<BtMsg>) {
+    match page {
+        0u64 => bt_scene_welcome(s, m, mut v),
+        1u64 => bt_scene_panes(s, m, mut v),
+        2u64 => bt_scene_servers(s, m, mut v),
+        3u64 => bt_scene_files(s, m, mut v),
+        4u64 => bt_scene_editor(s, m, mut v),
+        5u64 => bt_scene_broadcast(s, m, mut v),
+        6u64 => bt_scene_agent(s, m, mut v),
+        7u64 => bt_scene_palette(s, m, mut v),
+        9u64 => bt_scene_ready(s, m, mut v),
+        _ => {}
+    }
+}
+
+priv fn bt_scene_welcome(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let hello: f32 = bt_ease(s.t, 0.1, 0.9)
+    let accent: ui.terminal.Srgb = s.ink.accent
+    v.canvas_static("rings", ui.Size { w: s.x + BT_SCENE_W * s.k, h: s.y + BT_SCENE_H * s.k }, { (mut c: ui.canvas.Ctx) -> () =>
+        for i in 0u64..3u64 {
+            let k: f32 = bt_past_point(s.t * 0.28 + i.to_f32() / 3.0)
+            c.arc(ui.canvas.Pt.new(s.x + 410.0 * s.k, s.y + 150.0 * s.k), (60.0 + 190.0 * k) * s.k, 0.0, BT_TAU, ui.canvas.StrokeStyle { width: 1.2, ink: bt_soft(accent, 0.35 * (1.0 - k) * hello) })
+        }
+    })
+    v.decorative()
+    let around: [(icons.Icon, ui.terminal.Srgb); 8] = [
+        (icons.Icon.PowerShell, s.ink.ansi[4]), (icons.Icon.Server, s.ink.ansi[2]), (icons.Icon.FolderOpen, s.ink.ansi[3]), (icons.Icon.Edit, s.ink.ansi[6]),
+        (icons.Icon.Robot, s.ink.ansi[5]), (icons.Icon.Snippets, s.ink.ansi[1]), (icons.Icon.Wsl, s.ink.ansi[3]), (icons.Icon.Tunnel, s.ink.ansi[4]),
+    ]
+    // Those at the back go under the logo.
+    for front in [false, true] {
+        if front { s.logo(m, 410.0, 150.0 + std.f32.sin(s.t * 1.4) * 3.0, 104.0, mut v) }
+        for i in 0u64..around.len() {
+            let turn: f32 = s.t * 0.45 + BT_TAU * i.to_f32() / 8.0
+            let z: f32 = std.f32.sin(turn)
+            if (z > 0.0) != front { continue }
+            let x: f32 = 410.0 + std.f32.cos(turn) * 275.0 * hello
+            let y: f32 = 150.0 + z * 92.0 * hello
+            let k: f32 = 0.78 + 0.22 * z
+            let a: f32 = ch_clamp_f32(0.55 + 0.45 * z, 0.25, 1.0) * hello
+            let side: f32 = 46.0 * k
+            s.card(x - side * 0.5, y - side * 0.5, side, side, 12.0 * k, bt_soft(s.ink.surface, a), bt_soft(around[i].1, 0.55 * a), 1.0, mut v)
+            s.icon(m, around[i].0, x, y, 22.0 * k, around[i].1, a, mut v)
+        }
+    }
+}
+
+priv fn bt_scene_panes(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    let right: f32 = bt_ease(s.t, 1.5, 2.0)
+    let down: f32 = bt_ease(s.t, 3.0, 3.5)
+    let swap: f32 = bt_ease(s.t, 5.0, 5.7)
+    let (x, y, w, h, gap): (f32, f32, f32, f32, f32) = (150.0, 28.0, 520.0, 244.0, 8.0)
+    let half: f32 = (w - gap) * 0.5
+    let left_w: f32 = bt_lerp(w, half, right)
+    let half_h: f32 = (h - gap) * 0.5
+    let side: f32 = x + half + gap
+    if right > 0.0 {
+        let tall: f32 = bt_lerp(h, half_h, down)
+        let top: f32 = bt_lerp(y, y + half_h + gap, swap)
+        s.pane(m, side, top, half * right, tall, .Wsl, "Ubuntu", true, false, mut v)
+        let room: BtRoom = s.enter(side, top, half * right, tall, 1.0, mut v)
+        room.stage.prompt(side + 14.0, top + 40.0, "~/api$ ", "make test", 2.0, mut v)
+        room.stage.output(side + 14.0, top + 58.0, 2.6, [("\u{2713} 128 passed", ink.ansi[2])], mut v)
+        bt_leave(move room, mut v)
+        // The one being dragged goes over the other.
+        if down > 0.0 {
+            let at: f32 = bt_lerp(y + half_h + gap, y, swap)
+            s.pane(m, side, at, half, half_h, .Server, "web-01", true, swap > 0.0, mut v)
+            let inside: BtRoom = s.enter(side, at, half, half_h, 1.0, mut v)
+            inside.stage.prompt(side + 14.0, at + 40.0, "deploy@web-01:~$$ ", "uptime", 3.6, mut v)
+            inside.stage.output(side + 14.0, at + 58.0, 4.2, [(" up 214 days, load 0.08", ink.term_muted)], mut v)
+            bt_leave(move inside, mut v)
+        }
+    }
+    s.pane(m, x, y, left_w, h, .PowerShell, "PowerShell", true, swap <= 0.0, mut v)
+    let first: BtRoom = s.enter(x, y, left_w, h, 1.0, mut v)
+    first.stage.prompt(x + 14.0, y + 40.0, "PS C:\\shop> ", "npm run dev", 0.3, mut v)
+    first.stage.output(x + 14.0, y + 62.0, 0.95, [("ready in 312 ms", ink.ansi[2]), ("Local: http://localhost:5173", ink.ansi[6]), ("watching for changes\u{2026}", ink.term_muted)], mut v)
+    bt_leave(move first, mut v)
+    if s.t > 4.0 {
+        let k: f32 = bt_ease(s.t, 4.0, 4.7)
+        s.pointer(bt_lerp(760.0, side + 120.0, k), bt_lerp(250.0, y + half_h + gap + 14.0, k) - (half_h + gap) * swap, 4.85, mut v)
+    }
+    s.pill(410.0, 285.0, "Split right", ink.accent, bt_ease(s.t, 1.4, 1.6) * (1.0 - bt_ease(s.t, 2.5, 2.8)), mut v)
+    s.pill(410.0, 285.0, "Split down", ink.accent, bt_ease(s.t, 2.9, 3.1) * (1.0 - bt_ease(s.t, 4.0, 4.3)), mut v)
+    s.pill(410.0, 285.0, "Drag to move", ink.accent, bt_ease(s.t, 4.8, 5.0), mut v)
+}
+
+priv fn bt_scene_servers(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    s.pane(m, 90.0, 36.0, 210.0, 228.0, .Server, "Sessions", false, false, mut v)
+    let red: ui.terminal.Srgb = bt_hex(bt_session_rgb(1i64) ?? 0xE54B4Bu32)
+    let green: ui.terminal.Srgb = bt_hex(bt_session_rgb(4i64) ?? 0x4CB85Cu32)
+    let rows: [(str, ui.terminal.Srgb, bool); 6] = [("Production", ink.muted, true), ("web-01", red, false), ("web-02", red, false), ("db-main", red, false), ("Lab", ink.muted, true), ("raspberry", green, false)]
+    for i in 0u64..rows.len() {
+        let y: f32 = 80.0 + i.to_f32() * 30.0
+        let a: f32 = bt_ease(s.t, i.to_f32() * 0.06, 0.3 + i.to_f32() * 0.06)
+        if i == 1u64 && s.t > 0.9 { s.fill(98.0, y - 13.0, 194.0, 26.0, 6.0, bt_soft(ink.accent, 0.16), mut v) }
+        if rows[i].2 {
+            s.icon(m, .FolderOpen, 112.0, y, 13.0, ink.muted, a, mut v)
+            let _ = s.text(126.0, y, rows[i].0, 11.5, bt_soft(ink.muted, a), mut v)
+        } else {
+            s.dot(128.0, y, 4.0, bt_soft(rows[i].1, a), mut v)
+            let _ = s.text(142.0, y, rows[i].0, 12.5, bt_soft(ink.fg, a), mut v)
+        }
+    }
+    // The connection: dots that run to the terminal, then a key.
+    let link: f32 = bt_ease(s.t, 1.35, 1.9)
+    if link > 0.0 {
+        for i in 0u64..13u64 {
+            let k: f32 = bt_past_point(i.to_f32() / 13.0 + s.t * 0.5)
+            if k < link { s.dot(300.0 + 130.0 * k, 110.0, 2.2, bt_soft(ink.accent, k * (1.0 - k) * 5.0), mut v) }
+        }
+        let k: f32 = bt_ease(s.t, 2.0, 2.4)
+        if k > 0.0 {
+            s.card(365.0 - 17.0 * k, 110.0 - 17.0 * k, 34.0 * k, 34.0 * k, 17.0 * k, bt_soft(ink.surface, 1.0), bt_soft(ink.ok, 1.0), 1.3, mut v)
+            s.icon(m, .Key, 365.0, 110.0, 16.0 * k, ink.ok, 1.0, mut v)
+        }
+    }
+    let open: f32 = bt_ease(s.t, 1.7, 2.2)
+    if open > 0.0 {
+        let faded: BtRoom = s.enter(400.0, 0.0, 420.0, 300.0, open, mut v)
+        let top: f32 = 36.0 + 14.0 * (1.0 - open)
+        faded.stage.pane(m, 430.0, top, 300.0, 228.0, .Server, "web-01", true, true, mut v)
+        let room: BtRoom = faded.stage.enter(430.0, top, 300.0, 228.0, 1.0, mut v)
+        room.stage.output(446.0, 78.0, 2.4, [("Connected to web-01", ink.ansi[2]), ("Ubuntu 24.04 LTS", ink.term_muted)], mut v)
+        room.stage.prompt(446.0, 120.0, "deploy@web-01:~$$ ", "systemctl status shop", 3.1, mut v)
+        room.stage.output(446.0, 140.0, 4.2, [
+            ("\u{25CF} shop.service - Shop API", ink.ansi[2]),
+            ("  Active: active (running)", ink.term_fg),
+            ("  Memory: 84.2M", ink.term_muted),
+            ("  since Mon 09:14; 3 days ago", ink.term_muted),
+        ], mut v)
+        bt_leave(move room, mut v)
+        bt_leave(move faded, mut v)
+    }
+    let k: f32 = bt_ease(s.t, 0.3, 0.9)
+    s.pointer(bt_lerp(380.0, 200.0, k), bt_lerp(240.0, 112.0, k), 1.1, mut v)
+}
+
+/// A file of the scene of files.
+priv fn bt_scene_file(s: BtStage, m: BtWinModel, x: f32, y: f32, name: str, mut v: ui.View<BtMsg>) {
+    let dir: bool = !name.contains(".")
+    let n: u64 = v.node_count()
+    if dir { s.icon(m, .Folder, x, y, 14.0, s.ink.ansi[3], 1.0, mut v) } else {
+        v.col_ix(n, bt_spot(s.x + (x - 7.0) * s.k, s.y + (y - 7.0) * s.k)) { mut v => bt_draw_file_icon(m, mut v, "icon", name, 14.0 * s.k, bt_soft(s.ink.ansi[6], 1.0)) }
+    }
+    let _ = s.text(x + 15.0, y, name, 12.0, bt_soft(s.ink.fg, 1.0), mut v)
+}
+
+priv fn bt_scene_files(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    s.pane(m, 80.0, 36.0, 200.0, 200.0, .FolderOpen, "Your PC", false, false, mut v)
+    let mine: [str; 4] = ["photos", "report.pdf", "notes.md", "deploy.sh"]
+    for i in 0u64..mine.len() { bt_scene_file(s, m, 102.0, 78.0 + i.to_f32() * 28.0, mine[i], mut v) }
+    s.pane(m, 540.0, 36.0, 200.0, 200.0, .RemoteFolder, "web-01  /srv/shop", false, s.t > 1.5, mut v)
+    let landed: f32 = bt_ease(s.t, 3.3, 3.6)
+    let there: [str; 3] = ["config", "logs", "app.py"]
+    for i in 0u64..there.len() { bt_scene_file(s, m, 562.0, 78.0 + i.to_f32() * 28.0 + (if i == 2u64 { 28.0 * landed } else { 0.0 }), there[i], mut v) }
+    // The dragged file, then its upload.
+    let drag: f32 = bt_ease(s.t, 0.9, 1.9)
+    let (sx, sy, ex, ey): (f32, f32, f32, f32) = (102.0, 162.0, 562.0, 134.0)
+    if s.t < 0.9 {
+        let k: f32 = bt_ease(s.t, 0.2, 0.7)
+        s.pointer(bt_lerp(300.0, 130.0, k), bt_lerp(260.0, 164.0, k), 0.75, mut v)
+    } else if s.t < 3.4 {
+        let x: f32 = bt_lerp(sx, ex, drag)
+        let y: f32 = bt_lerp(sy, ey, drag) - std.f32.sin(drag * BT_TAU * 0.5) * 55.0
+        s.card(x - 14.0, y - 13.0, 112.0, 26.0, 7.0, bt_soft(ink.surface, 1.0), bt_soft(ink.accent, 1.0), 1.2, mut v)
+        bt_scene_file(s, m, x, y, "deploy.sh", mut v)
+        if drag < 0.999 { s.pointer(x + 40.0, y + 4.0, 0.9, mut v) }
+    } else {
+        s.fill(548.0, 121.0, 184.0, 26.0, 6.0, bt_soft(ink.ok, 0.22 * (1.0 - bt_ease(s.t, 4.6, 5.6))), mut v)
+        bt_scene_file(s, m, ex, ey, "deploy.sh", mut v)
+    }
+    if s.t > 1.9 {
+        let up: f32 = ch_clamp_f32((s.t - 2.0) / 1.3, 0.0, 1.0)
+        let a: f32 = bt_ease(s.t, 1.9, 2.1)
+        let c: ui.terminal.Srgb = if up < 1.0 { ink.accent } else { ink.ok }
+        s.fill(310.0, 262.0, 200.0, 7.0, 3.0, bt_soft(ink.line, a), mut v)
+        s.fill(310.0, 262.0, 200.0 * up, 7.0, 3.0, bt_soft(c, a), mut v)
+        s.pill(410.0, 243.0, if up < 1.0 { "Uploading deploy.sh" } else { "\u{2713} Uploaded" }, c, a, mut v)
+    }
+    if drag < 1.0 { s.middle(410.0, 112.0, "Drag and drop", 13.0, bt_soft(ink.muted, 1.0 - drag), mut v) }
+}
+
+priv fn bt_scene_editor(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    let log: f32 = bt_ease(s.t, 4.6, 5.0)
+    s.pane(m, 140.0, 24.0, 540.0, 252.0, .FileText, "", true, true, mut v)
+    s.fill(141.5, 25.5, 537.0, 26.5, 8.0, bt_soft(ink.panel, 1.0), mut v)
+    let names: [str; 2] = ["orders.py", "app.log"]
+    for i in 0u64..2u64 {
+        let x: f32 = 150.0 + i.to_f32() * 112.0
+        let on: f32 = if i == 0u64 { 1.0 - log } else { log }
+        s.fill(x, 28.0, 106.0, 24.0, 6.0, bt_soft(ink.accent, 0.18 * on), mut v)
+        s.icon(m, if i == 0u64 { .FileCode } else { .FileText }, x + 14.0, 40.0, 12.0, ink.muted, 1.0, mut v)
+        let _ = s.text(x + 26.0, 40.0, names[i], 11.5, bt_soft(if on > 0.5 { ink.fg } else { ink.muted }, 1.0), mut v)
+    }
+    if log < 1.0 {
+        let c: BtRoom = s.enter(140.0, 52.0, 540.0, 224.0, 1.0 - log, mut v)
+        let (kw, txt, name, tx): (ui.terminal.Srgb, ui.terminal.Srgb, ui.terminal.Srgb, ui.terminal.Srgb) = (ink.ansi[5], ink.ansi[2], ink.ansi[4], ink.term_fg)
+        // Each piece of the code, and the line it is in.
+        let code: [(u64, str, ui.terminal.Srgb); 14] = [
+            (0u64, "from ", kw), (0u64, "shop ", tx), (0u64, "import ", kw), (0u64, "db, mail", tx),
+            (2u64, "def ", kw), (2u64, "ship", name), (2u64, "(order):", tx),
+            (3u64, "    \"\"\"Send it and tell the customer.\"\"\"", txt),
+            (4u64, "    db.save(order, status=", tx), (4u64, "\"sent\"", txt), (4u64, ")", tx),
+            (5u64, "    mail.notify(order.email)", tx),
+            (6u64, "    return ", kw), (6u64, "order.id", tx),
+        ]
+        for i in 0u64..7u64 { let _ = c.stage.mono(162.0, 74.0 + i.to_f32() * 22.0, "${i + 1u64}", bt_soft(ink.term_muted, 0.7), mut v) }
+        let left: u64 = std.f32.max(0.0, (s.t - 0.2) * 62.0).to_u64()
+        let (line, x): (u64, f32) = (0u64, 186.0)
+        for piece in code {
+            if piece.0 != line {
+                line = piece.0
+                x = 186.0
+            }
+            let shown: str = bt_typed(piece.1, left.to_f32() + 0.5, 0.0, 1.0)
+            left -= std.text.char_count(shown)
+            if !shown.is_empty() { x = c.stage.mono(x, 74.0 + line.to_f32() * 22.0, shown, bt_soft(piece.2, 1.0), mut v) }
+        }
+        if s.t > 3.1 { c.stage.pill(585.0, 250.0, "\u{2713} Saved to web-01", ink.ok, bt_ease(s.t, 3.1, 3.4), mut v) }
+        bt_leave(move c, mut v)
+    }
+    // A log that shrinks to its errors.
+    if log > 0.0 {
+        let l: BtRoom = s.enter(140.0, 52.0, 540.0, 224.0, log, mut v)
+        let only: f32 = bt_ease(s.t, 6.6, 7.3)
+        let kept: f32 = 0.0
+        let rows: [(str, str); 8] = [
+            ("INFO ", "GET /orders 200 12ms"), ("INFO ", "GET /health 200 1ms"), ("ERROR", "payment timeout, order 8841"), ("INFO ", "POST /cart 201 9ms"),
+            ("WARN ", "slow query, 830ms"), ("ERROR", "payment timeout, order 8846"), ("INFO ", "GET /orders 200 11ms"), ("ERROR", "gateway answered 502"),
+        ]
+        for i in 0u64..rows.len() {
+            let bad: bool = rows[i].0 == "ERROR"
+            let n: f32 = i.to_f32()
+            let y: f32 = if bad { bt_lerp(74.0 + n * 22.0, 74.0 + kept * 22.0, only) } else { 74.0 + n * 22.0 }
+            if bad { kept += 1.0 }
+            let a: f32 = bt_ease(s.t, 4.9 + n * 0.12, 5.1 + n * 0.12) * (if bad { 1.0 } else { 1.0 - bt_ease(s.t, 6.5, 6.8) })
+            if a <= 0.0 { continue }
+            let level: ui.terminal.Srgb = if bad { ink.err } else if rows[i].0 == "WARN " { ink.warn } else { ink.ok }
+            let second: u64 = i * 7u64 + 3u64
+            let x: f32 = l.stage.mono(156.0, y, "09:41:${if second < 10u64 { "0" } else { "" }}$second ", bt_soft(ink.term_muted, a), mut v)
+            x = l.stage.mono(x, y, rows[i].0, bt_soft(level, a), mut v)
+            let _ = l.stage.mono(x + 8.0, y, rows[i].1, bt_soft(ink.term_fg, a), mut v)
+        }
+        l.stage.pill(620.0, 74.0, "Only errors", ink.err, bt_ease(s.t, 6.2, 6.4), mut v)
+        bt_leave(move l, mut v)
+    }
+    if s.t > 5.5 {
+        let k: f32 = bt_ease(s.t, 5.5, 6.2)
+        s.pointer(bt_lerp(720.0, 628.0, k), bt_lerp(270.0, 80.0, k), 6.35, mut v)
+    }
+}
+
+priv fn bt_scene_broadcast(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    let rows: [(str, str); 4] = [("web-01", "up 214 days"), ("web-02", "up 214 days"), ("web-03", "up 9 days"), ("db-main", "up 402 days")]
+    for i in 0u64..rows.len() {
+        let n: f32 = i.to_f32()
+        let k: f32 = bt_ease(s.t, n * 0.08, 0.4 + n * 0.08)
+        let x: f32 = 114.0 + (i % 2u64).to_f32() * 308.0
+        let y: f32 = 20.0 + (i / 2u64).to_f32() * 140.0 + (1.0 - k) * 16.0
+        s.pane(m, x, y, 284.0, 120.0, .Server, rows[i].0, true, s.t > 0.5, mut v)
+        let room: BtRoom = s.enter(x, y, 284.0, 120.0, 1.0, mut v)
+        room.stage.prompt(x + 14.0, y + 42.0, "$$ ", "uptime && df -h /", 0.9, mut v)
+        let late: f32 = 2.5 + n * 0.22
+        room.stage.output(x + 14.0, y + 62.0, late, [(rows[i].1.clone(), ink.term_fg), ("/dev/sda1   41% used", ink.term_muted)], mut v)
+        let done: f32 = bt_ease(s.t, late + 0.4, late + 0.7)
+        if done > 0.0 {
+            room.stage.dot(x + 266.0, y + 15.0, 9.0 * done, bt_soft(ink.ok, 0.22), mut v)
+            room.stage.middle(x + 266.0, y + 15.0, "\u{2713}", 11.0, bt_soft(ink.ok, done), mut v)
+        }
+        bt_leave(move room, mut v)
+    }
+    // Every key goes out in a ring from the middle.
+    if s.t > 0.9 && s.t < 2.3 {
+        v.canvas_static("rings", ui.Size { w: s.x + BT_SCENE_W * s.k, h: s.y + BT_SCENE_H * s.k }, { (mut c: ui.canvas.Ctx) -> () =>
+            for i in 0u64..2u64 {
+                let k: f32 = bt_past_point(s.t * 1.6 + i.to_f32() * 0.5)
+                c.arc(ui.canvas.Pt.new(s.x + 410.0 * s.k, s.y + 150.0 * s.k), (24.0 + 190.0 * k) * s.k, 0.0, BT_TAU, ui.canvas.StrokeStyle { width: 1.6, ink: bt_soft(ink.accent, 0.5 * (1.0 - k)) })
+            }
+        })
+        v.decorative()
+    }
+    let k: f32 = bt_ease(s.t, 0.4, 0.8)
+    s.card(410.0 - 23.0 * k, 150.0 - 23.0 * k, 46.0 * k, 46.0 * k, 23.0 * k, bt_soft(ink.surface, 1.0), bt_soft(ink.accent, 1.0), 1.6, mut v)
+    s.icon(m, .Broadcast, 410.0, 150.0, 21.0 * k, ink.accent, 1.0, mut v)
+}
+
+/// What one of the two says in the scene of the agent.
+priv fn bt_scene_says(s: BtStage, y: f32, h: f32, mine: bool, from: f32, lines: [str], mut v: ui.View<BtMsg>) {
+    let a: f32 = bt_ease(s.t, from, from + 0.3)
+    if a <= 0.0 { return }
+    let x: f32 = if mine { 140.0 } else { 84.0 }
+    let low: f32 = 10.0 * (1.0 - a)
+    s.fill(x, y + low, 216.0, h, 10.0, if mine { bt_soft(s.ink.accent, 0.22 * a) } else { bt_soft(s.ink.hover, a) }, mut v)
+    for i in 0u64..lines.len() { let _ = s.text(x + 13.0, y + 16.0 + i.to_f32() * 17.0 + low, lines[i], 12.0, bt_soft(s.ink.fg, a), mut v) }
+}
+
+priv fn bt_scene_agent(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    s.pane(m, 70.0, 28.0, 300.0, 244.0, .Robot, "Your agent", false, false, mut v)
+    bt_scene_says(s, 62.0, 32.0, true, 0.3, ["Why is the shop slow?"], mut v)
+    if s.t >= 1.0 && s.t < 5.6 {
+        for i in 0u64..3u64 {
+            let up: f32 = std.f32.max(0.0, std.f32.sin(s.t * 5.0 - i.to_f32() * 0.7) * 3.0)
+            s.dot(96.0 + i.to_f32() * 11.0, 118.0 - up, 3.0, bt_soft(ink.muted, 1.0), mut v)
+        }
+    }
+    bt_scene_says(s, 106.0, 66.0, false, 5.6, ["The disk is full: old logs", "take up 41 GB. Shall I", "compress them?"], mut v)
+    bt_scene_says(s, 184.0, 32.0, true, 7.0, ["Yes, please"], mut v)
+    s.pane(m, 450.0, 28.0, 300.0, 196.0, .Server, "web-01", true, s.t > 2.0, mut v)
+    let room: BtRoom = s.enter(450.0, 28.0, 300.0, 196.0, 1.0, mut v)
+    room.stage.prompt(464.0, 72.0, "$$ ", if s.t > 2.1 { "df -h /" } else { "" }, 2.1, mut v)
+    room.stage.output(464.0, 92.0, 2.7, [("/dev/sda1  50G  48G   96%", ink.err)], mut v)
+    if s.t > 3.4 {
+        room.stage.prompt(464.0, 116.0, "$$ ", "du -sh /var/log", 3.4, mut v)
+        room.stage.output(464.0, 136.0, 4.3, [("41G  /var/log", ink.warn)], mut v)
+    }
+    if s.t > 7.5 { room.stage.prompt(464.0, 160.0, "$$ ", "gzip /var/log/*.1", 7.5, mut v) }
+    bt_leave(move room, mut v)
+    // Requests go right, answers come back.
+    let asks: [(f32, bool, str); 2] = [(1.3, false, "run_command"), (4.6, true, "41G /var/log")]
+    for ask in asks {
+        let k: f32 = ch_clamp_f32((s.t - ask.0) / 0.9, 0.0, 1.0)
+        if k <= 0.0 || k >= 1.0 { continue }
+        k = k * k * (3.0 - 2.0 * k)
+        s.pill(if ask.1 { bt_lerp(460.0, 340.0, k) } else { bt_lerp(340.0, 470.0, k) }, 126.0, ask.2, if ask.1 { ink.ok } else { ink.accent }, 1.0, mut v)
+    }
+    // Who is in charge.
+    let says: [str; 3] = ["Full access", "Read only", "Paused"]
+    for i in 0u64..3u64 { s.pill(500.0 + i.to_f32() * 100.0, 254.0, says[i], if i == 0u64 { ink.ok } else { ink.muted }, if i == 0u64 { 1.0 } else { 0.55 }, mut v) }
+}
+
+priv fn bt_scene_palette(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    let top: f32 = 30.0 - 12.0 * (1.0 - bt_ease(s.t, 0.0, 0.4))
+    bt_plate(s.x + 190.0 * s.k, s.y + top * s.k, 440.0 * s.k, 240.0 * s.k, 12.0 * s.k, bt_soft(ink.surface, 1.0), bt_soft(ink.accent, 0.6), 1.2, 28.0, mut v)
+    let n: u64 = std.num.min((s.t / 3.0).to_u64(), 2u64)
+    let t: f32 = s.t - n.to_f32() * 3.0
+    let queries: [str; 3] = ["web", "spl", "log"]
+    let hits: [(icons.Icon, str); 9] = [
+        (icons.Icon.Server, "Connect web-01"), (icons.Icon.Server, "Connect web-02"), (icons.Icon.Server, "Go to tab web-03"),
+        (icons.Icon.SplitRight, "Split right"), (icons.Icon.SplitDown, "Split down"), (icons.Icon.Grid, "Layout: Four panes"),
+        (icons.Icon.Snippets, "Run snippet Docker Logs"), (icons.Icon.FileText, "Go to app.log"), (icons.Icon.Search, "Search the terminal"),
+    ]
+    s.icon(m, .Search, 214.0, 56.0, 16.0, ink.muted, 1.0, mut v)
+    let shown: str = bt_typed(queries[n], t, 0.45, 7.0)
+    let end: f32 = 234.0
+    if shown.is_empty() { let _ = s.text(234.0, 56.0, "Search for anything\u{2026}", 15.0, bt_soft(ink.muted, 0.6), mut v) } else { end = s.text(234.0, 56.0, shown, 15.0, bt_soft(ink.fg, 1.0), mut v) }
+    if bt_past_point(s.t * 1.8) < 0.6 { s.fill(end + 1.5, 47.0, 1.8, 18.0, 0.0, bt_soft(ink.accent, 1.0), mut v) }
+    s.fill(191.0, 80.0, 438.0, 1.0, 0.0, bt_soft(ink.line, 1.0), mut v)
+    let pick: f32 = if n == 1u64 { bt_ease(t, 1.6, 1.8) } else { 0.0 }
+    let go: f32 = bt_ease(t, 2.2, 2.35) * (1.0 - bt_ease(t, 2.45, 2.8))
+    s.fill(200.0, 92.0 + 54.0 * pick, 420.0, 48.0, 9.0, bt_soft(ink.accent, (0.16 + 0.4 * go) * bt_ease(t, 0.9, 1.1)), mut v)
+    for i in 0u64..3u64 {
+        let a: f32 = bt_ease(t, 0.85 + i.to_f32() * 0.1, 1.1 + i.to_f32() * 0.1)
+        if a <= 0.0 { continue }
+        let y: f32 = 116.0 + i.to_f32() * 54.0 + 8.0 * (1.0 - a)
+        s.icon(m, hits[n * 3u64 + i].0, 224.0, y, 18.0, ink.accent, a, mut v)
+        let _ = s.text(246.0, y, hits[n * 3u64 + i].1, 14.0, bt_soft(ink.fg, a), mut v)
+    }
+    if t > 1.9 { s.pill(588.0, 116.0 + 54.0 * pick, "Enter", ink.accent, bt_ease(t, 1.9, 2.1), mut v) }
+}
+
+/// Shortcuts worth keeping, listed on the last page.
+priv const BT_KEEP: [(BtAction, str); 6] = [
+    (BtAction.OpenPalette, "Find anything"),
+    (BtAction.NewTab, "New tab"),
+    (BtAction.SplitRight, "Split the terminal"),
+    (BtAction.FilesHere, "Files panel"),
+    (BtAction.OpenFind, "Find in the terminal"),
+    (BtAction.OpenSettings, "Settings"),
+]
+
+priv fn bt_scene_ready(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
+    let ink: BtInks = s.ink
+    for i in 0u64..4u64 {
+        let t: f32 = s.t - 0.15 - i.to_f32() * 0.22
+        if t < 0.0 || t >= 1.4 { continue }
+        v.canvas_static("sparks$i", ui.Size { w: s.x + BT_SCENE_W * s.k, h: s.y + BT_SCENE_H * s.k }, { (mut c: ui.canvas.Ctx) -> () =>
+            bt_burst(mut c, s.x + (130.0 + i.to_f32() * 187.0) * s.k, s.y + (80.0 + (i % 2u64).to_f32() * 60.0) * s.k, t, 1.5 * s.k, ink)
+        })
+        v.decorative()
+    }
+    s.logo(m, 196.0, 142.0 + std.f32.sin(s.t * 1.4) * 3.0, 112.0, mut v)
+    s.middle(196.0, 226.0, "Shortcuts worth keeping", 13.0, bt_soft(ink.muted, 1.0), mut v)
+    let row: f32 = 0.0
+    for i in 0u64..BT_KEEP.len() {
+        if i >= m.guide.keep.len() || m.guide.keep[i].is_empty() { continue }
+        let k: f32 = bt_ease(s.t, 0.25 + row * 0.09, 0.65 + row * 0.09)
+        let y: f32 = 42.0 + row * 43.0
+        row += 1.0
+        if k <= 0.0 { continue }
+        let line: BtRoom = s.enter(360.0, y - 21.0, 460.0, 42.0, k, mut v)
+        bt_key_caps(line.stage.x + (480.0 + 20.0 * (1.0 - k)) * s.k, line.stage.y + y * s.k, m.guide.keep[i], 12.0 * s.k, 0.0, ink.fg, ink, mut v)
+        let _ = line.stage.text(590.0, y, BT_KEEP[i].1, 13.5, bt_soft(ink.fg, 1.0), mut v)
+        bt_leave(move line, mut v)
+    }
+}

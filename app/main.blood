@@ -1780,6 +1780,10 @@ priv struct BtWin {
     pointer_x: f32 = 0.0,
     pointer_y: f32 = 0.0,
     hints: BtHintWatch = BtHintWatch {},
+    /// The panels of each tab, and the tab and terminal they were last put for.
+    tab_panels: Vec<BtTabPanels> = [],
+    panels_tab: Option<TabId> = .None,
+    panels_pane: Option<PaneId> = .None,
     bell_until_ns: u64 = 0u64,
     toast_until_ns: u64 = 0u64,
     prev_app_pid: i32 = 0i32,
@@ -1842,7 +1846,7 @@ priv struct BtApp {
     history_file: str = "",
     history_read: bool = false,
     entered: Vec<(str, str)> = [],
-    /// The open remote file browser, at most one.
+    /// The connections of the file panel: it shows the first one.
     browsers: Vec<BtBrowser> = [],
     /// Its connection while it is being made, at most one.
     dials: Vec<BtDial> = [],
@@ -1854,7 +1858,7 @@ priv struct BtApp {
     /// `delete_pick`, 3 confirming its removal; 6 confirms that of a snippet.
     /// 7 chooses the session for the tunnel in `tunnel_spec`; 9 and 10
     /// choose and confirm a backup.
-    /// 11 is the welcome; 12 and 13 choose and confirm a trusted server to forget; 14 offers a
+    /// 12 and 13 choose and confirm a trusted server to forget; 14 offers a
     /// new version.
     delete_step: u8 = 0u8,
     delete_pick: u64 = 0u64,
@@ -1895,6 +1899,8 @@ priv struct BtApp {
     wanted: Vec<BtWantedPath> = [],
     /// When the backdrop moves next.
     drift_ns: u64 = 0u64,
+    /// When the next frame of the guided tour is due.
+    guide_ns: u64 = 0u64,
     /// When to count again the connections of the open tunnels.
     tunnel_check_ns: u64 = 0u64,
     /// Whether the local file picker chooses a sessions file to import instead of one to edit.
@@ -4334,6 +4340,7 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
         let at: u64 = app.wins[wi].model.ws.active
         if !tab.title.is_empty() { app.wins[wi].model.ws.tabs[at].title = .Some(tab.title.clone()) }
+        if tab.panels is .Some(had) { app.wins[wi].tab_panels.push(BtTabPanels { tab: app.wins[wi].model.ws.tabs[at].id, sidebar: had.0, files: had.1 }) }
         let panes: Vec<PaneId> = ly_tab_panes(app.wins[wi].model.ws.tabs[at])
         if tab.focus < panes.len() { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panes[tab.focus]) }
     }
@@ -4735,8 +4742,6 @@ priv fn bt_exec_action(
                 bt_update_row(mut app, win_id, row, now_ns)
             } else if app.delete_step >= 12u8 {
                 bt_trusted_row(mut app, win_id, row)
-            } else if app.delete_step == 11u8 {
-                bt_welcome_row(mut app, win_id, row, mux, now_ns)
             } else if app.delete_step >= 9u8 {
                 bt_backup_row(mut app, win_id, row)
             } else if app.delete_step == 7u8 {
@@ -4779,8 +4784,8 @@ priv fn bt_exec_action(
         .SessionsPanel => bt_side_toggle(mut app, win_id, .Sessions, mux, now_ns),
         .AiHub => bt_side_toggle(mut app, win_id, .Agents, mux, now_ns),
         .RestoreBackup => bt_backup_show(mut app, win_id),
-        .Welcome => bt_welcome_show(mut app, win_id),
-        .WhatsNew => bt_news_show(mut app, win_id),
+        .Welcome => bt_guide_open(mut app, win_id, .Tour, false, now_ns),
+        .WhatsNew => bt_guide_open(mut app, win_id, .News, false, now_ns),
         .CheckUpdates => bt_update_command(mut app, win_id, now_ns),
         .SettingsFolder => bt_show_folder(mut app, win_id, bt_config_folder()),
         .BackupsFolder => bt_show_folder(mut app, win_id, bt_under(bt_config_folder(), "backups")),
@@ -4902,10 +4907,9 @@ priv fn bt_handle_msg(
         .SideHome => bt_exec_action(mut app, win_id, .Home, mux, now_ns),
         .HomePick(row) => bt_home_pick(mut app, win_id, row, mux, now_ns),
         .FilesClose => {
-            if bt_files_keep(mut app, win_id) {
-                return
-            }
-            bt_close_files(mut app)
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_files_hide(mut app.wins[wi].model) }
+            bt_dials_end(mut app)
+            bt_files_trim(mut app, true)
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
         }
         .FormFocus(i) => {
@@ -4996,6 +5000,7 @@ priv fn bt_handle_msg(
             bt_persist_field(mut app, win_id, "icons", app.cfg.icons.name(), true, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
+        .Guide(what) => if bt_guide_do(mut app, win_id, what, now_ns) is .Some(act) { bt_exec_action(mut app, win_id, act, mux, now_ns) },
         .CloseOverlay => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
@@ -5679,6 +5684,10 @@ priv fn bt_handle_overlay_event(
         let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
         app.wins[wi].model.dirty = true
         bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        return
+    }
+    if app.wins[wi].model.overlay is BtOverlay.Tour | BtOverlay.News {
+        if bt_guide_key(mut app, wi, ev, now_ns) is .Some(what) { bt_handle_msg(mut app, win_id, BtMsg.Guide(what), mux, now_ns) }
         return
     }
     if bt_shortcuts_event(mut app, win_id, wi, ev, now_ns) { return }
@@ -6495,6 +6504,7 @@ priv fn bt_step_present_window(
     let kind: ui.engine.FrameKind = ui.engine.FrameKind.Idle
     let announce: Option<str> = .None
     if need_draw {
+        win.model.frame_ns = now_ns
         win.model.dirty = false
         win.input_dirty = false
         win.first_frame = false
@@ -7252,11 +7262,7 @@ priv fn bt_run_app_inner(
         if !app.is_headless && app.initial_cmd.is_empty() {
             bt_distros_ask(mut app)
             if !bt_restore_tabs(mut app, first_id, mux, now0) { bt_show_home(mut app.wins[wi]) }
-            match bt_first_run() {
-                .No => {}
-                .First => bt_welcome_show(mut app, first_id),
-                .Updated => bt_news_show(mut app, first_id),
-            }
+            if bt_guide_due(bt_seen_read()) is .Some(what) { bt_guide_open(mut app, first_id, what, what == BtGuideDo.Tour, now0) }
             if app.cfg.check_updates { bt_update_ask(mut app, first_id, false, now0) }
         }
         bt_step_present_window(mut app.wins[wi], now0, false, true)
@@ -7301,12 +7307,14 @@ priv fn bt_run_app_inner(
             let win_id: u64 = app.focused_win_id
             bt_sync_window_layout(mut app, win_id, mux, std.sys.Clock.now(), false)
         }
+        bt_tab_panels_turn(mut app, mux, std.sys.Clock.now())
         bt_files_turn(mut app, std.sys.Clock.now())
         let wait_ms: u64 = bt_compute_wait_ms(app, std.sys.Clock.now())
         if !app.agent_servers.is_empty() && wait_ms > BT_AGENT_WAIT_MS {
             wait_ms = BT_AGENT_WAIT_MS
         }
         wait_ms = bt_clicks_wait_ms(app, bt_mcp_wait_ms(app, wait_ms))
+        wait_ms = bt_guides_wait_ms(app, std.sys.Clock.now(), wait_ms)
         if wait_ms > BT_GLOW_FRAME_NS / 1000000u64 && bt_drifts(app) {
             wait_ms = BT_GLOW_FRAME_NS / 1000000u64
         }
@@ -7322,7 +7330,7 @@ priv fn bt_run_app_inner(
         if bt_files_busy(app) && wait_ms > BT_TRANSFER_WAIT_MS {
             wait_ms = BT_TRANSFER_WAIT_MS
         }
-        if !app.browsers.is_empty() && !app.browsers[0u64].edits.is_empty() && wait_ms > BT_EDIT_CHECK_NS / 1000000u64 {
+        if bt_edits_open(app) && wait_ms > BT_EDIT_CHECK_NS / 1000000u64 {
             wait_ms = BT_EDIT_CHECK_NS / 1000000u64
         }
         let polled: Vec<(u64, Vec<(ui.engine.HostEvent, str)>)> = Vec.new<(u64, Vec<(ui.engine.HostEvent, str)>)>()
@@ -7380,6 +7388,7 @@ priv fn bt_run_app_inner(
         bt_load_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
+        bt_guides_turn(mut app, post_ns)
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)
         bt_mirrors_turn(mut app)
@@ -7876,11 +7885,15 @@ priv fn bt_downloads_dir() -> str needs { std.sys.Env } {
 }
 
 /// Ends the connection of the file panel and hides it.
-priv fn bt_close_files(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs } {
+priv fn bt_dials_end(mut app: BtApp) needs { sftp.WinPipeSys } {
     while !app.dials.is_empty() {
         app.dials[0u64].proc.abort()
         try { let _ = app.dials.pop()? } catch { _ => {} }
     }
+}
+
+priv fn bt_close_files(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs } {
+    bt_dials_end(mut app)
     while !app.browsers.is_empty() {
         bt_browser_close(mut app.browsers[0u64])
         // A copy whose editor is still open stays: it can be saved there, only not sent.
@@ -7892,7 +7905,7 @@ priv fn bt_close_files(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs } {
                 }
             }
         }
-        try { let _ = app.browsers.pop()? } catch { _ => {} }
+        let _ = app.browsers.try_remove(0u64)
     }
     for i in 0u64..app.wins.len() {
         app.wins[i].model.panel_rows = []
@@ -7955,7 +7968,8 @@ priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std
     let dial: BtDial = try { app.dials.pop()? } catch { _ => return }
     if why.is_empty() {
         try {
-            app.browsers.push(bt_browser_start(move dial)?)
+            let one: BtBrowser = bt_browser_start(move dial)?
+            try { app.browsers.insert(0u64, move one)? } catch { _ => {} }
             bt_take_places(mut app.browsers[0u64])
             bt_show_files(mut app, win_id, "")
             return
@@ -7965,7 +7979,7 @@ priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std
     } else {
         proc.abort()
     }
-    bt_close_files(mut app)
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_files_hide(mut app.wins[wi].model) }
     app.files_failed = true
     bt_show_notice(mut app, win_id, why)
 }
@@ -7980,44 +7994,49 @@ priv fn bt_show_notice(mut app: BtApp, win_id: u64, notice: str) needs { ui.Wind
 
 /// Advances the panel's transfer, updating its rows where they are.
 priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
-    if app.browsers.is_empty() {
-        return
-    }
-    let changed: Option<str> = bt_browser_step(mut app.browsers[0u64])
-    bt_watch_turn(mut app.browsers[0u64], now_ns)
-    if bt_sending_turn(mut app.browsers[0u64]) is .Some(said) {
+    if app.browsers.is_empty() { return }
+    let check: bool = now_ns >= app.edit_check_ns
+    if check { app.edit_check_ns = now_ns + BT_EDIT_CHECK_NS }
+    for bi in 0u64..app.browsers.len() { bt_browser_turn(mut app, bi, check, now_ns) }
+    if check { bt_files_trim(mut app, false) }
+}
+
+/// The same for connection `bi`; the panel shows the first one. `check` looks at the files being edited.
+priv fn bt_browser_turn(mut app: BtApp, bi: u64, check: bool, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
+    let changed: Option<str> = bt_browser_step(mut app.browsers[bi])
+    bt_watch_turn(mut app.browsers[bi], now_ns)
+    if bt_sending_turn(mut app.browsers[bi]) is .Some(said) {
         let win_id: u64 = app.focused_win_id
         bt_set_toast(mut app, win_id, said, now_ns)
         changed = .Some(said.clone())
     }
-    if bt_search_turn(mut app.browsers[0u64], now_ns) { changed = .Some("") }
-    bt_files_follow(mut app)
-    if !app.browsers[0u64].edits.is_empty() && now_ns >= app.edit_check_ns {
+    if bt_search_turn(mut app.browsers[bi], now_ns) { changed = .Some("") }
+    if bi == 0u64 && app.dials.is_empty() { bt_files_follow(mut app) }
+    if !app.browsers[bi].edits.is_empty() && check {
         let edited: Option<str> = .None
-        app.edit_check_ns = now_ns + BT_EDIT_CHECK_NS
         let n: u64 = 0u64
-        while n < app.browsers[0u64].edits.len() {
-            let mux_id: u64 = app.browsers[0u64].edits[n].mux_id
+        while n < app.browsers[bi].edits.len() {
+            let mux_id: u64 = app.browsers[bi].edits[n].mux_id
             // One that has just come has no editor yet.
             if mux_id == 0u64 || mux_id == BT_OUTSIDE || bt_agent_find(app, "t${mux_id}").is_some() {
                 n += 1u64
                 continue
             }
             // Its editor was closed: send what is left first.
-            if bt_edit_sync(mut app.browsers[0u64], true) is .Some(said) {
+            if bt_edit_sync(mut app.browsers[bi], true) is .Some(said) {
                 edited = .Some(said.clone())
             }
             // A big one is still going: its copy waits.
-            if bt_is_sending(app.browsers[0u64], app.browsers[0u64].edits[n].remote) {
+            if bt_is_sending(app.browsers[bi], app.browsers[bi].edits[n].remote) {
                 n += 1u64
                 continue
             }
-            if app.browsers[0u64].edits[n].failed {
-                edited = .Some("Your copy is in ${app.browsers[0u64].edits[n].folder}")
+            if app.browsers[bi].edits[n].failed {
+                edited = .Some("Your copy is in ${app.browsers[bi].edits[n].folder}")
             }
-            bt_edit_drop(mut app.browsers[0u64], n)
+            bt_edit_drop(mut app.browsers[bi], n)
         }
-        if bt_edit_sync(mut app.browsers[0u64], false) is .Some(said) {
+        if bt_edit_sync(mut app.browsers[bi], false) is .Some(said) {
             edited = .Some(said.clone())
         }
         // The panel's header is short, and the user is looking at the editor.
@@ -8027,6 +8046,8 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
             bt_set_toast(mut app, win_id, said, now_ns)
         }
     }
+    // While another one connects, the panel says so.
+    if bi > 0u64 || !app.dials.is_empty() { return }
     if changed is .Some(notice) {
         for i in 0u64..app.wins.len() {
             if !app.wins[i].model.panel_rows.is_empty() {
@@ -8061,22 +8082,16 @@ priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns
     bt_leave_home(mut app, win_id)
     bt_open_editor_at(mut app, win_id, local, line, true, mux, now_ns)
     app.browsers[0u64].edits[n].mux_id = mux_id
-    app.browsers[0u64].warned = false
 }
 
-/// Whether to keep the panel: the first time it is closed with files open in the editor, since
-/// saving them would no longer reach the server.
-priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool needs { std.sys.Clock } {
-    if app.browsers.is_empty() || app.browsers[0u64].edits.is_empty() || app.browsers[0u64].warned {
-        return false
-    }
-    app.browsers[0u64].warned = true
-    bt_show_files(mut app, win_id, "Files still open: again to close")
-    true
+priv fn bt_edits_open(app: BtApp) -> bool {
+    for b in app.browsers { if !b.edits.is_empty() { return true } }
+    false
 }
 
 priv fn bt_files_busy(app: BtApp) -> bool {
-    !app.browsers.is_empty() && (!app.browsers[0u64].jobs.is_empty() || bt_watch_busy(app.browsers[0u64]) || !app.browsers[0u64].sending.is_empty() || !app.browsers[0u64].search.is_empty())
+    for b in app.browsers { if !b.jobs.is_empty() || bt_watch_busy(b) || !b.sending.is_empty() || !b.search.is_empty() { return true } }
+    false
 }
 
 priv fn bt_copy_titles(titles: [str]) -> Vec<str> {
@@ -8160,88 +8175,6 @@ priv fn bt_refresh_targets(mut app: BtApp) {
         app.wins[i].model.side_folders = app.folders.clone()
         app.wins[i].model.dirty = true
     }
-}
-
-@derive(Copy, Eq, Show)
-priv enum BtFirstRun { No, First, Updated }
-
-/// Whether this version opens for the first time for this user, and notes that it did.
-priv fn bt_first_run() -> BtFirstRun needs { std.sys.Env, std.sys.Fs } {
-    let dir: str = bt_own_dir()
-    if dir.is_empty() {
-        return .No
-    }
-    try {
-        let path: str = bt_under(dir, "welcomed")
-        let known: bool = std.sys.Fs.exists(path)?
-        if known {
-            let seen: str = std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of()).trim().clone()
-            if seen == VERSION {
-                return .No
-            }
-        }
-        std.sys.Fs.make_dir_all(dir)?
-        std.sys.Fs.write(path, std.bytes.of_str(VERSION))?
-        if known { .Updated } else { .First }
-    } catch {
-        _ => .No,
-    }
-}
-
-/// What changed in this version, shown once after an update.
-priv fn bt_news_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
-    bt_drop_browser(mut app)
-    app.keymap.browser_titles = [
-        "What's new in AMS Term. Esc to close",
-        "Files of the editor share a tab bar",
-        "F6: from the terminal to the editor",
-        "F9: a second editor beside the first",
-        "Drag the tabs of the files to sort them",
-        "Ctrl+Shift+S: snippets, in groups",
-        "Ctrl+Shift+U: tunnels and their traffic",
-        "Ctrl+Shift+A: what the agents ask for",
-    ]
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        bt_open_palette(mut app.wins[wi], app.keymap)
-    }
-}
-
-priv fn bt_welcome_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
-    bt_drop_browser(mut app)
-    bt_manage_show(mut app, win_id, 11u8, [
-        "Welcome to AMS Term. Enter to start",
-        "Import your hosts from ~/.ssh/config",
-        "Save the copied user@host as a session",
-        "Edit a file, or look at a huge log",
-        "Let AI assistants use your terminals",
-        "Ctrl+K: every command, by name",
-        "Ctrl+T: new tab",
-        "Ctrl+B: show or hide the side bar",
-        "Ctrl+Alt and drag: move a split pane",
-    ])
-}
-
-/// Each row does what it says; the first one goes Home.
-priv fn bt_welcome_row(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    app.delete_step = 0u8
-    let action: BtAction = match row {
-        1u64 => .ImportSshConfig,
-        2u64 => .SaveSession,
-        3u64 => .EditFile,
-        4u64 => .AiHub,
-        5u64 => .OpenPalette,
-        6u64 => .NewTab,
-        7u64 => .ToggleSidebar,
-        _ => {
-            if row == 0u64 {
-                if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                    bt_show_home(mut app.wins[wi])
-                }
-            }
-            return
-        }
-    }
-    bt_exec_action(mut app, win_id, action, mux, now_ns)
 }
 
 /// Opens a folder of ours in the file manager of the system.

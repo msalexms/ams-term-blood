@@ -10,7 +10,7 @@ $Exe = (Resolve-Path $Exe).Path
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\amstech\ams-term\config"; $state = "$root\appdata\ams-term-blood"
 New-Item -ItemType Directory -Force $config, $state, "$root\home", "$root\local" | Out-Null
-[IO.File]::WriteAllText("$state\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$state\welcomed", "9.9.9`n1")
 $key = '0123456789abcdef0123456789abcdef'
 $port = & { $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $l.Start(); $l.LocalEndpoint.Port; $l.Stop() }
 [IO.File]::WriteAllText("$config\settings.toml", "agent_port = $port`nagent_token = `"$key`"`n")

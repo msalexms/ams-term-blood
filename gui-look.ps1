@@ -10,7 +10,7 @@ $Exe = (Resolve-Path $Exe).Path
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\ams-term-blood"; $shared = "$root\appdata\amstech\ams-term\config"; $home_ = "$root\home"
 New-Item -ItemType Directory -Force $config, $home_, "$root\local", $shared | Out-Null
-[IO.File]::WriteAllText("$config\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$config\welcomed", "9.9.9`n1")
 $old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
 $clip = Get-Clipboard -Raw
 [IO.File]::WriteAllText("$home_\a.json", "{`"name`": `"zebra`", `"legs`": 4}`r`n2026-01-01 12:00:00 ERROR code=5`r`n")

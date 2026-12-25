@@ -1,0 +1,129 @@
+/// Which panels each tab has open, and the connections of the file panel: it shows the files of the
+/// terminal in front, and those of the others stay connected behind while they have something to do.
+namespace amsterm
+
+/// The panels of a tab the last time that it was in front.
+@derive(Copy)
+priv struct BtTabPanels { tab: TabId, sidebar: bool, files: bool }
+
+priv fn bt_files_shown(m: BtWinModel) -> bool { !m.panel_rows.is_empty() }
+
+/// Takes the file panel away from a window. Its connection goes on.
+priv fn bt_files_hide(mut m: BtWinModel) {
+    m.panel_rows = []
+    m.panel_bars = []
+    m.panel_status = ""
+    m.file_at = .None
+    if m.typing != BtTyping.Side { m.typing = .Nowhere }
+    m.dirty = true
+}
+
+priv fn bt_browser_idle(b: BtBrowser) -> bool { b.edits.is_empty() && b.jobs.is_empty() && !bt_watch_busy(b) && b.sending.is_empty() && b.search.is_empty() }
+
+/// Whether some terminal that is running has the files `session`.
+priv fn bt_files_lived(app: BtApp, session: str) -> bool {
+    for w in app.wins { for p in w.model.panes { if p.running && !p.exited_banner && (bt_pane_files(p) ?? "") == session { return true } } }
+    false
+}
+
+/// Ends the connections that nobody looks at nor needs. `all` also those of terminals that are open.
+priv fn bt_files_trim(mut app: BtApp, all: bool) needs { sftp.WinPipeSys, std.sys.Fs } {
+    let shown: bool = false
+    for w in app.wins { if bt_files_shown(w.model) { shown = true } }
+    let bi: u64 = app.browsers.len()
+    while bi > 0u64 {
+        bi -= 1u64
+        if (bi == 0u64 && shown) || !bt_browser_idle(app.browsers[bi]) { continue }
+        if !(all && bi == 0u64) && bt_files_lived(app, app.browsers[bi].session) { continue }
+        bt_browser_close(mut app.browsers[bi])
+        let _ = app.browsers.try_remove(bi)
+    }
+}
+
+/// Puts the connection with `session` in front, if there is one that still answers.
+priv fn bt_files_front(mut app: BtApp, session: str) -> bool needs { sftp.WinPipeSys, std.sys.Fs } {
+    for bi in 0u64..app.browsers.len() {
+        if app.browsers[bi].session != session { continue }
+        // Not while it does something: that already says how it goes.
+        if bt_browser_idle(app.browsers[bi]) && app.browsers[bi].view == BtBrowserView.Listing {
+            let dir: str = app.browsers[bi].dir.clone()
+            let answers: bool = try {
+                bt_browser_enter(mut app.browsers[bi], dir)?
+                true
+            } catch { _ => false }
+            if !answers {
+                bt_browser_close(mut app.browsers[bi])
+                let _ = app.browsers.try_remove(bi)
+                return false
+            }
+        }
+        if bi > 0u64 { if app.browsers.try_remove(bi) is .Some(b) { try { app.browsers.insert(0u64, move b)? } catch { _ => {} } } }
+        return true
+    }
+    false
+}
+
+/// Gives each window the panels of the tab in front, and the file panel the files of its terminal.
+priv fn bt_tab_panels_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
+    if app.is_headless { return }
+    for wi in 0u64..app.wins.len() {
+        if app.wins[wi].model.is_quick || app.wins[wi].model.ws.tabs.is_empty() || app.wins[wi].model.overlay is .Home { .. } { continue }
+        let at: u64 = app.wins[wi].model.ws.active
+        if at >= app.wins[wi].model.ws.tabs.len() { continue }
+        let tab: TabId = app.wins[wi].model.ws.tabs[at].id
+        let front: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
+        let win_id: u64 = app.wins[wi].model.win_id
+        let moved: bool = false
+        let open: bool = false
+        if app.wins[wi].panels_tab != .Some(tab) {
+            app.wins[wi].panels_tab = .Some(tab)
+            let had: Option<BtTabPanels> = .None
+            for r in app.wins[wi].tab_panels { if r.tab == tab { had = .Some(r) } }
+            if had is .Some(r) {
+                if r.sidebar != app.wins[wi].model.sidebar_open {
+                    app.wins[wi].model.sidebar_open = r.sidebar
+                    moved = true
+                }
+                if !r.files && bt_files_shown(app.wins[wi].model) {
+                    bt_files_hide(mut app.wins[wi].model)
+                    moved = true
+                }
+                open = r.files && !bt_files_shown(app.wins[wi].model)
+            }
+        }
+        if moved {
+            app.wins[wi].model.dirty = true
+            bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        }
+        // Only when another terminal comes to the front: the panel can also show a server without one.
+        if app.wins[wi].panels_pane != front || open {
+            app.wins[wi].panels_pane = front
+            if open || (bt_files_shown(app.wins[wi].model) && win_id == app.focused_win_id) {
+                if bt_front_files(app.wins[wi].model) is .Some(session) {
+                    let now: str = if app.browsers.is_empty() { "" } else { app.browsers[0u64].session.clone() }
+                    let calm: bool = app.browsers.is_empty() || app.browsers[0u64].view == BtBrowserView.Listing
+                    if open || (now != session && calm) { let _ = bt_open_files_of(mut app, win_id, session, mux, now_ns) }
+                }
+            }
+        }
+        let now = BtTabPanels { tab, sidebar: app.wins[wi].model.sidebar_open, files: bt_files_shown(app.wins[wi].model) }
+        let kept: Vec<BtTabPanels> = []
+        for r in app.wins[wi].tab_panels {
+            // Those of the tabs that were closed go.
+            if r.tab != tab && bt_has_tab(app.wins[wi].model.ws, r.tab) { kept.push(r) }
+        }
+        kept.push(now)
+        app.wins[wi].tab_panels = move kept
+    }
+}
+
+priv fn bt_has_tab(ws: LyWorkspace, tab: TabId) -> bool {
+    for t in ws.tabs { if t.id == tab { return true } }
+    false
+}
+
+/// The panels of tab `tab`: the sidebar and the files.
+priv fn bt_panels_of(records: [BtTabPanels], tab: TabId) -> Option<(bool, bool)> {
+    for r in records { if r.tab == tab { return .Some((r.sidebar, r.files)) } }
+    .None
+}

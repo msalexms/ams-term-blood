@@ -1,0 +1,47 @@
+namespace amsterm
+
+test "the tour moves by its buttons and ends only when it is accepted" {
+    let g: BtGuide = BtGuide { first: true }
+    assert !g.press(.Back, 1u64) && g.page == 0u64
+    assert !g.press(.Next, 5u64) && g.page == 1u64 && g.since_ns == 5u64 && !g.back
+    assert !g.press(.Back, 6u64) && g.page == 0u64 && g.back
+    assert !g.press(.Skip, 7u64) && g.page == BT_TOUR_LAST
+    assert g.press(.Next, 8u64)
+    assert g.press(.Skip, 8u64)
+    // Opened from Settings, it just closes.
+    let again: BtGuide = BtGuide {}
+    assert again.press(.Skip, 1u64)
+    assert !again.press(.Page(40u64), 2u64) && again.page == BT_TOUR_LAST
+}
+
+test "the tour comes until it is accepted, and the news once in each version" {
+    assert bt_guide_due(("", "")) == .Some(BtGuideDo.Tour)
+    assert bt_guide_due((VERSION, "")) == .Some(BtGuideDo.Tour)
+    assert bt_guide_due(("ams-term (Blood) 0.1.0", BT_TOUR_VERSION)) == .Some(BtGuideDo.News)
+    assert bt_guide_due((VERSION, BT_TOUR_VERSION)).is_none()
+    assert bt_guide_due(("99.0.0", BT_TOUR_VERSION)).is_none()
+}
+
+test "every shortcut of the tour is a command with keys of its own" {
+    let km: BtKeymap = km_default(.Other)
+    for page in BT_TOUR {
+        if page.act is .Some(act) { assert !km_find_action_shortcut(km, act, .Other).is_empty() }
+    }
+    for one in BT_KEEP { assert !km_find_action_shortcut(km, one.0, .Other).is_empty() }
+    assert BT_TOUR.len() == BT_TOUR_LAST + 1u64
+    assert bt_tour_points(1u64).len() == 3u64 && bt_tour_points(BT_TOUR_LAST).is_empty()
+}
+
+test "typing never cuts a character" {
+    assert bt_typed("a\u{F1}\u{2026}ok", 2.0, 0.0, 1.0) == "a\u{F1}"
+    assert bt_typed("a\u{F1}\u{2026}ok", 9.0, 0.0, 1.0) == "a\u{F1}\u{2026}ok"
+    assert bt_typed("ab", 1.0, 3.0, 9.0) == ""
+}
+
+test "the card of the tour fits in the window" {
+    for size in [(900.0f32, 600.0f32), (1920.0f32, 1080.0f32), (640.0f32, 480.0f32)] {
+        let (w, h) = bt_tour_size(size.0, size.1)
+        assert w <= size.0 && h + BT_TOUR_TEXT_H <= size.1 && w <= 920.0
+    }
+    assert bt_ease(0.0, 1.0, 2.0) == 0.0 && bt_ease(3.0, 1.0, 2.0) == 1.0
+}

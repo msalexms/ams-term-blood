@@ -169,14 +169,14 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
             let docs: Vec<BtDoc> = bt_docs(app.wins[wi].model, pane)
             for n in 0u64..docs.len() {
                 // The editor of a file of a server has a copy.
-                if bt_file_edit(app, docs[n].path) is .Some(e) { docs[n].place = bt_doc_place_of(bt_far_name(app, app.browsers[0u64].session), app.browsers[0u64].edits[e].remote) }
+                if bt_file_edit(app, docs[n].path) is .Some(e) { docs[n].place = bt_doc_place_of(bt_far_name(app, app.browsers[e.0].session), app.browsers[e.0].edits[e.1].remote) }
             }
             let rows: Vec<BtMenuRow> = bt_docs_menu(docs.view_of(), pane)
             bt_menu_show(mut app.wins[wi].model, x, y, move rows)
             return
         }
         .Path => {
-            let path: str = match bt_file_edit(app, doc.path) { .Some(n) => app.browsers[0u64].edits[n].remote.clone(), .None => doc.path.clone() }
+            let path: str = match bt_file_edit(app, doc.path) { .Some(n) => app.browsers[n.0].edits[n.1].remote.clone(), .None => doc.path.clone() }
             let _ = app.wins[wi].sh.clipboard_write(path)
             bt_set_toast(mut app, win_id, "Path copied", now_ns)
             return

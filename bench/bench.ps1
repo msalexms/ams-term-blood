@@ -79,7 +79,7 @@ function Clear-Config {
     foreach ($d in "$env:APPDATA\amstech", "$env:APPDATA\ams-term-blood") { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
     New-Item -ItemType Directory -Force "$env:APPDATA\amstech\ams-term\config", "$env:APPDATA\ams-term-blood" | Out-Null
     [IO.File]::WriteAllText("$env:APPDATA\amstech\ams-term\config\settings.toml", $still + "onboarded = true`ntour_seen = 99`nlast_seen_version = `"$env:RUST_VERSION`"`nrestore_tabs = true`n[[workspace]]`nkind = `"local`"`nshell = `"powershell`"`n")
-    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", "ams-term (Blood) $env:BLOOD_VERSION")
+    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", "ams-term (Blood) $env:BLOOD_VERSION`n1")
 }
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }
 function Wait-File([string]$file, [int]$seconds) { $s = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path $file)) { if ($s.Elapsed.TotalSeconds -gt $seconds) { return $false }; Start-Sleep -Milliseconds 10 }; $true }

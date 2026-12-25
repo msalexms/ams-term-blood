@@ -10,7 +10,7 @@ $Exe = (Resolve-Path $Exe).Path
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\amstech\ams-term\config"; $state = "$root\appdata\ams-term-blood"; $home_ = "$root\home"
 New-Item -ItemType Directory -Force $config, $state, $home_, "$root\local" | Out-Null
-[IO.File]::WriteAllText("$state\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$state\welcomed", "9.9.9`n1")
 $old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
 function Of([string]$name) { ((Read-Config 'sessions.toml') -split '\[\[sessions\]\]') -match "name = `"$name`"" -join '' }
 function At([int]$x, [int]$y, [string]$button = 'left') { $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; Click ([int]($x * $k)) ([int]($y * $k)) $button }
@@ -33,6 +33,19 @@ try {
     Check 'the panel follows the terminal, and a file of it is opened and saved itself' { (Get-Content -Raw "$home_\one\note.txt").StartsWith('zz') }
     Press 850 224; Start-Sleep 2; Shot 'files-bytes'
     Keys '^w'; Keys '^w'; Start-Sleep 1
+    Keys '{F8}'; Start-Sleep 1
+
+    # Each tab has its own panels. `tabs.txt` says them for each one: s, the sidebar, and f, the files.
+    function Panels { (Get-Content "$state\tabs.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^[01]' } | ForEach-Object { $_.Substring(0, 3) }) -join ' ' }
+    Keys '{F8}'; Start-Sleep 1; Palette 'New Tab: Command'; Start-Sleep 2
+    Check 'a new tab takes the panels that are open' { (Panels) -eq '0sf 1sf' }
+    Keys '{F8}'; Palette 'Toggle Sidebar'; Start-Sleep 2; Shot 'panels-none'
+    Check 'closing them is only for that tab' { (Panels) -eq '0sf 1--' }
+    Press 100 19; Start-Sleep 2; Shot 'panels-back'
+    Check 'the other one shows its own again' { (Panels) -eq '1sf 0--' }
+    Press 260 19; Start-Sleep 2
+    Check 'and this one stays without them' { (Panels) -eq '0sf 1--' }
+    Palette 'Toggle Sidebar'; Keys '^w'; Start-Sleep 1
     Keys '{F8}'; Start-Sleep 1
 
     # The commands of the shell lose the part that is selected.

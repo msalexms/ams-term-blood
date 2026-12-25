@@ -37,9 +37,9 @@ try {
     # PowerShell 7 when it is on PATH, else Windows PowerShell.
     Check 'the window opens with a shell' { -not $app.HasExited -and ((Child 'pwsh.exe') -or (Child 'powershell.exe')) }
 
-    # A new user is greeted once; Enter goes on to Home.
+    # A new user is shown the tour until it is accepted: Escape goes to its end, and Enter to Home.
+    Keys '{ESC}'; Keys '{ENTER}'
     Check 'the first run is noted' { Test-Path "$root\appdata\ams-term-blood\welcomed" }
-    Keys '{ENTER}'
 
     # The app starts on Home: typing filters, Enter opens.
     Keys 'command'; Keys '{ENTER}'

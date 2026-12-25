@@ -104,9 +104,9 @@ priv fn bt_draw_glow_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
 }
 
 /// Paints the backdrop over `w` x `h`, with its colours subdued where they would hide what is written on it.
-priv fn bt_draw_backdrop(b: backdrop.Backdrop, pal: ChPalette, w: f32, h: f32, alpha: f32, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_backdrop(b: backdrop.Backdrop, pal: ChPalette, w: f32, h: f32, alpha: f32, now_ns: u64, mut v: ui.View<BtMsg>) {
     // Whole hours are dropped so that the sines keep their precision.
-    let seconds: f64 = (v.now_ns / 1000000u64 % 36000000u64).to_f64() / 1000.0
+    let seconds: f64 = (now_ns / 1000000u64 % 36000000u64).to_f64() / 1000.0
     let raw: Vec<backdrop.Rgb> = b.suited(backdrop.Rgb { r: pal.back.r, g: pal.back.g, b: pal.back.b }, pal.is_dark).grid(w, h, BT_GLOW_COLS, BT_GLOW_ROWS, seconds)
     let inks: Vec<ui.Color> = Vec.with_capacity<ui.Color>(raw.len())
     for c in raw {

@@ -11,7 +11,7 @@ $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $state = "$root\appdata\ams-term-blood"
 $config = "$root\appdata\amstech\ams-term\config"
 New-Item -ItemType Directory -Force $state, $config, "$root\home", "$root\local" | Out-Null
-[IO.File]::WriteAllText("$state\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$state\welcomed", "9.9.9`n1")
 [IO.File]::WriteAllText("$state\config.toml", "confirm_close = false`n")
 [IO.File]::WriteAllText("$config\sessions.toml", "[[sessions]]`nid = `"a1`"`nname = `"Demo web`"`nhost = `"web.invalid`"`nusername = `"demo`"`nfolder = `"Work`"`n`n[[sessions]]`nid = `"a2`"`nname = `"Demo db`"`nhost = `"db.invalid`"`n")
 # Only text can be given back, so with anything else in it the clipboard isn't touched.

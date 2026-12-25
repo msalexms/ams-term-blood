@@ -896,7 +896,7 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "")
     km_push_palette_cmd(mut out, is_mac, "SSH Tunnels Panel", "Config", .TunnelsPanel, "", "Ctrl+Shift+U")
     km_push_palette_cmd(mut out, is_mac, "Sessions Panel", "Config", .SessionsPanel, "", "Ctrl+Shift+B")
-    km_push_palette_cmd(mut out, is_mac, "Welcome and Shortcuts", "Config", .Welcome, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Guided Tour", "Config", .Welcome, "", "")
     km_push_palette_cmd(mut out, is_mac, "What's New", "Config", .WhatsNew, "", "")
     km_push_palette_cmd(mut out, is_mac, "Check for Updates", "Config", .CheckUpdates, "", "")
     km_push_palette_cmd(mut out, is_mac, "Random Backdrop", "View", .RandomBackdrop, "", "")

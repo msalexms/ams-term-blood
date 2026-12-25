@@ -62,8 +62,6 @@ priv struct BtBrowser {
     watch: BtWatch
     /// The saves of big files under way.
     sending: Vec<BtSending>
-    /// Whether the user was told that closing the panel ends saving to the server.
-    warned: bool
     /// The search under way, at most one, and what the last one found.
     search: Vec<BtSearch>
     found: Vec<BtHit>
@@ -333,7 +331,6 @@ priv fn bt_browser_start(move d: BtDial) -> BtBrowser needs { sftp.WinPipeSys, s
         edits: [],
         watch: BtWatch {},
         sending: [],
-        warned: false,
         search: Vec.new<BtSearch>(),
         found: Vec.new<BtHit>(),
         found_in: "",

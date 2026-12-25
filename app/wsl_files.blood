@@ -37,9 +37,14 @@ priv fn bt_saved_files(s: sessions.Session, shells: [winshells.Shell]) -> Option
 
 /// Opens the panel for `session`, called `title`.
 priv fn bt_open_files(mut app: BtApp, win_id: u64, session: str, title: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
-    if bt_files_keep(mut app, win_id) { return }
-    bt_close_files(mut app)
+    bt_dials_end(mut app)
     bt_drop_browser(mut app)
+    if bt_files_front(mut app, session) {
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.panel_title = title.clone() }
+        bt_show_files(mut app, win_id, "")
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        return
+    }
     let notice: str = bt_connect_browser(mut app, session, win_id)
     if !notice.is_empty() {
         bt_show_notice(mut app, win_id, notice)

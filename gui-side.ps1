@@ -10,7 +10,7 @@ $Exe = (Resolve-Path $Exe).Path
 $root = Join-Path $env:TEMP ("ams-term-gui-" + [guid]::NewGuid().ToString('N'))
 $config = "$root\appdata\amstech\ams-term\config"; $state = "$root\appdata\ams-term-blood"
 New-Item -ItemType Directory -Force $config, $state, "$root\home", "$root\local" | Out-Null
-[IO.File]::WriteAllText("$state\welcomed", '9.9.9')
+[IO.File]::WriteAllText("$state\welcomed", "9.9.9`n1")
 [IO.File]::WriteAllText("$config\sessions.toml", "[[sessions]]`nid = `"a1`"`nname = `"Demo`"`nhost = `"h.invalid`"`nport = 22`nprotocol = `"ssh`"`n")
 [IO.File]::WriteAllText("$config\snippets.toml", @"
 [[snippets]]

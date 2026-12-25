@@ -17,6 +17,8 @@ priv struct BtSavedTab {
     focus: u64,
     title: str,
     nodes: Vec<BtSavedNode>,
+    /// Whether the sidebar and the file panel were open.
+    panels: Option<(bool, bool)> = .None,
 }
 
 /// Without what separates the fields of a line.
@@ -76,10 +78,10 @@ priv fn bt_saved_start(mut app: BtApp, shell: str, idx: Option<u64>, cwd: str) -
 priv fn bt_saved_far(app: BtApp) -> str {
     if app.browsers.is_empty() { return "" }
     let out: str = ""
-    let session: str = app.browsers[0u64].session.clone()
-    for e in app.browsers[0u64].edits {
-        if e.mux_id != 0u64 && !e.outside { out.push("r\t$session\t${bt_plain_field(e.remote)}\n") }
+    for b in app.browsers {
+        for e in b.edits { if e.mux_id != 0u64 && !e.outside { out.push("r\t${b.session}\t${bt_plain_field(e.remote)}\n") } }
     }
+    let session: str = app.browsers[0u64].session.clone()
     for w in app.wins {
         if w.model.panel_rows.is_empty() { continue }
         out.push("r\t$session\t${bt_plain_field(app.browsers[0u64].dir)}\n")
@@ -128,7 +130,8 @@ priv fn bt_saved_nodes(m: BtWinModel, tab: LyTab, idx: u64, depth: u64) -> Vec<B
 }
 
 priv fn bt_saved_line(t: BtSavedTab) -> str {
-    let out: str = "${if t.front { "1" } else { "0" }}\t${t.focus}\t${bt_plain_field(t.title)}"
+    let panels: str = match t.panels { .Some(had) => "${if had.0 { "s" } else { "-" }}${if had.1 { "f" } else { "-" }}", .None => "" }
+    let out: str = "${if t.front { "1" } else { "0" }}$panels\t${t.focus}\t${bt_plain_field(t.title)}"
     for n in t.nodes {
         match n {
             .Pane { shell, cwd } => out.push("\tp:${bt_plain_field(shell)}|${bt_plain_field(cwd)}"),
@@ -148,6 +151,11 @@ priv fn bt_saved_end(nodes: [BtSavedNode], at: u64) -> Option<u64> {
         i += 1u64
     }
     .Some(i)
+}
+
+/// What follows the first letter: `s` when the sidebar was open and `f` when the files were.
+priv fn bt_read_panels(field: str) -> Option<(bool, bool)> {
+    if field.len() == 3u64 { .Some((field.byte(1u64) == 's', field.byte(2u64) == 'f')) } else { .None }
 }
 
 priv fn bt_read_saved(line: str) -> Option<BtSavedTab> {
@@ -170,7 +178,7 @@ priv fn bt_read_saved(line: str) -> Option<BtSavedTab> {
         }
     }
     if nodes.len() > LY_MAX_PANES_PER_TAB * 2u64 || bt_saved_end(nodes.view_of(), 0u64) != .Some(nodes.len()) { return .None }
-    .Some(BtSavedTab { front: fields[0u64] == "1", focus: (bt_number(fields[1u64]) ?? 0i64).to_u64(), title: fields[2u64].clone(), nodes })
+    .Some(BtSavedTab { front: fields[0u64].starts_with("1"), panels: bt_read_panels(fields[0u64]), focus: (bt_number(fields[1u64]) ?? 0i64).to_u64(), title: fields[2u64].clone(), nodes })
 }
 
 /// The tabs open now, a line for each.
@@ -189,7 +197,7 @@ priv fn bt_workspace_text(app: BtApp) -> str {
                 seen += 1u64
             }
             let name: str = if w.model.ws.tabs[t].title is .Some(own) { own.clone() } else { "" }
-            let line: str = bt_saved_line(BtSavedTab { front: t == w.model.ws.active, focus, title: name, nodes })
+            let line: str = bt_saved_line(BtSavedTab { front: t == w.model.ws.active, focus, title: name, nodes, panels: bt_panels_of(w.tab_panels.view_of(), w.model.ws.tabs[t].id) })
             out.push("$line\n")
         }
     }

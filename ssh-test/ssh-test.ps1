@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Force $config, "$root\home\Downloads", "$root\home
 [IO.File]::WriteAllText("$remote\hola.txt", "uno`n", $utf8)
 [IO.File]::WriteAllText("$remote\docs\dentro.txt", "dentro`n", $utf8)
 [IO.File]::WriteAllText("$root\appdata\ams-term-blood\agent-mode", 'full', $utf8)
-[IO.File]::WriteAllText("$root\appdata\ams-term-blood\welcomed", '1', $utf8)
+[IO.File]::WriteAllText("$root\appdata\ams-term-blood\welcomed", "1`n1", $utf8)
 
 function Start-Server {
     Remove-Item "$run\ready" -ErrorAction SilentlyContinue
