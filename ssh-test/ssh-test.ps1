@@ -43,7 +43,7 @@ function Pick([int]$n) { Keys "{DOWN $n}{ENTER}" }
 function Answer([int]$n) {
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    Panel (0, 253, 188)[$n] (($r.B - $r.T) / $s - 69 - 73)
+    Panel (0, 253, 188)[$n] (($r.B - $r.T) / $s - 38 - 67)
 }
 # The row of a name in the listing of a folder of the server: folders first, both by name. Listing
 # again takes away what the panel was saying above.
@@ -139,7 +139,7 @@ try {
     # What is dragged onto a folder goes there after a yes. The titles sort the list.
     [IO.File]::WriteAllText("$remote\arrastrado.txt", 'aqui', $utf8); $n = RowOf 'arrastrado.txt'
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    $x = $r.R - $r.L - 220 * $s; Drag $x ((199 + 28 * $n) * $s) $x (199 * $s); Shot 'drag-asks'; Answer 1
+    $x = $r.R - $r.L - 220 * $s; Drag $x ((168 + 28 * $n) * $s) $x (168 * $s); Shot 'drag-asks'; Answer 1
     Check 'a file dragged onto a folder moves there' { (Test-Path "$remote\docs\arrastrado.txt") -and -not (Test-Path "$remote\arrastrado.txt") }
     Tool 'size'; Shot 'by-size'
     Check 'the titles of the columns sort' { [IO.File]::ReadAllText("$root\appdata\ams-term-blood\files.txt").StartsWith("*`tsize`t1") }
