@@ -66,12 +66,13 @@ if ($env:BENCH_RUN) {
 # Both with Windows PowerShell.
 $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notmatch 'PowerShell\\7' }) -join ';'
 $n = 0
+$still = if ($env:RUST_STILL -eq "true") { "backdrop_style = `"solid`"`n" } else { "" }
 # Every start is the second one of a new user: the welcome of each one is already seen. Blood opens
 # PowerShell by itself; Rust since 0.7 only if it was open the last time.
 function Clear-Config {
     foreach ($d in "$env:APPDATA\amstech", "$env:APPDATA\ams-term-blood") { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
     New-Item -ItemType Directory -Force "$env:APPDATA\amstech\ams-term\config", "$env:APPDATA\ams-term-blood" | Out-Null
-    [IO.File]::WriteAllText("$env:APPDATA\amstech\ams-term\config\settings.toml", "onboarded = true`ntour_seen = 99`nlast_seen_version = `"$env:RUST_VERSION`"`nrestore_tabs = true`n[[workspace]]`nkind = `"local`"`nshell = `"powershell`"`n")
+    [IO.File]::WriteAllText("$env:APPDATA\amstech\ams-term\config\settings.toml", $still + "onboarded = true`ntour_seen = 99`nlast_seen_version = `"$env:RUST_VERSION`"`nrestore_tabs = true`n[[workspace]]`nkind = `"local`"`nshell = `"powershell`"`n")
     [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", "ams-term (Blood) $env:BLOOD_VERSION")
 }
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }

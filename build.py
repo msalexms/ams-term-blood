@@ -150,6 +150,19 @@ def environment():
     return env
 
 
+def no_console(exe):
+    """Marks the program as one with windows: Windows gives a console of its own to the others when
+    they are opened from the desktop, and it stays behind the window."""
+    with open(exe, "r+b") as f:
+        f.seek(60)
+        header = int.from_bytes(f.read(4), "little")
+        f.seek(header)
+        if f.read(4) != b"PE\0\0":
+            sys.exit(f"{exe} is not a program of Windows")
+        f.seek(header + 24 + 68)
+        f.write((2).to_bytes(2, "little"))
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("what", nargs="?", choices=["build", "check", "test"], default="build")
@@ -187,6 +200,8 @@ def main():
         code = run("build", entry, "-o", os.path.join(out, name + EXE), *speed)
         if code:
             return code
+        if WINDOWS and name == "ams-term":
+            no_console(os.path.join(out, name + EXE))
     for name, about in ABOUT.items() if WINDOWS else ():
         if args.only in (None, name):
             code = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "set-resources.ps1"),

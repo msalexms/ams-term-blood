@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       rust: { default: "0.7.1" }
-      blood: { default: "0.6.1" }
+      blood: { default: "0.6.2" }
+      still: { default: "false", description: "Rust without its moving backdrop" }
 permissions:
   contents: read
 jobs:
@@ -14,6 +15,7 @@ jobs:
     env:
       RUST_VERSION: ${{ inputs.rust }}
       BLOOD_VERSION: ${{ inputs.blood }}
+      RUST_STILL: ${{ inputs.still }}
     steps:
       - uses: actions/checkout@v4
       - name: Install both

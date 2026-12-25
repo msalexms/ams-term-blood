@@ -8039,13 +8039,13 @@ priv fn bt_news_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
     bt_drop_browser(mut app)
     app.keymap.browser_titles = [
         "What's new in AMS Term. Esc to close",
-        "Huge files of a server: open the end, or all",
-        "Ctrl+T in the editor follows a server's log",
-        "Files changed by others are read again",
-        "The files of the editor open again next time",
-        "Settings, Backdrop: drag the glows, pick colours",
-        "Drag a terminal by its header to move it",
-        "Drag a panel by its top to the other side",
+        "Files of the editor share a tab bar",
+        "F6: from the terminal to the editor",
+        "F9: a second editor beside the first",
+        "Drag the tabs of the files to sort them",
+        "Ctrl+Shift+S: snippets, in groups",
+        "Ctrl+Shift+U: tunnels and their traffic",
+        "Ctrl+Shift+A: what the agents ask for",
     ]
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         bt_open_palette(mut app.wins[wi], app.keymap)

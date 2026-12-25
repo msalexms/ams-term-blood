@@ -44,6 +44,7 @@ try {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     $c = New-Object Win+RECT
     Check 'the window has no title bar of the system' { [void][Win]::GetClientRect($app.MainWindowHandle, [ref]$c); $r = Place; $c.B -eq $r.B - $r.T -and $c.R -eq $r.R - $r.L }
+    Check 'nor a console of its own behind' { -not (Get-Process | Where-Object MainWindowTitle -like "*$([IO.Path]::GetFileName($Exe))*") }
     Screen 'window'
     $was = Place; $w = $was.R - $was.L; $h = $was.B - $was.T
     $free = [int](480 * $s); $bar = [int](18 * $s); $button = [int](46 * $s)
