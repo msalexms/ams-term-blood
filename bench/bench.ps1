@@ -47,7 +47,7 @@ $e = [char]27
 $colours = -join (0..11 | ForEach-Object { "$e[3$($_ % 8)mword$($_)$e[1;4$(($_ + 3) % 8)m$_$e[0m " })
 $other = -join ('El niño comió piñas en Mérida ', [char]0x2500, [char]0x2502, [char]0x2514, ' ', [char]0x65E5, [char]0x672C, [char]0x8A9E, ' ', [char]0x0416, [char]0x0423, [char]0x041A)
 $utf8 = New-Object Text.UTF8Encoding($false)
-foreach ($one in @(('plain', $line, 20), ('colours', $colours, 10), ('unicode', $other, 5))) {
+foreach ($one in @(('plain', $line, 5), ('colours', $colours, 3), ('unicode', $other, 2))) {
     $size = $utf8.GetByteCount($one[1]) + 2; $n = [int]($one[2] * 1MB / $size)
     $w = New-Object IO.StreamWriter("$files\$($one[0]).txt", $false, $utf8); for ($i = 0; $i -lt $n; $i++) { $w.WriteLine($one[1]) }; $w.Close()
 }
@@ -136,7 +136,7 @@ for ($i = 0; $i -lt $Loads; $i++) {
         $a = Open-App $apps[$k] $files; Show-Terminal; Start-Sleep 5; $a.p.Refresh(); $cpu = $a.p.TotalProcessorTime.TotalMilliseconds
         [IO.File]::WriteAllText("$($a.run).go", '')
         if ($i -eq 0) { Start-Sleep -Milliseconds 700; Shot "loading-$k" }
-        if (-not (Wait-File "$($a.run).done" 240)) { Shot "slow-$k$i"; Row $k 'load not finished' 1; Close-App $a; continue }
+        if (-not (Wait-File "$($a.run).done" 120)) { Shot "slow-$k$i"; Row $k 'load not finished' 1; Close-App $a; continue }
         Start-Sleep 1; $a.p.Refresh()
         if ($i -eq 0) { "$k loads at $([IO.File]::ReadAllText("$($a.run).grid"))" | Add-Content "$Out\sizes.txt" }
         foreach ($t in [IO.File]::ReadAllLines("$($a.run).times")) { $w = $t -split ' '; Row $k "$($w[0]) ms" ([double]$w[1]) }

@@ -5,6 +5,8 @@ on:
     inputs:
       rust: { default: "0.7.1" }
       blood: { default: "0.6.2" }
+      starts: { default: "15" }
+      dev: { default: "false", description: "Blood's program from the prerelease dev of this repository" }
       still: { default: "false", description: "Rust without its moving backdrop" }
 permissions:
   contents: read
@@ -26,9 +28,14 @@ jobs:
           foreach ($n in 'rust', 'blood') { Start-Process -Wait ".\$n-setup.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\$n" }
           foreach ($n in 'rust', 'blood') { "SIZE $n-setup $((Get-Item "$n-setup.exe").Length)"; Get-ChildItem "C:\$n\*.exe" | ForEach-Object { "SIZE $n $($_.Name) $($_.Length)" } }
           Get-CimInstance Win32_Processor | ForEach-Object { "CPU $($_.Name) $($_.NumberOfLogicalProcessors)" }; Get-CimInstance Win32_VideoController | ForEach-Object { "GPU $($_.Name)" }
+      - name: The program being made
+        if: inputs.dev == 'true'
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download dev -R $env:GITHUB_REPOSITORY -p ams-term.exe -D C:\blood --clobber
       - name: Measure
         shell: powershell
-        run: .\bench\bench.ps1 -Rust C:\rust\ams-term.exe -Blood C:\blood\ams-term.exe -Out out
+        run: .\bench\bench.ps1 -Rust C:\rust\ams-term.exe -Blood C:\blood\ams-term.exe -Out out -Starts ${{ inputs.starts }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

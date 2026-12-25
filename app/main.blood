@@ -18,6 +18,8 @@ priv const dm_SLOW_PRESENT_NS: u64 = 5_000_000u64
 priv const dm_PTY_BURST_NS: u64 = 50_000_000u64
 priv const dm_UI_POLL_INTERVAL_NS: u64 = 1_000_000u64
 priv const dm_POSIX_RETRY_READS: u64 = 8u64
+/// What a local terminal gives in one turn, at most: as much as its pipe holds.
+priv const BT_LOCAL_TURN_BYTES: u64 = 262_144u64
 priv const dm_POSIX_FULL_READ_HINT: u64 = 1024u64
 priv const dm_MAX_BURST_PACE_NS: u64 = 200_000_000u64
 priv const dm_SHOT_MAX_WAIT_NS: u64 = 500_000_000u64
@@ -125,6 +127,9 @@ priv fn dm_burst_pace_ns(frame_interval_ns: u64, last_frame_work_ns: u64) -> u64
         last_frame_work_ns
     }
 }
+
+/// The time from one drawing to the next one when each takes `draw_ns`.
+priv fn bt_pace_ns(draw_ns: u64) -> u64 { std.num.clamp(draw_ns.saturating_mul(2u64), dm_MIN_FRAME_NS, 600_000_000u64) }
 
 priv fn dm_trace_flush(mut tr: DmTrace, interval_ns: u64) needs { std.sys.Stdio } {
     if tr.interval == 0u64 || (tr.frames == 0u64 && tr.bytes == 0u64) {
@@ -1778,6 +1783,9 @@ priv struct BtWin {
     input_dirty: bool = false,
     has_presented: bool = false,
     last_present_ns: u64 = 0u64,
+    /// How long it waits between two drawings of what its terminals print: at least as long as one
+    /// takes, so that they are read as fast when drawing is slow.
+    pace_ns: u64 = dm_MIN_FRAME_NS,
 }
 
 /// A window whose title bar is ours.
@@ -6352,7 +6360,7 @@ priv fn bt_step_present_window(
     if !need_draw && !submit_pending {
         return
     }
-    if !offscreen && !chrome_dirty && !submit_pending && win.has_presented && dm_elapsed_ns(win.last_present_ns, now_ns) < dm_MIN_FRAME_NS {
+    if !offscreen && !chrome_dirty && !submit_pending && win.has_presented && dm_elapsed_ns(win.last_present_ns, now_ns) < win.pace_ns {
         return
     }
     let kind: ui.engine.FrameKind = ui.engine.FrameKind.Idle
@@ -6430,8 +6438,7 @@ priv fn bt_poll_inline_locals(
                 bt_inline_flush_tx(mut app.inline_locals[i])
             }
             app.rx_buf.clear()
-            let reads: u64 = 0u64
-            while reads < dm_POSIX_RETRY_READS && app.rx_buf.len() < dm_LOCAL_RX_CAP {
+            while app.rx_buf.len() < BT_LOCAL_TURN_BYTES {
                 let status: ui.terminal.PollRead = try {
                     app.inline_locals[i].local.poll_read(mut app.rx_buf)?
                 } catch {
@@ -6441,7 +6448,7 @@ priv fn bt_poll_inline_locals(
                     }
                 }
                 match status {
-                    .Ready(_) => { reads += 1u64 }
+                    .Ready(_) => {}
                     .Pending => { break }
                     .Eof => {
                         app.inline_locals[i].draining = true
@@ -6923,7 +6930,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
         if !w.has_presented {
             return 0u64
         }
-        wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.last_present_ns.saturating_add(dm_MIN_FRAME_NS)))
+        wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.last_present_ns.saturating_add(w.pace_ns)))
     }
     wait
 }
@@ -7265,7 +7272,10 @@ priv fn bt_run_app_inner(
         }
         for wid in move win_ids {
             if bt_find_win_idx(app.wins.view_of(), wid) is .Some(idx) {
+                let before: u64 = std.sys.Clock.now()
                 bt_step_present_window(mut app.wins[idx], post_ns, false, false)
+                // Counted from `post_ns`, so twice what it took leaves the other half for reading.
+                if app.wins[idx].last_present_ns == post_ns { app.wins[idx].pace_ns = bt_pace_ns(dm_elapsed_ns(before, std.sys.Clock.now())) }
             }
             bt_drain_win_msgs(mut app, wid, mux, post_ns)
         }
