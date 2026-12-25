@@ -71,10 +71,3 @@ test "the cursor of the settings" {
     assert cfg_parse_cursor("BLOCK") == .Some(BtCursor.Block)
     assert cfg_parse_cursor("dot") is .None
 }
-
-test "our SSH client says when it lost a connection" {
-    assert bt_says_lost(false, std.bytes.of_str("\r\nams-term: the connection was lost: Connection reset by peer\r\n"))
-    assert bt_says_lost(true, std.bytes.of_str("\x1b[?25h"))
-    assert !bt_says_lost(false, std.bytes.of_str("ams-term: could not connect\r\n"))
-    assert !bt_says_lost(true, std.bytes.of_str(std.text.repeat("x", 80u64)))
-}

@@ -1,0 +1,33 @@
+namespace amsterm
+
+test "the reason of a connection that ended" {
+    assert bt_last_words("", std.bytes.of_str("Connecting...\r\nams-term: the server refused\r\n")) == "the server refused"
+    // What comes last counts, and what the system adds takes nothing away.
+    assert bt_last_words("", std.bytes.of_str("ams-term: one\r\nams-term: two \x1b[?25h")) == "two"
+    assert bt_last_words("two", std.bytes.of_str("\x1b[?25h")) == "two"
+    assert bt_last_words("two", std.bytes.of_str("a long line that says nothing of our client, and that came after it\r\n")).is_empty()
+}
+
+test "a reason reads as a sentence" {
+    assert bt_as_sentence(" the server refused ") == "The server refused."
+    assert bt_as_sentence("Done.") == "Done."
+    assert bt_as_sentence("ñu") == "ñu."
+    assert bt_as_sentence("").is_empty()
+}
+
+test "what is said of a terminal that ended" {
+    assert bt_ended_of(false, false, false, 0i64, "").title == "Shell exited"
+    assert bt_ended_of(false, true, false, 3i64, "").title == "Shell exited (code 3)"
+    let failed = bt_ended_of(true, true, false, 255i64, "10.0.0.1 doesn't answer")
+    assert failed.title == "SSH connection failed" && failed.why == "10.0.0.1 doesn't answer." && failed.can_edit
+    let lost = bt_ended_of(true, false, true, 255i64, "")
+    assert lost.title == "Connection lost" && !lost.can_edit && !lost.why.is_empty()
+    assert bt_ended_of(true, true, true, 0i64, "").title == "Session disconnected"
+    assert !bt_ended_of(true, true, true, 1i64, "").can_edit
+}
+
+test "the seconds left are rounded up" {
+    assert bt_seconds_to(0u64, 5u64) == 0u64
+    assert bt_seconds_to(1000000001u64, 0u64) == 2u64
+    assert bt_seconds_to(1000000000u64, 0u64) == 1u64
+}

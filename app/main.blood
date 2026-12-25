@@ -128,8 +128,12 @@ priv fn dm_burst_pace_ns(frame_interval_ns: u64, last_frame_work_ns: u64) -> u64
     }
 }
 
-/// The time from one drawing to the next one when each takes `draw_ns`.
-priv fn bt_pace_ns(draw_ns: u64) -> u64 { std.num.clamp(draw_ns.saturating_mul(2u64), dm_MIN_FRAME_NS, 600_000_000u64) }
+/// The time from one drawing to the next one when each takes `draw_ns` and there were `poured` bytes to
+/// show since the one before. Without a graphics card drawing takes every processor, and the program
+/// that prints needs them too.
+priv fn bt_pace_ns(draw_ns: u64, poured: u64) -> u64 {
+    std.num.clamp(draw_ns.saturating_mul(if poured > 65_536u64 { 6u64 } else { 2u64 }), dm_MIN_FRAME_NS, 600_000_000u64)
+}
 
 priv fn dm_trace_flush(mut tr: DmTrace, interval_ns: u64) needs { std.sys.Stdio } {
     if tr.interval == 0u64 || (tr.frames == 0u64 && tr.bytes == 0u64) {
@@ -1788,6 +1792,8 @@ priv struct BtWin {
     /// How long it waits between two drawings of what its terminals print: at least as long as one
     /// takes, so that they are read as fast when drawing is slow.
     pace_ns: u64 = dm_MIN_FRAME_NS,
+    /// The bytes that its terminals got since it was drawn.
+    poured: u64 = 0u64,
 }
 
 /// A window whose title bar is ours.
@@ -4524,7 +4530,8 @@ priv fn bt_exec_action(
             let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
             let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
             let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
-            if app.wins[wi].model.panes[pi].program == "ssh" {
+            if app.wins[wi].model.panes[pi].program == "ssh" || app.wins[wi].model.panes[pi].exited_banner {
+                app.wins[wi].model.panes[pi].tries = 0u64
                 bt_reopen_pane(mut app, win_id, pid, mux, now_ns)
             } else {
                 bt_set_toast(mut app, win_id, "This terminal is not an SSH session", now_ns)
@@ -4848,6 +4855,7 @@ priv fn bt_handle_msg(
         .SideExchange => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, bt_exchange_menu())
         },
+        .EndedEdit(pane) => bt_edit_ended(mut app, win_id, pane, now_ns),
         .GoPane(pane) => bt_go_pane(mut app, win_id, pane, mux, now_ns),
         .EndPane(pane) => {
             bt_go_pane(mut app, win_id, pane, mux, now_ns)
@@ -6010,7 +6018,7 @@ priv fn bt_handle_host_event(
             if ev.kind == ui.engine.EV_TEXT && (ev.b == 114i32 || ev.b == 82i32) {
                 if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
                     let ended: bool = app.wins[wi].model.panes[pi].exited_banner && (app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.None)
-                    if ended && app.wins[wi].model.panes[pi].program == "ssh" {
+                    if ended {
                         // R, asked for by hand: the automatic attempts start over.
                         app.wins[wi].model.panes[pi].tries = 0u64
                         bt_reopen_pane(mut app, win_id, pid, mux, now_ns)
@@ -6068,8 +6076,9 @@ priv fn bt_handle_host_event(
                 return true
             }
             let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
-            let under: Option<BtMsg> = if head { bt_msg_under(mut app.wins[wi], px, py) } else { .None }
-            if under is .Some(.PaneDo(_, _) | .File(_, _)) {
+            let ended: bool = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(e) { app.wins[wi].model.panes[e].exited_banner } else { false }
+            let under: Option<BtMsg> = if head || ended { bt_msg_under(mut app.wins[wi], px, py) } else { .None }
+            if under is .Some(.PaneDo(_, _) | .File(_, _) | .EndedEdit(_)) {
                 if under is .Some(.File(one, .Show)) { app.wins[wi].doc_from = .Some((one, px)) }
                 app.wins[wi].bar_press_active = true
                 app.wins[wi].last_ptr_in_bar = true
@@ -6553,11 +6562,6 @@ priv fn bt_apply_mux_events(
     if events.len() == 0u64 {
         return
     }
-    let close_hint: str = if app.platform is ui.terminal.HostPlatform.MacOs {
-        "\r\n[press Enter, Space, or Cmd+W to close]\r\n"
-    } else {
-        "\r\n[press Enter, Space, or Ctrl+W to close]\r\n"
-    }
     for ev in move events {
         match move ev {
             .Output { mux_id, bytes } => {
@@ -6566,8 +6570,9 @@ priv fn bt_apply_mux_events(
                     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { continue }
                     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
                     app.wins[wi].model.panes[pi].watch.output(now_ns)
+                    app.wins[wi].poured += bytes.len()
                     if app.wins[wi].model.panes[pi].program == "ssh" {
-                        app.wins[wi].model.panes[pi].said_lost = bt_says_lost(app.wins[wi].model.panes[pi].said_lost, bytes.view_of())
+                        app.wins[wi].model.panes[pi].last_words = bt_last_words(app.wins[wi].model.panes[pi].last_words, bytes.view_of())
                     }
                     if app.agent_mode != 0u8 {
                         let _ = app.wins[wi].model.panes[pi].output.push(bytes.view_of())
@@ -6612,20 +6617,17 @@ priv fn bt_apply_mux_events(
                             app.wins[wi].model.panes[pi].exit_status = status.clone()
                         }
                     }
-                    if code == 0i32 {
+                    let stays: bool = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w0) {
+                        if bt_find_pane_idx(app.wins[w0].model.panes.view_of(), pane_id) is .Some(p0) { bt_stays_ended(app, w0, p0) } else { false }
+                    } else { false }
+                    if code == 0i32 && !stays {
                         bt_close_pane_force(mut app, win_id, pane_id, mux, now_ns)
                     } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
                         if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) {
                             if !app.wins[wi2].model.panes[pi2].exited_banner {
                                 app.wins[wi2].model.panes[pi2].exited_banner = true
-                                let again: str = bt_note_drop(mut app.wins[wi2].model.panes[pi2], app.cfg.auto_reconnect, code.to_i64(), now_ns)
-                                let banner: str = "$status$again$close_hint"
-                                let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-                                dm_feed_text(mut app.wins[wi2].model.panes[pi2].state, banner, now_ns, mut actions)
+                                bt_note_end(mut app.wins[wi2].model.panes[pi2], app.cfg.auto_reconnect, code.to_i64(), now_ns)
                                 app.wins[wi2].model.dirty = true
-                                if actions.len() > 0u64 {
-                                    bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, false, false)
-                                }
                             }
                         }
                     }
@@ -6684,34 +6686,32 @@ priv fn bt_copy_shell(shell: winshells.Shell) -> winshells.Shell {
     }
 }
 
-/// Whether an SSH pane ends by saying that the connection was lost, after printing `bytes`. What the
-/// system adds then, such as showing the cursor, is short.
-priv fn bt_says_lost(before: bool, bytes: [u8]) -> bool {
-    let from: u64 = if bytes.len > 1024u64 { bytes.len - 1024u64 } else { 0u64 }
-    std.text.from_utf8_lossy(bytes[from..bytes.len]).contains("ams-term: the connection was lost") || (before && bytes.len < 64u64)
-}
-
-/// Plans the next attempt for an `ssh` pane that ended with `code`; what to tell the user.
-priv fn bt_note_drop(mut pane: BtPaneEntry, enabled: bool, code: i64, now_ns: u64) -> str {
-    if pane.program != "ssh" {
-        return ""
-    }
-    let manual: str = "\r\n[press R to connect again]"
+/// Plans the next attempt for a pane that ended with `code`, and notes what to say of it.
+priv fn bt_note_end(mut pane: BtPaneEntry, enabled: bool, code: i64, now_ns: u64) {
+    let ssh: bool = pane.program == "ssh"
     // Without its word, only a session where somebody typed counts as one that was connected.
-    if pane.said_lost { pane.watch.input() }
-    let connected: bool = pane.watch.was_connected(now_ns)
-    if !enabled || !sessionwatch.is_drop(code) || (!connected && pane.tries == 0u64) {
-        return manual
-    }
-    if connected {
-        pane.tries = 0u64
-    }
+    if ssh && pane.last_words.contains("the connection was lost") { pane.watch.input() }
+    let connected: bool = ssh && pane.watch.was_connected(now_ns)
+    let saved: bool = if pane.launch is .Some(shell) { shell.id.starts_with("ssh:") } else { false }
+    pane.ended = bt_ended_of(ssh, saved, connected, code, pane.last_words)
+    if !ssh || !enabled || !sessionwatch.is_drop(code) || (!connected && pane.tries == 0u64) { return }
+    if connected { pane.tries = 0u64 }
     if sessionwatch.retry_delay(pane.tries) is .Some(delay) {
         pane.tries += 1u64
         pane.retry_at_ns = now_ns.saturating_add(delay)
-        return "\r\n[connection dropped: trying again in ${sessionwatch.human(delay)}, attempt ${pane.tries} of ${sessionwatch.MAX_TRIES}]$manual"
+        pane.retry_in = bt_seconds_to(pane.retry_at_ns, now_ns)
+        return
     }
-    "\r\n[could not connect again after ${sessionwatch.MAX_TRIES} attempts]$manual"
+    pane.ended.why = "${pane.ended.why} It didn't connect again after ${sessionwatch.MAX_TRIES} attempts."
+}
+
+/// Whether `pane` stays to say how it ended: a shell or a session does, and what the window runs for
+/// itself, such as the editor, goes once it is done.
+priv fn bt_stays_ended(app: BtApp, wi: u64, pi: u64) -> bool {
+    if app.wins[wi].model.is_quick { return false }
+    let .Some(shell) = app.wins[wi].model.panes[pi].launch else { return app.initial_cmd.is_empty() }
+    for s in app.shells { if s.id == shell.id { return true } }
+    shell.id.starts_with("ssh:")
 }
 
 /// Opens another tab with what the terminal in front runs, in its folder.
@@ -6827,6 +6827,8 @@ priv fn bt_drift(mut app: BtApp, now_ns: u64) {
     for i in 0u64..app.wins.len() {
         if app.wins[i].model.is_focused {
             app.wins[i].model.dirty = true
+            // It is the last thing that a slow computer has to draw.
+            app.drift_ns = std.num.max(app.drift_ns, now_ns + app.wins[i].pace_ns * 2u64)
         }
     }
 }
@@ -6893,6 +6895,11 @@ priv fn bt_watch_panes(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.
         for pi in 0u64..app.wins[wi].model.panes.len() {
             let pid: PaneId = app.wins[wi].model.panes[pi].id
             let retry_at: u64 = app.wins[wi].model.panes[pi].retry_at_ns
+            let left: u64 = bt_seconds_to(retry_at, now_ns)
+            if left != app.wins[wi].model.panes[pi].retry_in {
+                app.wins[wi].model.panes[pi].retry_in = left
+                app.wins[wi].model.dirty = true
+            }
             if retry_at > 0u64 && now_ns >= retry_at {
                 app.wins[wi].model.panes[pi].retry_at_ns = 0u64
                 due.push((win_id, pid))
@@ -6955,7 +6962,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
         wait = dm_clamp_deadline_ms(wait, now_ns, w.model.panes[pi].state.next_tick_deadline_ns(now_ns))
         wait = dm_clamp_deadline_ms(wait, now_ns, w.model.panes[pi].watch.deadline())
         if w.model.panes[pi].retry_at_ns > 0u64 {
-            wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].retry_at_ns))
+            wait = std.num.min(dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].retry_at_ns)), 250u64)
         }
         if in_active {
             if w.model.panes[pi].caret.next_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].caret.next_ns)) }
@@ -7314,7 +7321,10 @@ priv fn bt_run_app_inner(
                 let before: u64 = std.sys.Clock.now()
                 bt_step_present_window(mut app.wins[idx], post_ns, false, false)
                 // Counted from `post_ns`, so twice what it took leaves the other half for reading.
-                if app.wins[idx].last_present_ns == post_ns { app.wins[idx].pace_ns = bt_pace_ns(dm_elapsed_ns(before, std.sys.Clock.now())) }
+                if app.wins[idx].last_present_ns == post_ns {
+                    app.wins[idx].pace_ns = bt_pace_ns(dm_elapsed_ns(before, std.sys.Clock.now()), app.wins[idx].poured)
+                    app.wins[idx].poured = 0u64
+                }
             }
             bt_drain_win_msgs(mut app, wid, mux, post_ns)
         }

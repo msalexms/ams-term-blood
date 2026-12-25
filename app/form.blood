@@ -74,6 +74,8 @@ pub struct BtForm {
     busy: bool = false,
     /// Of a session: that it is a new one, that it had a key chosen, and that its password is kept.
     is_new: bool = false,
+    /// The terminal that could not connect, to try again in it once the session is saved.
+    retry: Option<PaneId> = .None,
     key_in_use: bool = false,
     has_secret: bool = false,
 }

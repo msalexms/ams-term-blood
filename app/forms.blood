@@ -183,6 +183,23 @@ priv fn bt_edit_session(mut app: BtApp, win_id: u64, idx: Option<u64>, folder: s
     bt_open_form(mut app, win_id, bt_session_form(s, idx.is_none(), lists, has))
 }
 
+/// Opens the form of the session that `pane` could not connect to; it connects there once it is saved.
+priv fn bt_edit_ended(mut app: BtApp, win_id: u64, pane: PaneId, now_ns: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
+    let launch: str = if app.wins[wi].model.panes[pi].launch is .Some(shell) { shell.id.clone() } else { "" }
+    for i in 0u64..app.sessions.len() {
+        if "ssh:${app.sessions[i].id}" == launch {
+            app.wins[wi].model.panes[pi].retry_at_ns = 0u64
+            app.wins[wi].model.panes[pi].retry_in = 0u64
+            bt_edit_session(mut app, win_id, .Some(i), "")
+            app.wins[wi].model.form.retry = .Some(pane)
+            return
+        }
+    }
+    bt_set_toast(mut app, win_id, "This saved session no longer exists", now_ns)
+}
+
 /// What the form for session `id` says, checked. As an error, what is wrong.
 priv fn bt_form_session(app: BtApp, wi: u64, id: str) -> std.Result<sessions.Session, str> needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let before: sessions.Session = sessions.Session { id: id.clone() }
@@ -354,6 +371,7 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
                 bt_form_say(mut app, wi, why, false, false)
                 return
             }
+            let retry: Option<PaneId> = app.wins[wi].model.form.retry
             bt_close_form(mut app, wi)
             if n == 1u64 {
                 bt_set_toast(mut app, win_id, "Session saved", now_ns)
@@ -361,6 +379,14 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
             }
             for i in 0u64..app.shells.len() {
                 if app.shells[i].id == "ssh:${s.id}" {
+                    if retry is .Some(pane) && bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) is .Some(pi) {
+                        if app.wins[wi].model.panes[pi].exited_banner {
+                            app.wins[wi].model.panes[pi].launch = .Some(bt_copy_shell(app.shells[i]))
+                            app.wins[wi].model.panes[pi].tries = 0u64
+                            bt_reopen_pane(mut app, win_id, pane, mux, now_ns)
+                            return
+                        }
+                    }
                     bt_exec_action(mut app, win_id, BtAction.NewShell(i), mux, now_ns)
                     return
                 }

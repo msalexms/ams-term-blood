@@ -1,0 +1,58 @@
+/// The X11 programs of the server, on the display of this computer: only for a session that asks for
+/// it, because they can see and use the other windows of that display.
+namespace amstermssh
+
+/// How long the display may take to answer.
+priv const DISPLAY_MS: u64 = 5000
+
+/// The display named by `DISPLAY`, which has to be of this computer, and its cookie: empty for one that
+/// asks for none, as those of Windows.
+priv fn own_display() -> (ssh.Display, Vec<u8>) needs { std.sys.Env, std.sys.Fs } fails { ssh.SshError } {
+    let display = ssh.Display.parse(std.sys.Env.var_non_empty("DISPLAY") ?? ":0")?
+    if !["", "localhost", "127.0.0.1"].to_vec().contains(std.text.ascii_lower_str(display.host)) { fail lost("DISPLAY has to be of this computer, such as localhost:0.0") }
+    let named: Option<str> = std.sys.Env.var_non_empty("XAUTHORITY")
+    let path: str = named.clone() ?? join_path(home_dir(), ".Xauthority")
+    let there: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
+    if !there && named is .None { return (display, Vec.new<u8>()) }
+    let file: Vec<u8> = try { std.sys.Fs.read(path)? } catch { _ => fail lost("$path can't be read") }
+    let computer: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "COMPUTERNAME" } else { "HOSTNAME" }) ?? ""
+    if computer.is_empty() { computer = try { std.text.from_utf8_lossy(std.sys.Fs.read("/etc/hostname")?.view_of()).trim().clone() } catch { _ => "" } }
+    let cookie: Option<Vec<u8>> = display.cookie(file.view_of(), computer)?
+    if cookie is .None && named is .Some(_) { fail lost("there is no cookie for this display in $path") }
+    (display, cookie ?? Vec.new<u8>())
+}
+
+/// Offers the display to the programs of session `id`, before its shell starts.
+fn Run.offer_display(mut r: Run, id: u32) needs { std.sys.Random, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { ssh.SshError } {
+    if !r.plan.session.x11_forwarding { return }
+    let why: str = try {
+        let (display, cookie) = own_display()?
+        r.route.clients[r.route.last()].forward_x11(id, ssh.X11 { screen: display.screen, cookie })?
+        r.display = .Some(display)
+        ""
+    } catch { e => why_of(e) }
+    if !why.is_empty() { tell("ams-term: no X11 programs here: $why") }
+}
+
+/// A program of the server has come with the right cookie.
+fn Run.x11_opened(mut r: Run, channel: u32) needs { std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Random, std.sys.Stdio } fails { ssh.SshError } {
+    let raw: Option<i32> = .None
+    if r.display is .Some(display) {
+        raw = try {
+            let raw: i32 = std.os.into_raw(ssh.dial_display(display, DISPLAY_MS)?)
+            let fd = std.os.from_raw(raw)
+            let quick: bool = try {
+                std.sys.Net.set_nonblocking(fd, true)?
+                true
+            } catch { _ => false }
+            if quick { let _ = std.os.into_raw(move fd) } else { let _ = try { std.sys.Net.close(move fd)?; true } catch { _ => false } }
+            if quick { Option.Some(raw) } else { Option.None }
+        } catch { _ => Option.None }
+    }
+    let .Some(fd) = raw else {
+        tell("\r\nams-term: X11: start an X server on this computer, or check DISPLAY.")
+        r.route.clients[r.route.last()].close(channel)?
+        return
+    }
+    r.visitors.push(Visitor { channel, fd, open: true, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 0, fresh: true })
+}

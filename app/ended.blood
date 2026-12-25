@@ -1,0 +1,88 @@
+/// What a terminal shows when its program or its connection ended: why, and what to do about it.
+namespace amsterm
+
+/// How a terminal ended.
+priv struct BtEnded {
+    title: str = "",
+    why: str = "",
+    /// A saved session that could not connect, or lost its connection: its form may put it right.
+    can_edit: bool = false,
+}
+
+/// The seconds that are left for the time `at`, rounded up; nothing without one.
+priv fn bt_seconds_to(at: u64, now_ns: u64) -> u64 { if at <= now_ns { 0u64 } else { (at - now_ns + 999999999u64) / 1000000000u64 } }
+
+/// The reason that our SSH client gives, at the end of what it prints; `before` when `bytes` has none
+/// and is only what the system adds, such as showing the cursor.
+priv fn bt_last_words(before: str, bytes: [u8]) -> str {
+    let from: u64 = if bytes.len > 1024u64 { bytes.len - 1024u64 } else { 0u64 }
+    let text: str = std.text.from_utf8_lossy(bytes[from..bytes.len]).clone()
+    let at: Option<u64> = .None
+    let mark: str = "ams-term: "
+    for i in 0u64..text.len() { if text.byte(i) == 'a' && text[i..text.len()].starts_with(mark) { at = .Some(i + mark.len()) } }
+    let .Some(start) = at else { return if bytes.len < 64u64 { before.clone() } else { "" } }
+    let end: u64 = start
+    while end < text.len() && text.byte(end) >= 32u8 { end += 1u64 }
+    text[start..end].trim().clone()
+}
+
+/// The first letter in capitals and a full stop, for a reason that is a sentence of its own.
+priv fn bt_as_sentence(why: str) -> str {
+    let t: str = why.trim()
+    if t.is_empty() { return "" }
+    let first: u8 = t.byte(0u64)
+    let out = std.bytes.Bytes.new()
+    out.push_byte(if first >= 97u8 && first <= 122u8 { first - 32u8 } else { first })
+    let all: [u8] = std.bytes.of_str(t)
+    out.push_bytes(all[1u64..all.len])
+    if !t.ends_with(".") { out.push_byte(46u8) }
+    std.text.from_utf8_lossy(out.view_of()).clone()
+}
+
+/// What to say of a terminal that ended with `code`. `said` is what our SSH client gave as the reason.
+priv fn bt_ended_of(ssh: bool, saved: bool, connected: bool, code: i64, said: str) -> BtEnded {
+    if !ssh {
+        return BtEnded {
+            title: if code == 0i64 { "Shell exited" } else { "Shell exited (code $code)" },
+            why: "Shell process finished.",
+        }
+    }
+    if !sessionwatch.is_drop(code) { return BtEnded { title: "Session disconnected", why: "Remote connection closed." } }
+    let why: str = bt_as_sentence(said)
+    BtEnded {
+        title: if connected { "Connection lost" } else { "SSH connection failed" },
+        why: if !why.is_empty() { why } else if connected { "The connection was lost." } else { "Can't connect to the server." },
+        can_edit: saved,
+    }
+}
+
+/// The height of that card, `w` wide, to know whether it fits.
+priv const BT_ENDED_LOW_PT: f32 = 150.0
+
+/// The card, at the foot of terminal `pi`, which is `w` x `h`.
+priv fn bt_draw_ended(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let e: BtEnded = m.panes[pi].ended.clone()
+    let pane: PaneId = m.panes[pi].id
+    let ssh: bool = m.panes[pi].program == "ssh"
+    let wide: f32 = std.f32.min(std.f32.max(w - 32.0, 200.0), if e.can_edit { 400.0 } else { 520.0 })
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if h < BT_ENDED_LOW_PT { 2.0 } else { 16.0 } } })
+    v.col("ended_at", ui.Box { style: place, w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v =>
+        let card: ui.StyleId = ch_card_style(mut v, pal, pal.bg, ui.terminal.srgb_to_ui(pal.line, 1.0), 1.0, ui.Insets.xy(16.0, 13.0))
+        v.col("ended", ui.Box { style: card, w: .Fixed { pt: wide }, h: .Hug, gap: 5.0 }) { mut v =>
+            v.describe(0u8, "${e.title}. ${e.why}")
+            let title: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.96)), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+            v.text_box("title", e.title, .Fill, .Hug, title)
+            let small: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.62)), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+            let left: u64 = m.panes[pi].retry_in
+            v.text_box("why", if left > 0u64 { "${e.why} Retrying in ${left}s." } else { e.why }, .Fill, .Hug, small)
+            let gap: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 7.0, right: 0.0, bottom: 0.0 } })
+            v.row("acts", ui.Box { style: gap, w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let main: ui.StyleId = bt_form_button(pal, true, mut v)
+                let plain: ui.StyleId = bt_form_button(pal, false, mut v)
+                v.button_box("again", if ssh { "Reconnect  R" } else { "Restart  R" }, .Hug, .Fixed { pt: 30.0 }, main, BtMsg.PaneDo(pane, .Reconnect))
+                if e.can_edit { v.button_box("edit", if wide < 330.0 { "Edit" } else { "Edit session" }, .Hug, .Fixed { pt: 30.0 }, plain, BtMsg.EndedEdit(pane)) }
+                v.button_box("close", "Close", .Hug, .Fixed { pt: 30.0 }, plain, BtMsg.PaneDo(pane, .ClosePane))
+            }
+        }
+    }
+}

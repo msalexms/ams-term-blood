@@ -110,6 +110,8 @@ priv enum BtMsg {
     SideHome,
     /// A button of the panels of the sidebar other than the sessions.
     Side(BtSideDo),
+    /// Edits the session of a terminal that could not connect, to try again in it.
+    EndedEdit(PaneId),
     /// Takes the window to a terminal, or closes it.
     GoPane(PaneId),
     EndPane(PaneId),
@@ -236,8 +238,11 @@ priv struct BtPaneEntry {
     notif_buf: Vec<DmNotifPending>,
     a11y_tracker: DmA11yTracker,
     recording: bool = false,
-    /// The last thing printed was our SSH client saying that it lost a connection that it had.
-    said_lost: bool = false,
+    /// The reason that our SSH client gave to end, if that is the last thing printed.
+    last_words: str = "",
+    /// How it ended, once it did, and the seconds until it connects again by itself.
+    ended: BtEnded = BtEnded {},
+    retry_in: u64 = 0u64,
     /// The folder that the shell of a server says it is in.
     far_cwd: str = "",
     /// Doesn't get what is typed for all the panes.
@@ -710,7 +715,12 @@ priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32
         return
     }
     let clip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
-    v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v => bt_draw_screen(m, pal, pi, w, h, mut v) }
+    v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v =>
+        v.stack("over", ui.Box.fill()) { mut v =>
+            bt_draw_screen(m, pal, pi, w, h, mut v)
+            if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, w, h, mut v) }
+        }
+    }
 }
 
 priv fn bt_draw_workspace(

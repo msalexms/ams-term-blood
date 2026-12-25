@@ -1,4 +1,4 @@
-/// The programs that use a tunnel, each one with its channel.
+/// The programs that use a tunnel, or the X11 display they want, each one with its channel.
 namespace amstermssh
 
 /// Takes a program that has just connected.
@@ -16,7 +16,7 @@ fn Run.welcome(mut r: Run, listener: i32, mut poller: std.sys.Poller) needs { st
         return
     }
     let id: u32 = r.route.clients[r.route.last()].open_direct(f.host, f.port.to_u32(), "127.0.0.1", 0)?
-    r.visitors.push(Visitor { channel: id, fd: raw, open: false, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 0 })
+    r.visitors.push(Visitor { channel: id, fd: raw, open: false, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 0, fresh: false })
     let i: u64 = r.visitors.len() - 1
     watch(raw, id, mut poller, true)
     r.visitors[i].watching = 1
@@ -39,7 +39,7 @@ priv fn watch(raw: i32, id: u32, mut poller: std.sys.Poller, read: bool) needs {
     } catch { _ => false }
 }
 
-priv fn Run.visitor(r: Run, id: u32) -> Option<u64> {
+fn Run.visitor(r: Run, id: u32) -> Option<u64> {
     for i in 0..r.visitors.len() { if r.visitors[i].channel == id { return .Some(i) } }
     .None
 }
@@ -91,6 +91,10 @@ fn Run.serve_visitors(mut r: Run, mut poller: std.sys.Poller) needs { std.sys.Ne
     while i < r.visitors.len() {
         let id: u32 = r.visitors[i].channel
         let raw: i32 = r.visitors[i].fd
+        if r.visitors[i].fresh {
+            watch(raw, id, mut poller, false)
+            r.visitors[i].fresh = false
+        }
         let fd = std.os.from_raw(raw)
         let gone: bool = false
         let from: u64 = 0

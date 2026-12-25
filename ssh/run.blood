@@ -26,6 +26,8 @@ struct Visitor {
     finished: bool
     /// What the poller looks at: 1 for reading, 2 for writing.
     watching: u64
+    /// The poller doesn't know it yet.
+    fresh: bool
 }
 
 struct Run {
@@ -60,6 +62,8 @@ struct Run {
     code: u8
     forward: Option<tunnel.Forward>
     visitors: Vec<Visitor>
+    /// Where the X11 programs of the server draw.
+    display: Option<ssh.Display>
     agents: Vec<AgentTalk>
     pinged: u64
     unanswered: u64
@@ -136,6 +140,7 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
         code: 0
         forward: forward.clone()
         visitors: Vec.new<Visitor>()
+        display: .None
         agents: Vec.new<AgentTalk>()
         pinged: 0
         unanswered: 0
@@ -144,7 +149,7 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
 
 /// Everything after connecting. Gives the exit status.
 fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.Poller, keys: std.sync.Channel<Vec<u8>>, screen: console.Console) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, console.ConsoleSys, std.os.Libc, credentials.WinCredSys, std.sys.Unix }
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, console.ConsoleSys, std.os.Libc, credentials.WinCredSys, std.sys.Unix }
     fails { ssh.SshError } {
     let events = Vec.new<std.sys.PollEvent>()
     let input = std.bytes.Bytes.new()
@@ -337,7 +342,7 @@ priv fn Run.finish(mut r: Run, code: u8) needs { std.sys.Random } fails { ssh.Ss
     r.route.clients[r.route.clients.len() - 1].disconnect(11, "")?
 }
 
-priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sys.Random, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.os.Libc } fails { ssh.SshError } {
+priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Random, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.os.Libc } fails { ssh.SshError } {
     if !r.ready { r.pinged = std.sys.Clock.now() }
     if hop == r.route.last() && r.load_event(event) { return }
     match event {
@@ -363,7 +368,7 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
         .LoggedIn => { if hop == r.route.last() { r.logged_in()? } },
         .Data { bytes, channel } => {
             if r.agent_data(channel, bytes.view_of())? { return }
-            if r.mode == .Tunnel { r.to_visitor(channel, bytes.view_of()) } else { r.shown.push_bytes(bytes.view_of()) }
+            if r.mode == .Tunnel || r.visitor(channel) is .Some(_) { r.to_visitor(channel, bytes.view_of()) } else { r.shown.push_bytes(bytes.view_of()) }
         },
         .ErrorData { bytes, .. } => {
             if r.mode == .Shell { r.shown.push_bytes(bytes.view_of()) } else { show(std.text.from_utf8_lossy(bytes.view_of())) }
@@ -376,17 +381,18 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
                 _ => {},
             }
             if request == "auth-agent-req@openssh.com" { tell("The server doesn't take our ssh-agent.") }
+            if request == "x11-req" { tell("ams-term: the server doesn't take X11 programs. Check its X11Forwarding, and that it has xauth.") }
             if request == "pty-req" { tell("The server gives no terminal: some programs won't work well.") }
         },
         .ExitStatus { code, .. } => { if r.mode != .Tunnel { r.code = (code & 255).to_u8() } },
         .ExitSignal { signal, .. } => { if r.mode != .Tunnel { tell("The program ended by the signal $signal.") } },
         .Eof { channel } => {
-            if r.mode == .Tunnel { r.visitor_finished(channel) }
+            r.visitor_finished(channel)
             for a in r.agents { if a.channel == channel { r.route.clients[hop].close(channel)? } }
         },
         .Closed { channel } => {
             if r.agent_closed(channel) { return }
-            if r.mode == .Tunnel { r.visitor_closed(channel) } else if (r.channel ?? channel) == channel { r.finish(r.code)? }
+            if r.mode == .Tunnel || r.visitor(channel) is .Some(_) { r.visitor_closed(channel) } else if (r.channel ?? channel) == channel { r.finish(r.code)? }
         },
         .Opened { channel } => { if r.mode == .Tunnel { r.visitor_opened(channel) } },
         .OpenRefused { channel, message, .. } => {
@@ -395,13 +401,14 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
             r.visitor_closed(channel)
         },
         .Agent { channel } => r.agent_opened(channel)?,
+        .X11 { channel, .. } => r.x11_opened(channel)?,
         .Pong => r.unanswered = 0,
         _ => {},
     }
 }
 
 /// The server at the end has let us in.
-priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Fs } fails { ssh.SshError } {
+priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { ssh.SshError } {
     r.ready = true
     r.pinged = std.sys.Clock.now()
     let last: u64 = r.route.last()
@@ -427,6 +434,7 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
         .Shell => {
             let id: u32 = r.route.clients[last].open_session()?
             r.route.clients[last].pty(id, "xterm-256color", r.window(), [])?
+            r.offer_display(id)?
             if r.plan.session.agent_forwarding { r.route.clients[last].forward_agent(id)? }
             r.route.clients[last].shell(id)?
             let command = r.plan.session.startup_command.trim()

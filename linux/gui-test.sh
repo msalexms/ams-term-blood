@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Drives the real window on a virtual screen, with a throwaway profile. About a minute.
 #   linux/gui-test.sh ./ams-term SHOTS
-# Needs xvfb, openbox, xdotool, xclip, imagemagick, openssh-server and a Vulkan driver (mesa-vulkan-drivers has one that needs no card).
+# Needs xvfb, openbox, xdotool, xclip, imagemagick, openssh-server, x11-utils, xauth and a Vulkan driver (mesa-vulkan-drivers has one that needs no card).
 # With gnome-keyring, dbus and sudo without a password it also saves the password of a server: it
 # makes a user for that, and takes it away at the end.
 set -u
@@ -36,6 +36,7 @@ StrictModes no
 PasswordAuthentication no
 UsePAM no
 PidFile none
+X11Forwarding yes
 Subsystem sftp internal-sftp
 EOF
 /usr/sbin/sshd -D -e -f "$server/config" 2>"$shots/sshd.log" & sshd=$!
@@ -48,6 +49,16 @@ port = $port
 username = "$(id -un)"
 auth_method = "key_file"
 key_path = '$server/id'
+
+[[sessions]]
+id = "r3"
+name = "Drawing"
+host = "127.0.0.1"
+port = $port
+username = "$(id -un)"
+auth_method = "key_file"
+key_path = '$server/id'
+x11_forwarding = true
 EOF
 # Another one that asks for the password of a user made for this.
 if command -v gnome-keyring-daemon >/dev/null && sudo -n true 2>/dev/null; then
@@ -123,7 +134,7 @@ if [ -n "$locked" ]; then
   over 142 61 click 1; sleep .5; typed locked; sleep .5
   over 142 126 click 3; sleep 1; shot session-menu
   keys Down Down Down Down Down Down Return; sleep 1
-  keys Tab Tab Tab Tab Tab Tab Tab; typed "$secret"; shot session-form; keys Return; sleep 2
+  keys shift+Tab; typed "$secret"; shot session-form; keys Return; sleep 2
   keys ctrl+Return; sleep 2; shot locked
   check 'the password is in the keyring' sh -c "[ \"\$(secret-tool lookup service ams-term username r2)\" = '$secret' ]"
   typed 'id -un > ~/in.txt'; keys Return
@@ -138,6 +149,14 @@ check 'its key is trusted on purpose' grep -qs "127.0.0.1:$port" "$config/known_
 typed "env > $root/ssh.txt"; keys Return
 check 'a terminal of the server' grep -qs "^SSH_CONNECTION=127.0.0.1 .* $port" "$root/ssh.txt"
 shot ssh
+if command -v xdpyinfo >/dev/null && command -v xauth >/dev/null; then
+  # A program of the server, on the display of this computer.
+  palette 'SSH: Drawing'; sleep 2
+  typed "echo \$DISPLAY > $root/where.txt; xdpyinfo > $root/x11.txt"; keys Return
+  check 'the server gets a display of its own' grep -q '^localhost:1' "$root/where.txt"
+  check 'a program of the server draws here' grep -q 'dimensions: *1280x800' "$root/x11.txt"
+  shot x11
+fi
 palette 'Files: Real'; sleep 2; shot files
 # The first line of the menu of the button New. The folder is made where the server starts: the real home of this user.
 made=$(getent passwd "$(id -u)" | cut -d: -f6)/ams-term-gui-$$
