@@ -247,10 +247,17 @@ CHECKLISTS = [
         ("Arrastrar paneles por su asa", True),
         ("Rueda sobre el tamaño del texto y tiempo encendido del servidor", True),
         ("Versión 0.4.0 publicada para Windows y Linux", True),
+        ("Archivos enormes del servidor enteros, enviando solo lo que cambia", True),
+        ("Archivos del servidor en directo, y logs que se siguen", True),
+        ("Los archivos abiertos vuelven con las pestañas", True),
+        ("Copiar desde el editor y desde programas al portapapeles (OSC 52)", True),
+        ("Creador de fondos con el ratón", True),
+        ("Versión 0.5.0 publicada para Windows y Linux", True),
     ]),
 ]
 
 LOG = [
+    "Publicada la versión 0.5.0 para Windows y Linux. Los archivos enormes del servidor se abren enteros y al guardar solo va lo que cambia; los que cambian allí se vuelven a leer. El editor y los programas copian al portapapeles del sistema. El fondo se hace arrastrando los focos. Publicadas blood-edit 0.14.0 y blood-termstream 0.5.0. 217 tests de la app, también en Linux.",
     "Publicada la versión 0.4.0 para Windows y Linux. El editor tiene su propio tamaño de letra, los paneles se cambian de lado arrastrándolos y el final de un archivo enorme del servidor se puede editar sin tocar el resto. 214 tests de la app, también en Linux.",
     "La ventana se parece a la de Rust: terminales en tarjetas, barra superior, panel de archivos, barra lateral, cursor suave y barra flotante. Las imágenes se ven en la ventana, la pestaña de un archivo tiene su menú y los archivos grandes del servidor llegan en segundo plano. Publicadas la versión 0.3.0 y blood-edit 0.12.0. 213 tests de la app.",
     "Botón derecho para pegar, copiar y abrir menús, y central para cerrar pestañas, con la nueva librería blood-clicks. Los seis juegos de iconos de píxeles de Rust, e iconos en pestañas, barra lateral, inicio y archivos. Los paneles cambian de lado y de ancho. blood-settings 0.3.0. 191 tests de la app.",
