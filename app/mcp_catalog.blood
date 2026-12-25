@@ -246,6 +246,8 @@ priv struct BtMcpResult {
     ok: bool,
     text: str,
     missing: bool = false,
+    /// It was not let do it.
+    denied: bool = false,
 }
 
 priv fn bt_mcp_ok(text: str) -> BtMcpResult { BtMcpResult { ok: true, text: text.clone() } }
@@ -478,6 +480,14 @@ priv fn bt_mcp_settings(text: str) -> (u16, str) {
 priv fn bt_mcp_with_token(text: str, token: str) -> Option<str> {
     let made: str = try { toml.set_string_with(text, "agent_token", token, .V1_0)? } catch { _ => return .None }
     if bt_mcp_settings(made).1 == token { .Some(move made) } else { .None }
+}
+
+/// Whether there is to be a server at all.
+priv fn bt_mcp_enabled(text: str) -> bool { try { toml.parse(text)?.get_bool("agent_enabled") ?? true } catch { _ => true } }
+
+/// `text` with `key` as `value`, for the switches and the port of that server.
+priv fn bt_mcp_with_value(text: str, key: str, value: str) -> Option<str> {
+    try { .Some(toml.set_value_with(text, key, value, .V1_0)?) } catch { _ => .None }
 }
 
 /// Whether the token has to be shown, as the Rust program keeps it.

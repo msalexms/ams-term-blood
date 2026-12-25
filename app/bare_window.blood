@@ -24,8 +24,8 @@ priv fn bt_bare_turn(mut app: BtApp) needs { frameless.FrameSys, ui.WindowHost }
         }
         if !app.wins[wi].model.bare { continue }
         let scale: f32 = dm_window_scale(app.wins[wi].sh, false)
-        let free: (f32, f32) = bt_bar_free(app.wins[wi].model)
-        let told: (i32, i32, i32) = ((bt_chrome_bar_height(app.wins[wi].model) * scale).to_i32(), (free.0 * scale).to_i32(), (free.1 * scale).to_i32())
+        let free: ((f32, f32), (f32, f32)) = bt_bar_free(app.wins[wi].model)
+        let told: (i32, (i32, i32), (i32, i32)) = ((bt_chrome_bar_height(app.wins[wi].model) * scale).to_i32(), ((free.0.0 * scale).to_i32(), (free.0.1 * scale).to_i32()), ((free.1.0 * scale).to_i32(), (free.1.1 * scale).to_i32()))
         for i in 0u64..app.frames.len() {
             if app.frames[i].win_id != win_id { continue }
             app.frames[i].frame.turn()
@@ -43,7 +43,7 @@ priv fn bt_bare_turn(mut app: BtApp) needs { frameless.FrameSys, ui.WindowHost }
             if app.wins[wi].bare_told != .Some(told) {
                 app.wins[wi].bare_told = .Some(told)
                 app.frames[i].frame.edges((BT_FRAME_EDGE_PT * scale).to_i32())
-                app.frames[i].frame.caption(told.0, [(told.1, told.2)])
+                app.frames[i].frame.caption(told.0, [told.1, told.2])
             }
         }
     }

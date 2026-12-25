@@ -97,7 +97,7 @@ priv fn bt_caret_place(s: ui.terminal.PaneState) -> Option<(u64, u64, vt.CursorS
     if !(s.overlay is .None) || !(s.ime is .Inactive) { return .None }
     let .Visible { row, col, shape, blink: _ } = s.snap.cursor else { return .None }
     if row >= s.snap.rows.len() || col >= s.snap.size.cols { return .None }
-    if !(s.snap.rows[row].line_size is .Single) { return .None }
+    if !(s.snap.rows[row].line_size is .Single) || !bt_row_in_view(s, row) { return .None }
     if shape is .Block && bt_plain_cell(s.snap.rows[row], col).is_none() { return .None }
     .Some((row, col, shape))
 }
@@ -110,7 +110,7 @@ priv fn bt_caret_tick(mut p: BtPaneEntry, smooth: bool, blinks: bool, now_ns: u6
         .Some(at) => {
             let cw: f32 = p.state.metrics.cell_w
             let ch: f32 = p.state.metrics.cell_h
-            let next: BtCaret = bt_caret_step(p.caret, at.1.to_f32() * cw, at.0.to_f32() * ch, cw, ch, now_ns, blinks && p.state.focused)
+            let next: BtCaret = bt_caret_step(p.caret, at.1.to_f32() * cw, bt_row_line(p.state, at.0) * ch, cw, ch, now_ns, blinks && p.state.focused)
             BtCaret { row: at.0, col: at.1, shape: at.2, ..next }
         }
         .None => BtCaret {},
@@ -169,7 +169,7 @@ priv fn bt_ghost_text(p: BtPaneEntry) -> str {
 
 priv fn bt_draw_ghost(s: ui.terminal.PaneState, row: u64, col: u64, text: str, mut v: ui.View<BtMsg>) {
     let left: f32 = s.metrics.pad_x + col.to_f32() * s.metrics.cell_w
-    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left, top: s.metrics.pad_y + row.to_f32() * s.metrics.cell_h, right: 0.0, bottom: 0.0 } })
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left, top: s.metrics.pad_y + bt_row_line(s, row) * s.metrics.cell_h, right: 0.0, bottom: 0.0 } })
     let ink: ui.StyleId = v.style(ui.Style { color: .Some(bt_vt_color(s.snap_palette.get(.Foreground)).with_alpha(0.42)), font: ui.Font { scale: 1.0, face: s.mono_face, size_pt: s.font_size_pt, explicit_face: true } })
     v.col("ghost", ui.Box { style: place, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
         v.decorative()

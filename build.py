@@ -90,6 +90,48 @@ def packages():
     return found
 
 
+# What the app needs of Blood's terminal and it doesn't offer: a line of the view for each row, to leave
+# space around commands. Each text is there once in Blood 0.0.19; the build stops if it isn't.
+SLOTS = """        v.col("term_grid", ui.Box {
+            style: grid_st,
+            w: .Fill,
+            h: .Fill,
+            gap: 0.0,
+        }) { mut v =>
+            let r: u64 = 0u64
+            while r < rows {
+"""
+PATCHES = {
+    ("pkg/ui/terminal", "session.blood"): [
+        ("    snap: vt.Snapshot,\n    snap_palette", "    snap: vt.Snapshot,\n    row_slots: Vec<i64>,\n    snap_palette"),
+        ("        snap: move snap,\n", "        snap: move snap,\n        row_slots: Vec.new<i64>(),\n"),
+    ],
+    ("pkg/ui/terminal", "render.blood"): [(SLOTS, SLOTS.replace("            let r: u64", "            let line: i64 = 0i64\n            let r: u64") + """                if state.row_slots.len() == rows {
+                    let slot: i64 = state.row_slots[r]
+                    if slot < 0i64 || slot >= rows.to_i64() {
+                        r += 1u64
+                        continue
+                    }
+                    if slot > line {
+                        v.col_ix(1000000u64 + r, ui.Box { w: .Fill, h: .Fixed { pt: (slot - line).to_f32() * ch } }) { mut v => v.decorative() }
+                    }
+                    line = slot + 1i64
+                }
+""")],
+}
+
+
+def patched(place, name, data):
+    if (place, name) not in PATCHES:
+        return data
+    text = data.decode("utf8").replace("\r\n", "\n")
+    for old, new in PATCHES[place, name]:
+        if text.count(old) != 1:
+            sys.exit(f"{place}/{name} isn't that of Blood 0.0.19")
+        text = text.replace(old, new)
+    return text.encode("utf8")
+
+
 def lay_out(workspace):
     """Copies what has changed, so that Blood keeps what it already knows about the rest."""
     found, keep = packages(), set()
@@ -111,6 +153,8 @@ def lay_out(workspace):
                 if name == "package.blood":
                     # Here they are all siblings.
                     data = re.sub(rb", source: \.Blood|, source: \.Git \{[^}]*\}", b"", data)
+                if inside == ".":
+                    data = patched(place, name, data)
                 if os.path.exists(target):
                     with open(target, "rb") as f:
                         if f.read() == data:

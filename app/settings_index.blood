@@ -10,6 +10,7 @@ priv enum BtSettingsTab {
     Behavior,
     Editor,
     Keybindings,
+    Agents,
 }
 
 priv struct BtSetting {
@@ -20,10 +21,12 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 52] = [
+priv const BT_SETTINGS: [BtSetting; 62] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
+    BtSetting { title: "Dock Size", words: "buttons rail toolbar scale big small", tab: .Appearance },
+    BtSetting { title: "Top Bar Size", words: "tabs search title window buttons scale", tab: .Appearance },
     BtSetting { title: "Backdrop", words: "background gradient colors", tab: .Appearance },
     BtSetting { title: "Movement", words: "backdrop editor creator glows colors colours drag lava lamp", tab: .Appearance },
     BtSetting { title: "Background Opacity", words: "transparency transparent", tab: .Appearance },
@@ -47,6 +50,8 @@ priv const BT_SETTINGS: [BtSetting; 52] = [
     BtSetting { title: "Smooth Cursor", words: "caret glide animation", tab: .Terminal },
     BtSetting { title: "Cursor Shape", words: "caret bar block underline style", tab: .Terminal },
     BtSetting { title: "Scrollback Lines", words: "history buffer", tab: .Terminal },
+    BtSetting { title: "Space Around Commands", words: "blank line gap prompt spacing", tab: .Terminal },
+    BtSetting { title: "Highlight Terminal Output", words: "syntax json logs colours", tab: .Terminal },
     BtSetting { title: "Shell Integration", words: "prompt marks folder", tab: .Terminal },
     BtSetting { title: "Suggest Commands as You Type", words: "autosuggestions history grey complete ghost", tab: .Terminal },
     BtSetting { title: "Tab Takes the Suggestion", words: "autosuggestions complete key", tab: .Terminal },
@@ -72,6 +77,12 @@ priv const BT_SETTINGS: [BtSetting; 52] = [
     BtSetting { title: "Keep the Indentation on Enter", words: "editor auto indent", tab: .Editor },
     BtSetting { title: "Wrap Long Lines", words: "editor word wrap", tab: .Editor },
     BtSetting { title: "Trim Line Ends on Save", words: "editor whitespace trailing newline", tab: .Editor },
+    BtSetting { title: "Enable Local Agent Server", words: "mcp ai assistant claude cursor opencode", tab: .Agents },
+    BtSetting { title: "Preferred Port", words: "mcp ai agents server address", tab: .Agents },
+    BtSetting { title: "What Agents Can Do", words: "mcp ai access permission read only paused full", tab: .Agents },
+    BtSetting { title: "Require Bearer Token", words: "mcp ai agents password security", tab: .Agents },
+    BtSetting { title: "Connect a Client", words: "mcp ai agents claude code cursor opencode setup config", tab: .Agents },
+    BtSetting { title: "Tools Agents Can Use", words: "mcp ai switch off disable", tab: .Agents },
     BtSetting { title: "Keyboard Shortcuts", words: "keys bindings hotkeys rebind", tab: .Keybindings },
 ]
 

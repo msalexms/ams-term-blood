@@ -32,8 +32,71 @@ priv fn bt_saved_pane(p: BtPaneEntry) -> Option<BtSavedNode> {
         return if bt_server_copy(file) { .None } else { .Some(BtSavedNode.Pane { shell: "edit", cwd: file }) }
     }
     if shell.id == "tunnel" || shell.id == "ssh:home" || shell.id.is_empty() || bt_is_agent_view(p.launch) { return .None }
-    // The folder of a server means nothing here.
-    .Some(BtSavedNode.Pane { shell: shell.id.clone(), cwd: if shell.id.starts_with("ssh:") { "" } else { p.cwd.clone() } })
+    // Until it has connected, a server's terminal is still going where it was.
+    let far: str = if p.back_to.is_empty() { p.far_cwd.clone() } else { p.back_to.clone() }
+    .Some(BtSavedNode.Pane { shell: shell.id.clone(), cwd: if bt_far_files(shell) is .Some(_) { if bt_back_line(far) is .Some(_) { far } else { "" } } else { p.cwd.clone() } })
+}
+
+/// What takes a server's terminal back to `cwd`; `None` for its home folder, where it starts anyway.
+priv fn bt_back_line(cwd: str) -> Option<str> {
+    if cwd.starts_with("~/") {
+        let rest: str = cwd[2u64..cwd.len()].clone()
+        return if rest.is_empty() { .None } else { .Some(" cd ~/${bt_shell_word(rest)}") }
+    }
+    if cwd.starts_with("/") { .Some(bt_cd_line(cwd)) } else { .None }
+}
+
+/// The arguments of `wsl.exe` to start in `folder` of the distribution.
+priv fn bt_wsl_args_in(args: [str], folder: str) -> Vec<str> {
+    let out: Vec<str> = ["--cd", folder.clone()]
+    let i: u64 = 0u64
+    while i < args.len() {
+        // What comes after `-e` is of the program.
+        if args[i] == "-e" || args[i] == "--exec" || args[i] == "--" { break }
+        if args[i] == "--cd" { i += 2u64; continue }
+        out.push(args[i].clone())
+        i += 1u64
+    }
+    for k in i..args.len() { out.push(args[k].clone()) }
+    out
+}
+
+/// The folder to start shell `idx` in, when it is of this computer; one that is not there waits in
+/// `back_to` for the terminal.
+priv fn bt_saved_start(mut app: BtApp, shell: str, idx: Option<u64>, cwd: str) -> str needs { std.sys.Fs } {
+    if shell == "edit" { return "" }
+    if idx is .Some(i) { if bt_far_files(app.shells[i]).is_some() {
+        app.back_to = cwd.clone()
+        return ""
+    } }
+    bt_real_folder(cwd)
+}
+
+/// The files of a server that are open, and the folder in the panel, as `r`, session and path.
+priv fn bt_saved_far(app: BtApp) -> str {
+    if app.browsers.is_empty() { return "" }
+    let out: str = ""
+    let session: str = app.browsers[0u64].session.clone()
+    for e in app.browsers[0u64].edits {
+        if e.mux_id != 0u64 && !e.outside { out.push("r\t$session\t${bt_plain_field(e.remote)}\n") }
+    }
+    for w in app.wins {
+        if w.model.panel_rows.is_empty() { continue }
+        out.push("r\t$session\t${bt_plain_field(app.browsers[0u64].dir)}\n")
+        break
+    }
+    out
+}
+
+/// Asks for what `bt_saved_far` kept, once the window goes on.
+priv fn bt_restore_far(mut app: BtApp, win_id: u64, text: str) {
+    for line in text.split("\n") {
+        let fields: Vec<str> = []
+        for f in line.split("\t") { fields.push(f.clone()) }
+        if fields.len() != 3u64 || fields[0u64] != "r" || !fields[2u64].starts_with("/") { continue }
+        // `pc` is only for the folder of the panel.
+        app.wanted.push(BtWantedPath { win_id, session: fields[1u64].clone(), path: fields[2u64].clone(), line: 0u64 })
+    }
 }
 
 /// Whether `path` is where a file of a server is edited, as in `remote/1735091`: it goes when it is closed.
@@ -130,6 +193,7 @@ priv fn bt_workspace_text(app: BtApp) -> str {
             out.push("$line\n")
         }
     }
+    out.push(bt_saved_far(app))
     out
 }
 

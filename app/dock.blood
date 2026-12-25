@@ -6,6 +6,12 @@ priv const BT_RAIL_W_PT: f32 = 46.0
 /// The strip at the foot with the floating bar, and without it.
 priv const BT_FLOAT_H_PT: f32 = 62.0
 priv const BT_FOOT_H_PT: f32 = 30.0
+/// How big the buttons are, of what the user chose.
+priv fn bt_dock_k(cfg: BtConfig) -> f32 { bt_bar_scale(cfg.dock_scale) }
+
+/// What the strip at the foot takes with the floating bar.
+priv fn bt_float_strip(cfg: BtConfig) -> f32 { BT_FLOAT_H_PT + BT_FLOAT_BTN_PT * (bt_dock_k(cfg) - 1.0) }
+
 priv const BT_DOCK_BTN_PT: f32 = 32.0
 /// The buttons in the tab bar.
 priv const BT_DOCK_SMALL_PT: f32 = 26.0
@@ -44,19 +50,19 @@ priv fn bt_dock_items(m: BtWinModel) -> Vec<BtDockItem> {
 
 /// What the rail takes from the left of the window.
 priv fn bt_rail_width(m: BtWinModel) -> f32 {
-    if m.cfg.dock == .Rail && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_RAIL_W_PT } else { 0.0 }
+    if m.cfg.dock == .Rail && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_RAIL_W_PT * bt_dock_k(m.cfg) } else { 0.0 }
 }
 
 /// What the strip at the foot takes from the window.
 priv fn bt_dock_height(m: BtWinModel) -> f32 {
     if m.is_quick || m.win_h <= 260.0 { return 0.0 }
-    match m.cfg.dock { .Floating => BT_FLOAT_H_PT, .Hidden => BT_FOOT_H_PT, _ => 0.0 }
+    match m.cfg.dock { .Floating => bt_float_strip(m.cfg), .Hidden => BT_FOOT_H_PT, _ => 0.0 }
 }
 
 /// What the buttons take in the tab bar.
 priv fn bt_dock_bar_width(m: BtWinModel) -> f32 {
     if m.cfg.dock != .Top || m.is_quick || m.win_w <= BT_SIDEBAR_W_PT * 2.0 { return 0.0 }
-    bt_dock_items(m).len().to_f32() * (BT_DOCK_SMALL_PT + 2.0) + 12.0
+    bt_dock_items(m).len().to_f32() * (BT_DOCK_SMALL_PT * bt_dock_k(m.cfg) + 2.0) + 12.0
 }
 
 /// The colour of the text for an icon. Lines cross each other, so it can't let anything through.
@@ -124,7 +130,7 @@ priv fn bt_icon_button(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, icon: ico
     }
 }
 
-priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, side: f32, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, side: f32, rail: bool, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if item.active { ch_fg(pal, 0.10) } else { ui.Color.clear() }),
         hover_bg: .Some(ch_fg(pal, if item.active { 0.15 } else { 0.10 })),
@@ -135,7 +141,6 @@ priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: 
         v.on_click(BtMsg.Act(item.act))
         v.describe(0u8, item.label)
         // A dot beside what is open: at its left in the rail, under it in the tab bar.
-        let rail: bool = side > BT_DOCK_SMALL_PT
         if item.active { let _ = v.paint_rect(ui.PaintRect { at: if rail { ui.Rect.new(0.2, side / 2.0 - 1.8, 3.6, 3.6) } else { ui.Rect.new(side / 2.0 - 1.8, side - 3.8, 3.6, 3.6) }, fill: ch_accent(pal, 1.0), radius: 1.8 }) }
         v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
@@ -146,11 +151,11 @@ priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: 
 
 priv fn bt_draw_rail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(7.0, 8.0) })
-    v.col("bt_rail", ui.Box { style: st, w: .Fixed { pt: BT_RAIL_W_PT }, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+    v.col("bt_rail", ui.Box { style: st, w: .Fixed { pt: bt_rail_width(m) }, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
         let n: u64 = 0u64
         for item in bt_dock_items(m) {
             if item.apart { ch_hairline_h(mut v, "apart", pal, 0.14) }
-            bt_draw_dock_button(m, pal, item, n, BT_DOCK_BTN_PT, mut v)
+            bt_draw_dock_button(m, pal, item, n, BT_DOCK_BTN_PT * bt_dock_k(m.cfg), true, mut v)
             n += 1u64
         }
     }
@@ -163,7 +168,7 @@ priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.Vie
         let n: u64 = 0u64
         for item in bt_dock_items(m) {
             if item.apart { v.rect("apart", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: side * 0.6 } }) }
-            bt_draw_dock_button(m, pal, item, n, side, mut v)
+            bt_draw_dock_button(m, pal, item, n, side, false, mut v)
             n += 1u64
         }
     }
@@ -176,8 +181,17 @@ priv fn bt_settings_dock(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
         ch_settings_cycle(mut v, "dock", pal, "Where They Are", "Sidebar, files, snippets, tunnels, AI Hub and settings", bt_dock_label(m.cfg.dock), BtMsg.Act(.CycleDock))
         ch_hairline_h(mut v, "dock_line", pal, 0.06)
         ch_settings_cycle(mut v, "icons", pal, "Icon Style", "", m.cfg.icons.label(), BtMsg.CycleIcons)
+        ch_hairline_h(mut v, "dock_line2", pal, 0.06)
+        ch_settings_stepper(mut v, "dock_size", pal, "Dock Size", "How big those buttons are, wherever they are", bt_percent(m.cfg.dock_scale), BtMsg.StepDockSize(-1i32), BtMsg.StepDockSize(1i32))
+        ch_hairline_h(mut v, "dock_line3", pal, 0.06)
+        ch_settings_stepper(mut v, "bar_size", pal, "Top Bar Size", "Tabs, search and window buttons", bt_percent(m.cfg.top_bar_scale), BtMsg.StepBarSize(-1i32), BtMsg.StepBarSize(1i32))
     }
 }
+
+priv fn bt_percent(k: f32) -> str { "${(bt_bar_scale(k) * 100.0 + 0.5).to_u32()} %" }
+
+/// The next size in tenths, up or down.
+priv fn bt_bar_step(k: f32, by: i32) -> f32 { bt_bar_scale(((k * 10.0 + 0.5).to_i32() + by).to_f32() / 10.0) }
 
 priv fn bt_dock_label(dock: BtDock) -> str {
     match dock { .Rail => "Left rail", .Top => "Tab bar", .Floating => "Floating", .Hidden => "Hidden" }

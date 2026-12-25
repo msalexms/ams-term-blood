@@ -1,0 +1,278 @@
+/// The page of Settings about AI agents: the server they connect to, what they may do, how each
+/// assistant is set up and the tools it gets. And the window with one call of theirs, or one job.
+namespace amsterm
+
+/// A group of tools with its switches.
+@derive(Eq)
+priv struct BtToolGroup { name: str, tools: Vec<BtToolRow> }
+
+@derive(Eq)
+priv struct BtToolRow { name: str, about: str, on: bool }
+
+priv fn bt_group_on(group: BtToolGroup) -> u64 {
+    let n: u64 = 0u64
+    for tool in group.tools { if tool.on { n += 1u64 } }
+    n
+}
+
+/// The port that is written there, if it is one.
+priv fn bt_port_of(text: str) -> Option<u16> {
+    if text.is_empty() || text.len() > 5u64 { return .None }
+    let n: u32 = 0u32
+    for i in 0u64..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return .None }
+        n = n * 10u32 + (text.byte(i) - '0').to_u32()
+    }
+    if n >= 1u32 && n <= 65535u32 { .Some(n.to_u16()) } else { .None }
+}
+
+priv fn bt_agents_button(pal: ChPalette, main: bool, on: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if main { ch_accent(pal, 0.16) } else { ch_fg(pal, 0.07) }),
+        hover_bg: .Some(if !on { ch_fg(pal, 0.07) } else if main { ch_accent(pal, 0.24) } else { ch_fg(pal, 0.13) }),
+        pressed_bg: .Some(ch_fg(pal, if on { 0.18 } else { 0.07 })),
+        border: .Some(if main { ch_accent(pal, 0.7) } else { ch_fg(pal, 0.14) }),
+        border_w: 1.0,
+        radius: 7.0,
+        pad: ui.Insets.xy(12.0, 0.0),
+        color: .Some(ch_fg(pal, if on { 0.94 } else { 0.38 })),
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center),
+        text_align: .Some(.Center),
+        text_trim: .Cap,
+    })
+}
+
+/// A row with what something is and a button.
+priv fn bt_agents_row(key: str, pal: ChPalette, label: str, sub: str, button: str, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    v.row(key, bt_agents_row_box()) { mut v =>
+        ch_row_labels(mut v, pal, label, sub)
+        if !button.is_empty() { v.button_box("do", button, .Hug, .Fixed { pt: 26.0 }, bt_agents_button(pal, false, true, mut v), msg) }
+    }
+}
+
+priv fn bt_agents_row_box() -> ui.Box { ui.Box { w: .Fill, h: .Hug, min_h: 44.0, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 9.0) } }
+
+priv fn bt_settings_agents(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    ch_section_label(mut v, "sec_server", pal, "LOCAL MCP SERVER")
+    v.col("grp_server", ch_group_box(mut v, pal)) { mut v =>
+        if m.hub.port > 0u16 {
+            bt_agents_row("status", pal, "Status", "Running at http://127.0.0.1:${m.hub.port}/mcp", "Copy URL", BtMsg.Side(.CopyUrl), mut v)
+        } else {
+            bt_agents_row("status", pal, "Status", if m.hub.on { "Its port could not be opened" } else { "Not running" }, "", BtMsg.Noop, mut v)
+        }
+        ch_hairline_h(mut v, "s1", pal, 0.06)
+        ch_settings_toggle(mut v, "enable", pal, "Enable Local Agent Server", "Allows AI tools and scripts to drive your terminals", m.hub.on, BtMsg.Side(.Enable))
+        ch_hairline_h(mut v, "s2", pal, 0.06)
+        let wanted: Option<u16> = bt_port_of(m.hub.port_text)
+        let ready: bool = wanted.is_some() && wanted != .Some(m.hub.wanted)
+        v.row("port", bt_agents_row_box()) { mut v =>
+            ch_row_labels(mut v, pal, "Preferred Port", if wanted.is_none() { "Enter a port between 1 and 65535" } else { "7878 by default" })
+            let field: ui.StyleId = v.style(ui.Style {
+                bg: .Some(ch_fg(pal, 0.05)),
+                border: .Some(if m.hub.port_typing { ch_accent(pal, 0.8) } else { ch_fg(pal, 0.14) }),
+                border_w: 1.0,
+                radius: 7.0,
+                pad: ui.Insets.xy(9.0, 0.0),
+                clip_children: true,
+            })
+            v.row("field", ui.Box { style: field, w: .Fixed { pt: 70.0 }, h: .Fixed { pt: 26.0 }, gap: 1.0, align: .Center }) { mut v =>
+                v.on_click(BtMsg.Side(.PortType))
+                v.describe(0u8, "Preferred port: ${m.hub.port_text}")
+                let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.94)), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap })
+                v.text("text", m.hub.port_text, st)
+                if m.hub.port_typing {
+                    let caret: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.9)) })
+                    v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 } })
+                    v.decorative()
+                }
+            }
+            v.button_box("apply", "Apply", .Hug, .Fixed { pt: 26.0 }, bt_agents_button(pal, false, ready, mut v), if ready { BtMsg.Side(.PortApply) } else { BtMsg.Noop })
+        }
+    }
+
+    ch_section_label(mut v, "sec_access", pal, "ACCESS CONTROL")
+    v.col("grp_access", ch_group_box(mut v, pal)) { mut v =>
+        v.row("mode", bt_agents_row_box()) { mut v =>
+            ch_row_labels(mut v, pal, "What Agents Can Do", "Read only lets them look but not act; Paused blocks everything")
+            for one in [2u8, 1u8, 0u8] {
+                v.row_ix(one.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.button_box("pick", bt_access_name(one), .Hug, .Fixed { pt: 26.0 }, ch_chip_style(mut v, pal, m.agent_mode == one), BtMsg.Side(.Access(one)))
+                }
+            }
+        }
+        ch_hairline_h(mut v, "a1", pal, 0.06)
+        ch_settings_toggle(mut v, "need", pal, "Require Bearer Token", "Clients must send this app's token. The setups below include it.", m.hub.needs_token, BtMsg.Side(.NeedToken))
+        if m.hub.needs_token && !m.hub.token.is_empty() {
+            ch_hairline_h(mut v, "a2", pal, 0.06)
+            bt_agents_row("token", pal, "Token", "${m.hub.token}\u{2026}", "Copy token", BtMsg.Side(.CopyToken), mut v)
+        }
+    }
+
+    ch_section_label(mut v, "sec_client", pal, "CONNECT A CLIENT")
+    let client: u64 = std.num.min(m.hub_client, BT_CLIENTS.len() - 1u64)
+    v.row("clients", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        for i in 0u64..BT_CLIENTS.len() {
+            v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => v.button_box("pick", BT_CLIENTS[i], .Hug, .Fixed { pt: 26.0 }, ch_chip_style(mut v, pal, i == client), BtMsg.Side(.Client(i))) }
+        }
+        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+        v.button_box("copy", "Copy", .Hug, .Fixed { pt: 26.0 }, bt_agents_button(pal, true, true, mut v), BtMsg.Side(.CopySetup))
+    }
+    if client < m.hub.setups.len() { bt_agents_code("setup", m.hub.setups[client].trim(), pal, mut v) }
+
+    ch_section_label(mut v, "sec_tools", pal, "TOOLS AGENTS CAN USE")
+    let note: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+    v.text_box("tools_note", "A tool that is off is blocked at once. Agents already connected see the new list when they reconnect; fewer tools also take less of their context.", .Fill, .Hug, note)
+    v.col("grp_tools", ch_group_box(mut v, pal)) { mut v =>
+        for g in 0u64..m.hub.groups.len() {
+            let open: bool = m.hub.group_open == .Some(g)
+            let on: u64 = bt_group_on(m.hub.groups[g])
+            v.col_ix(g, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                if g > 0u64 { ch_hairline_h(mut v, "over", pal, 0.06) }
+                v.row("group", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                    ch_settings_toggle(mut v, "all", pal, m.hub.groups[g].name, "$on of ${m.hub.groups[g].tools.len()} on", on > 0u64, BtMsg.Side(.GroupSwitch(g)))
+                    v.button_box("choose", if open { "Hide" } else { "Choose" }, .Fixed { pt: 74.0 }, .Fixed { pt: 26.0 }, bt_agents_button(pal, open, true, mut v), BtMsg.Side(.GroupOpen(g)))
+                    v.describe(0u8, "${if open { "Hide" } else { "Choose" }} the tools of ${m.hub.groups[g].name}")
+                    v.spacer("end", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 })
+                }
+                if open {
+                    v.col("tools", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+                        for t in 0u64..m.hub.groups[g].tools.len() {
+                            v.row_ix(t, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                                ch_settings_toggle(mut v, "one", pal, m.hub.groups[g].tools[t].name, m.hub.groups[g].tools[t].about, m.hub.groups[g].tools[t].on, BtMsg.Side(.ToolSwitch(g, t)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The names of the kinds of access: 0 paused, 1 read only, 2 full.
+priv fn bt_access_name(mode: u8) -> str { if mode == 2u8 { "Full" } else if mode == 1u8 { "Read only" } else { "Paused" } }
+
+/// Text of a machine in its box, whole.
+priv fn bt_agents_code(key: str, text: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.05)), border: .Some(ch_fg(pal, 0.10)), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(10.0), clip_children: true })
+    v.col(key, ui.Box { style: frame, w: .Fill, h: .Hug }) { mut v => bt_code_parts(text, pal, mut v) }
+}
+
+/// Long text goes in parts, so that only those in sight are laid out again.
+priv const BT_CODE_PART: u64 = 40u64
+
+priv fn bt_code_parts(text: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let code: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.88)), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Left), text_align: .Some(.Left) })
+    let part: str = ""
+    let lines: u64 = 0u64
+    let n: u64 = 0u64
+    for line in text.split("\n") {
+        if lines == BT_CODE_PART {
+            v.row_ix(n, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("part", part, .Fill, .Hug, code) }
+            part = ""
+            lines = 0u64
+            n += 1u64
+        }
+        if lines > 0u64 { part.push("\n") }
+        // An empty line still takes its place.
+        part.push(if line.is_empty() { " " } else { line.replace("\t", "    ").replace("\r", "") })
+        lines += 1u64
+    }
+    if lines > 0u64 { v.row_ix(n, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("part", part, .Fill, .Hug, code) } }
+}
+
+priv fn bt_tone(pal: ChPalette, tone: u8) -> ui.terminal.Srgb {
+    if tone == BT_TONE_OK { pal.ok } else if tone == BT_TONE_WARN { pal.warn } else if tone == BT_TONE_BAD { pal.danger } else { pal.accent }
+}
+
+/// The height for its texts, and the part of the request.
+priv fn bt_detail_room(win_h: f32) -> f32 { std.num.clamp(win_h - 300.0, 120.0, 380.0) }
+
+/// A call of an agent with its request and its answer, or the output of a job.
+priv fn bt_draw_agent_detail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let scrim_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
+    let room: f32 = bt_detail_room(m.win_h)
+    v.stack("bt_agent_overlay", ui.Box { style: scrim_st, w: .Fill, h: .Fill }) { mut v =>
+        let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        v.rect("backdrop", ui.Box { style: clear_st, w: .Fill, h: .Fill })
+        v.on_click(BtMsg.CloseOverlay)
+        v.decorative()
+        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let card_st: ui.StyleId = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                frost: 0.65,
+                bg: .Some(ch_surface(pal, 0.04, 1.0)),
+                border: .Some(ch_fg(pal, 0.15)),
+                border_w: 1.0,
+                radius: 14.0,
+                pad: ui.Insets.all(20.0),
+                clip_children: true,
+                shadow_blur: 28.0,
+                shadow_dy: 10.0,
+                shadow_alpha: 0.45,
+            })
+            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: ch_clamp_dim(m.win_w, 720.0) }, h: .Hug, gap: 10.0 }) { mut v =>
+                v.describe_dialog()
+                v.describe(0u8, m.hub.open.title)
+                let quiet: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
+                v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    v.text("title", m.hub.open.title, v.style(ui.Style { color: .Some(ch_fg(pal, 0.96)), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) }))
+                    v.text("meta", m.hub.open.meta, quiet)
+                }
+                let tone: ui.terminal.Srgb = bt_tone(pal, m.hub.open.tone)
+                v.row("state", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let badge: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(tone, 0.16)), radius: 6.0, pad: ui.Insets.xy(7.0, 0.0) })
+                    let word: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(tone, 1.0)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), text_trim: .Cap })
+                    v.row("badge", ui.Box { style: badge, w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.text("word", m.hub.open.word, word) }
+                    v.text_box("what", ch_truncate_utf8(m.hub.open.text, 96u64), .Fill, .Hug, v.style(ui.Style { color: .Some(ch_fg(pal, 0.9)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap }))
+                }
+                if m.hub.open.job.is_empty() {
+                    match m.hub.open.request {
+                        .Some(text) => if text.trim() == "{}" { bt_detail_note("request", "REQUEST", "This tool was called without parameters.", pal, mut v) } else { bt_detail_text("request", "REQUEST", text, room * 0.35, 0u8, pal, mut v) },
+                        .None => bt_detail_note("request", "REQUEST", "Not recorded: only MCP tool calls keep their request and response.", pal, mut v),
+                    }
+                    if m.hub.open.response is .Some(text) {
+                        if text.trim().is_empty() { bt_detail_note("response", "RESPONSE", "The answer was empty.", pal, mut v) } else { bt_detail_text("response", "RESPONSE", text, room * 0.65, 1u8, pal, mut v) }
+                    }
+                } else {
+                    bt_detail_text("response", "OUTPUT", m.hub.open.response ?? "", room, 1u8, pal, mut v)
+                }
+                v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                    if m.hub.open.running { v.button_box("stop", "Stop", .Hug, .Fixed { pt: 30.0 }, bt_form_button(pal, false, mut v), BtMsg.Side(.StopOpen)) }
+                    v.button_box("close", "Close", .Hug, .Fixed { pt: 30.0 }, bt_form_button(pal, true, mut v), BtMsg.CloseOverlay)
+                }
+            }
+        }
+    }
+}
+
+priv fn bt_detail_label(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId { v.style(ui.Style { color: .Some(ch_fg(pal, 0.45)), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD), text_trim: .Cap }) }
+
+priv fn bt_detail_note(key: str, title: str, text: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.text("title", title, bt_detail_label(pal, mut v))
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+    }
+}
+
+priv fn bt_detail_text(key: str, title: str, text: str, height: f32, part: u8, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, bt_detail_label(pal, mut v))
+            v.button_box("copy", "Copy", .Hug, .Fixed { pt: 22.0 }, bt_agents_button(pal, false, true, mut v), BtMsg.Side(.CopyPart(part)))
+        }
+        let frame: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.05)), border: .Some(ch_fg(pal, 0.10)), border_w: 1.0, radius: 9.0, clip_children: true })
+        // Short ones take what they need.
+        let lines: f32 = std.num.min(bt_code_lines(text), 200u64).to_f32()
+        v.col("frame", ui.Box { style: frame, w: .Fill, h: .Fixed { pt: std.num.min(height, lines * 15.0 + 22.0) } }) { mut v =>
+            v.scroll("body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0) }) { mut v => bt_code_parts(text, pal, mut v) }
+        }
+    }
+}
+
+/// The lines that `text` takes, more or less, where 96 letters fit.
+priv fn bt_code_lines(text: str) -> u64 {
+    let n: u64 = 0u64
+    for line in text.split("\n") { n += 1u64 + line.len() / 96u64 }
+    n
+}

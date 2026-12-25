@@ -32,12 +32,25 @@ test "the floating bar keeps its buttons apart and its icons swell near the mous
         BtDockItem { icon: .Robot, label: "b", act: .AiHub },
         BtDockItem { icon: .Settings, label: "c", act: .OpenSettings, apart: true },
     ]
-    let (places, wide) = bt_dock_places(items.view_of())
+    let (places, wide) = bt_dock_places(items.view_of(), 1.0)
+    assert bt_dock_places(items.view_of(), 1.5).1 == 218.0
     assert places.len() == 3u64 && places[0u64] == 6.0 && places[1u64] == 52.0 && places[2u64] == 107.0 && wide == 155.0
     assert bt_swell(0.0) == 1.0 && bt_swell(78.0) == 0.0 && bt_swell(-200.0) == 0.0
     assert bt_swell(39.0) == 0.5
     let r: LyRect = LyRect { x: 100.0, y: 500.0, w: 155.0, h: 54.0 }
     assert bt_near_dock(r, 60.0, 520.0) && !bt_near_dock(r, 10.0, 520.0) && !bt_near_dock(r, 150.0, 470.0)
+}
+
+test "the sizes of the bars go in tenths and are kept to what fits" {
+    assert bt_bar_step(1.0, 1i32) == 1.1 && bt_bar_step(0.8, -1i32) == 0.8 && bt_bar_step(1.6, 1i32) == 1.6 && bt_percent(1.2) == "120 %"
+    match cfg_parse_toml("dock_scale = 1.2\ntop_bar_scale = 9\n") {
+        .Ok(load) => {
+            assert load.config.dock_scale == 1.2 && load.config.top_bar_scale == 1.6
+            assert bt_tab_bar_height(BtConfig { dock: .Top, ..load.config }) == 38.0 * load.config.top_bar_scale
+        }
+        .Err(_) => assert false,
+    }
+    assert bt_tab_bar_height(BtConfig { dock: .Top, dock_scale: 1.5 }) == 51.0
 }
 
 test "the place of the floating bar is kept as parts of the window" {

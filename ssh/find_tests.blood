@@ -1,0 +1,9 @@
+namespace amstermssh
+
+test "searching in this computer" {
+    assert native_of("/C:/Users/me", true) == "C:\\Users\\me" && native_of("/D:", true) == "D:\\"
+    assert native_of("/home/me", false) == "/home/me"
+    let some = lines_with("one\ntwo needle\r\nneedle", "needle")
+    assert some.len() == 2 && some[0].0 == 2 && some[0].1 == "two needle" && some[1].0 == 3
+    assert lines_with("a\0needle", "needle").is_empty()
+}

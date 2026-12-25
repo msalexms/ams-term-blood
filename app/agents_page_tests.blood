@@ -1,0 +1,11 @@
+namespace amsterm
+
+test "the preferred port is a port" {
+    assert bt_port_of("7878") == .Some(7878u16) && bt_port_of("65535") == .Some(65535u16)
+    assert bt_port_of("").is_none() && bt_port_of("0").is_none() && bt_port_of("65536").is_none() && bt_port_of("99999").is_none() && bt_port_of("78a").is_none()
+}
+
+test "a group says how many of its tools are on" {
+    let group = BtToolGroup { name: "g", tools: [BtToolRow { name: "a", about: "", on: true }, BtToolRow { name: "b", about: "", on: false }] }
+    assert bt_group_on(group) == 1u64
+}

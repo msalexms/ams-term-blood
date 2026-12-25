@@ -1,0 +1,59 @@
+/// The search in the files of this computer, with the answers that `find` and `grep` give of a
+/// server: a path in each line, or `path:line:text`.
+namespace amstermssh
+
+/// Bigger files aren't looked into.
+priv const FIND_BYTES: u64 = 2097152
+priv const FIND_MOST: u64 = 500
+
+/// `/C:/Users` for Windows is `C:\Users`. The list of drives is no folder.
+fn native_of(path: str, windows: bool) -> str {
+    if !windows { return path.clone() }
+    let bare = if path.starts_with("/") { path[1..path.len()].clone() } else { path.clone() }
+    if bare.len() == 2 { "$bare\\" } else { bare.replace("/", "\\") }
+}
+
+/// The lines of `text` with `query`, numbered from 1. None of what isn't text.
+fn lines_with(text: str, query: str) -> Vec<(u64, str)> {
+    let out = Vec.new<(u64, str)>()
+    if text.contains("\0") || !text.contains(query) { return out }
+    let n: u64 = 0
+    for line in text.split("\n") {
+        n += 1
+        if line.contains(query) { out.push((n, line.trim_end().clone())) }
+    }
+    out
+}
+
+fn find_work(from: str, inside: bool, query: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let windows = std.os.target() == .Windows
+    if query.is_empty() || !from.starts_with("/") || (windows && from == "/") { return 2 }
+    let wanted = std.text.ascii_lower_str(query).clone()
+    let left: Vec<str> = [from.clone()]
+    let found: u64 = 0
+    while !left.is_empty() {
+        let dir = left[left.len() - 1].clone()
+        left.truncate(left.len() - 1)
+        let names = try { std.sys.Fs.list(native_of(dir, windows))? } catch { _ => continue }
+        for entry in names {
+            if entry.name == ".git" || entry.name == "node_modules" { continue }
+            let path = if dir.ends_with("/") { "$dir${entry.name}" } else { "$dir/${entry.name}" }
+            if entry.kind == .Dir { left.push(path.clone()) }
+            if !inside {
+                if !std.text.ascii_lower_str(entry.name).contains(wanted) { continue }
+                say(path)
+                found += 1
+            } else if entry.kind == .File {
+                let here = native_of(path, windows)
+                let text = try { if std.sys.Fs.stat(here)?.len > FIND_BYTES { continue }; std.text.from_utf8_lossy(std.sys.Fs.read(here)?).clone() } catch { _ => continue }
+                for (n, line) in lines_with(text, query) {
+                    say("$path:$n:$line")
+                    found += 1
+                    if found >= FIND_MOST { return 0 }
+                }
+            }
+            if found >= FIND_MOST { return 0 }
+        }
+    }
+    0
+}

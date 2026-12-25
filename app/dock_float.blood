@@ -33,21 +33,21 @@ priv struct BtDockTouch {
 priv fn bt_floats(m: BtWinModel) -> bool { m.cfg.dock == .Floating && bt_dock_height(m) > 0.0 }
 
 /// Where the button of each item starts, from the left of the bar, and how wide the bar is.
-priv fn bt_dock_places(items: [BtDockItem]) -> (Vec<f32>, f32) {
+priv fn bt_dock_places(items: [BtDockItem], k: f32) -> (Vec<f32>, f32) {
     let out: Vec<f32> = []
     let x: f32 = BT_FLOAT_PAD_PT
     for i in 0u64..items.len {
         if i > 0u64 { x += BT_FLOAT_GAP_PT }
         if items[i].apart { x += BT_FLOAT_APART_PT }
         out.push(x)
-        x += BT_FLOAT_BTN_PT
+        x += BT_FLOAT_BTN_PT * k
     }
     (out, x + BT_FLOAT_PAD_PT)
 }
 
 /// The bar, in window points: all of it is always inside.
 priv fn bt_dock_rect(m: BtWinModel, wide: f32) -> LyRect {
-    let tall: f32 = BT_FLOAT_BTN_PT + BT_FLOAT_PAD_PT * 2.0
+    let tall: f32 = BT_FLOAT_BTN_PT * bt_dock_k(m.cfg) + BT_FLOAT_PAD_PT * 2.0
     let at: (f32, f32) = match m.dock.drag {
         .Some(p) => p,
         .None => if m.cfg.dock_x > 0.0 && m.cfg.dock_y > 0.0 { (m.cfg.dock_x * m.win_w, m.cfg.dock_y * m.win_h) } else { (m.win_w / 2.0, m.win_h - BT_FLOAT_FOOT_PT) },
@@ -55,7 +55,7 @@ priv fn bt_dock_rect(m: BtWinModel, wide: f32) -> LyRect {
     LyRect { x: ch_clamp_f32(at.0 - wide / 2.0, 0.0, std.f32.max(0.0, m.win_w - wide)), y: ch_clamp_f32(at.1 - tall, 0.0, std.f32.max(0.0, m.win_h - tall)), w: wide, h: tall }
 }
 
-priv fn bt_dock_here(m: BtWinModel) -> LyRect { bt_dock_rect(m, bt_dock_places(bt_dock_items(m).view_of()).1) }
+priv fn bt_dock_here(m: BtWinModel) -> LyRect { bt_dock_rect(m, bt_dock_places(bt_dock_items(m).view_of(), bt_dock_k(m.cfg)).1) }
 
 priv fn bt_in_rect(r: LyRect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
@@ -93,7 +93,8 @@ priv fn bt_at(mut v: ui.View<BtMsg>, x: f32, y: f32) -> ui.StyleId { v.style(ui.
 
 priv fn bt_draw_floating(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let items: Vec<BtDockItem> = bt_dock_items(m)
-    let (places, wide) = bt_dock_places(items.view_of())
+    let btn: f32 = BT_FLOAT_BTN_PT * bt_dock_k(m.cfg)
+    let (places, wide) = bt_dock_places(items.view_of(), bt_dock_k(m.cfg))
     let r: LyRect = bt_dock_rect(m, wide)
     let layer: ui.StyleId = bt_at(mut v, r.x, r.y - BT_FLOAT_RISE_PT)
     let room: f32 = std.f32.min(r.y, BT_FLOAT_RISE_PT)
@@ -114,10 +115,10 @@ priv fn bt_draw_floating(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     if m.dock.swell <= 0.02 { return }
     for n in 0u64..items.len() {
         let x: f32 = r.x + places[n]
-        if m.dock.x < x || m.dock.x >= x + BT_FLOAT_BTN_PT || !bt_in_rect(r, m.dock.x, m.dock.y) { continue }
+        if m.dock.x < x || m.dock.x >= x + btn || !bt_in_rect(r, m.dock.x, m.dock.y) { continue }
         let w: f32 = bt_letters(items[n].label).to_f32() * 6.3 + 20.0
         let top: f32 = r.y + BT_FLOAT_PAD_PT - 14.0 - 24.0 - 6.0 * m.dock.swell
-        let at: ui.StyleId = bt_at(mut v, ch_clamp_f32(x + (BT_FLOAT_BTN_PT - w) / 2.0, 8.0, std.f32.max(8.0, m.win_w - w - 8.0)), if top < 4.0 { r.y + r.h + 8.0 } else { top })
+        let at: ui.StyleId = bt_at(mut v, ch_clamp_f32(x + (btn - w) / 2.0, 8.0, std.f32.max(8.0, m.win_w - w - 8.0)), if top < 4.0 { r.y + r.h + 8.0 } else { top })
         v.col("bt_float_name", ui.Box { style: at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
             v.decorative()
             let st: ui.StyleId = v.style(ui.Style {
@@ -134,12 +135,14 @@ priv fn bt_draw_floating(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 }
 
 priv fn bt_draw_float_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, r: LyRect, x: f32, room: f32, mut v: ui.View<BtMsg>) {
-    let middle: f32 = x + BT_FLOAT_BTN_PT / 2.0
+    let k: f32 = bt_dock_k(m.cfg)
+    let btn: f32 = BT_FLOAT_BTN_PT * k
+    let middle: f32 = x + btn / 2.0
     let swell: f32 = bt_swell(m.dock.x - r.x - middle) * m.dock.swell
-    let hover: f32 = if std.f32.abs(m.dock.x - r.x - middle) < BT_FLOAT_BTN_PT / 2.0 && bt_in_rect(r, m.dock.x, m.dock.y) { m.dock.swell } else { 0.0 }
+    let hover: f32 = if std.f32.abs(m.dock.x - r.x - middle) < btn / 2.0 && bt_in_rect(r, m.dock.x, m.dock.y) { m.dock.swell } else { 0.0 }
     let top: f32 = room + BT_FLOAT_PAD_PT
     if item.apart {
-        let at: ui.StyleId = bt_at(mut v, x - (BT_FLOAT_GAP_PT + BT_FLOAT_APART_PT + 1.0) / 2.0, top + 10.0)
+        let at: ui.StyleId = bt_at(mut v, x - (BT_FLOAT_GAP_PT + BT_FLOAT_APART_PT + 1.0) / 2.0, top + (btn - 22.0) / 2.0)
         v.col("apart", ui.Box { style: at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
             v.decorative()
             let line: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.18)) })
@@ -150,14 +153,14 @@ priv fn bt_draw_float_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n:
     let at: ui.StyleId = bt_at(mut v, x, top)
     v.col("button${n}", ui.Box { style: at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
         let st: ui.StyleId = v.style(ui.Style { bg: .Some(if item.active { ch_fg(pal, 0.10) } else { ui.Color.clear() }), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 14.0 })
-        v.stack("b", ui.Box { style: st, w: .Fixed { pt: BT_FLOAT_BTN_PT }, h: .Fixed { pt: BT_FLOAT_BTN_PT } }) { mut v =>
+        v.stack("b", ui.Box { style: st, w: .Fixed { pt: btn }, h: .Fixed { pt: btn } }) { mut v =>
             v.on_click(BtMsg.Act(item.act))
             v.describe(0u8, item.label)
-            if item.active { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(BT_FLOAT_BTN_PT / 2.0 - 2.0, BT_FLOAT_BTN_PT - 5.5, 4.0, 4.0), fill: ch_accent(pal, 1.0), radius: 2.0 }) }
+            if item.active { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(btn / 2.0 - 2.0, btn - 5.5, 4.0, 4.0), fill: ch_accent(pal, 1.0), radius: 2.0 }) }
         }
     }
-    let size: f32 = 20.0 * (1.0 + 0.38 * swell)
-    let y: f32 = top + BT_FLOAT_BTN_PT / 2.0 - 7.0 * swell - 3.0 * hover
+    let size: f32 = 20.0 * k * (1.0 + 0.38 * swell)
+    let y: f32 = top + btn / 2.0 - 7.0 * swell - 3.0 * hover
     let icon_at: ui.StyleId = bt_at(mut v, middle - size / 2.0, y - size / 2.0)
     if hover > 0.01 {
         let glow: [(f32, f32); 3] = [(26.0, 0.05), (20.0, 0.07), (15.0, 0.09)]
@@ -204,8 +207,8 @@ priv fn bt_draw_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
             v.text("load", m.load_text, load)
         }
         v.spacer("room", .Fill, .Fixed { pt: 1.0 })
-        let agents: (str, ui.terminal.Srgb) = if m.agent_mode == 2u8 { ("MCP", pal.ok) } else if m.agent_mode == 1u8 { ("MCP \u{00B7} Read only", pal.warn) } else { ("MCP off", m.theme.ansi[1u64]) }
-        bt_foot_button(m, pal, "agents", .Some(.Robot), agents.0, "What AI agents may do", .Some(agents.1), BtMsg.Act(.AiHub), mut v)
+        let agents: (str, ui.terminal.Srgb) = if m.hub.port == 0u16 { ("MCP off", m.theme.ansi[1u64]) } else if m.agent_mode == 2u8 { ("MCP", pal.ok) } else if m.agent_mode == 1u8 { ("MCP \u{00B7} Read only", pal.warn) } else { ("MCP \u{00B7} Paused", m.theme.ansi[1u64]) }
+        bt_foot_button(m, pal, "agents", .Some(.Robot), agents.0, "What AI agents may do", .Some(agents.1), BtMsg.AgentMenu, mut v)
         bt_foot_line(mut v, "l4", pal)
         bt_foot_button(m, pal, "size", .None, "${(m.cfg.font_size + 0.5).to_u32()} pt", "Text size", .None, BtMsg.SizeMenu, mut v)
         bt_foot_line(mut v, "l5", pal)
@@ -235,6 +238,18 @@ priv fn bt_foot_button(m: BtWinModel, pal: ChPalette, key: str, icon: Option<ico
             v.text("text", text, said)
         }
     }
+}
+
+/// What agents may do, with the ways to the rest.
+priv fn bt_agent_menu(mode: u8) -> Vec<BtMenuRow> {
+    [
+        bt_menu_title("Agent permissions"),
+        BtMenuRow { ticked: mode == 2u8, ..bt_menu_row("Full access", BtMsg.Side(.Access(2u8))) },
+        BtMenuRow { ticked: mode == 1u8, ..bt_menu_row("Read only", BtMsg.Side(.Access(1u8))) },
+        BtMenuRow { ticked: mode == 0u8, ..bt_menu_row("Paused", BtMsg.Side(.Access(0u8))) },
+        BtMenuRow { apart: true, ..bt_menu_row("Open AI Hub", BtMsg.Act(.AiHub)) },
+        bt_menu_row("MCP settings", BtMsg.Side(.AgentPage)),
+    ]
 }
 
 priv fn bt_size_menu(entries: [BtPaletteEntry]) -> Vec<BtMenuRow> {

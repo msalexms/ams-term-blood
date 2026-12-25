@@ -1,0 +1,73 @@
+/// The files of this computer in the panel, for the terminals of its own shells. `ams-term-ssh`
+/// serves them as `pc`, and a path of Windows is there `/C:/Users/me`, as with OpenSSH for Windows.
+namespace amsterm
+
+priv const BT_PC: str = "pc"
+
+priv fn bt_pc_title() -> str { if bt_windows() { "This PC" } else { "This computer" } }
+
+/// Whether a terminal opened as `shell` is one of this computer: not the editor nor a list.
+priv fn bt_is_pc_shell(shell: winshells.Shell) -> bool {
+    shell.id != "edit" && shell.id != "tunnel" && !shell.id.starts_with("agent:")
+}
+
+/// The files of `shell` when they aren't of this computer.
+priv fn bt_far_files(shell: winshells.Shell) -> Option<str> {
+    let .Some(id) = bt_files_of(shell) else { return .None }
+    if id == BT_PC { .None } else { .Some(id.clone()) }
+}
+
+/// Whether the permissions of these files aren't known, as with those that Windows gives.
+priv fn bt_no_modes(session: str) -> bool { bt_is_wsl(session) || (session == BT_PC && bt_windows()) }
+
+/// Whether `path` is `X:`, or goes on after it with a slash of any kind.
+priv fn bt_has_drive(path: str) -> bool {
+    if path.len() < 2u64 || path.byte(1u64) != ':' || (path.len() > 2u64 && path.byte(2u64) != '/' && path.byte(2u64) != '\\') { return false }
+    let letter: u8 = std.text.ascii_lower(path.byte(0u64))
+    letter >= 'a' && letter <= 'z'
+}
+
+/// `C:\src`, or `/c/src` of Git Bash, as the panel has it.
+priv fn bt_pc_path(path: str, windows: bool) -> str {
+    if !windows { return path.clone() }
+    if bt_has_drive(path) {
+        let there: str = "/${path.replace("\\", "/")}"
+        while there.len() > 3u64 && there.ends_with("/") { there = there[0u64..there.len() - 1u64].clone() }
+        return there
+    }
+    if path.len() >= 2u64 && path.starts_with("/") && (path.len() == 2u64 || path.byte(2u64) == '/') {
+        let there: str = "${path[1u64..2u64]}:${path[2u64..path.len()]}"
+        return bt_pc_path(there, true)
+    }
+    path.clone()
+}
+
+/// The path of the panel as this computer writes it.
+priv fn bt_pc_native(path: str, windows: bool) -> str {
+    if !windows || !path.starts_with("/") || !bt_has_drive(path[1u64..path.len()]) { return path.clone() }
+    let bare: str = path[1u64..path.len()].clone()
+    let there: str = bare.replace("/", "\\")
+    if there.len() == 2u64 { "$there\\" } else { there }
+}
+
+/// What takes the shell `program` to `path` of the panel. `cmd` needs `/d` to change of drive, and
+/// has no quote that fits inside its own; the space keeps the line out of what bash remembers.
+priv fn bt_pc_cd_line(program: str, path: str, windows: bool) -> str {
+    let native: str = bt_pc_native(path, windows)
+    match bt_program_stem(program) {
+        "cmd" => if native.len() == 3u64 { "cd /d $native" } else { "cd /d \"$native\"" },
+        "powershell" | "pwsh" => " cd '${native.replace("'", "''")}'",
+        _ => bt_cd_line(native.replace("\\", "/")),
+    }
+}
+
+/// Opens the file `path` of the panel: here there is no copy, it is the file itself.
+priv fn bt_pc_open(mut app: BtApp, win_id: u64, path: str, line: u64, outside: bool, mux: view BtMux, now_ns: u64) -> str needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let native: str = bt_pc_native(path, bt_windows())
+    if outside {
+        app.open_outside = native
+        return ""
+    }
+    bt_leave_home(mut app, win_id)
+    bt_open_here(mut app, win_id, native, line, mux, now_ns)
+}

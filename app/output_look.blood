@@ -1,0 +1,178 @@
+/// How the output of commands looks: space around them and colours for files, JSON and logs. It is only
+/// drawn: what the terminal holds, and what is copied from it, doesn't change.
+namespace amsterm
+
+/// What was worked out for a terminal, and for which screen.
+priv struct BtLook {
+    painter: cmdblocks.Painter
+    /// The screen it is for: the generation of its text, how far it is scrolled, its size, and the settings.
+    seen: (u64, u64, u64, u64)
+    /// The rows that change colour, with what they show in place of theirs.
+    rows: Vec<(u64, Vec<vt.CellRun>)>
+}
+
+priv fn bt_no_look() -> BtLook { BtLook { painter: cmdblocks.Painter.new(), seen: (0u64, 0u64, 0u64, 0u64), rows: [] } }
+
+/// Whether a program doesn't have the whole screen for itself.
+priv fn bt_is_plain_screen(s: ui.terminal.PaneState) -> bool {
+    (s.snap.screen is .Primary) && (s.term.modes.mouse_tracking is .None) && s.media.draws.is_empty()
+}
+
+/// The text of a row, with spaces where it has nothing.
+priv fn bt_row_shown(row: vt.RowSnapshot) -> str {
+    let out: str = ""
+    let done: u64 = 0u64
+    for run in row.runs {
+        for _ in done..run.start_col { out.push(" ") }
+        out.push(run.text)
+        done = run.end_col
+    }
+    out
+}
+
+/// Brings the look of a terminal up to what it shows now.
+priv fn bt_look_tick(mut p: BtPaneEntry, cfg: BtConfig) {
+    let plain: bool = bt_is_plain_screen(p.state)
+    let wish: u64 = if plain { 1u64 + (match cfg.command_spacing { .Off => 0u64, .BetweenCommands => 1u64, .AroundCommands => 2u64 }) * 2u64 + (if cfg.highlight_output { 8u64 } else { 0u64 }) } else { 0u64 }
+    let seen: (u64, u64, u64, u64) = (p.state.snap.generation, p.state.snap.scroll.viewport_offset, p.state.snap.size.cols * 65536u64 + p.state.snap.rows.len(), wish)
+    if p.look.seen == seen { return }
+    p.look.seen = seen
+    p.look.rows.clear()
+    p.state.row_slots.clear()
+    if !plain || p.state.snap.rows.is_empty() || (cfg.command_spacing == .Off && !cfg.highlight_output) { return }
+    let texts: Vec<str> = []
+    for row in p.state.snap.rows { texts.push(bt_row_shown(row)) }
+    if cfg.command_spacing != .Off { p.state.row_slots = bt_row_places(p.state, texts.view_of(), cfg.command_spacing) }
+    if cfg.highlight_output {
+        let found: Vec<(u64, Vec<vt.CellRun>)> = bt_colour_rows(p.state, texts.view_of(), mut p.look.painter)
+        p.look.rows = found
+    }
+}
+
+/// Where each row goes; empty when all stay where they are.
+priv fn bt_row_places(s: ui.terminal.PaneState, texts: [str], spacing: cmdblocks.Spacing) -> Vec<i64> {
+    let rows: Vec<cmdblocks.Row> = []
+    let last: u64 = 0u64
+    for r in 0u64..texts.len {
+        let one: cmdblocks.Row = cmdblocks.row_of(texts[r], autosuggest.is_prompt_line(texts[r]), s.snap.rows[r].wrapped)
+        if !one.blank { last = r }
+        rows.push(one)
+    }
+    match s.snap.cursor {
+        .Visible { row, .. } => { last = std.num.max(last, std.num.min(row, texts.len - 1u64)) }
+        .ScrolledAway => { last = texts.len - 1u64 }
+        .Hidden => {}
+    }
+    let room: u64 = s.snap.scroll.scrollback_len.saturating_sub(s.snap.scroll.viewport_offset)
+    let out: Vec<i64> = cmdblocks.slots(rows.view_of(), last, room, spacing)
+    for r in 0u64..out.len() { if out[r] != r.to_i64() { return out } }
+    []
+}
+
+/// The rows of the screen that get colours.
+priv fn bt_colour_rows(s: ui.terminal.PaneState, texts: [str], mut painter: cmdblocks.Painter) -> Vec<(u64, Vec<vt.CellRun>)> {
+    // A line for each group of rows that it wraps on.
+    let lines: Vec<str> = []
+    let first: Vec<u64> = []
+    let open: bool = false
+    for r in 0u64..texts.len {
+        if open {
+            let n: u64 = lines.len() - 1u64
+            lines[n].push(texts[r])
+        } else {
+            lines.push(texts[r].clone())
+            first.push(r)
+        }
+        open = s.snap.rows[r].wrapped
+    }
+    let above: Vec<str> = []
+    if cmdblocks.needs_above(lines[0u64]) {
+        let top: u64 = s.snap.scroll.scrollback_len.saturating_sub(s.snap.scroll.viewport_offset)
+        for back in 1u64..std.num.min(top, 256u64) + 1u64 { above.push(s.term.scrollback_row_text(top - back)) }
+    }
+    let tints: Vec<Vec<cmdblocks.Tint>> = painter.paint(lines.view_of(), above.view_of(), s.snap.scroll.viewport_offset == 0u64)
+    let out: Vec<(u64, Vec<vt.CellRun>)> = []
+    for n in 0u64..lines.len() {
+        if tints[n].is_empty() { continue }
+        let end: u64 = if n + 1u64 < first.len() { first[n + 1u64] } else { texts.len }
+        let from: u64 = 0u64
+        for r in first[n]..end {
+            out.push((r, bt_tinted(s.snap.rows[r], tints[n].view_of(), from, s.snap_width_method)))
+            from += texts[r].len()
+        }
+    }
+    out
+}
+
+/// The text of a row in the colours of its line, which has it from byte `from`. What a program coloured
+/// itself stays as it is.
+priv fn bt_tinted(row: vt.RowSnapshot, tints: [cmdblocks.Tint], from: u64, widths: ui.tokens.WidthMethod) -> Vec<vt.CellRun> {
+    let out: Vec<vt.CellRun> = []
+    let at: u64 = from
+    let done: u64 = 0u64
+    let t: u64 = 0u64
+    for run in row.runs {
+        at += run.start_col - done
+        done = run.end_col
+        let start: u64 = at
+        let end: u64 = at + run.text.len()
+        at = end
+        if !(run.style.fg() is .Default) || run.style.has_attr(vt.ATTR_REVERSE) {
+            out.push(run.clone())
+            continue
+        }
+        while t < tints.len && tints[t].end <= start { t += 1u64 }
+        let ascii: bool = run.text.len() == run.end_col - run.start_col
+        let col: u64 = run.start_col
+        let here: u64 = start
+        let k: u64 = t
+        while here < end {
+            while k < tints.len && tints[k].end <= here { k += 1u64 }
+            let inside: bool = k < tints.len && tints[k].start <= here
+            let stop: u64 = if k >= tints.len { end } else if inside { std.num.min(end, tints[k].end) } else { std.num.min(end, tints[k].start) }
+            let wide: u64 = if stop == end { run.end_col - col } else if ascii { stop - here } else { std.num.min(run.end_col - col, ui.tokens.str_width_range_with(run.text, here - start, stop - start, widths, 0u64)) }
+            let style: vt.Style = if inside { vt.Style { fg: vt.PackedColor.indexed(tints[k].colour), ..run.style } } else { run.style }
+            out.push(vt.CellRun { start_col: col, end_col: col + wide, text: run.text[here - start..stop - start].clone(), style, pinned: run.pinned })
+            col += wide
+            here = stop
+        }
+    }
+    out
+}
+
+/// Puts the coloured rows in the terminals while they are drawn, and with a second call takes them out.
+priv fn bt_looks_swap(mut panes: Vec<BtPaneEntry>) {
+    for i in 0u64..panes.len() {
+        for k in 0u64..panes[i].look.rows.len() {
+            let r: u64 = panes[i].look.rows[k].0
+            if r < panes[i].state.snap.rows.len() {
+                let theirs: Vec<vt.CellRun> = std.mem.replace(mut panes[i].state.snap.rows[r].runs, [])
+                let ours: Vec<vt.CellRun> = std.mem.replace(mut panes[i].look.rows[k].1, theirs)
+                panes[i].state.snap.rows[r].runs = ours
+            }
+        }
+    }
+}
+
+/// The line of the view where a row is drawn. It is out of the view when it doesn't fit.
+priv fn bt_row_line(s: ui.terminal.PaneState, row: u64) -> f32 {
+    if row < s.row_slots.len() { s.row_slots[row].to_f32() } else { row.to_f32() }
+}
+
+priv fn bt_row_in_view(s: ui.terminal.PaneState, row: u64) -> bool {
+    let at: f32 = bt_row_line(s, row)
+    at >= 0.0 && at < s.snap.rows.len().to_f32()
+}
+
+/// Where the pointer would be if there were no space around commands, for the terminal to tell the row.
+priv fn bt_y_without_space(s: ui.terminal.PaneState, y: f32) -> f32 {
+    let ch: f32 = s.metrics.cell_h
+    if s.row_slots.is_empty() || !(ch > 0.0) { return y }
+    let inside: f32 = y - s.metrics.pad_y
+    if inside < 0.0 || inside >= s.snap.rows.len().to_f32() * ch { return y }
+    let line: u64 = (inside / ch).to_u64()
+    let row: u64 = cmdblocks.row_at(s.row_slots.view_of(), line.to_i64())
+    // On a blank line, the end of the row above it.
+    let part: f32 = if s.row_slots[row] == line.to_i64() { inside - line.to_f32() * ch } else { ch * 0.5 }
+    s.metrics.pad_y + row.to_f32() * ch + part
+}

@@ -35,6 +35,10 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     cfg.copy_on_select = theirs.copy_on_select
     cfg.suggest_commands = theirs.suggest_commands
     cfg.suggest_with_tab = theirs.suggest_with_tab
+    cfg.command_spacing = cfg_parse_spacing(theirs.command_spacing) ?? cfg.command_spacing
+    cfg.highlight_output = theirs.highlight_output
+    cfg.dock_scale = bt_bar_scale(theirs.dock_scale)
+    cfg.top_bar_scale = bt_bar_scale(theirs.top_bar_scale)
     cfg.right_click_paste = theirs.right_click_paste
     // It closes a terminal without asking.
     cfg.confirm_close = false

@@ -183,7 +183,7 @@ priv fn bt_listing_rows(b: BtBrowser, mut out: Vec<BtFileRow>) needs { std.sys.C
         let size: str = if dir { "" } else { bt_file_size(b.entries[i].attrs.size ?? 0u64) }
         let date: str = match b.entries[i].attrs.modified { .Some(when) => bt_file_date(when), .None => "" }
         let facts: str = if link { "Link" } else if dir { "Folder" } else { size.clone() }
-        if !bt_is_wsl(b.session) && b.entries[i].attrs.permissions is .Some(mode) { facts.push(" \u{00B7} ${bt_mode_text(mode)}") }
+        if !bt_no_modes(b.session) && b.entries[i].attrs.permissions is .Some(mode) { facts.push(" \u{00B7} ${bt_mode_text(mode)}") }
         if !date.is_empty() { facts.push(" \u{00B7} $date") }
         out.push(BtFileRow {
             text: b.entries[i].name.clone(),
@@ -213,7 +213,7 @@ priv fn bt_info_rows(b: BtBrowser, mut out: Vec<BtFileRow>) needs { std.sys.Cloc
     facts.push(("Type", kind))
     if !e.attrs.is_dir() { if e.attrs.size is .Some(n) { facts.push(("Size", "${bt_file_size(n)} ($n bytes)")) } }
     if e.attrs.modified is .Some(when) { facts.push(("Changed", bt_file_date(when))) }
-    if !bt_is_wsl(b.session) && e.attrs.permissions is .Some(_) { facts.push(("Permissions", "${bt_mode_text(mode)} (${bt_mode_octal(mode & 0o7777u32)})")) }
+    if !bt_no_modes(b.session) && e.attrs.permissions is .Some(_) { facts.push(("Permissions", "${bt_mode_text(mode)} (${bt_mode_octal(mode & 0o7777u32)})")) }
     if e.attrs.owner is .Some((user, group)) { facts.push(("Owner", "user $user, group $group")) }
     for (name, value) in facts { out.push(BtFileRow { text: "$name: $value" }) }
     for line in bt_wrap(e.path, 40u64) { out.push(bt_quiet_row(line)) }
@@ -538,6 +538,12 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
         },
         .Star => { if !b.target.is_empty() { bt_toggle(mut b.places, b.target[0u64].path) }; "" },
         .StarThis => { bt_toggle(mut b.places, b.dir); "" },
+        .StarPlace(i) => { if i < b.places.len() { let _ = b.places.try_remove(i) }; "" },
+        .StarRecent(i) => {
+            let recent: Vec<str> = bt_recent(b)
+            if i < recent.len() { bt_toggle(mut b.places, recent[i]) }
+            ""
+        },
         .Home => { let dir: str = b.home.clone(); bt_browser_go(mut b, dir) },
         .Place(i) => {
             if i >= b.places.len() { return "" }

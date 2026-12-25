@@ -49,13 +49,14 @@ priv const CH_ACCENT: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 58u8, b
 priv const CH_AMBER: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 168u8, b: 56u8 }
 priv const CH_GREEN: ui.terminal.Srgb = ui.terminal.Srgb { r: 76u8, g: 195u8, b: 118u8 }
 
-priv const CH_SETTINGS_TABS: [BtSettingsTab; 6] = [
+priv const CH_SETTINGS_TABS: [BtSettingsTab; 7] = [
     BtSettingsTab.Appearance,
     BtSettingsTab.Typography,
     BtSettingsTab.Terminal,
     BtSettingsTab.Behavior,
     BtSettingsTab.Editor,
     BtSettingsTab.Keybindings,
+    BtSettingsTab.Agents,
 ]
 
 @derive(Copy, Eq, Show)
@@ -79,6 +80,8 @@ priv enum BtOverlay {
     Home { query: str, selected: u64 },
     /// What is being filled is `BtWinModel.form`.
     Form,
+    /// A call of an agent or a job: `BtWinModel.hub.open`.
+    Agent,
 }
 
 @derive(Copy, Eq, Show)
@@ -128,6 +131,8 @@ priv enum BtMsg {
     PickTheme(u64),
     StepFontSize(i32),
     StepLineHeight(i32),
+    StepDockSize(i32),
+    StepBarSize(i32),
     StepCellWidth(i32),
     StepPadX(i32),
     StepPadY(i32),
@@ -142,6 +147,8 @@ priv enum BtMsg {
     ToggleCursorSmooth,
     ToggleSuggest,
     ToggleSuggestTab,
+    CommandSpacing(cmdblocks.Spacing),
+    ToggleOutputColour,
     ClearHistory,
     StepScrollback(i32),
     ToggleShellIntegration,
@@ -193,6 +200,7 @@ priv enum BtMsg {
     FormCancel,
     /// A row of the menu of the right button.
     MenuPick(u64),
+    MenuStar(u64),
     MenuClose,
     /// Something done with a tab, which may not be the one in front.
     TabDo(u64, BtAction),
@@ -206,6 +214,8 @@ priv enum BtMsg {
     NewTabMenu,
     LayoutMenu,
     SizeMenu,
+    /// What agents may do, from the foot.
+    AgentMenu,
     /// Of the tab of a file: closes those after it, shows it twice, copies its path, goes to its server.
     TabRest(u64),
     TabTwin(u64),
@@ -247,6 +257,8 @@ priv struct BtPaneEntry {
     retry_in: u64 = 0u64,
     /// The folder that the shell of a server says it is in.
     far_cwd: str = "",
+    /// Where it was the last time, to go there once it says that it has connected.
+    back_to: str = "",
     /// Doesn't get what is typed for all the panes.
     skips_typing: bool = false,
     /// Of a tunnel: its open connections and the bytes it has carried.
@@ -254,6 +266,7 @@ priv struct BtPaneEntry {
     carried: u64 = 0u64,
     caret: BtCaret = BtCaret {},
     typed: autosuggest.TypedLine = autosuggest.TypedLine.new(),
+    look: BtLook = bt_no_look(),
     /// The rest of a command typed before, in grey after the cursor: what is seen of it, the cells it
     /// may take, the whole command, and which screen it is for (plus one).
     ghost: str = "",
@@ -419,7 +432,7 @@ priv fn bt_chrome_bar_height(m: BtWinModel) -> f32 {
     if m.is_quick {
         if m.ws.tabs.len() > 1u64 { CH_QUICK_TABBAR_H_PT } else { 0.0 }
     } else {
-        BT_TABBAR_H_PT
+        bt_tab_bar_height(m.cfg)
     }
 }
 
@@ -619,6 +632,7 @@ priv fn ch_settings_tab_label(tab: BtSettingsTab) -> str {
         .Behavior => "Behavior",
         .Editor => "Editor",
         .Keybindings => "Keybindings",
+        .Agents => "AI agents",
     }
 }
 
@@ -1686,6 +1700,18 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             BtMsg.StepScrollback(-1i32),
             BtMsg.StepScrollback(1i32),
         )
+        ch_hairline_h(mut v, "l1a", pal, 0.06)
+        v.row("spacing", bt_agents_row_box()) { mut v =>
+            ch_row_labels(mut v, pal, "Space Around Commands", "Prompts leaves a blank line before each prompt; Full, also between a command and its output. It is only drawn: copied text doesn't have it.")
+            let all: [(cmdblocks.Spacing, str); 3] = [(.Off, "Off"), (.BetweenCommands, "Prompts"), (.AroundCommands, "Full")]
+            for i in 0u64..3u64 {
+                v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.button_box("pick", all[i].1, .Hug, .Fixed { pt: 26.0 }, ch_chip_style(mut v, pal, m.cfg.command_spacing == all[i].0), BtMsg.CommandSpacing(all[i].0))
+                }
+            }
+        }
+        ch_hairline_h(mut v, "l1b", pal, 0.06)
+        ch_settings_toggle(mut v, "output_colour", pal, "Highlight Terminal Output", "Files, JSON and logs in the colours of the editor. What programs colour themselves stays as it is", m.cfg.highlight_output, BtMsg.ToggleOutputColour)
         ch_hairline_h(mut v, "l2", pal, 0.06)
         ch_settings_toggle(
             mut v,
@@ -2115,6 +2141,7 @@ priv fn bt_draw_settings(
                             .Behavior => bt_settings_behavior(m, pal, mut v),
                             .Editor => bt_settings_editor(m, pal, mut v),
                             .Keybindings => bt_settings_keybindings(m, pal, mut v),
+                            .Agents => bt_settings_agents(m, pal, mut v),
                         }
                     }
                 }
@@ -2348,6 +2375,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .Home { .. } => {}
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Form => bt_draw_form(m, m.form, pal, mut v),
+            .Agent => bt_draw_agent_detail(m, pal, mut v),
             .Settings { tab } => bt_draw_settings(m, pal, tab, mut v),
             .Confirm { kind, running_count, title } => {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)

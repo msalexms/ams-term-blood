@@ -1,12 +1,14 @@
-/// The terminals whose files the panel can show: those of a server and those of a WSL
-/// distribution. `ams-term-ssh` takes both, by the id of the saved session or `wsl:NAME`.
+/// Whose files the panel shows: those of the server of a terminal, those of its WSL distribution or
+/// those of this computer. `ams-term-ssh` takes the id of the saved session, `wsl:NAME` or `pc`.
 namespace amsterm
 
 /// What to ask for the files of a terminal opened as `shell`, if it has files of its own.
 priv fn bt_files_of(shell: winshells.Shell) -> Option<str> {
     let stem: str = bt_program_stem(shell.program)
     if stem == "wsl" { return .Some(bt_wsl_id(shell.args.view_of())) }
-    if stem == "ssh" && shell.id.starts_with("ssh:") { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None }
+    // Without a saved session it isn't known where it connects.
+    if stem == "ssh" || stem == "ams-term-ssh" { return if shell.id.starts_with("ssh:") { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None } }
+    if bt_is_pc_shell(shell) { .Some(BT_PC) } else { .None }
 }
 
 /// What to ask for the files of the terminal in front.
@@ -21,7 +23,7 @@ priv fn bt_front_files(m: BtWinModel) -> Option<str> {
 /// How the panel calls it.
 priv fn bt_wsl_title(session: str) -> str { if session == "wsl" { "WSL" } else { "WSL: ${session[4u64..session.len()]}" } }
 
-/// What the files of saved session `s` are asked with. The shells of Windows have none.
+/// What the files of saved session `s` are asked with.
 priv fn bt_saved_files(s: sessions.Session, shells: [winshells.Shell]) -> Option<str> {
     if s.protocol != "local" { return .Some(s.id.clone()) }
     let .Some(i) = bt_shell_by_id(shells, "ssh:${s.id}") else { return .None }
@@ -47,8 +49,8 @@ priv fn bt_open_files(mut app: BtApp, win_id: u64, session: str, title: str, mux
 
 /// The same from the id alone. False when there is no such session any more.
 priv fn bt_open_files_of(mut app: BtApp, win_id: u64, session: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
-    if bt_is_wsl(session) {
-        bt_open_files(mut app, win_id, session, bt_wsl_title(session), mux, now_ns)
+    if bt_is_wsl(session) || session == BT_PC {
+        bt_open_files(mut app, win_id, session, if session == BT_PC { bt_pc_title() } else { bt_wsl_title(session) }, mux, now_ns)
         return true
     }
     for i in 0u64..app.sessions.len() {

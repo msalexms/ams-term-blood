@@ -38,6 +38,8 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
     if app.browsers.is_empty() || pressed == BtFileAct.Nothing { return }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let act: BtFileAct = bt_files_marks(app.wins[wi].model, pressed)
+    // A folder of the menu pressed with Ctrl takes the terminal there too.
+    let both: bool = app.wins[wi].model.press_ctrl && (act is .Place(_) | .Recent(_) | .Home | .Reload)
     app.wins[wi].model.press_ctrl = false
     app.wins[wi].model.press_shift = false
     let notice: str = ""
@@ -84,9 +86,18 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
             return
         },
         .CopyPath => {
-            let _ = app.wins[wi].sh.clipboard_write(std.text.join(bt_target_paths(app.browsers[0u64]), "\n"))
+            let _ = app.wins[wi].sh.clipboard_write(std.text.join(bt_copied_paths(app.browsers[0u64]), "\n"))
             app.browsers[0u64].view = .Listing
             notice = "Copied"
+        },
+        .Edit | .EditWhole | .OpenWith if app.browsers[0u64].session == BT_PC => {
+            if app.browsers[0u64].target.is_empty() { return }
+            let path: str = app.browsers[0u64].target[0u64].path.clone()
+            app.browsers[0u64].view = .Listing
+            bt_fill_files(mut app, wi, "")
+            let said: str = bt_pc_open(mut app, win_id, path, line, act == BtFileAct.OpenWith, mux, now_ns)
+            if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+            return
         },
         .EditWhole => {
             let path: str = app.browsers[0u64].target[0u64].path.clone()
@@ -118,11 +129,15 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
         },
         _ => {
             notice = bt_browser_do(mut app.browsers[0u64], act, bt_downloads_dir())
-            if act is .Star | .StarThis | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_keep_places(mut app) }
+            if act is .Star | .StarThis | .StarPlace(_) | .StarRecent(_) | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_keep_places(mut app) }
         },
     }
     // Marking and ticking don't move what is under the mouse.
-    if act is .Mark(_) | .MarkTo(_) | .MarkMode | .MarkOne | .Unmark | .Kill(_) | .Fetch(_) | .Delete | .Marked(_) | .MoveInto(_) | .Star | .StarThis | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
+    if act is .Mark(_) | .MarkTo(_) | .MarkMode | .MarkOne | .Unmark | .Kill(_) | .Fetch(_) | .Delete | .Marked(_) | .MoveInto(_) | .Star | .StarThis | .StarPlace(_) | .StarRecent(_) | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
+    if both && notice.is_empty() && bt_files_pane(app, win_id).is_some() {
+        let line: str = bt_cd_there(app, win_id)
+        bt_send_snippet(mut app, win_id, line, true, false, mux, now_ns)
+    }
     if act is .Edit | .OpenWith { bt_open_remote_edit(mut app, win_id, mux, now_ns) }
 }
 
@@ -147,7 +162,7 @@ priv fn bt_file_form(b: BtBrowser, act: BtFileAct) -> Option<BtForm> {
     match act {
         .NewFolder => bt_write_form(act, "New folder", "NAME", "", "In ${b.dir}", "Create"),
         .NewFile => bt_write_form(act, "New empty file", "NAME", "", "In ${b.dir}", "Create"),
-        .GoTo => bt_write_form(act, "Go to a folder", "FOLDER OF THE SERVER", b.dir, "/var/log", "Go"),
+        .GoTo => bt_write_form(act, "Go to a folder", if b.session == BT_PC { "FOLDER" } else { "FOLDER OF THE SERVER" }, if b.session == BT_PC { bt_pc_native(b.dir, bt_windows()) } else { b.dir.clone() }, if bt_no_modes(b.session) && b.session == BT_PC { "C:\\Users" } else { "/var/log" }, "Go"),
         .Search => .Some(BtForm {
             purpose: .File { act }, title: "Search in ${bt_short_path(b.dir, 40u64)}",
             fields: [bt_field("value", "WHAT", .Text, "", "error"), bt_choice("where", "WHERE", "inside", [("inside", "Inside the files"), ("names", "In the names")])],
@@ -166,6 +181,7 @@ priv fn bt_file_form_done(mut b: BtBrowser, act: BtFileAct, f: BtForm) -> str ne
         .GoTo => {
             if typed.is_empty() { return "Write the folder first" }
             let path: str = bt_at_home(typed, b.home)
+            if b.session == BT_PC { path = bt_pc_path(path, bt_windows()) }
             if !path.starts_with("/") { path = sftp.join(b.dir, path) }
             let proc = b.proc
             let real: str = try { provide { sftp.Stream.Process(proc) } { b.client.realpath(path)? } } catch { e => return bt_browser_error(e) }
@@ -199,7 +215,8 @@ priv fn bt_search_start(mut app: BtApp, wi: u64, now_ns: u64) -> str needs { sft
     bt_search_stop(mut app.browsers[0u64])
     let dir: str = app.browsers[0u64].dir.clone()
     try {
-        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["exec", app.browsers[0u64].session.clone(), bt_search_command(dir, query, inside), "--ask", bt_ask_dir()])?
+        let how: Vec<str> = if app.browsers[0u64].session == BT_PC { ["find", dir.clone(), if inside { "inside" } else { "names" }, query.clone()] } else { ["exec", app.browsers[0u64].session.clone(), bt_search_command(dir, query, inside), "--ask", bt_ask_dir()] }
+        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), how)?
         app.browsers[0u64].search.push(BtSearch { proc, query, dir, inside, began_ns: now_ns, read: std.bytes.Bytes.new() })
         app.browsers[0u64].view = .Found
         ""
@@ -263,18 +280,40 @@ priv fn bt_take_places(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Env, s
     try { bt_browser_enter(mut b, dir)? } catch { _ => {} }
 }
 
+/// What takes a shell of a server to `path`. With a space before it, bash doesn't remember it.
+priv fn bt_cd_line(path: str) -> str { " cd '${path.replace("'", "'\\''")}'" }
+
+/// The terminal with the focus, when it is of the panel's session.
+priv fn bt_files_pane(app: BtApp, win_id: u64) -> Option<(u64, u64)> {
+    if app.browsers.is_empty() { return .None }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .None }
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return .None }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return .None }
+    let .Some(shell) = app.wins[wi].model.panes[pi].launch else { return .None }
+    if (bt_files_of(shell) ?? "") == app.browsers[0u64].session { .Some((wi, pi)) } else { .None }
+}
+
+/// What takes the terminal with the focus to the folder of the panel.
+priv fn bt_cd_there(app: BtApp, win_id: u64) -> str {
+    let dir: str = app.browsers[0u64].dir.clone()
+    let .Some(at) = bt_files_pane(app, win_id) else { return "" }
+    if app.browsers[0u64].session != BT_PC { return bt_cd_line(dir) }
+    let .Some(shell) = app.wins[at.0].model.panes[at.1].launch else { return "" }
+    bt_pc_cd_line(shell.program, dir, bt_windows())
+}
+
+priv fn bt_copied_paths(b: BtBrowser) -> Vec<str> {
+    let out = Vec.new<str>()
+    for path in bt_target_paths(b) { out.push(if b.session == BT_PC { bt_pc_native(path, bt_windows()) } else { path.clone() }) }
+    out
+}
+
 /// The folder of the terminal with the focus when it is of the panel's session; else `""`.
 priv fn bt_followed_cwd(app: BtApp, win_id: u64) -> str {
-    if app.browsers.is_empty() { return "" }
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return "" }
-    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return "" }
-    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return "" }
-    if app.wins[wi].model.panes[pi].launch is .Some(shell) {
-        if (bt_files_of(shell) ?? "") == app.browsers[0u64].session && !app.wins[wi].model.panes[pi].far_cwd.is_empty() {
-            return bt_at_home(app.wins[wi].model.panes[pi].far_cwd, app.browsers[0u64].home)
-        }
-    }
-    ""
+    let .Some(at) = bt_files_pane(app, win_id) else { return "" }
+    if app.browsers[0u64].session == BT_PC { return bt_pc_path(app.wins[at.0].model.panes[at.1].cwd, bt_windows()) }
+    let cwd: str = app.wins[at.0].model.panes[at.1].far_cwd.clone()
+    if cwd.is_empty() { "" } else { bt_at_home(cwd, app.browsers[0u64].home) }
 }
 
 /// Takes the panel to the terminal's folder when it changes, unless something is being done there.

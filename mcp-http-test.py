@@ -78,13 +78,14 @@ def good(name, **args):
     return json.loads(text)
 
 
-def start(mode):
+def start(mode, on=True):
     global port, token
-    (own / "agent-mode").write_text(mode)
+    if mode:
+        (own / "agent-mode").write_text(mode)
     env = dict(os.environ, APPDATA=str(appdata), LOCALAPPDATA=str(local), USERPROFILE=str(home))
     env.pop("SHELL", None)
     app = subprocess.Popen([str(exe)], cwd=home, env=env)
-    if mode != "off":
+    if on:
         if not until(lambda: (own / "mcp.json").exists() and (own / "mcp.json").read_text(), 20):
             stop(app)
             raise SystemExit("the MCP server did not start")
@@ -371,7 +372,8 @@ try:
     (config / "settings.toml").write_text(settings)
     (own / "welcomed").write_text("1")
 
-    app = start("full")
+    # Without a word on it, agents may do everything, as in the Rust program.
+    app = start("")
     now = (config / "settings.toml").read_text()
     check("the port of settings.toml", port == free, (port, free))
     check("a token of 32 digits is made and kept there", len(token) == 32 and f'agent_token = "{token}"' in now and "# mine\n" in now and "font_size = 15.0" in now, now.replace(token, "TOKEN"))
@@ -400,6 +402,14 @@ try:
     stop(app)
 
     app = start("off")
+    check("paused: every call is refused", [tool(n) for n in ("list_sessions", "open_local_session")] == [("AI agent access is Paused by the user", True)] * 2)
+    stop(app)
+
+    (own / "agent-mode").write_text("full")
+    kept = (config / "settings.toml").read_text()
+    (config / "settings.toml").write_text("agent_enabled = false\n" + kept)
+    (own / "mcp.json").unlink(missing_ok=True)
+    app = start("", on=False)
     time.sleep(3)
     try:
         socket.create_connection(("127.0.0.1", free), 1).close()

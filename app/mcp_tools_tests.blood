@@ -21,11 +21,12 @@ test "mcp: what an SSH terminal connects to" {
 test "mcp: the notes for the AI Hub never have what was typed or written" {
     let .Some(args) = bt_mcp_json("{\"session_id\":\"t1\",\"text\":\"hunter2\",\"password\":\"hunter2\",\"content\":\"hunter2\",\"keys\":[\"hunter2\"],\"path\":\"/a\",\"command\":\"dir\\nx\"}") else { return }
     for tool in bt_mcp_tools() {
-        assert !bt_mcp_note(tool.name, args).text.contains("hunter2")
+        assert !bt_mcp_note(tool.name, args, "").text.contains("hunter2")
     }
-    assert bt_mcp_note("send_input", args) == bt_agent_says("send_input", "t1", "7 bytes", true)
-    assert bt_mcp_note("run_command", args) == bt_agent_says("run_command", "t1", "dir x", true)
-    assert bt_mcp_note("sftp_write", args) == bt_agent_says("sftp_write", "t1", "/a", true)
+    assert bt_mcp_note("send_input", args, "") == bt_agent_says("send_input", "t1", "sent 7 bytes to t1", true)
+    assert bt_mcp_note("run_command", args, "") == bt_agent_says("run_command", "t1", "dir x", true)
+    assert bt_mcp_note("sftp_delete", args, "") == bt_agent_says("sftp_delete", "t1", "deleted /a", true)
+    assert bt_mcp_note("list_jobs", args, "[1,2]").text == "listed 2 job(s)"
 }
 
 priv fn bt_t_call(id: str, client: str, left_ns: u64) -> BtMcpCall {

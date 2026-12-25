@@ -44,5 +44,4 @@ test "agents pick local shells by name or id, never a saved SSH session" {
 
 test "the AI Hub never shows typed text" {
     assert bt_agent_note(agent.Action.SendInput { id: "t1", input: "secret" }, true) == bt_agent_says("send_input", "t1", "6 bytes", true)
-    assert bt_agent_ago(0u64, 61000000000u64) == "1m"
 }

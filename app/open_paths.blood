@@ -83,7 +83,7 @@ priv fn bt_want_path(mut app: BtApp, wi: u64, pi: u64, target: ui.terminal.LinkT
     let .File { path, line, .. } = target else { return false }
     if path.is_empty() || path.len() > ui.desktop.MAX_INPUT_BYTES || (is_remote && !far) { return false }
     let session: str = ""
-    if far && app.wins[wi].model.panes[pi].launch is .Some(shell) { session = bt_files_of(shell) ?? "" }
+    if far && app.wins[wi].model.panes[pi].launch is .Some(shell) { session = bt_far_files(shell) ?? "" }
     let cwd: str = if far { app.wins[wi].model.panes[pi].far_cwd.clone() } else { app.wins[wi].model.panes[pi].cwd.clone() }
     // A shell that doesn't say its folder still writes it in its prompt.
     if cwd.is_empty() { cwd = bt_prompt_cwd(bt_cursor_line(app.wins[wi].model.panes[pi]), far) }

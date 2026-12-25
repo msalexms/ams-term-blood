@@ -50,6 +50,9 @@ priv struct BtConfig {
     font_family: str = "",
     font_size: f32 = 13.0,
     line_height: f32 = 1.0,
+    /// How big the buttons of the panels and the bar at the top are.
+    dock_scale: f32 = 1.0,
+    top_bar_scale: f32 = 1.0,
     cell_width: f32 = 1.0,
     font_features: Vec<str> = [],
     padding_x: f32 = 0.0,
@@ -90,6 +93,9 @@ priv struct BtConfig {
     /// Commands typed before are suggested, and Tab takes the suggestion besides the right arrow.
     suggest_commands: bool = true,
     suggest_with_tab: bool = true,
+    /// Blank lines around commands, and colours for what they print.
+    command_spacing: cmdblocks.Spacing = .AroundCommands,
+    highlight_output: bool = true,
     /// The list of the file panel: taller rows, its letter, and names in the font of the terminal kind.
     files_roomy: bool = false,
     files_mono: bool = false,
@@ -221,6 +227,18 @@ priv fn cfg_parse_cursor(raw: str) -> Option<BtCursor> {
     .None
 }
 
+priv const CFG_SPACINGS: [(str, cmdblocks.Spacing); 3] = [("off", .Off), ("between_commands", .BetweenCommands), ("around_commands", .AroundCommands)]
+
+priv fn cfg_parse_spacing(raw: str) -> Option<cmdblocks.Spacing> {
+    for one in CFG_SPACINGS { if raw.eq_ignore_ascii_case(one.0) { return .Some(one.1) } }
+    .None
+}
+
+priv fn cfg_spacing_str(spacing: cmdblocks.Spacing) -> str {
+    for one in CFG_SPACINGS { if one.1 == spacing { return one.0.clone() } }
+    ""
+}
+
 priv fn cfg_cursor_str(cursor: BtCursor) -> str {
     for one in CFG_CURSORS { if one.1 == cursor { return one.0.clone() } }
     ""
@@ -300,6 +318,12 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "line_height" => if cfg_parse_toml_f32(val, key, 0.8, 2.5, mut warnings) is .Some(v) {
             cfg.line_height = v
+        },
+        "dock_scale" => if cfg_parse_toml_f32(val, key, 0.8, 1.6, mut warnings) is .Some(v) {
+            cfg.dock_scale = v
+        },
+        "top_bar_scale" => if cfg_parse_toml_f32(val, key, 0.8, 1.6, mut warnings) is .Some(v) {
+            cfg.top_bar_scale = v
         },
         "cell_width" => if cfg_parse_toml_f32(val, key, 0.7, 1.8, mut warnings) is .Some(v) {
             cfg.cell_width = v
@@ -473,6 +497,16 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "suggest_with_tab" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.suggest_with_tab = v
+        },
+        "highlight_output" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.highlight_output = v
+        },
+        "command_spacing" => match val {
+            .Str(s) => match cfg_parse_spacing(s) {
+                .Some(one) => cfg.command_spacing = one,
+                .None => warnings.push("invalid value for command_spacing: expected off, between_commands, or around_commands"),
+            },
+            _ => warnings.push("invalid value for command_spacing: expected string"),
         },
         "cursor_smooth" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.cursor_smooth = v
@@ -975,6 +1009,8 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_str(mut out, "font_family", cfg.font_family)
     cfg_push_kv_f32(mut out, "font_size", cfg.font_size)
     cfg_push_kv_f32(mut out, "line_height", cfg.line_height)
+    cfg_push_kv_f32(mut out, "dock_scale", cfg.dock_scale)
+    cfg_push_kv_f32(mut out, "top_bar_scale", cfg.top_bar_scale)
     cfg_push_kv_f32(mut out, "cell_width", cfg.cell_width)
     out.push_str("font_features = [")
     let feat_limit: u64 = if cfg.font_features.len() > CFG_MAX_FONT_FEATURES { CFG_MAX_FONT_FEATURES } else { cfg.font_features.len() }
@@ -1016,6 +1052,8 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "cursor_smooth", cfg.cursor_smooth)
     cfg_push_kv_bool(mut out, "suggest_commands", cfg.suggest_commands)
     cfg_push_kv_bool(mut out, "suggest_with_tab", cfg.suggest_with_tab)
+    cfg_push_kv_str(mut out, "command_spacing", cfg_spacing_str(cfg.command_spacing))
+    cfg_push_kv_bool(mut out, "highlight_output", cfg.highlight_output)
     cfg_push_kv_str(mut out, "cursor_style", cfg_cursor_str(cfg.cursor_style))
     cfg_push_kv_bool(mut out, "files_roomy", cfg.files_roomy)
     cfg_push_kv_bool(mut out, "files_mono", cfg.files_mono)

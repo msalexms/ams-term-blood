@@ -37,10 +37,17 @@ priv fn bt_agent_name(mode: u8) -> str {
 
 priv fn bt_agent_load() -> u8 needs { std.sys.Env, std.sys.Fs } {
     let dir: str = bt_own_dir()
+    // As in the Rust program, they may do everything until the user says otherwise.
     if dir.is_empty() {
-        return 0u8
+        return 2u8
     }
-    try { bt_agent_parse(std.sys.Fs.read_text(bt_under(dir, "agent-mode"))?) } catch { _ => 0u8 }
+    try { bt_agent_parse(std.sys.Fs.read_text(bt_under(dir, "agent-mode"))?) } catch { _ => 2u8 }
+}
+
+/// Whether the user wants the server, and its port, as they are in `settings.toml`.
+priv fn bt_agent_wanted() -> (bool, u16) needs { std.sys.Env, std.sys.Fs } {
+    let text: str = try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => "" }
+    (bt_mcp_enabled(text), bt_mcp_settings(text).0)
 }
 
 priv fn bt_agent_token() -> Option<str> needs { std.sys.Random } {
@@ -149,16 +156,6 @@ priv fn bt_agent_start(mut app: BtApp) -> str needs { std.sys.Net, std.sys.Fs, s
 priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
     app.agent_mode = mode
     app.side_stale = true
-    if mode == 0u8 {
-        bt_agent_stop(mut app)
-    } else if app.agent_servers.is_empty() {
-        if !bt_agent_start(mut app).is_empty() {
-            app.agent_mode = 0u8
-            bt_agent_stop(mut app)
-        } else {
-            bt_mcp_begin(mut app, std.sys.Clock.now())
-        }
-    }
     let dir: str = bt_own_dir()
     if !dir.is_empty() {
         try {
@@ -170,6 +167,13 @@ priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, 
         app.wins[i].model.agent_mode = app.agent_mode
         app.wins[i].model.dirty = true
     }
+}
+
+/// Has the servers listen, or stop. One that can't is seen in the AI Hub.
+priv fn bt_agent_begin(mut app: BtApp) needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    app.side_stale = true
+    if !app.agent_servers.is_empty() { return }
+    if bt_agent_start(mut app).is_empty() { bt_mcp_begin(mut app, std.sys.Clock.now()) } else { bt_agent_stop(mut app) }
 }
 
 /// The name of a terminal: that of its tab, when it has one and nothing else is in it.
@@ -409,7 +413,7 @@ priv fn bt_agent_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui
     let now_ms: u64 = now_ns / 1000000u64
     for request in waiting {
         let off: str = bt_mcp_turned_off(app.mcp.off.view_of(), bt_agent_note(request.action, true).tool)
-        bt_agent_log(mut app, bt_agent_note(request.action, off.is_empty()), now_ns)
+        bt_agent_log(mut app, bt_agent_note(request.action, off.is_empty()))
         if !off.is_empty() {
             agent.Server.reply(mut app.agent_servers[0u64], request.conn, agent.error_response(403u16, off))
             continue
@@ -488,10 +492,8 @@ priv fn bt_agent_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui
     bt_agent_progress(mut app, now_ms)
 }
 
-/// Calls kept for the AI Hub.
-priv const BT_AGENT_LOG: u64 = 50u64
-
-priv struct BtAgentCall { at_ns: u64, said: BtAgentSaid }
+/// `id` tells them apart; `day` and `clock` are when it ended.
+priv struct BtAgentCall { id: u64, day: str, clock: str, said: BtAgentSaid }
 
 priv fn bt_agent_says(tool: str, session: str, text: str, ok: bool) -> BtAgentSaid { BtAgentSaid { tool: tool.clone(), session: session.clone(), text: text.clone(), ok } }
 
@@ -511,14 +513,13 @@ priv fn bt_agent_note(action: agent.Action, ok: bool) -> BtAgentSaid {
     }
 }
 
-priv fn bt_agent_log(mut app: BtApp, move said: BtAgentSaid, now_ns: u64) {
-    app.agent_calls.push(BtAgentCall { at_ns: now_ns, said })
+priv fn bt_agent_log(mut app: BtApp, move said: BtAgentSaid) needs { std.sys.Clock } {
+    let at: std.time.DateTime = try { std.time.local(std.sys.Clock.wall())? } catch { _ => std.time.utc(std.sys.Clock.wall()) }
+    app.agent_count += 1u64
+    app.agent_calls.push(BtAgentCall { id: app.agent_count, day: std.time.format_date(at.date), clock: bt_day_time(at.time.hour.to_u64(), at.time.minute.to_u64(), at.time.second.to_u64()), said })
     if app.agent_calls.len() > BT_AGENT_LOG {
         try { let _ = app.agent_calls.remove(0u64)? } catch { _ => {} }
     }
 }
 
-priv fn bt_agent_ago(then_ns: u64, now_ns: u64) -> str {
-    let s: u64 = if now_ns > then_ns { (now_ns - then_ns) / 1000000000u64 } else { 0u64 }
-    if s < 60u64 { "${s}s" } else if s < 3600u64 { "${s / 60u64}m" } else { "${s / 3600u64}h" }
-}
+

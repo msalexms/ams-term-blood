@@ -41,7 +41,7 @@ priv fn bt_entry_menu(b: BtBrowser) -> Vec<BtMenuRow> {
     out.push(bt_file_item(if one { "Copy path" } else { "Copy paths" }, .CopyPath))
     if one {
         out.push(bt_file_apart(bt_file_item_keys("Rename\u{2026}", .Rename, "F2")))
-        if !bt_is_wsl(b.session) { out.push(bt_file_item("Permissions\u{2026}", .Modes)) }
+        if !bt_no_modes(b.session) { out.push(bt_file_item("Permissions\u{2026}", .Modes)) }
         out.push(bt_file_item("Properties", .Info))
         out.push(bt_file_item("Select multiple", .MarkOne))
     }
@@ -77,16 +77,36 @@ priv fn bt_folder_here_menu(b: BtBrowser) -> Vec<BtMenuRow> {
     out
 }
 
+/// A folder: its name, where it is, and a star that keeps or drops it.
+priv fn bt_place_row(path: str, here: bool, starred: bool, act: BtFileAct, star: BtFileAct) -> BtMenuRow {
+    let up: str = sftp.parent(path)
+    let name: str = bt_last_part(path)
+    BtMenuRow {
+        under: if here { "You are here" } else { bt_short_path(up, 38u64) },
+        star: .Some((starred, BtMsg.Files(star))),
+        ..bt_file_item(if name.is_empty() { path } else { ch_truncate_utf8(name, 30u64) }, act)
+    }
+}
+
 priv fn bt_places_menu(b: BtBrowser) -> Vec<BtMenuRow> {
-    let out: Vec<BtMenuRow> = [
-        bt_file_item(if b.places.contains(b.dir) { "Remove this folder from bookmarks" } else { "Bookmark this folder" }, .StarThis),
-        bt_file_item("Home folder", .Home),
-    ]
-    if !b.places.is_empty() { out.push(bt_file_apart(bt_menu_title("Bookmarks"))) }
-    for i in 0u64..b.places.len() { out.push(bt_file_item(bt_short_path(b.places[i], 34u64), .Place(i))) }
+    let out: Vec<BtMenuRow> = []
+    if !b.places.contains(b.dir) {
+        out.push(bt_menu_title("This folder"))
+        out.push(bt_place_row(b.dir, true, false, .Reload, .StarThis))
+    }
+    out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_title("Bookmarks") })
+    if b.places.is_empty() { out.push(bt_menu_title("Press a star to keep a folder here")) }
+    for i in 0u64..b.places.len() { out.push(bt_place_row(b.places[i], b.places[i] == b.dir, true, .Place(i), .StarPlace(i))) }
     let recent: Vec<str> = bt_recent(b)
-    if !recent.is_empty() { out.push(bt_file_apart(bt_menu_title("Recent"))) }
-    for i in 0u64..recent.len() { out.push(bt_file_item(bt_short_path(recent[i], 34u64), .Recent(i))) }
+    let some: bool = false
+    for i in 0u64..recent.len() {
+        if b.places.contains(recent[i]) { continue }
+        if !some { out.push(bt_file_apart(bt_menu_title("Recent"))) }
+        some = true
+        out.push(bt_place_row(recent[i], false, false, .Recent(i), .StarRecent(i)))
+    }
+    out.push(bt_file_apart(bt_file_item("Home folder", .Home)))
+    out.push(bt_menu_title("Ctrl+click: the terminal goes there too"))
     out
 }
 

@@ -1,0 +1,157 @@
+/// What agents asked for and what they got, as the AI Hub lists it and as it is shown on opening one.
+/// It is kept in memory only.
+namespace amsterm
+
+/// Calls kept, and how much of the texts of each one.
+priv const BT_AGENT_LOG: u64 = 200u64
+priv const BT_AGENT_DETAIL: u64 = 65536u64
+/// Objects inside others beyond this are left as they came.
+priv const BT_PRETTY_DEPTH: u64 = 64u64
+
+/// `ok` is false for what was not allowed; `failed` is for what ran and went wrong.
+@derive(Eq, Show)
+priv struct BtAgentSaid {
+    tool: str,
+    session: str,
+    text: str,
+    ok: bool,
+    failed: bool = false,
+    /// What it was called with, and the answer: only of the calls that came by MCP.
+    request: Option<str> = .None,
+    response: Option<str> = .None,
+    ms: Option<u64> = .None,
+}
+
+/// A line of the AI Hub about a call.
+@derive(Eq, Show)
+priv struct BtHubCall { id: u64, tool: str, text: str, meta: str, tone: u8, word: str, session: str }
+
+/// And about a job.
+@derive(Eq, Show)
+priv struct BtHubJob { id: str, kind: str, title: str, meta: str, tone: u8, word: str, running: bool }
+
+/// The call or the job that is open: its texts are ready to be read.
+@derive(Eq)
+priv struct BtHubOpen {
+    /// Empty when it is a call.
+    job: str = "",
+    call: u64 = 0u64,
+    title: str = "",
+    meta: str = "",
+    tone: u8 = 0u8,
+    word: str = "",
+    text: str = "",
+    request: Option<str> = .None,
+    response: Option<str> = .None,
+    running: bool = false,
+    /// Where the output was when it was last read.
+    seq: u64 = 0u64,
+}
+
+/// The tones of those lines: fine, a warning, bad, and at work.
+priv const BT_TONE_OK: u8 = 0u8
+priv const BT_TONE_WARN: u8 = 1u8
+priv const BT_TONE_BAD: u8 = 2u8
+priv const BT_TONE_BUSY: u8 = 3u8
+
+priv fn bt_call_tone(said: BtAgentSaid) -> (u8, str) {
+    if !said.ok { (BT_TONE_BAD, "Blocked") } else if said.failed { (BT_TONE_WARN, "Error") } else { (BT_TONE_OK, "OK") }
+}
+
+/// `850 ms`, `2.5 s` or `3m 07s`.
+priv fn bt_lasted(ms: u64) -> str {
+    if ms < 1000u64 { return "$ms ms" }
+    if ms < 60000u64 { return "${ms / 1000u64}.${ms / 100u64 % 10u64} s" }
+    let rest: u64 = ms / 1000u64 % 60u64
+    "${ms / 60000u64}m ${if rest < 10u64 { "0" } else { "" }}${rest}s"
+}
+
+/// What is kept of a long text.
+priv fn bt_cut_detail(text: str) -> str {
+    if text.len() <= BT_AGENT_DETAIL { return text.clone() }
+    let end: u64 = BT_AGENT_DETAIL
+    while end > 0u64 && text.byte(end) >= 128u8 && text.byte(end) < 192u8 { end -= 1u64 }
+    "${text[0u64..end]}\n\u{2026} ${text.len() - end} more bytes not kept"
+}
+
+/// Whether what goes by that name must not be seen.
+priv fn bt_is_secret(key: str) -> bool {
+    let low: str = key.ascii_lower_str().clone()
+    for word in ["password", "passphrase", "secret", "token", "private_key"] { if low.contains(word) { return true } }
+    false
+}
+
+/// JSON laid out for reading, with the secrets covered if `mask`. Nothing when it is not an object
+/// or a list.
+priv fn bt_pretty(text: str, mask: bool) -> Option<str> {
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    let out: str = ""
+    try {
+        let all: std.json.Cursor = std.json.Cursor.new(bytes.view_of())
+        let kind: std.json.Kind = all.kind()?
+        if !(kind is .Object) && !(kind is .Array) { return .None }
+        bt_pretty_into(all, mask, 0u64, mut out)?
+    } catch { std.json.Bad { .. } => return .None }
+    .Some(move out)
+}
+
+priv fn bt_pretty_into(at: std.json.Cursor, mask: bool, depth: u64, mut out: str) fails { std.json.Bad } {
+    let kind: std.json.Kind = at.kind()?
+    let object: bool = kind is .Object
+    if (!object && !(kind is .Array)) || depth >= BT_PRETTY_DEPTH {
+        // A secret must not come out through the part that is left as it came.
+        if depth >= BT_PRETTY_DEPTH && mask { out.push("\u{2026}") } else { out.push(std.text.from_utf8_lossy(at.raw()?)) }
+        return
+    }
+    let inner: std.json.Cursor = at
+    let any: bool = false
+    out.push(if object { "{" } else { "[" })
+    while true {
+        let value: Option<std.json.Cursor> = .None
+        let name: str = ""
+        if object {
+            if inner.next_field()? is .Some(field) {
+                name = field.key_str()?
+                value = .Some(field.value)
+            }
+        } else {
+            value = inner.next_elem()?
+        }
+        let .Some(one) = value else { break }
+        out.push(if any { ",\n" } else { "\n" })
+        any = true
+        for _ in 0u64..depth + 1u64 { out.push("  ") }
+        if object { out.push("${std.json.encode(name)}: ") }
+        if mask && object && bt_is_secret(name) && !(one.kind()? is .Null) {
+            out.push("\"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\"")
+        } else {
+            bt_pretty_into(one, mask, depth + 1u64, mut out)?
+        }
+    }
+    if any {
+        out.push("\n")
+        for _ in 0u64..depth { out.push("  ") }
+    }
+    out.push(if object { "}" } else { "]" })
+}
+
+/// The lines of the panel that have `filter` and, with `issues`, only those that went wrong.
+priv fn bt_hub_seen(calls: [BtHubCall], filter: str, issues: bool) -> Vec<u64> {
+    let want: str = filter.trim().ascii_lower_str().clone()
+    let out: Vec<u64> = []
+    for i in 0u64..calls.len() {
+        if issues && calls[i].tone == BT_TONE_OK { continue }
+        if !want.is_empty() && !"${calls[i].tool} ${calls[i].text} ${calls[i].session}".ascii_lower_str().contains(want) { continue }
+        out.push(i)
+    }
+    out
+}
+
+/// The first sentence of what a tool does, for its switch.
+priv fn bt_first_sentence(about: str) -> str {
+    for i in 0u64..about.len() {
+        let c: u8 = about.byte(i)
+        if (c == '.' || c == ':') && (i + 1u64 == about.len() || about.byte(i + 1u64) == ' ') { return if c == ':' { about[0u64..i].clone() } else { about[0u64..i + 1u64].clone() } }
+    }
+    about.clone()
+}

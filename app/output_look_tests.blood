@@ -1,0 +1,63 @@
+namespace amsterm
+
+priv fn look_screen(text: str) -> ui.terminal.PaneState {
+    let s: ui.terminal.PaneState = ui.terminal.PaneState.new(8u64, 40u64, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    s.feed_deferred(std.bytes.of_str(text), 0u64, mut actions)
+    s.flush_snapshot()
+    s
+}
+
+priv fn look_texts(s: ui.terminal.PaneState) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in s.snap.rows { out.push(bt_row_shown(row)) }
+    out
+}
+
+test "there is space around the commands of a terminal" {
+    let s: ui.terminal.PaneState = look_screen("ana@web:~$$ ls\r\na.txt\r\nb.txt\r\nana@web:~$$ ")
+    let texts: Vec<str> = look_texts(s)
+    s.row_slots = bt_row_places(s, texts.view_of(), .AroundCommands)
+    assert s.row_slots == [0i64, 2i64, 3i64, 5i64, 6i64, 7i64, 8i64, 9i64]
+    assert bt_row_places(s, texts.view_of(), .BetweenCommands) == [0i64, 1i64, 2i64, 4i64, 5i64, 6i64, 7i64, 8i64]
+    assert bt_row_places(s, texts.view_of(), .Off).is_empty()
+    // The pointer finds the row that is drawn there.
+    let top: f32 = s.metrics.pad_y
+    let ch: f32 = s.metrics.cell_h
+    assert std.f32.abs(bt_y_without_space(s, top + ch * 5.25) - (top + ch * 3.25)) < 0.01
+    assert std.f32.abs(bt_y_without_space(s, top + ch * 4.9) - (top + ch * 2.5)) < 0.01
+    assert bt_y_without_space(s, top - 3.0) == top - 3.0
+    assert bt_row_in_view(s, 3u64) && !bt_row_in_view(s, 7u64)
+}
+
+test "a full terminal keeps its last row in view" {
+    let text: str = ""
+    for _ in 0u64..12u64 { text.push("ana@web:~$$ echo\r\nout\r\n") }
+    text.push("ana@web:~$$ ")
+    let s: ui.terminal.PaneState = look_screen(text)
+    let at: Vec<i64> = bt_row_places(s, look_texts(s).view_of(), .AroundCommands)
+    assert at[7u64] == 7i64 && at[0u64] < 0i64
+}
+
+test "what commands print has colours, but not what has its own" {
+    let s: ui.terminal.PaneState = look_screen("$$ cat a.log\r\n12:30:00 ERROR \x1b[35mcode=1\x1b[0m ñ=2\r\nplain")
+    let painter: cmdblocks.Painter = cmdblocks.Painter.new()
+    let found: Vec<(u64, Vec<vt.CellRun>)> = bt_colour_rows(s, look_texts(s).view_of(), mut painter)
+    assert found.len() == 1u64 && found[0u64].0 == 1u64
+    let said: str = ""
+    let whole: str = ""
+    for run in found[0u64].1 {
+        whole.push(run.text)
+        match run.style.fg() { .Indexed(n) => { said.push("${run.start_col}-${run.end_col}=$n ") }, _ => {} }
+    }
+    assert whole.trim_end() == "12:30:00 ERROR code=1 ñ=2"
+    assert said == "0-8=4 9-14=1 15-21=5 22-23=6 23-24=6 24-25=3 "
+}
+
+test "a line that wraps is coloured as one" {
+    let s: ui.terminal.PaneState = look_screen("{\"name\": \"a string that is longer than a row of it\", \"n\": 3}")
+    let painter: cmdblocks.Painter = cmdblocks.Painter.new()
+    let found: Vec<(u64, Vec<vt.CellRun>)> = bt_colour_rows(s, look_texts(s).view_of(), mut painter)
+    assert found.len() == 2u64
+    assert found[1u64].1[0u64].style.fg() == vt.Color.Indexed(2u8) && found[1u64].1[0u64].start_col == 0u64
+}

@@ -30,11 +30,11 @@ priv fn bt_hub_setups(app: BtApp, full: bool) -> Vec<str> needs { std.sys.Env, s
     let program: str = bt_companion("ams-term-mcp") ?? bt_program_file("ams-term-mcp")
     let port: u16 = if app.mcp_servers.is_empty() { 0u16 } else { app.mcp_servers[0u64].port }
     let token: str = if !app.mcp.needs_token { "" } else if full { app.mcp.token.clone() } else { "${bt_token_hint(app.mcp.token)}\u{2026}" }
-    let off: str = "Let agents in first, to have an address."
+    let off: str = "Enable the server first, to have an address."
     [
-        mcp.client_config(.OpenCode, "ams-term", program),
         mcp.client_config(.ClaudeCode, "ams-term", program),
         if port == 0u16 { off.clone() } else { bt_mcp_setup(port, token) },
+        mcp.client_config(.OpenCode, "ams-term", program),
         if port == 0u16 { off } else { "http://127.0.0.1:$port/mcp" },
     ]
 }
@@ -52,28 +52,170 @@ priv fn bt_side_panels_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Env, st
             if !app.wins[wi].model.snip_group.is_empty() && !bt_snip_groups(app.wins[wi].model.snips.view_of()).contains(app.wins[wi].model.snip_group) { app.wins[wi].model.snip_group = "" }
             app.wins[wi].model.dirty = true
         }
-        if !app.wins[wi].model.sidebar_open || app.wins[wi].model.side_tab != BtSideTab.Agents {
-            // Looked at again when it is shown.
-            app.wins[wi].model.hub.setups = []
-            continue
-        }
-        let calls: Vec<BtHubCall> = []
-        for i in 0u64..app.agent_calls.len() {
-            let n: u64 = app.agent_calls.len() - 1u64 - i
-            calls.push(BtHubCall { ago: bt_agent_ago(app.agent_calls[n].at_ns, now_ns), said: app.agent_calls[n].said.clone() })
-        }
-        if stale || app.wins[wi].model.hub.setups.is_empty() {
+        if stale {
+            app.wins[wi].model.hub.on = app.agent_on
             app.wins[wi].model.hub.port = if app.mcp_servers.is_empty() { 0u16 } else { app.mcp_servers[0u64].port }
             app.wins[wi].model.hub.needs_token = app.mcp.needs_token
             app.wins[wi].model.hub.token = bt_token_hint(app.mcp.token)
-            app.wins[wi].model.hub.setups = bt_hub_setups(app, false)
+            app.wins[wi].model.hub.wanted = app.agent_wanted
             app.wins[wi].model.dirty = true
         }
-        if app.wins[wi].model.hub.calls != calls {
-            app.wins[wi].model.hub.calls = move calls
+        let page: bool = app.wins[wi].model.overlay == .Settings { tab: .Agents }
+        if !page {
+            // Looked at again when it is shown.
+            app.wins[wi].model.hub.setups = []
+            app.wins[wi].model.hub.groups = []
+            app.wins[wi].model.hub.port_typing = false
+        } else if stale || app.wins[wi].model.hub.setups.is_empty() {
+            if app.wins[wi].model.hub.setups.is_empty() { app.wins[wi].model.hub.port_text = "${app.agent_wanted}" }
+            app.wins[wi].model.hub.setups = bt_hub_setups(app, false)
+            app.wins[wi].model.hub.groups = bt_tool_groups(app.mcp.off.view_of())
+            app.wins[wi].model.dirty = true
+        }
+        if app.wins[wi].model.overlay is .Agent { bt_hub_follow(mut app, wi, now_ns) }
+        if !app.wins[wi].model.sidebar_open || app.wins[wi].model.side_tab != BtSideTab.Agents { continue }
+        let last: u64 = if app.agent_calls.is_empty() { 0u64 } else { app.agent_calls[app.agent_calls.len() - 1u64].id }
+        let shown: u64 = if app.wins[wi].model.hub.calls.is_empty() { 0u64 } else { app.wins[wi].model.hub.calls[0u64].id }
+        if last != shown {
+            app.wins[wi].model.hub.calls = bt_hub_calls(app)
+            app.wins[wi].model.dirty = true
+        }
+        let jobs: Vec<BtHubJob> = bt_hub_jobs(app, now_ns)
+        if app.wins[wi].model.hub.jobs != jobs {
+            app.wins[wi].model.hub.jobs = move jobs
             app.wins[wi].model.dirty = true
         }
     }
+}
+
+/// The calls for the panel, the last one first.
+priv fn bt_hub_calls(app: BtApp) -> Vec<BtHubCall> {
+    let out: Vec<BtHubCall> = []
+    for i in 0u64..app.agent_calls.len() {
+        let n: u64 = app.agent_calls.len() - 1u64 - i
+        let (tone, word) = bt_call_tone(app.agent_calls[n].said)
+        let clock: str = app.agent_calls[n].clock.clone()
+        out.push(BtHubCall {
+            id: app.agent_calls[n].id,
+            tool: app.agent_calls[n].said.tool.clone(),
+            text: app.agent_calls[n].said.text.clone(),
+            meta: match app.agent_calls[n].said.ms { .Some(ms) => "${bt_lasted(ms)} \u{00B7} $clock", .None => clock },
+            tone,
+            word: word.clone(),
+            session: app.agent_calls[n].said.session.clone(),
+        })
+    }
+    out
+}
+
+priv fn bt_job_kind(job: agent.Job) -> str { match job.kind { .Command => "Command", .FollowLog => "Log", .Sync => "Folder sync" } }
+
+priv fn bt_job_tone(job: agent.Job) -> (u8, str) {
+    match job.status {
+        .Running => (BT_TONE_BUSY, "Running"),
+        .Failed => (BT_TONE_BAD, "Failed"),
+        .Stopped => (BT_TONE_WARN, "Stopped"),
+        .Finished => match job.exit_code { .Some(code) => if code == 0i32 { (BT_TONE_OK, "Done") } else { (BT_TONE_WARN, "Exit $code") }, .None => (BT_TONE_OK, "Done") },
+    }
+}
+
+/// How long a job has taken. One that goes on is told by the second.
+priv fn bt_job_lasted(job: agent.Job, now_ns: u64) -> str {
+    let ms: u64 = agent.Job.elapsed_ms(job, now_ns / 1000000u64)
+    if agent.Job.is_running(job) && ms < 60000u64 { "${ms / 1000u64} s" } else { bt_lasted(ms) }
+}
+
+priv fn bt_hub_jobs(app: BtApp, now_ns: u64) -> Vec<BtHubJob> {
+    let out: Vec<BtHubJob> = []
+    for i in 0u64..app.mcp.jobs.len() {
+        let job: agent.Job = app.mcp.jobs[app.mcp.jobs.len() - 1u64 - i].job.clone()
+        let (tone, word) = bt_job_tone(job)
+        out.push(BtHubJob { id: job.id.clone(), kind: bt_job_kind(job), title: job.title.clone(), meta: bt_job_lasted(job, now_ns), tone, word, running: agent.Job.is_running(job) })
+    }
+    out
+}
+
+/// The tools in their groups, as the page of Settings shows them.
+priv fn bt_tool_groups(off: [str]) -> Vec<BtToolGroup> {
+    let out: Vec<BtToolGroup> = []
+    for tool in bt_mcp_tools() {
+        let name: str = bt_mcp_group(tool.name)
+        let at: u64 = out.len()
+        for g in 0u64..out.len() { if out[g].name == name { at = g } }
+        if at == out.len() { out.push(BtToolGroup { name, tools: [] }) }
+        out[at].tools.push(BtToolRow { name: tool.name.clone(), about: "${if bt_mcp_writes(tool.name) { "" } else { "Only reads. " }}${bt_first_sentence(tool.description)}", on: bt_mcp_turned_off(off, tool.name).is_empty() })
+    }
+    out
+}
+
+/// Turns the tools of `names` on or off.
+priv fn bt_tools_switch(mut app: BtApp, win_id: u64, names: Vec<str>, on: bool, now_ns: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let off: Vec<str> = []
+    for one in app.mcp.off { if !names.contains(one) { off.push(one.clone()) } }
+    if !on { for one in names { off.push(one.clone()) } }
+    if !bt_mcp_set_off(mut app, off) { bt_set_toast(mut app, win_id, "settings.toml could not be changed", now_ns) }
+}
+
+/// Opens job `id` with the end of its output.
+priv fn bt_hub_open_job(mut app: BtApp, wi: u64, id: str, now_ns: u64) {
+    let .Some(i) = bt_ajob_at(app, id) else { return }
+    let job: agent.Job = app.mcp.jobs[i].job.clone()
+    let (tone, word) = bt_job_tone(job)
+    app.wins[wi].model.hub.open = BtHubOpen {
+        job: job.id.clone(),
+        title: bt_job_kind(job),
+        meta: "${job.id}  \u{00B7}  ${bt_job_lasted(job, now_ns)}  \u{00B7}  ${job.session_id}",
+        tone,
+        word,
+        text: match job.error { .Some(why) => why.clone(), .None => job.title.clone() },
+        response: .Some(app.mcp.jobs[i].output.tail_text(49152u64, true)),
+        running: agent.Job.is_running(job),
+        seq: app.mcp.jobs[i].output.current_seq(),
+    }
+    app.wins[wi].model.overlay = .Agent
+    app.wins[wi].model.dirty = true
+}
+
+/// Keeps the job that is open up to date, at its end. One that is forgotten stays as it was.
+priv fn bt_hub_follow(mut app: BtApp, wi: u64, now_ns: u64) {
+    let id: str = app.wins[wi].model.hub.open.job.clone()
+    if id.is_empty() || !app.wins[wi].model.hub.open.running { return }
+    let .Some(i) = bt_ajob_at(app, id) else {
+        app.wins[wi].model.hub.open.running = false
+        app.wins[wi].model.dirty = true
+        return
+    }
+    let moved: bool = app.mcp.jobs[i].output.current_seq() != app.wins[wi].model.hub.open.seq
+    let meta: str = "${id}  \u{00B7}  ${bt_job_lasted(app.mcp.jobs[i].job, now_ns)}  \u{00B7}  ${app.mcp.jobs[i].job.session_id}"
+    if !moved && meta == app.wins[wi].model.hub.open.meta && agent.Job.is_running(app.mcp.jobs[i].job) { return }
+    bt_hub_open_job(mut app, wi, id, now_ns)
+    if !moved { return }
+    // What was just printed is what is looked at.
+    let m_w: f32 = app.wins[wi].model.win_w
+    let m_h: f32 = app.wins[wi].model.win_h
+    if app.wins[wi].scene.scroll_range(m_w / 2.0, m_h / 2.0) is .Some(range) {
+        let _ = app.wins[wi].scene.eph.scroll_by(ui.Id { bits: range.key }, 1000000.0, range.most, now_ns)
+    }
+}
+
+/// The keyboard in the field of the port.
+priv fn bt_port_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if !(app.wins[wi].model.overlay == .Settings { tab: .Agents }) || !app.wins[wi].model.hub.port_typing || !(ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT) { return false }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+    if mods.ctrl || mods.alt || mods.super_key { return false }
+    let text: str = app.wins[wi].model.hub.port_text.clone()
+    app.wins[wi].model.dirty = true
+    if ev.kind == ui.engine.EV_TEXT {
+        if ev.b >= 48i32 && ev.b <= 57i32 && text.len() < 5u64 { app.wins[wi].model.hub.port_text = "$text${std.text.from_scalar(ev.b.to_u32())}" }
+    } else if ev.a == ui.engine.HOST_KEY_BACKSPACE {
+        app.wins[wi].model.hub.port_text = bt_pop_utf8_scalar(text)
+    } else if ev.a == ui.engine.HOST_KEY_ENTER {
+        bt_side_do(mut app, win_id, .PortApply, mux, now_ns)
+    } else if ev.a == ui.engine.HOST_KEY_ESCAPE {
+        app.wins[wi].model.hub.port_typing = false
+        app.wins[wi].model.hub.port_text = "${app.agent_wanted}"
+    }
+    true
 }
 
 priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
@@ -125,15 +267,90 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
             bt_set_toast(mut app, win_id, "Copied Bearer token", now_ns)
         }
         .Client(i) => app.wins[wi].model.hub_client = i,
+        .OpenCall(id) => {
+            for one in app.agent_calls {
+                if one.id != id { continue }
+                let (tone, word) = bt_call_tone(one.said)
+                let meta: str = "${one.day} ${one.clock}"
+                if one.said.ms is .Some(ms) { meta.push("  \u{00B7}  ${bt_lasted(ms)}") }
+                if !one.said.session.is_empty() { meta.push("  \u{00B7}  ${one.said.session}") }
+                let response: Option<str> = match one.said.response { .Some(text) => .Some(bt_pretty(text, false) ?? text.clone()), .None => .None }
+                app.wins[wi].model.hub.open = BtHubOpen { call: id, title: one.said.tool.clone(), meta, tone, word: word.clone(), text: one.said.text.clone(), request: one.said.request.clone(), response }
+                app.wins[wi].model.overlay = .Agent
+                break
+            }
+        }
+        .OpenJob(i) => if i < app.wins[wi].model.hub.jobs.len() {
+            let id: str = app.wins[wi].model.hub.jobs[i].id.clone()
+            bt_hub_open_job(mut app, wi, id, now_ns)
+        },
+        .StopJob(i) => if i < app.wins[wi].model.hub.jobs.len() && bt_ajob_at(app, app.wins[wi].model.hub.jobs[i].id) is .Some(j) { bt_ajob_stop(mut app, j) },
+        .StopOpen => if bt_ajob_at(app, app.wins[wi].model.hub.open.job) is .Some(j) { bt_ajob_stop(mut app, j) },
+        .CopyPart(part) => {
+            let text: str = (if part == 0u8 { app.wins[wi].model.hub.open.request.clone() } else { app.wins[wi].model.hub.open.response.clone() }) ?? ""
+            let _ = app.wins[wi].sh.clipboard_write(text)
+            bt_set_toast(mut app, win_id, "Copied", now_ns)
+        }
+        .Issues => {
+            app.wins[wi].model.hub.issues = !app.wins[wi].model.hub.issues
+            app.wins[wi].model.side_scroll = 0u64
+        }
+        .ClearCalls => {
+            app.agent_calls = []
+            app.wins[wi].model.side_scroll = 0u64
+        }
+        .AgentPage => bt_handle_msg(mut app, win_id, BtMsg.SettingsTab(.Agents), mux, now_ns),
+        .CopyUrl => {
+            let _ = app.wins[wi].sh.clipboard_write("http://127.0.0.1:${app.wins[wi].model.hub.port}/mcp")
+            bt_set_toast(mut app, win_id, "Copied the MCP address", now_ns)
+        }
+        .Enable => {
+            let on: bool = !app.agent_on
+            if !bt_mcp_keep("agent_enabled", if on { "true" } else { "false" }) {
+                bt_set_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
+                return
+            }
+            app.agent_on = on
+            if on { bt_agent_begin(mut app) } else { bt_agent_stop(mut app) }
+            app.side_stale = true
+        }
+        .PortType => app.wins[wi].model.hub.port_typing = true,
+        .PortApply => {
+            let .Some(port) = bt_port_of(app.wins[wi].model.hub.port_text) else { return }
+            app.wins[wi].model.hub.port_typing = false
+            if port == app.agent_wanted { return }
+            if !bt_mcp_keep("agent_port", "$port") {
+                bt_set_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
+                return
+            }
+            app.agent_wanted = port
+            app.side_stale = true
+            if app.agent_on {
+                bt_agent_stop(mut app)
+                bt_agent_begin(mut app)
+            }
+        }
+        .GroupOpen(g) => app.wins[wi].model.hub.group_open = if app.wins[wi].model.hub.group_open == .Some(g) { .None } else { .Some(g) },
+        .GroupSwitch(g) => if g < app.wins[wi].model.hub.groups.len() {
+            let on: bool = bt_group_on(app.wins[wi].model.hub.groups[g]) == 0u64
+            let names: Vec<str> = []
+            for tool in app.wins[wi].model.hub.groups[g].tools { names.push(tool.name.clone()) }
+            bt_tools_switch(mut app, win_id, names, on, now_ns)
+        },
+        .ToolSwitch(g, t) => if g < app.wins[wi].model.hub.groups.len() && t < app.wins[wi].model.hub.groups[g].tools.len() {
+            let name: str = app.wins[wi].model.hub.groups[g].tools[t].name.clone()
+            let on: bool = !app.wins[wi].model.hub.groups[g].tools[t].on
+            bt_tools_switch(mut app, win_id, [name], on, now_ns)
+        },
         .CopySetup => {
             let i: u64 = std.num.min(app.wins[wi].model.hub_client, BT_CLIENTS.len() - 1u64)
-            if i >= 2u64 && app.mcp_servers.is_empty() {
-                bt_set_toast(mut app, win_id, "Let agents in first, to have an address", now_ns)
+            if (i == 1u64 || i == 3u64) && app.mcp_servers.is_empty() {
+                bt_set_toast(mut app, win_id, "Enable the server first, to have an address", now_ns)
                 return
             }
             let setups: Vec<str> = bt_hub_setups(app, true)
             let _ = app.wins[wi].sh.clipboard_write(setups[i])
-            bt_set_toast(mut app, win_id, "Copied ${BT_CLIENTS[i]} MCP config", now_ns)
+            bt_set_toast(mut app, win_id, "Copied the ${BT_CLIENTS[i]} config", now_ns)
         }
     }
 }

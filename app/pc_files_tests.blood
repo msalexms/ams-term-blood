@@ -1,0 +1,18 @@
+namespace amsterm
+
+test "paths of this computer in the panel" {
+    for (native, panel) in [("C:\\Users\\me", "/C:/Users/me"), ("C:\\", "/C:"), ("c:/a/", "/c:/a"), ("/c/src", "/c:/src"), ("/d", "/d:"), ("/etc", "/etc")] {
+        assert bt_pc_path(native, true) == panel
+    }
+    assert bt_pc_path("/c/src", false) == "/c/src"
+    assert bt_pc_native("/C:/My Docs/a.txt", true) == "C:\\My Docs\\a.txt" && bt_pc_native("/D:", true) == "D:\\" && bt_pc_native("/", true) == "/"
+    assert bt_pc_native("/home/me", false) == "/home/me"
+}
+
+test "going to a folder in each shell" {
+    assert bt_pc_cd_line("C:\\Windows\\System32\\cmd.exe", "/C:/My Docs", true) == "cd /d \"C:\\My Docs\""
+    assert bt_pc_cd_line("cmd.exe", "/D:", true) == "cd /d D:\\"
+    assert bt_pc_cd_line("pwsh.exe", "/C:/it's", true) == " cd 'C:\\it''s'"
+    assert bt_pc_cd_line("C:\\Program Files\\Git\\bin\\bash.exe", "/C:/src", true) == " cd 'C:/src'"
+    assert bt_pc_cd_line("/bin/bash", "/srv/a", false) == " cd '/srv/a'"
+}

@@ -1,0 +1,43 @@
+namespace amsterm
+
+test "the calls of agents: how they went and how long they took" {
+    let fine = BtAgentSaid { tool: "a", session: "", text: "", ok: true }
+    assert bt_call_tone(fine) == (BT_TONE_OK, "OK")
+    assert bt_call_tone(BtAgentSaid { failed: true, ..fine.clone() }) == (BT_TONE_WARN, "Error")
+    assert bt_call_tone(BtAgentSaid { ok: false, ..fine.clone() }) == (BT_TONE_BAD, "Blocked")
+    assert bt_lasted(850u64) == "850 ms" && bt_lasted(2549u64) == "2.5 s" && bt_lasted(187000u64) == "3m 07s"
+}
+
+test "the request of a call is laid out without its secrets" {
+    let made: str = bt_pretty("{\"host\":\"a\",\"Password\":\"x1y2\",\"deep\":[{\"api_token\":5},[],{}],\"key_path\":\"k\",\"secret\":null}", true) ?? ""
+    assert made == "{\n  \"host\": \"a\",\n  \"Password\": \"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\",\n  \"deep\": [\n    {\n      \"api_token\": \"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\"\n    },\n    [],\n    {}\n  ],\n  \"key_path\": \"k\",\n  \"secret\": null\n}"
+    assert bt_pretty("{}", true) == .Some("{}")
+    assert bt_pretty("[1, true]", false) == .Some("[\n  1,\n  true\n]")
+    assert bt_pretty("plain words", false).is_none() && bt_pretty("12", false).is_none() && bt_pretty("{\"a\":", false).is_none()
+    // Too deep to look into: what is there is not shown rather than shown with a secret.
+    let deep: str = "\"password\""
+    for _ in 0u64..80u64 { deep = "[$deep]" }
+    assert !(bt_pretty(deep, true) ?? "").contains("password")
+}
+
+test "a long answer is cut at a whole letter" {
+    let long: str = "a"
+    while long.len() <= BT_AGENT_DETAIL { long.push("\u{00F1}\u{00F1}\u{00F1}\u{00F1}\u{00F1}\u{00F1}\u{00F1}\u{00F1}") }
+    let cut: str = bt_cut_detail(long)
+    assert cut.contains("more bytes not kept") && cut.len() < BT_AGENT_DETAIL + 60u64 && bt_cut_detail("short") == "short"
+}
+
+test "the AI Hub finds calls and those that went wrong" {
+    let one = BtHubCall { id: 1u64, tool: "run_command", text: "uname -a", meta: "", tone: BT_TONE_OK, word: "OK", session: "t4" }
+    let calls: Vec<BtHubCall> = [one.clone(), BtHubCall { id: 2u64, tool: "sftp_list", tone: BT_TONE_WARN, ..one.clone() }]
+    assert bt_hub_seen(calls.view_of(), "", false) == [0u64, 1u64]
+    assert bt_hub_seen(calls.view_of(), "", true) == [1u64]
+    assert bt_hub_seen(calls.view_of(), " RUN_", false) == [0u64]
+    assert bt_hub_seen(calls.view_of(), "t4", false).len() == 2u64
+}
+
+test "the switch of a tool has its first sentence" {
+    assert bt_first_sentence("Reads it. And more.") == "Reads it."
+    assert bt_first_sentence("One of: a, b") == "One of"
+    assert bt_first_sentence("Reads settings.toml again and more") == "Reads settings.toml again and more"
+}

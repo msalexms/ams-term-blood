@@ -28,3 +28,13 @@ test "the copy of a server's file is not kept" {
     assert bt_server_copy("/home/ana/.cache/ams-term-blood/remote/1735091/end of a.log")
     assert !bt_server_copy("/home/ana/remote/1735091/a.txt") && !bt_server_copy("a.txt")
 }
+
+test "going back to the folder of a server" {
+    assert bt_back_line("/var/it's") == .Some(" cd '/var/it'\\''s'") && bt_back_line("~/my app") == .Some(" cd ~/'my app'")
+    assert bt_back_line("~").is_none() && bt_back_line("~/").is_none() && bt_back_line("").is_none() && bt_back_line("C:\\Users").is_none()
+}
+
+test "a distribution starts in a folder" {
+    assert std.text.join(bt_wsl_args_in(["-d", "Debian"], "/srv"), " ") == "--cd /srv -d Debian"
+    assert std.text.join(bt_wsl_args_in(["--cd", "/a", "-d", "x", "-e", "sh", "--cd", "/b"], "~/s"), " ") == "--cd ~/s -d x -e sh --cd /b"
+}

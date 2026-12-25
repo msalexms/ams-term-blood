@@ -560,7 +560,7 @@ priv fn dm_compute_cursor_ime(
             DmImeSnap {
                 active: true,
                 x: pane.metrics.pad_x + col.to_f32() * step_cw,
-                y: top_inset + pane.metrics.pad_y + row.to_f32() * pane.metrics.cell_h,
+                y: top_inset + pane.metrics.pad_y + bt_row_line(pane, row) * pane.metrics.cell_h,
                 w: step_cw,
                 h: pane.metrics.cell_h,
             }
@@ -1733,7 +1733,7 @@ priv struct BtWin {
     native: u64 = 0u64,
     /// Whether its title bar was asked for, and what was told of ours: its height and the part that moves it.
     bare_asked: bool = false,
-    bare_told: Option<(i32, i32, i32)> = .None,
+    bare_told: Option<(i32, (i32, i32), (i32, i32))> = .None,
     bound_font_family: str,
     bound_font_features: str = "",
     bound_font_features_raw: str = "",
@@ -1888,6 +1888,8 @@ priv struct BtApp {
     mice: Vec<clicks.Clicks> = [],
     /// A copy of a server's file to open with its own program.
     open_outside: str = "",
+    /// Where the terminal that is about to open was the last time, on its server or distribution.
+    back_to: str = "",
     /// Paths clicked in a terminal, to open in the editor.
     wanted: Vec<BtWantedPath> = [],
     /// When the backdrop moves next.
@@ -1902,15 +1904,19 @@ priv struct BtApp {
     pick_dir: str = "",
     /// Its rows after the header and the parent folder.
     pick_names: Vec<str> = [],
-    /// The chosen agent access, its listener (at most one) and token.
+    /// Whether agents have a server, the port the user prefers for it, what they may do, the listener of
+    /// the programs of this computer (at most one) and its token.
+    agent_on: bool = false,
+    agent_wanted: u16 = 7878u16,
     agent_mode: u8 = 0u8,
     agent_servers: Vec<agent.Server> = [],
     agent_token: str = "",
     /// Requests of agents answered in a later turn.
     agent_execs: Vec<BtAgentExec> = [],
     agent_waits: Vec<BtAgentWait> = [],
-    /// The last calls of agents, oldest first.
+    /// The last calls of agents, oldest first, and how many there have been.
     agent_calls: Vec<BtAgentCall> = [],
+    agent_count: u64 = 0u64,
     /// The snippets or what agents may do changed, or there is a new window: the panels are behind.
     side_stale: bool = true,
     /// The MCP server over HTTP (at most one) and what it is doing.
@@ -2958,7 +2964,7 @@ priv fn bt_dispatch_pane_actions(
         let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
         let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
         let is_remote: bool = app.wins[wi].model.panes[pi].is_remote
-        let far: bool = if app.wins[wi].model.panes[pi].launch is .Some(shell) { bt_files_of(shell).is_some() } else { false }
+        let far: bool = if app.wins[wi].model.panes[pi].launch is .Some(shell) { bt_far_files(shell).is_some() } else { false }
         match move act {
             .SendBytes(bytes) => {
                 bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
@@ -3023,7 +3029,7 @@ priv fn bt_dispatch_pane_actions(
                 dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf)
             }
             .TitleChanged(raw_title) => {
-                if far && bt_remote_cwd(raw_title) is .Some(dir) { app.wins[wi].model.panes[pi].far_cwd = dir }
+                if far && bt_remote_cwd(raw_title) is .Some(dir) { bt_far_at(mut app, wi, pi, dir, mux) }
                 let next_title: str = bt_tab_title(dm_sanitize_title(raw_title))
                 if next_title != app.wins[wi].model.panes[pi].title {
                     app.wins[wi].model.panes[pi].title = move next_title
@@ -3032,7 +3038,7 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .CwdChanged(raw_cwd) => {
-                if far && bt_remote_cwd(raw_cwd) is .Some(dir) { app.wins[wi].model.panes[pi].far_cwd = dir }
+                if far && bt_remote_cwd(raw_cwd) is .Some(dir) { bt_far_at(mut app, wi, pi, dir, mux) }
                 if bt_decode_osc7_cwd(raw_cwd, is_windows, app.local_host) is .Some(dir) {
                     if dir != app.wins[wi].model.panes[pi].cwd {
                         app.wins[wi].model.panes[pi].cwd = dir.clone()
@@ -3089,6 +3095,10 @@ priv fn bt_spawn_pane(
     } else {
         bt_local_mode(app.shells.view_of(), shell, cmd)
     }
+    let back_to: str = std.mem.replace(mut app.back_to, "")
+    if !back_to.is_empty() && shell is .Some(at) { if bt_program_stem(app.shells[at].program) == "wsl" {
+        mode = DmMode.Shell { program: app.shells[at].program.clone(), args: bt_wsl_args_in(app.shells[at].args.view_of(), back_to) }
+    } }
     let login_shell: bool = !app.is_demo && std.os.target_os() == 1u8
     let enable_si: bool = app.cfg.shell_integration && !app.is_demo
     state.term.feed_str(cfg_cursor_code(app.cfg.cursor_style))
@@ -3186,6 +3196,7 @@ priv fn bt_spawn_pane(
         is_remote: false,
         notif_buf: Vec.new<DmNotifPending>(),
         a11y_tracker: DmA11yTracker {},
+        back_to,
     })
     // What is typed is for the new terminal.
     app.wins[wi].model.typing = .Nowhere
@@ -3208,10 +3219,10 @@ priv fn bt_open_window(
 ) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let (theme, _, is_dark) = bt_resolve_active_theme(app.cfg, app.theme_override)
     let top_inset: f32 = if is_quick { 0.0 } else { dm_top_inset_pt(app.platform, app.is_headless) }
-    let init_bar_h: f32 = if is_quick { 0.0 } else { BT_TABBAR_H_PT + (if app.cfg.dock == .Floating { BT_FLOAT_H_PT } else { 0.0 }) }
+    let init_bar_h: f32 = if is_quick { 0.0 } else { bt_tab_bar_height(app.cfg) + (if app.cfg.dock == .Floating { bt_float_strip(app.cfg) } else { 0.0 }) }
     let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
     let sidebar_open: bool = !is_quick && !app.is_headless && app.cfg.sidebar
-    let side_w: f32 = (if sidebar_open { app.cfg.sidebar_width } else { 0.0 }) + if app.cfg.dock == .Rail && !is_quick && !app.is_headless { BT_RAIL_W_PT } else { 0.0 }
+    let side_w: f32 = (if sidebar_open { app.cfg.sidebar_width } else { 0.0 }) + if app.cfg.dock == .Rail && !is_quick && !app.is_headless { BT_RAIL_W_PT * bt_dock_k(app.cfg) } else { 0.0 }
     if !is_quick {
         // What the cards take: the gaps around them and their edges.
         let gap: f32 = bt_gap_of(app.cfg)
@@ -4287,6 +4298,20 @@ priv fn bt_split_with(
     true
 }
 
+/// The shell of a server says that it is in `dir`. The first time it is taken where it was.
+priv fn bt_far_at(mut app: BtApp, wi: u64, pi: u64, dir: str, mux: view BtMux) needs { pty.PtySys, sftp.WinPipeSys, std.os.Libc, ui.WindowHost, std.Log } {
+    app.wins[wi].model.panes[pi].far_cwd = dir.clone()
+    let back: str = std.mem.replace(mut app.wins[wi].model.panes[pi].back_to, "")
+    if back.is_empty() || back == dir { return }
+    // A distribution started there already.
+    if app.wins[wi].model.panes[pi].program == "wsl" { return }
+    let .Some(line) = bt_back_line(back) else { return }
+    let payload: std.bytes.Bytes = std.bytes.Bytes.new()
+    payload.push_str("$line\r")
+    let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+    bt_send_pty_bytes(mut app, mux_id, move payload, mux)
+}
+
 /// Opens the tabs of the last time. False when there was none.
 priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if !app.cfg.restore_tabs { return false }
@@ -4302,7 +4327,7 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         let idx: Option<u64> = bt_saved_shell(mut app, win_id, shell, cwd)
         // A file or a session that was deleted, or a shell that was uninstalled.
         if idx is .None && !shell.is_empty() { continue }
-        if !bt_open_tab_in(mut app, win_id, idx, if shell == "edit" { "" } else { bt_real_folder(cwd) }, mux, now_ns) { continue }
+        if !bt_open_tab_in(mut app, win_id, idx, bt_saved_start(mut app, shell, idx, cwd), mux, now_ns) { continue }
         opened += 1u64
         if tab.front { front = opened }
         bt_restore_splits(mut app, win_id, tab.nodes.view_of(), 0u64, mux, now_ns)
@@ -4313,6 +4338,7 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         if tab.focus < panes.len() { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panes[tab.focus]) }
     }
     bt_restored(mut app, win_id, mux, now_ns)
+    bt_restore_far(mut app, win_id, text)
     if opened == 0u64 { return false }
     // The window came with a terminal of its own.
     bt_close_tab_force(mut app, win_id, 0u64, mux, now_ns)
@@ -4333,7 +4359,7 @@ priv fn bt_restore_splits(mut app: BtApp, win_id: u64, nodes: [BtSavedNode], at:
     let there: Option<PaneId> = .None
     if lead is .Pane { shell, cwd } {
         let idx: Option<u64> = bt_saved_shell(mut app, win_id, shell, cwd)
-        if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, if shell == "edit" { "" } else { bt_real_folder(cwd) }, mux, now_ns) {
+        if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, bt_saved_start(mut app, shell, idx, cwd), mux, now_ns) {
             let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
             there = ly_active_pane(app.wins[w].model.ws)
             let _ = ly_resize_split(mut app.wins[w].model.ws, ly_last_split(app.wins[w].model.ws), parts.to_f32() / 1000.0)
@@ -4917,6 +4943,7 @@ priv fn bt_handle_msg(
         }
         .FormPress(n) => bt_form_press(mut app, win_id, n, mux, now_ns),
         .FormCancel => bt_form_cancel(mut app, win_id),
+        .MenuStar(n) => bt_menu_star(mut app, win_id, n, mux, now_ns),
         .MenuPick(n) => bt_menu_pick(mut app, win_id, n, mux, now_ns),
         .MenuClose => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_hide(mut app.wins[wi].model) },
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
@@ -4929,6 +4956,9 @@ priv fn bt_handle_msg(
         .TabTwin(i) => bt_tab_twin(mut app, win_id, i, mux, now_ns),
         .TabPath(i) => bt_tab_path(mut app, win_id, i, now_ns),
         .TabServer(i) => bt_tab_server(mut app, win_id, i, mux, now_ns),
+        .AgentMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, bt_agent_menu(app.agent_mode))
+        },
         .SizeMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let rows: Vec<BtMenuRow> = bt_size_menu(app.wins[wi].model.palette_entries.view_of())
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
@@ -5009,6 +5039,16 @@ priv fn bt_handle_msg(
                 bt_persist_field(mut app, win_id, "line_height", bt_fmt_f32_toml(next), false, now_ns)
                 bt_apply_config_all(mut app, mux, now_ns, true)
             }
+        }
+        .StepDockSize(dir) => {
+            app.cfg.dock_scale = bt_bar_step(app.cfg.dock_scale, dir)
+            bt_persist_field(mut app, win_id, "dock_scale", bt_fmt_f32_toml(app.cfg.dock_scale), false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .StepBarSize(dir) => {
+            app.cfg.top_bar_scale = bt_bar_step(app.cfg.top_bar_scale, dir)
+            bt_persist_field(mut app, win_id, "top_bar_scale", bt_fmt_f32_toml(app.cfg.top_bar_scale), false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .StepCellWidth(dir) => {
             let next: f32 = bt_round_2(ch_clamp_f32(app.cfg.cell_width + dir.to_f32() * 0.05, 0.7, 1.8))
@@ -5110,6 +5150,16 @@ priv fn bt_handle_msg(
         .ToggleSuggestTab => {
             app.cfg.suggest_with_tab = !app.cfg.suggest_with_tab
             bt_persist_field(mut app, win_id, "suggest_with_tab", if app.cfg.suggest_with_tab { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .CommandSpacing(one) => {
+            app.cfg.command_spacing = one
+            bt_persist_field(mut app, win_id, "command_spacing", cfg_spacing_str(one), true, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleOutputColour => {
+            app.cfg.highlight_output = !app.cfg.highlight_output
+            bt_persist_field(mut app, win_id, "highlight_output", if app.cfg.highlight_output { "true" } else { "false" }, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .ClearHistory => bt_history_clear(mut app, win_id, now_ns),
@@ -5536,12 +5586,15 @@ priv fn bt_translate_pane_ev(
     }
     let metrics: ui.terminal.CellMetrics = win.model.panes[pi].state.metrics
     let term_size: vt.GridSize = win.model.panes[pi].state.term.size()
+    // The space around commands isn't there for the terminal.
+    let mouse: bool = ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+    let b: i32 = if mouse { (bt_y_without_space(win.model.panes[pi].state, ev.b.to_f32() / 16.0) * 16.0).to_i32() } else { ev.b }
     ui.terminal.translate_host_event(
-        ev,
+        ui.engine.HostEvent { b, ..ev },
         metrics,
         term_size,
         local_x,
-        local_y,
+        bt_y_without_space(win.model.panes[pi].state, local_y),
         ctx,
         ime_text,
         mut win.tracker,
@@ -5615,6 +5668,7 @@ priv fn bt_handle_overlay_event(
         return
     }
     if bt_shortcuts_event(mut app, win_id, wi, ev, now_ns) { return }
+    if bt_port_typed(mut app, win_id, wi, ev, mux, now_ns) { return }
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
         match km_match_event_full(app.keymap, ev, app.platform) {
             .Matched(action) => {
@@ -5742,6 +5796,8 @@ priv fn bt_handle_overlay_event(
                 .Cancel => bt_handle_msg(mut app, win_id, BtMsg.FormCancel, mux, now_ns),
                 .Press(n) => bt_handle_msg(mut app, win_id, BtMsg.FormPress(n), mux, now_ns),
             }
+        } else if app.wins[wi].model.overlay is BtOverlay.Agent {
+            if ev.a == ui.engine.HOST_KEY_ESCAPE || ev.a == ui.engine.HOST_KEY_ENTER { bt_handle_msg(mut app, win_id, BtMsg.CloseOverlay, mux, now_ns) }
         } else if app.wins[wi].model.overlay is BtOverlay.Settings { .. } {
             if ev.a == ui.engine.HOST_KEY_ESCAPE {
                 app.wins[wi].model.overlay = BtOverlay.None
@@ -6341,7 +6397,7 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
                         next_ime = DmImeSnap {
                             active: true,
                             x: rect.x + win.model.panes[pi].state.metrics.pad_x + col.to_f32() * step_cw,
-                            y: rect.y + win.model.panes[pi].state.metrics.pad_y + row.to_f32() * ch,
+                            y: rect.y + win.model.panes[pi].state.metrics.pad_y + bt_row_line(win.model.panes[pi].state, row) * ch,
                             w: step_cw,
                             h: ch,
                         }
@@ -6376,7 +6432,9 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
 priv fn bt_win_step_host(mut win: BtWin) -> ui.engine.FrameKind needs { ui.WindowHost } {
     win.scene.invalidate()
     let theirs: Vec<BtTheirCaret> = bt_carets_hide(mut win.model.panes)
+    bt_looks_swap(mut win.model.panes)
     let kind: ui.engine.FrameKind = win.scene.step_host_with(win.model, mut win.sh, bt_draw_window)
+    bt_looks_swap(mut win.model.panes)
     bt_carets_back(mut win.model.panes, theirs)
     kind
 }
@@ -6401,6 +6459,7 @@ priv fn bt_step_present_window(
             if win.model.panes[i].state.has_pending_media_sync() {
                 win.model.panes[i].state.sync_gpu_media(mut win.sh)
             }
+            bt_look_tick(mut win.model.panes[i], win.model.cfg)
             bt_caret_tick(mut win.model.panes[i], win.model.cfg.cursor_smooth, win.model.cfg.cursor_blink, now_ns)
             if win.model.panes[i].state.dirty {
                 any_pane_dirty = true
@@ -6582,7 +6641,7 @@ priv fn bt_apply_mux_events(
                     if app.wins[wi].model.panes[pi].program == "ssh" {
                         app.wins[wi].model.panes[pi].last_words = bt_last_words(app.wins[wi].model.panes[pi].last_words, bytes.view_of())
                     }
-                    if app.agent_mode != 0u8 {
+                    if !app.agent_servers.is_empty() {
                         let _ = app.wins[wi].model.panes[pi].output.push(bytes.view_of())
                     }
                     bt_record(mut app, win_id, mux_id, bytes.view_of(), now_ns)
@@ -7187,7 +7246,11 @@ priv fn bt_run_app_inner(
     }
     bt_sync_hotkey(mut app, mux, now0)
     if !app.is_headless {
+        let wanted: (bool, u16) = bt_agent_wanted()
+        app.agent_on = wanted.0
+        app.agent_wanted = wanted.1
         bt_agent_set(mut app, bt_agent_load())
+        if app.agent_on { bt_agent_begin(mut app) }
         bt_editor_sync_reset()
         if move clicks.open() is .Some(mice) { app.mice.push(move mice) }
     }

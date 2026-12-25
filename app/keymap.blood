@@ -856,7 +856,7 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Move Tab Left", "Tabs", .MoveTabLeft, "", "")
     km_push_palette_cmd(mut out, is_mac, "Move Tab Right", "Tabs", .MoveTabRight, "", "")
     km_push_palette_cmd(mut out, is_mac, "Duplicate Tab", "Tabs", .DuplicateTab, "", "Ctrl+Shift+T")
-    km_push_palette_cmd(mut out, is_mac, "Files of This Server", "SSH", .FilesHere, "", "F8")
+    km_push_palette_cmd(mut out, is_mac, "Files of This Terminal", "SSH", .FilesHere, "", "F8")
     km_push_palette_cmd(mut out, is_mac, "Move the Buttons: Rail, Tab Bar, Floating, Hidden", "View", .CycleDock, "", "Ctrl+Shift+J")
     km_push_palette_cmd(mut out, is_mac, "Home", "View", .Home, "", "Ctrl+Shift+H")
     km_push_palette_cmd(mut out, is_mac, "Close Other Tabs", "Tabs", .CloseOtherTabs, "", "")

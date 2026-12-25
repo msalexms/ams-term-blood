@@ -195,6 +195,10 @@ priv fn bt_menu_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = x
         app.wins[wi].pointer_y = y
+        if ev.kind == ui.engine.EV_DOWN {
+            let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+            app.wins[wi].model.press_ctrl = mods.ctrl || mods.super_key
+        }
         let _ = bt_scene_input(mut app.wins[wi], ev, x, y)
         app.wins[wi].model.dirty = true
         bt_drain_win_msgs(mut app, win_id, mux, now_ns)
@@ -222,6 +226,18 @@ priv fn bt_menu_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
         return true
     }
     ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
+}
+
+/// The star of row `n` of the menu of folders, which stays open.
+priv fn bt_menu_star(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let (star, x, y) = match app.wins[wi].model.menu {
+        .Some(menu) => if n < menu.rows.len() { (menu.rows[n].star.clone(), menu.x, menu.y) } else { return },
+        .None => return,
+    }
+    if star is .Some(one) { bt_handle_msg(mut app, win_id, one.1, mux, now_ns) }
+    if app.browsers.is_empty() { return }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { bt_menu_show(mut app.wins[w].model, x, y, bt_places_menu(app.browsers[0u64])) }
 }
 
 /// Row `n` of the open menu, which goes away.

@@ -80,6 +80,9 @@ pub enum BtFileAct {
     GoTo,
     Star,
     StarThis,
+    /// The star of a bookmark, or of a folder visited lately.
+    StarPlace(u64),
+    StarRecent(u64),
     Home,
     Place(u64),
     Recent(u64),

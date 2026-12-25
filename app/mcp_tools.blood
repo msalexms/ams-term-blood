@@ -71,6 +71,8 @@ priv struct BtMcpCall {
     /// Those of the first actions. The next one is being done if `busy`.
     results: Vec<BtMcpResult>,
     job: BtMcpJob,
+    /// When the current one was begun.
+    since_ns: u64 = 0u64,
     busy: bool = false,
     /// When its client left, or 0.
     left_ns: u64 = 0u64,
@@ -124,6 +126,13 @@ priv fn bt_mcp_need_now() -> bool needs { std.sys.Env, std.sys.Fs } {
     try { bt_mcp_needs(std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))?) } catch { _ => true }
 }
 
+/// Writes `key` in `settings.toml`, which the Rust program reads too.
+priv fn bt_mcp_keep(key: str, value: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let file: str = bt_under(bt_config_folder(), "settings.toml")
+    let text: str = try { if std.sys.Fs.exists(file)? { std.sys.Fs.read_text(file)? } else { "" } } catch { _ => return false }
+    match bt_mcp_with_value(text, key, value) { .Some(made) => bt_keep_private(file, made), .None => false }
+}
+
 /// Writes there whether it is asked for.
 priv fn bt_mcp_keep_need(on: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let file: str = bt_under(bt_config_folder(), "settings.toml")
@@ -135,7 +144,7 @@ priv fn bt_mcp_keep_need(on: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.
 /// only noted.
 priv fn bt_mcp_begin(mut app: BtApp, now_ns: u64) needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
     let .Some(fresh) = bt_agent_token() else {
-        bt_agent_log(mut app, bt_agent_says("MCP", "", "no random source for the token", false), now_ns)
+        bt_agent_log(mut app, bt_agent_says("MCP", "", "no random source for the token", false))
         return
     }
     let found: (u16, str) = bt_mcp_identity(bt_under(bt_config_folder(), "settings.toml"), bt_under(bt_own_dir(), "mcp-token"), fresh[0u64..32u64].clone())
@@ -149,9 +158,9 @@ priv fn bt_mcp_begin(mut app: BtApp, now_ns: u64) needs { std.sys.Net, std.sys.F
         app.mcp_servers.push(move server)
         let started: str = std.time.format_rfc3339(std.sys.Clock.wall())
         if !bt_keep_private(bt_under(bt_own_dir(), "mcp.json"), agent.runtime_json(config, std.sys.Process.pid().to_u64(), started)) {
-            bt_agent_log(mut app, bt_agent_says("MCP", "", "its address could not be written", false), now_ns)
+            bt_agent_log(mut app, bt_agent_says("MCP", "", "its address could not be written", false))
         }
-    } catch { _ => bt_agent_log(mut app, bt_agent_says("MCP", "", "its port could not be opened", false), now_ns) }
+    } catch { _ => bt_agent_log(mut app, bt_agent_says("MCP", "", "its port could not be opened", false)) }
 }
 
 /// Stops listening. What was being done ends in the next `bt_mcp_turn`.
@@ -442,42 +451,108 @@ priv fn bt_mcp_saved_now() -> BtMcpResult needs { std.sys.Env, std.sys.Fs, std.s
     bt_mcp_saved(text, std.time.format_rfc3339(std.sys.Clock.wall()))
 }
 
-/// Starts an action, with the access there is now, and notes it for the AI Hub.
+/// Starts an action, with the access there is now.
 priv fn bt_mcp_start_act(mut app: BtApp, act: BtMcpAct, calls: [BtMcpCall], mux: view BtMux, now_ns: u64) -> BtMcpStart needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     match act {
         .Read { uri } => {
             let denied: str = bt_mcp_denied(app.agent_mode, false)
             if denied.is_empty() { denied = bt_mcp_turned_off(app.mcp.off.view_of(), bt_mcp_read_tool(uri)) }
-            bt_agent_log(mut app, bt_agent_says("read_resource", "", bt_mcp_short(uri, 80u64), denied.is_empty()), now_ns)
-            .Done { result: if denied.is_empty() { bt_mcp_resource(app, uri) } else { bt_mcp_failed(denied) } }
+            .Done { result: if denied.is_empty() { bt_mcp_resource(app, uri) } else { BtMcpResult { ok: false, text: denied, denied: true } } }
         }
         .Tool { name, arguments } => {
             let denied: str = bt_mcp_denied(app.agent_mode, bt_mcp_writes(name))
             if denied.is_empty() { denied = bt_mcp_turned_off(app.mcp.off.view_of(), name) }
-            if !denied.is_empty() {
-                bt_agent_log(mut app, bt_agent_says(name, bt_mcp_short(bt_mcp_str(bt_mcp_json(arguments) ?? std.json.object().finish(), "session_id") ?? "", 24u64), denied, false), now_ns)
-                return .Done { result: bt_mcp_failed(denied) }
-            }
+            if !denied.is_empty() { return .Done { result: BtMcpResult { ok: false, text: denied, denied: true } } }
             let nothing: std.json.Value = std.json.object().finish()
             let args: std.json.Value = bt_mcp_json(arguments) ?? nothing
-            let started: BtMcpStart = try { bt_mcp_run(mut app, name, args, calls, mux, now_ns)? } catch {
+            try { bt_mcp_run(mut app, name, args, calls, mux, now_ns)? } catch {
                 BtMcpWrong { message } => .Done { result: bt_mcp_failed(message) },
             }
-            if !(started is .Later) { bt_agent_log(mut app, bt_mcp_note(name, args), now_ns) }
-            started
         }
     }
 }
 
-/// A line for the AI Hub. Typed text, contents and passwords are not in it.
-priv fn bt_mcp_note(name: str, args: std.json.Value) -> BtAgentSaid {
-    let id: str = bt_mcp_short(bt_mcp_str(args, "session_id") ?? "", 24u64)
-    let more: str = if name == "send_input" {
-        "${(bt_mcp_str(args, "text") ?? "").len()} bytes"
+/// Notes an action that ended for the AI Hub, with what it was asked and what it said.
+priv fn bt_mcp_log(mut app: BtApp, act: BtMcpAct, result: BtMcpResult, ms: Option<u64>) needs { std.sys.Clock } {
+    let said: BtAgentSaid = match act {
+        .Read { uri } => bt_agent_says("read_resource", "", bt_mcp_short(uri, 80u64), true),
+        .Tool { name, arguments } => {
+            let nothing: std.json.Value = std.json.object().finish()
+            let args: std.json.Value = bt_mcp_json(arguments) ?? nothing
+            BtAgentSaid { request: .Some(bt_cut_detail(if arguments.trim().is_empty() { "{}" } else { bt_pretty(arguments, true) ?? "{}" })), ..bt_mcp_note(name, args, if result.ok { result.text } else { "" }) }
+        }
+    }
+    said.ok = !result.denied
+    said.failed = !result.ok && !result.denied
+    if result.denied { said.text = result.text.clone() } else if !result.ok { said.text = "failed: ${bt_mcp_short(result.text, 160u64)}" }
+    said.response = .Some(bt_cut_detail(result.text))
+    if !result.denied { said.ms = ms }
+    bt_agent_log(mut app, said)
+}
+
+/// A line for the AI Hub on tool `name`, that gave `text`. Typed text, contents and passwords are not in it.
+priv fn bt_mcp_note(name: str, args: std.json.Value, text: str) -> BtAgentSaid {
+    let nothing: std.json.Value = std.json.object().finish()
+    let gave: std.json.Value = if text.is_empty() { nothing } else { bt_mcp_json(text) ?? nothing }
+    let id: str = bt_mcp_short(bt_mcp_str(args, "session_id") ?? (bt_mcp_str(gave, "session_id") ?? ""), 24u64)
+    let path: str = bt_mcp_short(bt_mcp_str(args, "path") ?? "", 80u64)
+    let far: str = bt_mcp_short(bt_mcp_str(args, "remote_path") ?? "", 60u64)
+    let near: str = bt_mcp_short(bt_mcp_str(args, "local_path") ?? "", 60u64)
+    let named: str = bt_mcp_short(bt_mcp_str(gave, "name") ?? (bt_mcp_str(args, "name") ?? (bt_mcp_str(args, "id") ?? "")), 60u64)
+    let job: str = bt_mcp_short(bt_mcp_str(args, "job_id") ?? "", 24u64)
+    let state: str = bt_mcp_str(gave, "status") ?? ""
+    let more: str = if name == "list_sessions" {
+        "listed ${gave.len()} live sessions"
+    } else if name == "list_saved_sessions" {
+        "listed ${gave.len()} saved sessions"
+    } else if name == "list_jobs" || name == "list_session_folders" || name == "list_snippets" {
+        "listed ${gave.len()} ${if name == "list_jobs" { "job(s)" } else if name == "list_snippets" { "snippet(s)" } else { "folder(s)" }}"
+    } else if name == "open_local_session" || name == "open_ssh_session" {
+        "opened ${if name == "open_ssh_session" { "SSH" } else { "local" }} session ${bt_mcp_str(gave, "id") ?? ""} (${bt_mcp_short(bt_mcp_str(gave, "title") ?? "", 60u64)})"
+    } else if name == "close_session" {
+        "closed session $id"
+    } else if name == "read_screen" {
+        "read screen of $id"
+    } else if name == "read_output_since" {
+        "read output of $id from seq ${bt_mcp_num(args, "since_seq") ?? 0u64} (${bt_mcp_num(gave, "raw_len") ?? 0u64} bytes)"
+    } else if name == "send_input" {
+        "sent ${(bt_mcp_str(args, "text") ?? "").len()} bytes to $id"
+    } else if name == "send_keys" {
+        "sent ${match args.get_view("keys") { .Some(keys) => keys.len(), .None => 0u64 }} key(s) to $id"
     } else if name == "run_command" || name == "exec_command" {
-        "${bt_mcp_short(bt_mcp_str(args, "command") ?? "", 80u64)}"
-    } else if name.starts_with("sftp_") || name == "follow_log" {
-        "${bt_mcp_short(bt_mcp_str(args, "path") ?? (bt_mcp_str(args, "remote_path") ?? ""), 80u64)}"
+        "${bt_mcp_short(bt_mcp_str(args, "command") ?? "", 80u64)}${if name == "exec_command" && !state.is_empty() { " ($state)" } else { "" }}"
+    } else if name == "wait_for_output" {
+        "waited on output of $id"
+    } else if name == "resize_session" {
+        "resized $id to ${bt_mcp_num(args, "cols") ?? 0u64}x${bt_mcp_num(args, "rows") ?? 0u64}"
+    } else if name == "sftp_list" {
+        "listed $path"
+    } else if name == "sftp_read" {
+        "read $path"
+    } else if name == "sftp_write" {
+        "wrote ${(bt_mcp_str(args, "content") ?? "").len()} bytes to $path"
+    } else if name == "sftp_upload" {
+        "uploaded $near to $far"
+    } else if name == "sftp_download" {
+        "downloaded $far to $near"
+    } else if name == "sftp_mkdir" {
+        "created directory $path"
+    } else if name == "sftp_delete" {
+        "deleted $path"
+    } else if name == "sync_directory" {
+        "${if bt_mcp_flag(args, "dry_run", true) { "compared" } else { "synced" }} $near and $far"
+    } else if name == "follow_log" {
+        "following $path"
+    } else if name == "read_job" || name == "stop_job" {
+        "${if name == "read_job" { "read" } else { "stopped" }} $job"
+    } else if name == "save_session_profile" || name == "delete_session_profile" {
+        "${if name == "save_session_profile" { "saved" } else { "deleted" }} profile $named"
+    } else if name == "save_snippet" || name == "delete_snippet" {
+        "${if name == "save_snippet" { "saved" } else { "deleted" }} snippet $named"
+    } else if name == "manage_session_folder" {
+        "folder $named: ${bt_mcp_short(bt_mcp_str(args, "action") ?? "", 20u64)}"
+    } else if name == "reload_config" {
+        "read the settings again"
     } else {
         ""
     }
@@ -704,7 +779,7 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
                 bt_mcp_drop_job(mut app, mut calls[i].job)
                 bt_mcp_reply(mut app.mcp_servers[0u64], calls[i].conn, bt_mcp_cancelled(calls[i].who.id))
                 calls[i].done = true
-                bt_agent_log(mut app, bt_agent_says("cancelled", "", "its client gave up", true), now_ns)
+                bt_agent_log(mut app, bt_agent_says("cancelled", "", "its client gave up", true))
             }
             calls.retain { call => !call.done }
         }
@@ -731,12 +806,14 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
             if !calls[i].busy {
                 match bt_mcp_start_act(mut app, calls[i].acts[calls[i].results.len()], calls.view_of(), mux, now_ns) {
                     .Done { result } => {
+                        bt_mcp_log(mut app, calls[i].acts[calls[i].results.len()], result, .Some((std.sys.Clock.now() - now_ns) / 1000000u64))
                         calls[i].results.push(result.clone())
                         continue
                     }
                     .Wait { job } => {
                         calls[i].job = job.clone()
                         calls[i].busy = true
+                        calls[i].since_ns = now_ns
                     }
                     .Later => break,
                 }
@@ -744,6 +821,7 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
             let .Some(result) = bt_mcp_job_turn(mut app, mut calls[i].job, mux, now_ns) else { break }
             calls[i].job = BtMcpJob {}
             calls[i].busy = false
+            bt_mcp_log(mut app, calls[i].acts[calls[i].results.len()], result, .Some((now_ns - calls[i].since_ns) / 1000000u64))
             calls[i].results.push(result.clone())
         }
         if calls[i].results.len() == calls[i].acts.len() {

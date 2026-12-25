@@ -38,7 +38,7 @@ priv fn bt_dock_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
         app.wins[wi].pointer_y = y
         let twice: bool = app.wins[wi].dock_last_ns != 0u64 && now_ns.saturating_sub(app.wins[wi].dock_last_ns) < BT_TWICE_NS
         let button: bool = false
-        for one in bt_dock_places(bt_dock_items(app.wins[wi].model).view_of()).0 { button = button || (x >= r.x + one && x < r.x + one + BT_FLOAT_BTN_PT) }
+        for one in bt_dock_places(bt_dock_items(app.wins[wi].model).view_of(), bt_dock_k(app.cfg)).0 { button = button || (x >= r.x + one && x < r.x + one + BT_FLOAT_BTN_PT * bt_dock_k(app.cfg)) }
         app.wins[wi].dock_last_ns = if button || twice { 0u64 } else { now_ns }
         if twice && !button {
             bt_dock_keep(mut app, win_id, 0.0, 0.0, now_ns)
