@@ -45,8 +45,7 @@ try {
     Check 'the other one shows its own again' { (Panels) -eq '1sf 0--' }
     Press 260 19; Start-Sleep 2
     Check 'and this one stays without them' { (Panels) -eq '0sf 1--' }
-    Palette 'Toggle Sidebar'; Keys '^w'; Start-Sleep 1
-    Keys '{F8}'; Start-Sleep 1
+    Palette 'Toggle Sidebar'; Keys '^w'; Keys '{ENTER}'; Start-Sleep 1
 
     # The commands of the shell lose the part that is selected.
     Start-Sleep 1; Keys 'cd \{ENTER}'; Start-Sleep 1; Keys 'cls{ENTER}'; Start-Sleep 1

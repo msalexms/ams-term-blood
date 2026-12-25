@@ -1,0 +1,33 @@
+/// Without a graphics card the processors draw, and do it after the program has asked for it: a window
+/// that asks for more than they can do leaves nothing for the programs of its terminals.
+namespace amsterm
+
+/// A drawing that takes longer than this is one that is waited for.
+priv const BT_SLOW_DRAW_NS: u64 = 25_000_000u64
+
+/// The time from the start of one drawing to the next one when each takes `draw_ns` and there were
+/// `poured` bytes to show since the one before.
+priv fn bt_pace_ns(draw_ns: u64, poured: u64) -> u64 {
+    std.num.clamp(draw_ns.saturating_mul(if poured > 65_536u64 { 8u64 } else { 2u64 }), dm_MIN_FRAME_NS, if draw_ns > BT_SLOW_DRAW_NS { 1_500_000_000u64 } else { 600_000_000u64 })
+}
+
+/// How long a backdrop that moves waits for its next drawing: a tenth of the time is for it.
+priv fn bt_drift_ns(pace_ns: u64, slow_ns: u64) -> u64 {
+    std.num.max(BT_GLOW_FRAME_NS, std.num.max(pace_ns * 2u64, slow_ns * 10u64))
+}
+
+/// Sees whether the last drawing of a window is on the screen, and how long it took.
+priv fn bt_draw_seen(mut win: BtWin, now_ns: u64) needs { ui.WindowHost } {
+    if !win.drawing { return }
+    let took: u64 = dm_elapsed_ns(win.sent_ns, now_ns)
+    if win.sh.is_open() && ui.WindowHost.gpu_fence(win.sh.core.host_handle(), 0u64) != 0u64 {
+        if took > BT_SLOW_DRAW_NS { win.slow_ns = std.num.max(win.slow_ns, took) }
+        return
+    }
+    win.drawing = false
+    win.slow_ns = if took > BT_SLOW_DRAW_NS { took } else { 0u64 }
+    if win.slow_ns > 0u64 { win.pace_ns = std.num.max(win.pace_ns, bt_pace_ns(took, win.drawn_poured)) }
+}
+
+/// Whether a new drawing has to wait for the last one.
+priv fn bt_draw_waits(win: BtWin) -> bool { win.drawing && win.slow_ns > 0u64 }

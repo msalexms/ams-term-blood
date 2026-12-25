@@ -128,13 +128,6 @@ priv fn dm_burst_pace_ns(frame_interval_ns: u64, last_frame_work_ns: u64) -> u64
     }
 }
 
-/// The time from one drawing to the next one when each takes `draw_ns` and there were `poured` bytes to
-/// show since the one before. Without a graphics card drawing takes every processor, and the program
-/// that prints needs them too.
-priv fn bt_pace_ns(draw_ns: u64, poured: u64) -> u64 {
-    std.num.clamp(draw_ns.saturating_mul(if poured > 65_536u64 { 6u64 } else { 2u64 }), dm_MIN_FRAME_NS, 600_000_000u64)
-}
-
 priv fn dm_trace_flush(mut tr: DmTrace, interval_ns: u64) needs { std.sys.Stdio } {
     if tr.interval == 0u64 || (tr.frames == 0u64 && tr.bytes == 0u64) {
         return
@@ -1799,6 +1792,12 @@ priv struct BtWin {
     pace_ns: u64 = dm_MIN_FRAME_NS,
     /// The bytes that its terminals got since it was drawn.
     poured: u64 = 0u64,
+    /// The last drawing is not known to be on the screen; when it was asked for, and with how much to show.
+    drawing: bool = false,
+    sent_ns: u64 = 0u64,
+    drawn_poured: u64 = 0u64,
+    /// How long the drawings take where they are slow.
+    slow_ns: u64 = 0u64,
 }
 
 /// A window whose title bar is ours.
@@ -6482,6 +6481,7 @@ priv fn bt_step_present_window(
     if !win.sh.is_open() {
         return
     }
+    if !offscreen && bt_draw_waits(win) { return }
     let _ = bt_dock_tick(mut win.model, now_ns)
     let any_pane_dirty: bool = false
     let i: u64 = 0u64
@@ -6544,6 +6544,8 @@ priv fn bt_step_present_window(
             let _ = win.sh.present_offscreen(mut win.scene, kind, false)
         } else {
             let _ = win.sh.present(mut win.scene, kind, win.scene.wants_frame())
+            win.drawing = true
+            win.drawn_poured = win.poured
         }
         win.last_present_ns = now_ns
         win.has_presented = true
@@ -6932,7 +6934,7 @@ priv fn bt_drift(mut app: BtApp, now_ns: u64) {
         if app.wins[i].model.is_focused {
             app.wins[i].model.dirty = true
             // It is the last thing that a slow computer has to draw.
-            app.drift_ns = std.num.max(app.drift_ns, now_ns + app.wins[i].pace_ns * 2u64)
+            app.drift_ns = std.num.max(app.drift_ns, now_ns + bt_drift_ns(app.wins[i].pace_ns, app.wins[i].slow_ns))
         }
     }
 }
@@ -7041,6 +7043,7 @@ priv fn bt_any_ssh(app: BtApp) -> bool {
 }
 
 priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
+    if bt_draw_waits(w) { return std.num.min(cur_wait, 4u64) }
     if w.model.dirty || w.input_dirty || w.first_frame || w.pending_show || w.sh.has_pending_submit() {
         return 0u64
     }
@@ -7436,11 +7439,13 @@ priv fn bt_run_app_inner(
             if bt_find_win_idx(app.wins.view_of(), wid) is .Some(idx) {
                 bt_suggest_turn(mut app, idx, post_ns)
                 let before: u64 = std.sys.Clock.now()
+                bt_draw_seen(mut app.wins[idx], before)
                 bt_step_present_window(mut app.wins[idx], post_ns, false, false)
                 // Counted from `post_ns`, so twice what it took leaves the other half for reading.
                 if app.wins[idx].last_present_ns == post_ns {
                     app.wins[idx].pace_ns = bt_pace_ns(dm_elapsed_ns(before, std.sys.Clock.now()), app.wins[idx].poured)
                     app.wins[idx].poured = 0u64
+                    app.wins[idx].sent_ns = before
                 }
             }
             bt_drain_win_msgs(mut app, wid, mux, post_ns)

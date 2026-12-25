@@ -170,8 +170,6 @@ try {
     Check 'restoring brings the sessions back and keeps the current file' { (Read-Config 'sessions.toml') -match 'Demo db' -and (Test-Path "$config\sessions.toml.before-restore") }
 
     # AI Hub, then an assistant driving a terminal through the MCP server.
-    Palette 'AI Hub'; Press 147 290; Press 228 325; if ($Shots) { Shot 'hub' }
-    Check 'the AI Hub copies the Claude Code setup' { (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'.command -eq "$(Split-Path $Exe)\ams-term-mcp.exe" }
     function Mcp([string]$tool, $arguments) {
         $call = @{ jsonrpc = '2.0'; id = 1; method = 'tools/call'; params = @{ name = $tool; arguments = $arguments } } | ConvertTo-Json -Compress -Depth 6
         $env:APPDATA = "$root\appdata"

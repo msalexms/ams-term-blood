@@ -38,7 +38,7 @@ function Side-Menu {
     Menu 120 125
 }
 function Tabs { if (Test-Path "$state\tabs.txt") { [IO.File]::ReadAllText("$state\tabs.txt") } else { '' } }
-function Count-Tabs { ([regex]::Matches((Tabs), "(?m)^[01]\t")).Count }
+function Count-Tabs { ([regex]::Matches((Tabs), "(?m)^[01]\S*\t")).Count }
 function Cmds { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='cmd.exe'").Count }
 
 try {
@@ -92,7 +92,7 @@ try {
     $before = Tabs
     Drag ([int](432 * $s)) ([int](19 * $s)) ([int](52 * $s)) ([int](19 * $s))
     if ($Shots) { Shot 'tabs-sorted' }
-    Check 'a tab is dragged to the start' { (Tabs) -ne $before -and (Count-Tabs) -eq ([regex]::Matches($before, '(?m)^[01]\t')).Count }
+    Check 'a tab is dragged to the start' { (Tabs) -ne $before -and (Count-Tabs) -eq ([regex]::Matches($before, '(?m)^[01]\S*\t')).Count }
     $before = Count-Tabs
     Drag ([int](92 * $s)) ([int](19 * $s)) ([int](282 * $s)) ([int](19 * $s))
     if ($Shots) { Shot 'tabs-joined' }
