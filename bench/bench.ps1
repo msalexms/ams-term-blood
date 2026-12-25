@@ -38,6 +38,14 @@ if ($env:BENCH_RUN) {
 # Both with Windows PowerShell.
 $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notmatch 'PowerShell\\7' }) -join ';'
 $n = 0
+# Every start is the second one of a new user: the welcome of each one is already seen.
+function Clear-Config {
+    foreach ($d in "$env:APPDATA\amstech", "$env:APPDATA\ams-term-blood") { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+    New-Item -ItemType Directory -Force "$env:APPDATA\amstech\ams-term\config", "$env:APPDATA\ams-term-blood" | Out-Null
+    [IO.File]::WriteAllText("$env:APPDATA\amstech\ams-term\config\settings.toml", "onboarded = true`nlast_seen_version = `"$env:RUST_VERSION`"`n")
+    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", $env:BLOOD_VERSION)
+}
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }
 function Wait-File([string]$file, [int]$seconds) { $s = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path $file)) { if ($s.Elapsed.TotalSeconds -gt $seconds) { return $false }; Start-Sleep -Milliseconds 10 }; $true }
 function Shot([string]$name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m)
@@ -45,11 +53,12 @@ function Shot([string]$name) {
 }
 function Open-App([string]$exe, [string]$load) {
     $script:n++; $env:BENCH_RUN = "$Out\run$n"; $env:BENCH_LOAD = $load
+    Clear-Config
     $t = [DateTime]::UtcNow.Ticks
     $p = Start-Process $exe -PassThru -WorkingDirectory $env:USERPROFILE
     while ($true) { $p.Refresh(); if ($p.HasExited) { throw "$exe ended with $($p.ExitCode)" }; if ($p.MainWindowHandle -ne 0) { break }; if (([DateTime]::UtcNow.Ticks - $t) -gt 600000000) { throw "$exe has no window" }; Start-Sleep -Milliseconds 5 }
     $window = ([DateTime]::UtcNow.Ticks - $t) / 10000
-    if (-not (Wait-File "$env:BENCH_RUN.ready" 60)) { Shot "failed$n"; throw "$exe has no shell" }
+    if (-not (Wait-File "$env:BENCH_RUN.ready" 60)) { Shot "failed$n"; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $p.Id -or $_.ParentProcessId -eq $p.Id } | ForEach-Object { "TREE $($_.ProcessId) $($_.CommandLine) $($_.UserModeTime / 10000) ms" } | Out-Host; throw "$exe has no shell" }
     Start-Sleep -Milliseconds 30
     $said = [IO.File]::ReadAllText("$env:BENCH_RUN.ready") -split ' '
     @{ p = $p; run = $env:BENCH_RUN; window = $window; shell = ([long]$said[0] - $t) / 10000; size = $said[1] }
