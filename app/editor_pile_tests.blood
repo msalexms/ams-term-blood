@@ -44,3 +44,17 @@ test "the menus of a file have what can be done with it" {
 test "the colour of a session is read back" {
     assert bt_hex_ink("E54b4B") == .Some(0xE54B4Bu32) && bt_hex_ink("12345").is_none() && bt_hex_ink("12345g").is_none()
 }
+
+test "a list of lines has the look of its file and nothing to keep" {
+    let from: Vec<str> = ["--lists=/c/lists/1", "--mirror=/c/m", "--sync=/c/s", "--positions=/p", "+12", "--bar", "--origin=x", "/srv/app.log"]
+    let args: Vec<str> = bt_list_args(from.view_of(), "/c/lists/1/open/ERROR - app.log")
+    assert args == ["--read-only", "--sync=/c/s", "--bar", "--origin=x", "/c/lists/1/open/ERROR - app.log"]
+    let shell: winshells.Shell = winshells.Shell { id: "edit", label: "", program: "e", args: args.clone() }
+    assert bt_is_list(shell) && !bt_is_list(winshells.Shell { args: from.clone(), ..shell })
+}
+
+test "the wheel never leaves an empty end" {
+    let docs: Vec<BtDoc> = [ept_doc(1u64, "one.txt"), ept_doc(2u64, "two.txt"), ept_doc(3u64, "three.txt")]
+    let two: f32 = bt_doc_width(docs[1u64]) + bt_doc_width(docs[2u64]) + 9.0
+    assert bt_last_first(docs.view_of(), two) == 1u64 && bt_last_first(docs.view_of(), 900.0) == 0u64 && bt_last_first(docs.view_of(), 10.0) == 2u64
+}

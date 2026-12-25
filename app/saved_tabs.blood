@@ -27,7 +27,7 @@ priv fn bt_saved_pane(p: BtPaneEntry) -> Option<BtSavedNode> {
     let .Some(shell) = p.launch else { return .Some(BtSavedNode.Pane { shell: "", cwd: p.cwd.clone() }) }
     if shell.id == "edit" {
         // What shows another editor goes with it.
-        if shell.args.is_empty() || p.exited_banner || bt_shell_option(shell, BT_VIEW).is_some() { return .None }
+        if shell.args.is_empty() || p.exited_banner || bt_shell_option(shell, BT_VIEW).is_some() || bt_is_list(shell) { return .None }
         let file: str = shell.args[shell.args.len() - 1u64].clone()
         return if bt_server_copy(file) { .None } else { .Some(BtSavedNode.Pane { shell: "edit", cwd: file }) }
     }

@@ -246,6 +246,9 @@ priv struct BtWinModel {
     head_open: Option<PaneId> = .None,
     /// Where the tab being dragged would go.
     tab_drop: Option<BtTabDrop> = .None,
+    /// The first file drawn in the header of an editor after turning the wheel there: with which file in
+    /// front, and which one.
+    docs_from: Option<(PaneId, u64)> = .None,
     dock: BtDockTouch = BtDockTouch {},
     /// The glow being changed in Settings.
     glow_pick: u64,

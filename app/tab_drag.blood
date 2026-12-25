@@ -59,3 +59,56 @@ priv fn bt_tab_released(mut win: BtWin, ev: ui.engine.HostEvent) -> bool {
     }
     true
 }
+
+/// The pointer is at `x`, `y`. Whether the tab of a file is being dragged; it takes the place of the
+/// one it goes over.
+priv fn bt_doc_dragged(mut win: BtWin, x: f32, y: f32) -> bool {
+    let .Some(from) = win.doc_from else { return false }
+    if !win.doc_moving && std.f32.abs(x - from.1) < BT_TAB_DRAG_PT { return false }
+    win.doc_moving = true
+    // Over a wider one it stays below the pointer: it is not to come back until the pointer does.
+    let ahead: bool = x > from.1
+    win.doc_from = .Some((from.0, x))
+    if bt_msg_under(mut win, x, y) is .Some(.File(other, act)) {
+        if (act == .Show || act == .Close) && other != from.0 && bt_doc_ahead(win.model, from.0, other) == ahead {
+            if ly_sort_pile(mut win.model.ws, from.0, other) { win.model.dirty = true }
+        }
+    }
+    true
+}
+
+/// Whether the tab of `other` is after the one of `pane`.
+priv fn bt_doc_ahead(m: BtWinModel, pane: PaneId, other: PaneId) -> bool {
+    for one in ly_pile_of(m.ws, pane) {
+        if one == pane { return true }
+        if one == other { return false }
+    }
+    false
+}
+
+/// The button went up. Whether the tab of a file was being dragged.
+priv fn bt_doc_released(mut win: BtWin, ev: ui.engine.HostEvent) -> bool {
+    let moving: bool = win.doc_moving
+    win.doc_from = .None
+    win.doc_moving = false
+    if !moving { return false }
+    win.bar_press_active = false
+    win.model.dirty = true
+    let _ = bt_scene_input(mut win, ui.engine.HostEvent { a: -1600i32, b: -1600i32, ..ev }, -100.0, -100.0)
+    true
+}
+
+/// The wheel over the header of the editor in `pane`: the tabs before or after.
+priv fn bt_docs_wheel(mut m: BtWinModel, pane: PaneId, later: bool) {
+    let docs: Vec<BtDoc> = bt_docs(m, pane)
+    if docs.len() < 2u64 { return }
+    let at: u64 = 0u64
+    for i in 0u64..docs.len() { if docs[i].pane == pane { at = i } }
+    let several: bool = ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
+    let room: f32 = bt_docs_room(docs.view_of(), docs[at], bt_pane_rect_for(m, pane).w, several)
+    let first: u64 = bt_docs_first(m, docs.view_of(), at, room)
+    let to: u64 = if later { std.num.min(first + 1u64, bt_last_first(docs.view_of(), room)) } else { first.saturating_sub(1u64) }
+    if to == first { return }
+    m.docs_from = .Some((pane, to))
+    m.dirty = true
+}

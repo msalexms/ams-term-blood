@@ -11,6 +11,7 @@ priv const BT_DOC_EXTRA_PT: f32 = 58.0
 /// second, that only shows it, asks for it.
 priv const BT_MIRROR: str = "--mirror="
 priv const BT_VIEW: str = "--view="
+priv const BT_READ_ONLY: str = "--read-only"
 
 /// What can be done with a file of an editor.
 @derive(Copy, Eq, Show)
@@ -87,6 +88,8 @@ priv fn bt_doc(p: BtPaneEntry) -> Option<BtDoc> {
     let at: u64 = 0u64
     for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1u64 } }
     let view: bool = bt_shell_option(shell, BT_VIEW).is_some()
+    // The lists of lines are not to be written either.
+    let fixed: bool = view || shell.args.contains(BT_READ_ONLY)
     let name: str = path[at..path.len()].clone()
     .Some(BtDoc {
         pane: p.id,
@@ -95,7 +98,7 @@ priv fn bt_doc(p: BtPaneEntry) -> Option<BtDoc> {
         // The editor says it in its title.
         dirty: p.running && p.title.starts_with("\u{25cf} "),
         live: p.running && p.title.starts_with("\u{25b6} "),
-        view,
+        view: fixed,
         ink: match bt_shell_option(shell, "--origin-color=") { .Some(c) => bt_hex_ink(c), .None => .None },
     })
 }
@@ -148,6 +151,21 @@ priv fn bt_first_doc(docs: [BtDoc], at: u64, room: f32) -> u64 {
         first -= 1u64
     }
     0u64
+}
+
+/// The same, or where the wheel left them.
+priv fn bt_docs_first(m: BtWinModel, docs: [BtDoc], at: u64, room: f32) -> u64 {
+    if m.docs_from is .Some(one) { if one.0 == docs[at].pane { return std.num.min(one.1, bt_last_first(docs, room)) } }
+    bt_first_doc(docs, at, room)
+}
+
+/// The first one when the last is at the end of the room: past it there is nothing to see.
+priv fn bt_last_first(docs: [BtDoc], room: f32) -> u64 { bt_first_doc(docs, docs.len() - 1u64, room) }
+
+/// The room for the tabs in a header of width `w`.
+priv fn bt_docs_room(docs: [BtDoc], here: BtDoc, w: f32, several: bool) -> f32 {
+    let step: f32 = BT_DOC_H_PT + 2.0
+    w - 24.0 - step * (if bt_is_picture(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 })
 }
 
 /// The rows of the list of files.
@@ -213,15 +231,14 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
     let at: u64 = 0u64
     for i in 0u64..docs.len() { if docs[i].pane == pane { at = i } }
     let text: bool = !bt_is_picture(here.path)
-    let step: f32 = BT_DOC_H_PT + 2.0
-    let room: f32 = w - 24.0 - step * (if text { 3.0 } else { 2.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 })
+    let room: f32 = bt_docs_room(docs.view_of(), here, w, several)
     let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: BT_HEAD_SIDE_PT, bottom: 0.0 }, clip_children: true })
     v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_HEAD_PT } }) { mut v =>
         v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
             if several { bt_draw_dots_grip(pal, mut v) }
             let tabs_st: ui.StyleId = v.style(ui.Style { clip_children: true })
             v.row("docs", ui.Box { style: tabs_st, w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                for i in bt_first_doc(docs.view_of(), at, room)..docs.len() { bt_draw_doc(m, pal, docs[i], i == at, front, mut v) }
+                for i in bt_docs_first(m, docs.view_of(), at, room)..docs.len() { bt_draw_doc(m, pal, docs[i], i == at, front, mut v) }
             }
             if docs.len() > 1u64 { bt_draw_head_pill("count", "${docs.len()} \u{2304}", "All the open files", pal.fg, 36.0, .File(pane, .List), pal, mut v) }
             if here.dirty { bt_draw_head_pill("save", "Save", "Save \u{b7} Ctrl+S", pal.accent, 48.0, .File(pane, .Save), pal, mut v) }

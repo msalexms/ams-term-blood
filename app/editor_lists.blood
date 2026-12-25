@@ -1,0 +1,80 @@
+/// The lists of lines of a file that the editor keeps apart (Ctrl+T in one): each in a tab beside it.
+namespace amsterm
+
+priv const BT_LISTS: str = "--lists="
+
+/// The arguments of the editor that shows the list `path`, made from what `args` has open.
+priv fn bt_list_args(args: [str], path: str) -> Vec<str> {
+    // A list has no place to come back to, nor changes for another editor.
+    let out: Vec<str> = [BT_READ_ONLY]
+    for i in 0u64..args.len {
+        let a: str = args[i].clone()
+        if i + 1u64 == args.len { break }
+        if a == BT_READ_ONLY || a.starts_with(BT_MIRROR) || a.starts_with(BT_VIEW) || a.starts_with(BT_LISTS) || a.starts_with("--positions=") || a.starts_with("+") { continue }
+        out.push(a)
+    }
+    out.push(path.clone())
+    out
+}
+
+/// Where a list goes once it is open, for the editor's folder to have only the new ones.
+priv fn bt_lists_open(folder: str) -> str { bt_under(folder, "open") }
+
+/// Whether `path` is a list that is made again and not opened again.
+priv fn bt_is_list(shell: winshells.Shell) -> bool { shell.id == "edit" && shell.args.contains(BT_READ_ONLY) }
+
+/// Opens the lists that the editors left, and takes away those that nobody looks at.
+priv fn bt_lists_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let found: Vec<(u64, PaneId, str, str)> = []
+    for w in app.wins {
+        for p in w.model.panes {
+            if !p.running { continue }
+            let .Some(shell) = p.launch else { continue }
+            let .Some(folder) = bt_shell_option(shell, BT_LISTS) else { continue }
+            if !app.lists.contains(folder) { app.lists.push(folder.clone()) }
+            let names: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(folder)? } catch { _ => continue }
+            for one in names { if one.kind == .File && !one.name.contains(".blood-tmp-") { found.push((w.model.win_id, p.id, folder.clone(), one.name.clone())) } }
+        }
+    }
+    for (win_id, pane, folder, name) in found { bt_list_show(mut app, win_id, pane, folder, name, mux, now_ns) }
+    let n: u64 = app.lists.len()
+    while n > 0u64 {
+        n -= 1u64
+        if bt_list_used(app, app.lists[n]) { continue }
+        try { std.sys.Fs.remove_tree(app.lists[n])? } catch { _ => {} }
+        let _ = app.lists.try_remove(n)
+    }
+}
+
+/// Whether an editor may leave lists in `folder`, or shows one of them.
+priv fn bt_list_used(app: BtApp, folder: str) -> bool {
+    for w in app.wins {
+        for p in w.model.panes {
+            let .Some(shell) = p.launch else { continue }
+            if (bt_shell_option(shell, BT_LISTS) ?? "") == folder { return true }
+            if bt_is_list(shell) && shell.args[shell.args.len() - 1u64].starts_with(folder) { return true }
+        }
+    }
+    false
+}
+
+/// The list `name` of the file in `pane` in the tab after it; the one from before goes to what it is now.
+priv fn bt_list_show(mut app: BtApp, win_id: u64, pane: PaneId, folder: str, name: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let file: str = bt_under(bt_lists_open(folder), name)
+    let ready: bool = try {
+        std.sys.Fs.make_dir_all(bt_lists_open(folder))?
+        std.sys.Fs.rename(bt_under(folder, name), file)?
+        true
+    } catch { _ => false }
+    if !ready { return }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let old_one: Option<PaneId> = .None
+    for p in app.wins[wi].model.panes { if bt_doc(p) is .Some(d) { if d.path == file { old_one = .Some(p.id) } } }
+    if old_one is .Some(old) { bt_close_pane_force(mut app, win_id, old, mux, now_ns) }
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[w].model.panes.view_of(), pane) else { return }
+    let .Some(shell) = app.wins[w].model.panes[pi].launch else { return }
+    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(name, 22u64), program: shell.program.clone(), args: bt_list_args(shell.args.view_of(), file) })
+    let _ = bt_pile_with(mut app, win_id, pane, app.shells.len() - 1u64, mux, now_ns)
+    try { let _ = app.shells.pop()? } catch { _ => {} }
+}

@@ -51,6 +51,10 @@ try {
     if ($Shots) { Shot 'files' }
     Typed '4'; Head 755; Typed '7'
     Check 'the tab of a file brings it to the front' { (Place 'b.log') -eq 4 -and (Place 'a.log') -eq 7 }
+    function Swap { Drag ([int](755 * $s)) ([int](57 * $s)) ([int](870 * $s)) ([int](57 * $s)); Start-Sleep -Milliseconds 300 }
+    Swap; if ($Shots) { Shot 'files-sorted' }; Head 755; Typed '8'
+    Check 'dragged, the tabs are sorted' { (Place 'b.log') -eq 8 -and (Place 'a.log') -eq 7 }
+    Swap; Wheel ([int](755 * $s)) ([int](57 * $s)) 1
     Head 948; if ($Shots) { Shot 'files-list' }; Keys '{DOWN 2}{ENTER}'; Typed '9'
     Check 'and so does the list of files' { (Place 'b.log') -eq 9 -and (Place 'a.log') -eq 7 }
     Keys '{F9}'
@@ -66,6 +70,13 @@ try {
     Check 'F6 leaves only the terminal' { (Text "$root\home\there.txt") -match 'here' }
     Keys '{F6}'; Typed '12'
     Check 'and F6 brings the editor back' { (Place 'b.log') -eq 12 }
+    # The lines with a text, in a tab of their own that goes for good when it is closed.
+    function Lists { @(Get-ChildItem "$root\local\ams-term-blood\lists" -Recurse -File -ErrorAction SilentlyContinue) }
+    Keys '^l'; Keys 'event 2{ENTER}'; if ($Shots) { Shot 'list' }
+    Keys '^t'; Start-Sleep 1; if ($Shots) { Shot 'list-apart' }
+    Check 'a list of lines opens in a tab of its own' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 3 -and (Lists).Name -eq 'event 2 - b.log' -and (Text (Lists)[0].FullName) -match '^\s+11  2026.*event 20\n' }
+    Keys '^q'; Start-Sleep -Milliseconds 600; Keys '{ESC}'; Typed '12'
+    Check 'closing it goes back to the file' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 2 -and (Place 'b.log') -eq 12 }
     Keys 'x'; Start-Sleep -Milliseconds 400
     if ($Shots) { Shot 'unsaved' }
     Head 795; if ($Shots) { Shot 'unsaved-asks' }; Keys '{ESC}'

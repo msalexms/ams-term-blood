@@ -1755,6 +1755,9 @@ priv struct BtWin {
     /// The tab with the button down over it, where it was pressed, and whether it is being dragged.
     tab_from: Option<(u64, f32)> = .None,
     tab_moving: bool = false,
+    /// The tab of a file that is held, where the pointer was, and whether it is being dragged.
+    doc_from: Option<(PaneId, f32)> = .None,
+    doc_moving: bool = false,
     /// The floating bar while it is held, and when it was last pressed out of its buttons.
     dock_grab: Option<BtDockGrab> = .None,
     dock_last_ns: u64 = 0u64,
@@ -1783,6 +1786,8 @@ priv struct BtApp {
     last_dial: Option<(u64, u64)> = .None,
     /// The files that are shown in a second editor.
     mirrors: Vec<BtMirror> = [],
+    /// The folders where the open editors leave lists of lines.
+    lists: Vec<str> = [],
     /// While the tabs of the last time open: a file that is open, those that go with it and the one in front.
     piles: Vec<(str, Vec<str>, str)> = [],
     is_headless: bool,
@@ -2558,6 +2563,8 @@ priv fn bt_clear_win_pointer_state(mut win: BtWin) needs { ui.WindowHost } {
     win.bar_press_active = false
     win.tab_from = .None
     win.tab_moving = false
+    win.doc_from = .None
+    win.doc_moving = false
     win.model.tab_drop = .None
     win.moving = .None
     if win.model.drop_rect is .Some(_) {
@@ -6012,7 +6019,9 @@ priv fn bt_handle_host_event(
                 return true
             }
             let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
-            if head && bt_msg_under(mut app.wins[wi], px, py) is .Some(.PaneDo(_, _) | .File(_, _)) {
+            let under: Option<BtMsg> = if head { bt_msg_under(mut app.wins[wi], px, py) } else { .None }
+            if under is .Some(.PaneDo(_, _) | .File(_, _)) {
+                if under is .Some(.File(one, .Show)) { app.wins[wi].doc_from = .Some((one, px)) }
                 app.wins[wi].bar_press_active = true
                 app.wins[wi].last_ptr_in_bar = true
                 let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
@@ -6056,7 +6065,7 @@ priv fn bt_handle_host_event(
             }
             return true
         }
-        if bt_tab_dragged(mut app.wins[wi], px) || bt_files_dragged(mut app.wins[wi], px, py) { return true }
+        if bt_doc_dragged(mut app.wins[wi], px, py) || bt_tab_dragged(mut app.wins[wi], px) || bt_files_dragged(mut app.wins[wi], px, py) { return true }
         if app.wins[wi].pane_drag_active {
             if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                 let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pid)
@@ -6111,6 +6120,7 @@ priv fn bt_handle_host_event(
             return true
         }
         if bt_files_dropped(mut app, win_id, wi, ev, mux, now_ns) { return true }
+        if bt_doc_released(mut app.wins[wi], ev) { return true }
         if bt_tab_released(mut app.wins[wi], ev) {
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             return true
@@ -6147,6 +6157,12 @@ priv fn bt_handle_host_event(
         {
             bt_files_scroll(mut app.wins[wi].model, ev.b < 0i32)
             return true
+        }
+        if app.wins[wi].has_ptr && (app.wins[wi].model.overlay is BtOverlay.None) && bt_head_at(app.wins[wi].model, px, py) is .Some(head) {
+            if bt_is_editor(app.wins[wi].model, head.0) {
+                bt_docs_wheel(mut app.wins[wi].model, head.0, ev.b < 0i32)
+                return true
+            }
         }
         if !app.wins[wi].has_ptr || py >= bar_h {
             let res: LyLayoutResult = bt_cards(app.wins[wi].model)
@@ -7214,6 +7230,7 @@ priv fn bt_run_app_inner(
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)
         bt_mirrors_turn(mut app)
+        bt_lists_turn(mut app, mux, post_ns)
         if !app.open_outside.is_empty() {
             if !bt_open_outside(app.open_outside) { bt_set_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
             app.open_outside = ""
@@ -7254,6 +7271,7 @@ priv fn bt_run_app_inner(
     for i in 0u64..app.mice.len() { app.mice[i].close() }
     bt_close_all(mut app, mux)
     bt_mirrors_turn(mut app)
+    for folder in app.lists { try { std.sys.Fs.remove_tree(folder)? } catch { _ => {} } }
     0u8
 }
 
@@ -8328,6 +8346,7 @@ priv fn bt_editor_shell(app: BtApp, win_id: u64, path: str, line: u64) -> Option
     let args: Vec<str> = if bt_is_picture(path) { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) }
     if !bt_is_picture(path) { bt_bar_args(app, path, mut args) }
     if !bt_is_picture(path) { try { args.insert(0u64, "$BT_MIRROR${bt_under(bt_scratch_dir(), "mirror-${std.sys.Clock.now()}")}")? } catch { _ => {} } }
+    if !bt_is_picture(path) { try { args.insert(0u64, "$BT_LISTS${bt_under(bt_scratch_dir(), "lists/${std.sys.Clock.now()}")}")? } catch { _ => {} } }
     .Some(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: move args })
 }
 
