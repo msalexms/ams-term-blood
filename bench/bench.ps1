@@ -1,10 +1,38 @@
 # Measures the installed Rust and Blood ams-term in the same way, one after the other, on a computer
 # to throw away: it writes in the PowerShell profile, so don't run it on yours.
 #   powershell -ExecutionPolicy Bypass -File bench.ps1 -Rust rust.exe -Blood blood.exe -Out DIR
-param([string]$Rust, [string]$Blood, [string]$Out, [int]$Starts = 10, [int]$Loads = 4)
+param([string]$Rust, [string]$Blood, [string]$Out, [int]$Starts = 15, [int]$Loads = 4)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'only on a computer to throw away' }
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -ReferencedAssemblies System.Drawing @"
+using System; using System.Collections.Generic; using System.Drawing; using System.Runtime.InteropServices;
+public static class Look {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  struct R { public int l, t, r, b; }
+  // The window of the program that a person would see: programs have others, tiny or see-through.
+  public static Rectangle Window(int pid) {
+    Rectangle got = Rectangle.Empty;
+    EnumWindows((h, l) => { int p; GetWindowThreadProcessId(h, out p); R r;
+      if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.r - r.l > 500 && r.b - r.t > 300) { got = Rectangle.FromLTRB(r.l, r.t, r.r, r.b); return false; }
+      return true; }, IntPtr.Zero);
+    return got;
+  }
+  // The strip with the tabs has something drawn: the light letters over the dark bar.
+  public static bool Painted(Rectangle w) {
+    using (var m = new Bitmap(320, 40)) using (var g = Graphics.FromImage(m)) {
+      g.CopyFromScreen(w.Left + 12, w.Top + 200, 0, 0, m.Size);
+      int dark = 0, light = 0;
+      for (int y = 0; y < 40; y++) for (int x = 0; x < 320; x++) { int v = (int)(m.GetPixel(x, y).GetBrightness() * 255); if (v < 60) dark++; else if (v > 110) light++; }
+      return dark > 7000 && light > 12;
+    }
+  }
+}
+"@
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path; $files = "$Out\files"; New-Item -ItemType Directory -Force $files | Out-Null
 
@@ -44,7 +72,7 @@ function Clear-Config {
     foreach ($d in "$env:APPDATA\amstech", "$env:APPDATA\ams-term-blood") { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
     New-Item -ItemType Directory -Force "$env:APPDATA\amstech\ams-term\config", "$env:APPDATA\ams-term-blood" | Out-Null
     [IO.File]::WriteAllText("$env:APPDATA\amstech\ams-term\config\settings.toml", "onboarded = true`ntour_seen = 99`nlast_seen_version = `"$env:RUST_VERSION`"`nrestore_tabs = true`n[[workspace]]`nkind = `"local`"`nshell = `"powershell`"`n")
-    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", $env:BLOOD_VERSION)
+    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", "ams-term (Blood) $env:BLOOD_VERSION")
 }
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }
 function Wait-File([string]$file, [int]$seconds) { $s = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path $file)) { if ($s.Elapsed.TotalSeconds -gt $seconds) { return $false }; Start-Sleep -Milliseconds 10 }; $true }
@@ -57,12 +85,18 @@ function Open-App([string]$exe, [string]$load) {
     Clear-Config
     $t = [DateTime]::UtcNow.Ticks
     $p = Start-Process $exe -PassThru -WorkingDirectory $env:USERPROFILE
-    while ($true) { $p.Refresh(); if ($p.HasExited) { throw "$exe ended with $($p.ExitCode)" }; if ($p.MainWindowHandle -ne 0) { break }; if (([DateTime]::UtcNow.Ticks - $t) -gt 600000000) { throw "$exe has no window" }; Start-Sleep -Milliseconds 5 }
-    $window = ([DateTime]::UtcNow.Ticks - $t) / 10000
+    $window = 0; $painted = 0
+    while (-not $painted) {
+        if ($p.HasExited) { throw "$exe ended with $($p.ExitCode)" }
+        $w = [Look]::Window($p.Id); $now = ([DateTime]::UtcNow.Ticks - $t) / 10000
+        if (-not $w.IsEmpty) { if (-not $window) { $window = $now }; if ([Look]::Painted($w)) { $painted = ([DateTime]::UtcNow.Ticks - $t) / 10000 } }
+        if ($now -gt 30000) { Shot "unpainted$n"; $painted = $now }
+        Start-Sleep -Milliseconds 5
+    }
     if (-not (Wait-File "$env:BENCH_RUN.ready" 60)) { Shot "failed$n"; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $p.Id -or $_.ParentProcessId -eq $p.Id } | ForEach-Object { "TREE $($_.ProcessId) $($_.CommandLine) $($_.UserModeTime / 10000) ms" } | Out-Host; throw "$exe has no shell" }
     Start-Sleep -Milliseconds 30
     $said = [IO.File]::ReadAllText("$env:BENCH_RUN.ready") -split ' '
-    @{ p = $p; run = $env:BENCH_RUN; window = $window; shell = ([long]$said[0] - $t) / 10000; size = $said[1] }
+    @{ p = $p; run = $env:BENCH_RUN; window = $window; painted = $painted; shell = ([long]$said[0] - $t) / 10000; size = $said[1] }
 }
 function Close-App($a) {
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$($a.p.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -74,7 +108,7 @@ function Row($app, $what, $value) { $script:rows += [pscustomobject]@{ app = $ap
 # The first start of each one, that makes its files, doesn't count.
 foreach ($k in $apps.Keys) { $a = Open-App $apps[$k]; Start-Sleep 6; Shot "first-$k"; Row $k 'first window ms' $a.window; Close-App $a }
 for ($i = 0; $i -lt $Starts; $i++) {
-    foreach ($k in $(if ($i % 2) { 'Blood', 'Rust' } else { 'Rust', 'Blood' })) { $a = Open-App $apps[$k]; Row $k 'window ms' $a.window; Row $k 'shell ms' $a.shell; Close-App $a }
+    foreach ($k in $(if ($i % 2) { 'Blood', 'Rust' } else { 'Rust', 'Blood' })) { $a = Open-App $apps[$k]; Row $k 'window ms' $a.window; Row $k 'painted ms' $a.painted; Row $k 'shell ms' $a.shell; Close-App $a }
 }
 for ($i = 0; $i -lt 3; $i++) {
     foreach ($k in $apps.Keys) {
