@@ -153,15 +153,42 @@ priv fn bt_draw_screen(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, m
     bt_draw_pane_text(m.panes[pi], mut v)
 }
 
+/// What the suggestion shows after the cursor, in the cells there are.
+priv fn bt_ghost_text(p: BtPaneEntry) -> str {
+    let .Visible { row: _, col, shape: _, blink: _ } = p.state.snap.cursor else { return "" }
+    let room: u64 = std.num.min(p.ghost_room, p.state.snap.size.cols.saturating_sub(col))
+    let end: u64 = 0u64
+    let n: u64 = 0u64
+    while end < p.ghost.len() && n < room {
+        end += 1u64
+        while end < p.ghost.len() && (p.ghost.byte(end) & 192u8) == 128u8 { end += 1u64 }
+        n += 1u64
+    }
+    p.ghost[0u64..end].clone()
+}
+
+priv fn bt_draw_ghost(s: ui.terminal.PaneState, row: u64, col: u64, text: str, mut v: ui.View<BtMsg>) {
+    let left: f32 = s.metrics.pad_x + col.to_f32() * s.metrics.cell_w
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left, top: s.metrics.pad_y + row.to_f32() * s.metrics.cell_h, right: 0.0, bottom: 0.0 } })
+    let ink: ui.StyleId = v.style(ui.Style { color: .Some(bt_vt_color(s.snap_palette.get(.Foreground)).with_alpha(0.42)), font: ui.Font { scale: 1.0, face: s.mono_face, size_pt: s.font_size_pt, explicit_face: true } })
+    v.col("ghost", ui.Box { style: place, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.decorative()
+        v.text_box("rest", text, .Fixed { pt: (text.len() + 2u64).to_f32() * s.metrics.cell_w }, .Fixed { pt: s.metrics.cell_h }, ink)
+        v.decorative()
+    }
+}
+
 priv fn bt_draw_pane_text(p: BtPaneEntry, mut v: ui.View<BtMsg>) {
-    if !p.caret.on {
+    let ghost: str = if p.ghost.is_empty() { "" } else { bt_ghost_text(p) }
+    if !p.caret.on && ghost.is_empty() {
         ui.terminal.view_pane(p.state, mut v)
         return
     }
     v.stack("with_caret", ui.Box.fill()) { mut v =>
         ui.terminal.view_pane(p.state, mut v)
+        if !ghost.is_empty() && p.state.snap.cursor is .Visible { row, col, .. } { bt_draw_ghost(p.state, row, col, ghost, mut v) }
         // In a box of its own: what a stack paints itself goes under what it holds.
-        v.stack("caret", ui.Box.fill()) { mut v => bt_draw_caret(p.state, p.caret, mut v) }
+        if p.caret.on { v.stack("caret", ui.Box.fill()) { mut v => bt_draw_caret(p.state, p.caret, mut v) } }
     }
 }
 

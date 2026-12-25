@@ -101,6 +101,11 @@ priv enum BtMsg {
     SideFind,
     SideConnect,
     SideNew,
+    /// Opens or closes a folder of sessions, a new session in it, and removes it. By its place among
+    /// `bt_side_groups`.
+    SideFold(u64),
+    SideNewIn(u64),
+    SideUnfolder(u64),
     SideExchange,
     SideHome,
     /// A button of the panels of the sidebar other than the sessions.
@@ -131,6 +136,9 @@ priv enum BtMsg {
     ToggleGlass,
     ToggleCursorBlink,
     ToggleCursorSmooth,
+    ToggleSuggest,
+    ToggleSuggestTab,
+    ClearHistory,
     StepScrollback(i32),
     ToggleShellIntegration,
     CycleOptionAsAlt,
@@ -175,7 +183,8 @@ priv enum BtMsg {
     FormBrowse(u64),
     /// Option `1` of field `0`; a switch changes.
     FormChoose(u64, u64),
-    FormNext(u64),
+    /// The menu with what a field can be.
+    FormMenu(u64),
     FormPress(u64),
     FormCancel,
     /// A row of the menu of the right button.
@@ -237,6 +246,13 @@ priv struct BtPaneEntry {
     visits: u64 = 0u64,
     carried: u64 = 0u64,
     caret: BtCaret = BtCaret {},
+    typed: autosuggest.TypedLine = autosuggest.TypedLine.new(),
+    /// The rest of a command typed before, in grey after the cursor: what is seen of it, the cells it
+    /// may take, the whole command, and which screen it is for (plus one).
+    ghost: str = "",
+    ghost_room: u64 = 0u64,
+    ghost_whole: Option<str> = .None,
+    ghost_seen: u64 = 0u64,
 }
 
 priv struct BtWinModel {
@@ -292,6 +308,12 @@ priv struct BtWinModel {
     file_drop: Option<u64> = .None,
     /// The saved sessions, in the order of their launch targets.
     saved: Vec<BtSaved> = [],
+    /// Their folders, the empty ones too, and those that are closed.
+    side_folders: Vec<str> = [],
+    side_folded: Vec<str> = [],
+    /// The session being dragged with where the pointer is, and the folder under it.
+    side_drag: Option<(str, f32, f32)> = .None,
+    side_drop: Option<u64> = .None,
     /// What is written in the field of the sidebar, and the row under the mouse.
     side_filter: str = "",
     side_over: Option<u64> = .None,
@@ -1660,6 +1682,14 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             BtMsg.ToggleShellIntegration,
         )
     }
+    ch_section_label(mut v, "sec_suggest", pal, "SUGGESTIONS")
+    v.col("grp_suggest", ch_group_box(mut v, pal)) { mut v =>
+        ch_settings_toggle(mut v, "suggest", pal, "Suggest Commands as You Type", "The rest of a command you typed before shows in grey. Press \u{2192} to take it", m.cfg.suggest_commands, BtMsg.ToggleSuggest)
+        ch_hairline_h(mut v, "l1", pal, 0.06)
+        ch_settings_toggle(mut v, "suggest_tab", pal, "Tab Takes the Suggestion", "Without a suggestion in view, Tab is the shell's as always", m.cfg.suggest_with_tab, BtMsg.ToggleSuggestTab)
+        ch_hairline_h(mut v, "l2", pal, 0.06)
+        ch_settings_cycle(mut v, "history", pal, "Remembered Commands", "Kept in a file on this computer, without those that may hold a password or a key, or that start with a space", "Delete all", BtMsg.ClearHistory)
+    }
     ch_section_label(mut v, "sec_input", pal, "INPUT & CLIPBOARD")
     v.col("grp_input", ch_group_box(mut v, pal)) { mut v =>
         ch_settings_cycle(
@@ -2308,6 +2338,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)
             }
         }
+        if m.side_drag is .Some(held) { bt_draw_held(held.0, held.1, held.2, pal, mut v) }
         if m.menu is .Some(menu) { bt_draw_menu(m, menu, pal, mut v) }
     }
 }

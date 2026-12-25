@@ -12,7 +12,7 @@ priv fn rst_taken(text: str) -> BtConfig {
 
 test "the first time, the look of the Rust program" {
     let same: BtConfig = rst_taken("")
-    assert same.theme == "AMS Mono Ice" && same.font_family == "" && same.backdrop == "midnight"
+    assert same.theme == "AMS Mono Ice" && same.font_family == "" && same.backdrop == "#080e18 #28d2a0@22,30,55 #5a6eff@75,25,50 #9646dc@55,85,50 motion=35"
     assert same.dock == .Rail && same.icons == .Signal && same.unfocused_split_opacity == 0.75 && same.keys.is_empty()
     let cfg: BtConfig = rst_taken("""
 font_family = "Consolas"
@@ -108,7 +108,7 @@ test "the editor keeps the keys that it needs" {
 }
 
 test "its frosted glass" {
-    for one in [("", true, 0.62f32), ("backdrop_opacity = 1.0", false, 1.0f32), ("frosted_glass = false\nbackdrop_opacity = 0.5", false, 0.5f32), ("backdrop_opacity = 0.05", true, 0.2f32)] {
+    for one in [("", true, 0.9f32), ("backdrop_opacity = 1.0", false, 1.0f32), ("frosted_glass = false\nbackdrop_opacity = 0.5", false, 0.5f32), ("backdrop_opacity = 0.05", true, 0.2f32)] {
         let cfg: BtConfig = cfg_default()
         bt_take_rust_glass(mut cfg, settings.parse(one.0))
         assert cfg.glass == one.1 && cfg.background_opacity == one.2

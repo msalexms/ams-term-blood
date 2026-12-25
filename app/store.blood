@@ -158,27 +158,46 @@ priv fn bt_merge_sessions(path: str, found: [sessions.Session], stamp: u64) -> s
     if found.is_empty() {
         return "No sessions to import"
     }
+    match bt_merge_count(path, found, stamp) {
+        .Ok(0u64) => "Nothing new: all ${found.len()} already saved or not usable",
+        .Ok(added) => "Imported $added of ${found.len()} sessions",
+        .Err(why) => why.clone(),
+    }
+}
+
+/// How many of `found` were new, or why nothing changed.
+priv fn bt_merge_count(path: str, found: [sessions.Session], stamp: u64) -> std.Result<u64, str> needs { std.sys.Fs } {
     try {
         let old: str = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
         let merged: sessions.Merged = sessions.merge(old, found, "im${stamp}-")?
-        if merged.added == 0u64 {
-            return "Nothing new: all ${found.len()} already saved or not usable"
-        }
+        if merged.added == 0u64 { return .Ok(0u64) }
         if !old.is_empty() {
             std.sys.Fs.write("${path}.bak", std.bytes.of_str(old))?
         }
         std.sys.Fs.write(path, std.bytes.of_str(merged.text))?
-        "Imported ${merged.added} of ${found.len()} sessions"
+        .Ok(merged.added)
     } catch {
-        sessions.Invalid { message } => "sessions.toml was not changed: ${message}",
-        _ => "sessions.toml could not be read or written",
+        sessions.Invalid { message } => .Err("sessions.toml was not changed: ${message}"),
+        _ => .Err("sessions.toml could not be read or written"),
     }
 }
 
-/// Imports the sessions file at `file`, made here or by the Rust ams-term.
+/// Whether a file with this name can have sessions: ours, or the bookmarks of MobaXterm.
+priv fn bt_holds_sessions(name: str) -> bool {
+    let low: str = std.text.ascii_lower_str(name)
+    low.ends_with(".json") || low.ends_with(".mxtsessions") || low.ends_with(".ini")
+}
+
+/// Imports the sessions file at `file`: one made here or by the Rust ams-term, or from MobaXterm.
 priv fn bt_import_file(path: str, file: str, stamp: u64) -> str needs { std.sys.Fs } {
     let found: Vec<sessions.Session> = try {
-        sessions.from_json(std.sys.Fs.read_text(file)?)?
+        let raw: Vec<u8> = std.sys.Fs.read(file)?
+        if !std.text.ascii_lower_str(file).ends_with(".json") {
+            let moba: sessions.Bookmarks = sessions.parse_mobaxterm(raw.view_of())?
+            let added: u64 = match bt_merge_count(path, moba.sessions.view_of(), stamp) { .Ok(n) => n, .Err(why) => return why.clone() }
+            return "MobaXterm: $added SSH session(s) imported, ${moba.sessions.len() - added} duplicates, ${moba.skipped} unsupported or invalid. No passwords imported."
+        }
+        sessions.from_json(std.text.from_utf8_lossy(raw.view_of()))?
     } catch {
         sessions.Invalid { message } => return "Not imported: ${message}",
         _ => return "Could not read ${bt_short_path(file, 24u64)}",

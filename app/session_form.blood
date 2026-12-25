@@ -1,59 +1,170 @@
 /// The form of a saved session: its fields, what they become and why they can't be saved.
 namespace amsterm
 
-/// The fields for `s`. `keys` are the private keys found in `~/.ssh`, name and path; `others` the
-/// names of the other SSH sessions, which can be the way to this one.
-priv fn bt_session_form(s: sessions.Session, is_new: bool, keys: [(str, str)], others: [str], has_secret: bool) -> BtForm {
+/// What the menu of folders says to write a new one: no folder can be called like this.
+priv const BT_NEW_FOLDER: str = "\n"
+
+/// What the form of a session offers.
+priv struct BtSessionLists {
+    /// The private keys found in `~/.ssh`: name and path.
+    keys: Vec<(str, str)> = [],
+    /// The names of the other SSH sessions, which can be the way to this one.
+    others: Vec<str> = [],
+    folders: Vec<str> = [],
+    /// Of WSL.
+    distros: Vec<str> = [],
+}
+
+/// The fields for `s`. What every session needs is always seen; the rest waits under "More options".
+priv fn bt_session_form(s: sessions.Session, is_new: bool, lists: BtSessionLists, has_secret: bool) -> BtForm {
     let kind: str = if s.protocol != "local" { "ssh" } else if s.shell.starts_with("wsl") { "wsl" } else { "local" }
-    let key_choice: BtField = bt_choice("found", "FOUND IN ~/.SSH", "", keys)
-    for (_, path) in keys { if path == s.key_path { key_choice.value = path.clone() } }
-    key_choice.options = [("", "None")]
-    for (name, path) in keys { key_choice.options.push((path.clone(), name.clone())) }
-    let way: BtField = bt_choice("bastion", "SAVED BASTIONS", "", [("", "Direct")])
-    for name in others {
-        way.options.push((name.clone(), name.clone()))
-        if name == s.jump_host { way.value = name.clone() }
+    let key_path: BtField = bt_field("key_path", "KEY FILE", .Text, s.key_path, "~/.ssh/id_ed25519")
+    key_path.browse = true
+    key_path.drop = !lists.keys.is_empty()
+    for (name, path) in lists.keys { key_path.options.push((path.clone(), name.clone())) }
+    let way: BtField = bt_field("jump_host", "CONNECT THROUGH (JUMP HOST)", .Text, s.jump_host, "Direct, or user@bastion:22")
+    way.options.push(("", "Direct"))
+    for name in lists.others { way.options.push((name.clone(), name.clone())) }
+    way.drop = way.options.len() > 1u64
+    let distro: BtField = bt_field("distro", "DISTRIBUTION", .Text, if s.shell.starts_with("wsl:") { s.shell[4u64..s.shell.len()].clone() } else { "" }, "The default one")
+    distro.options.push(("", "Default distribution"))
+    for name in lists.distros { distro.options.push((name.clone(), name.clone())) }
+    distro.drop = distro.options.len() > 1u64
+    let folder: BtField = bt_choice("folder", "FOLDER", s.folder.trim(), [("", "No folder")])
+    let known: bool = s.folder.trim().is_empty()
+    for name in lists.folders {
+        folder.options.push((name.clone(), name.clone()))
+        if name == s.folder.trim() { known = true }
     }
-    let folder: BtField = bt_field("folder", "FOLDER", .Text, s.folder, "No folder")
+    if !known { folder.options.push((s.folder.trim().clone(), s.folder.trim().clone())) }
+    folder.options.push((BT_NEW_FOLDER, "New folder\u{2026}"))
+    folder.drop = true
     folder.beside = true
+    folder.wide = 150.0
+    let color: BtField = bt_choice("color", "COLOR", "${s.color}", [("0", "None"), ("1", "Red"), ("2", "Orange"), ("3", "Yellow"), ("4", "Green"), ("5", "Blue"), ("6", "Purple")])
+    color.drop = true
+    color.beside = true
+    color.wide = 96.0
     let user: BtField = bt_field("username", "USERNAME", .Text, if is_new && s.username.is_empty() { "root" } else { s.username.clone() }, "root")
+    user.beside = true
+    user.wide = 124.0
     let port: BtField = bt_field("port", "PORT", .Text, "${s.port}", "22")
     port.beside = true
-    let key_path: BtField = bt_field("key_path", "PRIVATE KEY", .Text, s.key_path, "~/.ssh/id_ed25519")
-    key_path.browse = true
-    let star: BtField = bt_field("favorite", "Favorite", .Switch, if s.favorite { "1" } else { "" }, "")
-    let kept: str = if has_secret { "Saved. Leave empty to keep it" } else if bt_windows() { "Stored securely in Windows Credential Manager" } else { "Stored securely in the keyring of your desktop" }
+    port.wide = 64.0
+    let cwd: BtField = bt_field("cwd", "START IN", .Text, s.cwd, "Home folder")
+    let kept: str = if has_secret { "Saved. Leave empty to keep it" } else if bt_windows() { "Kept in Windows Credential Manager" } else { "Kept in the keyring of your desktop" }
     let f = BtForm {
         purpose: .Session { id: s.id.clone() },
-        title: if is_new { "New session" } else { "Edit ${s.name}" },
+        title: "",
         fields: [
-            bt_field("name", "NAME", .Text, if is_new { "" } else { s.name.clone() }, "Optional"),
-            folder,
             bt_choice("kind", "TYPE", kind, [("ssh", "SSH"), ("local", "Local shell"), ("wsl", "WSL")]),
-            bt_field("host", "HOST", .Text, s.host, "IP address or name"),
+            bt_field("host", "HOST", .Text, s.host, "server.example.com or user@host:port"),
             user,
             port,
-            bt_choice("auth", "AUTHENTICATION", if s.auth_method == "agent" { "auto" } else { s.auth_method.clone() }, [("auto", "Auto"), ("password", "Password"), ("key_file", "Private key")]),
-            bt_field("password", "PASSWORD", .Secret, "", kept),
+            bt_choice("auth", "SIGN IN WITH", if s.auth_method == "agent" { "auto" } else { s.auth_method.clone() }, [("auto", "Automatic"), ("password", "Password"), ("key_file", "Private key")]),
             key_path,
-            key_choice,
-            bt_field("passphrase", "KEY PASSPHRASE", .Secret, "", if has_secret { kept } else { "Only if the key is encrypted" }),
-            bt_field("jump_host", "JUMP HOST / BASTION", .Text, s.jump_host, "Saved session name, or user@bastion:22"),
-            way,
-            bt_field("agent", "Forward my SSH agent to this server", .Switch, if s.agent_forwarding { "1" } else { "" }, ""),
+            bt_field("password", "PASSWORD", .Secret, "", kept),
+            bt_field("passphrase", "PASSPHRASE", .Secret, "", if has_secret { kept } else { "Only if the key has one" }),
             bt_choice("shell", "SHELL", if s.shell.is_empty() || kind == "wsl" { "powershell" } else { s.shell.clone() }, [("powershell", "PowerShell"), ("pwsh", "PowerShell 7"), ("cmd", "Command Prompt"), ("bash", "Git Bash")]),
-            bt_field("distro", "DISTRIBUTION", .Text, if s.shell.starts_with("wsl:") { s.shell[4u64..s.shell.len()].clone() } else { "" }, "The default one"),
-            bt_field("cwd", "STARTING FOLDER", .Text, s.cwd, "Optional path"),
-            bt_field("startup", "COMMAND ON CONNECTING", .Text, s.startup_command, "Optional, such as: tmux attach"),
-            bt_choice("color", "COLOR", "${s.color}", [("0", "None"), ("1", "Red"), ("2", "Orange"), ("3", "Yellow"), ("4", "Green"), ("5", "Blue"), ("6", "Purple")]),
-            star,
+            distro,
+            cwd,
+            bt_field("name", "NAME", .Text, if is_new { "" } else { s.name.clone() }, "Optional"),
+            folder,
+            color,
+            bt_field("new_folder", "NEW FOLDER", .Text, "", "Its name"),
+            bt_field("favorite", "Pin to the top", .Switch, if s.favorite { "1" } else { "" }, ""),
+            bt_field("more", "More options", .Fold, "", ""),
+            bt_field("startup", "RUN AFTER CONNECTING", .Text, s.startup_command, "Optional command"),
+            way,
+            bt_field("agent", "Forward SSH agent", .Switch, if s.agent_forwarding { "1" } else { "" }, "Lets this server sign in to others with the keys in your SSH agent."),
+            bt_field("x11", "Forward X11 applications", .Switch, if s.x11_forwarding { "1" } else { "" }, "Shows the server's windows here. Trusted hosts only: they can reach your display. Needs an X server."),
         ],
-        focus: if is_new { 3u64 } else { 0u64 },
+        focus: 0u64,
         buttons: ["Save & connect", "Save", "Test connection"],
         message: "",
     }
+    f.focus = f.find(if !is_new { "name" } else if kind == "ssh" { "host" } else { "cwd" }) ?? 0u64
+    // A key chosen before is tried in every way of signing in, so it can't be hidden.
+    f.key_in_use = !s.key_path.trim().is_empty()
+    f.is_new = is_new
+    f.has_secret = has_secret
     bt_form_changed(mut f)
     f
+}
+
+/// What there is under "More options".
+priv fn bt_more_summary(f: BtForm) -> str {
+    let set: Vec<str> = []
+    let remote: bool = f.text("kind") == "ssh"
+    if !f.text("startup").trim().is_empty() { set.push("runs ${f.text("startup").trim()}") }
+    if remote && !f.text("jump_host").trim().is_empty() { set.push("through ${f.text("jump_host").trim()}") }
+    if remote && f.on("agent") { set.push("agent") }
+    if remote && f.on("x11") { set.push("X11") }
+    let out: str = ""
+    for one in set { out = if out.is_empty() { one.clone() } else { "$out  \u{B7}  $one" } }
+    out
+}
+
+/// The user, host and port of what is pasted as a host: `user@host:port`, `ssh://user@host`, or a whole
+/// `ssh -p 2222 -l user host`; empty for what it doesn't say. `.None` when it is a plain host, or
+/// something that can't be taken apart without losing a piece.
+priv fn bt_split_host(text: str) -> Option<(str, str, str)> {
+    let whole: str = text.trim().clone()
+    if whole.starts_with("ssh://") {
+        whole = whole[6u64..whole.len()].clone()
+        while whole.ends_with("/") { whole = whole[0u64..whole.len() - 1u64].clone() }
+    }
+    let words: Vec<str> = []
+    for w in whole.replace("\t", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    let command: bool = !words.is_empty() && words[0u64] == "ssh"
+    let (user, port, host) = ("", "", "")
+    let i: u64 = if command { 1u64 } else { 0u64 }
+    while i < words.len() {
+        let w: str = words[i].clone()
+        if command && (w == "-p" || w == "-l") {
+            if i + 1u64 >= words.len() { return .None }
+            if w == "-p" { port = words[i + 1u64].clone() } else { user = words[i + 1u64].clone() }
+            i += 2u64
+            continue
+        }
+        if w.starts_with("-") || !host.is_empty() { return .None }
+        host = w
+        i += 1u64
+    }
+    for k in 0u64..host.len() {
+        let at: u64 = host.len() - 1u64 - k
+        if host.byte(at) != '@' { continue }
+        if at > 0u64 { user = host[0u64..at].clone() }
+        host = host[at + 1u64..host.len()].clone()
+        break
+    }
+    // An IPv6 address has colons of its own: with a port it comes in brackets.
+    let colons: Vec<u64> = []
+    let close: Option<u64> = .None
+    for k in 0u64..host.len() {
+        if host.byte(k) == ':' { colons.push(k) }
+        if host.byte(k) == ']' && close.is_none() { close = .Some(k) }
+    }
+    if host.starts_with("[") && close is .Some(end) {
+        let rest: str = host[end + 1u64..host.len()].clone()
+        host = host[1u64..end].clone()
+        if rest.starts_with(":") { port = rest[1u64..rest.len()].clone() } else if !rest.is_empty() { return .None }
+    } else if colons.len() == 1u64 {
+        port = host[colons[0u64] + 1u64..host.len()].clone()
+        host = host[0u64..colons[0u64]].clone()
+        if port.is_empty() { return .None }
+    }
+    if !port.is_empty() { if bt_number(port) is .Some(n) && n <= 65535i64 { port = "$n" } else { return .None } }
+    if host.is_empty() || (user.is_empty() && port.is_empty() && host == text.trim()) { return .None }
+    .Some((user, host, port))
+}
+
+/// Puts each part of what was pasted as the host in its field.
+priv fn bt_form_split(mut f: BtForm) {
+    let .Some(parts) = bt_split_host(f.text("host")) else { return }
+    f.put("host", parts.1)
+    if !parts.0.is_empty() { f.put("username", parts.0) }
+    if !parts.2.is_empty() { f.put("port", parts.2) }
 }
 
 /// Shows what goes with the choices, after a change in the field with the focus.
@@ -61,31 +172,35 @@ priv fn bt_form_changed(mut f: BtForm) {
     if f.purpose == (BtFormFor.File { act: .Modes }) { bt_modes_changed(mut f); return }
     if !(f.purpose is .Session { .. }) || f.focus >= f.fields.len() { return }
     let touched: str = f.fields[f.focus].key.clone()
-    if touched == "found" && !f.text("found").is_empty() {
-        f.put("key_path", f.text("found"))
-        if f.text("auth") != "key_file" { f.put("auth", "key_file") }
-    }
-    if touched == "bastion" { f.put("jump_host", f.text("bastion")) }
-    for (typed, list) in [("key_path", "found"), ("jump_host", "bastion")] {
-        if touched != typed { continue }
-        let now: str = f.text(typed)
-        let same: str = ""
-        if f.find(list) is .Some(i) { for (value, _) in f.fields[i].options { if value == now { same = value.clone() } } }
-        f.put(list, same)
-    }
+    if touched != "host" { bt_form_split(mut f) }
+    if touched == "auth" { f.key_in_use = !f.text("key_path").trim().is_empty() }
     let kind: str = f.text("kind")
     let remote: bool = kind == "ssh"
-    let by_key: bool = f.text("auth") == "key_file"
-    for key in ["host", "username", "port", "auth", "key_path", "jump_host", "agent"] { f.show(key, remote) }
+    let auth: str = f.text("auth")
+    let by_key: bool = auth == "key_file"
+    let more: bool = f.on("more")
+    for key in ["host", "username", "port", "auth"] { f.show(key, remote) }
+    f.show("key_path", remote && (by_key || f.key_in_use))
+    f.name_field("key_path", if by_key { "KEY FILE" } else { "KEY FILE (OPTIONAL)" })
     f.show("password", remote && !by_key)
-    f.show("passphrase", remote && by_key)
-    for list in ["found", "bastion"] {
-        let some: bool = match f.find(list) { .Some(i) => f.fields[i].options.len() > 1u64, .None => false }
-        f.show(list, remote && some)
+    f.name_field("password", if auth == "auto" { "PASSWORD (OPTIONAL)" } else { "PASSWORD" })
+    if !f.has_secret && f.find("password") is .Some(i) {
+        f.fields[i].hint = if auth == "auto" { "Leave empty to use the keys in ~/.ssh" } else if bt_windows() { "Kept in Windows Credential Manager" } else { "Kept in the keyring of your desktop" }
     }
+    f.show("passphrase", remote && by_key)
     f.show("shell", kind == "local")
     f.show("distro", kind == "wsl")
     f.show("cwd", !remote)
+    if f.find("cwd") is .Some(i) { f.fields[i].browse = kind == "local" }
+    // What it is called if it is saved without a name.
+    let (host, user) = (f.text("host").trim().clone(), f.text("username").trim().clone())
+    if f.find("name") is .Some(i) { f.fields[i].hint = if remote && !host.is_empty() && !host.contains("@") { "$user@$host" } else { "Optional" } }
+    f.show("new_folder", f.text("folder") == BT_NEW_FOLDER)
+    f.show("startup", more)
+    f.name_field("startup", if remote { "RUN AFTER CONNECTING" } else { "RUN ON START" })
+    for key in ["jump_host", "agent", "x11"] { f.show(key, remote && more) }
+    if f.find("more") is .Some(i) { f.fields[i].hint = bt_more_summary(f) }
+    f.title = "${if f.is_new { "New" } else { "Edit" }} ${if remote { "SSH" } else { "local" }} session"
     f.buttons = if remote { ["Save & connect", "Save", "Test connection"] } else { ["Save & open", "Save"] }
 }
 
@@ -94,7 +209,7 @@ priv fn bt_session_of(f: BtForm, before: sessions.Session) -> std.Result<session
     let s: sessions.Session = before.clone()
     let kind: str = f.text("kind")
     s.name = f.text("name").trim().clone()
-    s.folder = f.text("folder").trim().clone()
+    s.folder = (if f.text("folder") == BT_NEW_FOLDER { f.text("new_folder") } else { f.text("folder") }).trim().clone()
     s.startup_command = f.text("startup").trim().clone()
     s.favorite = f.on("favorite")
     s.color = bt_number(f.text("color")) ?? 0i64
@@ -115,13 +230,14 @@ priv fn bt_session_of(f: BtForm, before: sessions.Session) -> std.Result<session
     s.key_path = f.text("key_path").trim().clone()
     s.jump_host = f.text("jump_host").trim().clone()
     s.agent_forwarding = f.on("agent")
+    s.x11_forwarding = f.on("x11")
     let port: str = f.text("port").trim().clone()
     s.port = if port.is_empty() { 22i64 } else { bt_number(port) ?? 0i64 }
     if s.host.is_empty() { return .Err("Remote host is required") }
     for i in 0u64..s.host.len() { if s.host.byte(i) <= 32u8 { return .Err("Remote host can't contain spaces") } }
     if s.port < 1i64 || s.port > 65535i64 { return .Err("Port must be a number between 1 and 65535") }
     if s.username.is_empty() { return .Err("Username is required") }
-    if s.auth_method == "key_file" && s.key_path.is_empty() { return .Err("Choose a private key file, or switch authentication to Auto or Password") }
+    if s.auth_method == "key_file" && s.key_path.is_empty() { return .Err("Choose a private key file, or sign in with Automatic or Password") }
     if s.name.is_empty() { s.name = "${s.username}@${s.host}" }
     .Ok(s)
 }

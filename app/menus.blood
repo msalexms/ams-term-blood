@@ -133,8 +133,13 @@ priv fn bt_folder_names(folders: [str]) -> Vec<str> {
     out
 }
 
-priv fn bt_folder_menu(i: u64, folders: [str]) -> Vec<BtMenuRow> {
-    let now: str = if i < folders.len() { folders[i].trim().clone() } else { "" }
+/// The menu of a folder of sessions: `g` is its place among `bt_side_groups`.
+priv fn bt_group_menu(g: u64) -> Vec<BtMenuRow> {
+    [bt_menu_row("Remove folder", .SideUnfolder(g)), bt_menu_title("Its sessions stay, outside any folder")]
+}
+
+/// The menu to put saved session `i`, which is in `now`, in one of `folders`.
+priv fn bt_folder_menu(i: u64, now: str, folders: [str]) -> Vec<BtMenuRow> {
     let out: Vec<BtMenuRow> = [BtMenuRow { ticked: now.is_empty(), ..bt_menu_row("No folder", .Saved(i, .Folder(0u64))) }]
     let n: u64 = 0u64
     for name in bt_folder_names(folders) {
@@ -177,7 +182,10 @@ priv fn bt_menu_place(at: f32, size: f32, room: f32) -> f32 {
 
 priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let left: f32 = bt_menu_place(menu.x, BT_MENU_W_PT, m.win_w)
-    let top: f32 = bt_menu_place(menu.y, bt_menu_height(menu.rows.view_of()), m.win_h)
+    let whole: f32 = bt_menu_height(menu.rows.view_of())
+    // One that doesn't fit is scrolled.
+    let tall: f32 = std.f32.min(whole, m.win_h - 8.0)
+    let top: f32 = bt_menu_place(menu.y, tall, m.win_h)
     let over_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
     v.stack("bt_menu", ui.Box { style: over_st, w: .Fill, h: .Fill }) { mut v =>
         let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
@@ -199,7 +207,13 @@ priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View
                 shadow_alpha: 0.38,
             })
             v.col("card", ui.Box { style: card_st, w: .Fixed { pt: BT_MENU_W_PT }, h: .Hug }) { mut v =>
-                for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), pal, mut v) }
+                if tall == whole {
+                    for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), pal, mut v) }
+                } else {
+                    v.scroll("rows", ui.Box { w: .Fill, h: .Fixed { pt: tall - BT_MENU_PAD_PT * 2.0 }, gap: 0.0 }) { mut v =>
+                        for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), pal, mut v) }
+                    }
+                }
             }
         }
     }

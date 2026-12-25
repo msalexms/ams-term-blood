@@ -1,7 +1,7 @@
 namespace amsterm
 
 priv fn form_for(s: sessions.Session, is_new: bool) -> BtForm {
-    bt_session_form(s, is_new, [("id_ed25519", "C:\\k\\id_ed25519")], ["Bastion"], false)
+    bt_session_form(s, is_new, BtSessionLists { keys: [("id_ed25519", "C:\\k\\id_ed25519")], others: ["Bastion"], folders: ["Attic", "Work"], distros: ["Ubuntu"] }, false)
 }
 
 priv fn why(f: BtForm) -> str {
@@ -9,13 +9,17 @@ priv fn why(f: BtForm) -> str {
 }
 
 test "a session comes back from its form as it was" {
-    let s = sessions.Session { id: "x", name: "Web", folder: "Work", host: "h.net", port: 2200i64, username: "ana", auth_method: "key_file", key_path: "C:\\k\\id_ed25519", jump_host: "Bastion", agent_forwarding: true, startup_command: "tmux a", favorite: true, color: 4i64 }
+    let s = sessions.Session { id: "x", name: "Web", folder: "Work", host: "h.net", port: 2200i64, username: "ana", auth_method: "key_file", key_path: "C:\\k\\id_ed25519", jump_host: "Bastion", agent_forwarding: true, startup_command: "tmux a", x11_forwarding: true, favorite: true, color: 4i64 }
     let f: BtForm = form_for(s, false)
     let back = match bt_session_of(f, s) { .Ok(v) => v.clone(), .Err(_) => sessions.Session {} }
     assert back.name == s.name && back.folder == s.folder && back.host == s.host && back.port == s.port && back.username == s.username
     assert back.auth_method == s.auth_method && back.key_path == s.key_path && back.jump_host == s.jump_host
     assert back.agent_forwarding && back.favorite && back.color == 4i64 && back.startup_command == "tmux a"
-    assert f.text("found") == "C:\\k\\id_ed25519" && f.text("bastion") == "Bastion"
+    assert back.x11_forwarding && f.title == "Edit SSH session" && f.fields[f.focus].key == "name"
+    assert f.fields[f.find("more") ?? 0u64].hint == "runs tmux a  \u{B7}  through Bastion  \u{B7}  agent  \u{B7}  X11"
+    // A folder that isn't in the list is still its own.
+    let lost: BtForm = form_for(sessions.Session { id: "x", name: "W", folder: "Lost" }, false)
+    assert lost.text("folder") == "Lost" && lost.fields[lost.find("folder") ?? 0u64].options.len() == 5u64
 }
 
 test "what can't be saved is said" {
@@ -39,28 +43,40 @@ fn form_shows(f: BtForm, key: str) -> bool { match f.find(key) { .Some(i) => f.f
 
 test "only what goes with the choices is shown" {
     let f: BtForm = form_for(sessions.Session { id: "x" }, true)
-    assert form_shows(f, "host") && form_shows(f, "password") && !form_shows(f, "passphrase") && !form_shows(f, "shell")
-    f.focus = f.find("found") ?? 0u64
-    f.put("found", "C:\\k\\id_ed25519")
+    assert form_shows(f, "host") && form_shows(f, "password") && !form_shows(f, "passphrase") && !form_shows(f, "shell") && !form_shows(f, "key_path")
+    assert !form_shows(f, "startup") && !form_shows(f, "x11") && f.title == "New SSH session"
+    f.focus = f.find("more") ?? 0u64
+    let _ = f.press_key(ui.engine.HOST_KEY_SPACE, false, false)
     bt_form_changed(mut f)
-    assert f.text("auth") == "key_file" && f.text("key_path") == "C:\\k\\id_ed25519"
+    assert form_shows(f, "startup") && form_shows(f, "x11") && form_shows(f, "jump_host")
+    f.focus = f.find("auth") ?? 0u64
+    f.put("auth", "key_file")
+    bt_form_changed(mut f)
+    assert form_shows(f, "key_path") && !form_shows(f, "password")
+    // The key chosen is tried in the other ways too, so it stays in view.
+    f.put("key_path", "C:\\k\\id_ed25519")
+    f.put("auth", "auto")
+    bt_form_changed(mut f)
+    assert form_shows(f, "key_path") && f.fields[f.find("key_path") ?? 0u64].label == "KEY FILE (OPTIONAL)"
+    f.put("auth", "key_file")
+    bt_form_changed(mut f)
     let secret: u64 = f.find("passphrase") ?? 0u64
     assert f.fields[secret].shown
     f.put("kind", "wsl")
     f.put("distro", "Ubuntu")
     bt_form_changed(mut f)
-    assert !f.fields[secret].shown && f.buttons.len() == 2u64
+    assert !f.fields[secret].shown && f.buttons.len() == 2u64 && !form_shows(f, "x11") && form_shows(f, "startup")
     let s = match bt_session_of(f, sessions.Session { id: "x" }) { .Ok(v) => v.clone(), .Err(_) => sessions.Session {} }
     assert s.protocol == "local" && s.shell == "wsl:Ubuntu" && s.name == "WSL (Ubuntu)"
 }
 
 test "the row of the focus is known, to scroll to it" {
     let f: BtForm = form_for(sessions.Session { id: "x" }, true)
-    f.focus = f.find("folder") ?? 0u64
+    f.focus = f.find("kind") ?? 0u64
     assert bt_form_focus_span(f) == (0.0, BT_FORM_ROW)
     f.focus = f.find("port") ?? 0u64
-    assert bt_form_focus_span(f) == (BT_FORM_ROW * 3.0, BT_FORM_ROW * 4.0)
-    f.focus = f.find("favorite") ?? 0u64
+    assert bt_form_focus_span(f) == (BT_FORM_ROW, BT_FORM_ROW * 2.0)
+    f.focus = f.find("more") ?? 0u64
     let (_, end) = bt_form_focus_span(f)
     assert end == bt_form_height(f)
 }
@@ -115,4 +131,46 @@ test "a saved local session opens in its folder" {
     let w: Vec<str> = bt_local_args("wsl:Ubuntu", [], "~", "")
     assert w.len() == 4u64 && w[1u64] == "Ubuntu" && w[3u64] == "~"
     assert bt_local_args("pwsh", ["-NoLogo"], "", "").len() == 1u64
+}
+
+test "what is pasted as the host goes to its fields" {
+    assert bt_split_host("web.example.com") is .None && bt_split_host("fe80::1") is .None
+    assert bt_split_host("ana@web:2222") == .Some(("ana", "web", "2222"))
+    assert bt_split_host(" ssh://ana@web.example.com/ ") == .Some(("ana", "web.example.com", ""))
+    assert bt_split_host("ssh -p 2200 -l eva web") == .Some(("eva", "web", "2200"))
+    assert bt_split_host("ssh web") == .Some(("", "web", ""))
+    assert bt_split_host("root@[::1]:22") == .Some(("root", "::1", "22")) && bt_split_host("[fe80::1]") == .Some(("", "fe80::1", ""))
+    // What would lose a piece is left alone.
+    assert bt_split_host("ssh -i key web") is .None && bt_split_host("web:http") is .None && bt_split_host("web other") is .None
+    assert bt_split_host("web:70000") is .None && bt_split_host("") is .None && bt_split_host("ssh -p") is .None
+    let f: BtForm = form_for(sessions.Session { id: "x" }, true)
+    f.type_in("deploy@web-01:2222")
+    bt_form_changed(mut f)
+    assert f.text("host") == "deploy@web-01:2222"
+    let _ = f.press_key(ui.engine.HOST_KEY_TAB, false, false)
+    bt_form_changed(mut f)
+    assert f.text("host") == "web-01" && f.text("username") == "deploy" && f.text("port") == "2222"
+    assert f.fields[f.find("name") ?? 0u64].hint == "deploy@web-01"
+}
+
+test "a folder is chosen or written" {
+    let f: BtForm = form_for(sessions.Session { id: "x", host: "h", username: "u" }, true)
+    let rows: Vec<BtMenuRow> = bt_field_menu(f, f.find("folder") ?? 0u64)
+    assert rows.len() == 4u64 && rows[0u64].ticked && rows[3u64].apart && rows[1u64].text == "Attic"
+    f.put("folder", "Work")
+    bt_form_changed(mut f)
+    assert !form_shows(f, "new_folder")
+    f.put("folder", BT_NEW_FOLDER)
+    f.put("new_folder", " Lab ")
+    bt_form_changed(mut f)
+    assert form_shows(f, "new_folder")
+    let s = match bt_session_of(f, sessions.Session { id: "x" }) { .Ok(v) => v.clone(), .Err(_) => sessions.Session {} }
+    assert s.folder == "Lab"
+}
+
+test "the fields of a row share what is left" {
+    let f: BtForm = form_for(sessions.Session { id: "x" }, true)
+    assert bt_field_width(f, f.find("port") ?? 0u64, 480.0) == 64.0
+    assert bt_field_width(f, f.find("host") ?? 0u64, 480.0) == 480.0 - 64.0 - 124.0 - BT_FORM_GAP * 2.0
+    assert bt_field_width(f, f.find("password") ?? 0u64, 480.0) == 480.0
 }

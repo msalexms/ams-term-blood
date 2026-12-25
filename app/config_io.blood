@@ -199,6 +199,8 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         cursor_blink: cfg.cursor_blink,
         cursor_smooth: cfg.cursor_smooth,
         cursor_style: cfg.cursor_style,
+        suggest_commands: cfg.suggest_commands,
+        suggest_with_tab: cfg.suggest_with_tab,
         files_roomy: cfg.files_roomy,
         files_mono: cfg.files_mono,
         files_font_size: cfg.files_font_size,

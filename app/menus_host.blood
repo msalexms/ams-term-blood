@@ -109,6 +109,11 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         return
     }
     if !right { return }
+    if msg is .SideFold(g) {
+        let groups: Vec<str> = bt_side_groups(app.wins[wi].model.saved.view_of(), app.folders.view_of())
+        if g < groups.len() && !groups[g].is_empty() { bt_menu_show(mut app.wins[wi].model, x, y, bt_group_menu(g)) }
+        return
+    }
     if bt_msg_session(app, wi, msg) is .Some(n) {
         let rows: Vec<BtMenuRow> = bt_session_menu(n, app.sessions[n].favorite, app.sessions[n].protocol != "local")
         bt_menu_show(mut app.wins[wi].model, x, y, move rows)
@@ -211,7 +216,12 @@ priv fn bt_menu_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
         bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
         return true
     }
-    ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
+    if ev.kind == ui.engine.EV_SCROLL {
+        let _ = bt_scene_input(mut app.wins[wi], ev, app.wins[wi].pointer_x, app.wins[wi].pointer_y)
+        app.wins[wi].model.dirty = true
+        return true
+    }
+    ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
 }
 
 /// Row `n` of the open menu, which goes away.
@@ -226,8 +236,8 @@ priv fn bt_menu_pick(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_n
         // These two are menus as well, in the same place.
         .Saved(i, .Colors) => if i < app.sessions.len() { bt_menu_show(mut app.wins[wi].model, x, y, bt_color_menu(i, app.sessions[i].color)) },
         .Saved(i, .Folders) => {
-            let folders: Vec<str> = bt_session_folders(app.sessions.view_of())
-            bt_menu_show(mut app.wins[wi].model, x, y, bt_folder_menu(i, folders.view_of()))
+            let now: str = if i < app.sessions.len() { app.sessions[i].folder.trim().clone() } else { "" }
+            bt_menu_show(mut app.wins[wi].model, x, y, bt_folder_menu(i, now, bt_known_folders(app).view_of()))
         }
         _ => bt_handle_msg(mut app, win_id, msg, mux, now_ns),
     }
@@ -285,7 +295,7 @@ priv fn bt_saved_do(mut app: BtApp, win_id: u64, i: u64, what: BtSavedDo, mux: v
             bt_leave_home(mut app, win_id)
             bt_exec_action(mut app, win_id, BtAction.Files(i), mux, now_ns)
         }
-        .Edit => bt_edit_session(mut app, win_id, .Some(i)),
+        .Edit => bt_edit_session(mut app, win_id, .Some(i), ""),
         .Star => {
             let why: str = bt_change_session(bt_config_file("sessions.toml"), app.sessions[i].id, .Favorite(!app.sessions[i].favorite))
             bt_saved_done(mut app, win_id, why, now_ns)
@@ -300,12 +310,9 @@ priv fn bt_saved_do(mut app: BtApp, win_id: u64, i: u64, what: BtSavedDo, mux: v
             bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), now_ns)
         }
         .Folder(n) => {
-            let folders: Vec<str> = bt_session_folders(app.sessions.view_of())
-            let names: Vec<str> = bt_folder_names(folders.view_of())
+            let names: Vec<str> = bt_folder_names(bt_known_folders(app).view_of())
             if n > names.len() { return }
-            let s: sessions.Session = app.sessions[i].clone()
-            s.folder = if n == 0u64 { "" } else { names[n - 1u64].clone() }
-            bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), now_ns)
+            bt_session_to_folder(mut app, win_id, i, if n == 0u64 { "" } else { names[n - 1u64].clone() }, now_ns)
         }
         .Delete => {
             bt_leave_home(mut app, win_id)

@@ -12,8 +12,8 @@ Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (
 
 La lógica portada vive en librerías independientes, cada una en su propio repositorio, por
 defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`,
-`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons`, `blood-filedrop`, `blood-clicks`, `blood-frost` y `blood-frameless`. La app usa
-`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons`, `blood-update`, `blood-filedrop`, `blood-clicks`, `blood-frost` y `blood-frameless`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
+`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons`, `blood-filedrop`, `blood-clicks`, `blood-frost`, `blood-autosuggest` y `blood-frameless`. La app usa
+`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons`, `blood-update`, `blood-filedrop`, `blood-clicks`, `blood-frost`, `blood-autosuggest` y `blood-frameless`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
 archivos); Ctrl+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión

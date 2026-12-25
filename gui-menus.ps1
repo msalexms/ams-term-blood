@@ -108,6 +108,7 @@ try {
     Check 'it gets a colour' { (Session 'Demo db') -match 'color = 4' }
     Side-Menu; Choose 8; Choose 1
     Check 'it goes to a folder' { (Session 'Demo db') -match 'folder = "Work"' }
+    if ($Shots) { Shot 'menus-folder' }
     Check 'and the other session is as it was' { (Session 'Demo web') -match 'username = "demo"' -and (Session 'Demo web') -notmatch 'color' }
 
     # The sidebar is made wider by its edge, and goes to the other side.

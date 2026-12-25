@@ -128,17 +128,18 @@ priv fn bt_trusted_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowH
 priv fn bt_form_browse(mut app: BtApp, win_id: u64, i: u64) needs { ui.desktop.Host, std.sys.Env, std.sys.Fs } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if i >= app.wins[wi].model.form.fields.len() { return }
-    let ssh_dir: str = bt_under(bt_home(), ".ssh")
+    let key: str = app.wins[wi].model.form.fields[i].key.clone()
+    let folder: bool = key == "cwd"
+    let ssh_dir: str = if folder { bt_home() } else { bt_under(bt_home(), ".ssh") }
     let there: bool = try { std.sys.Fs.exists(ssh_dir)? } catch { _ => false }
     let picked: Vec<str> = try {
-        ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Private key"), directory: if there { .Some(ssh_dir) } else { .None } })? ?? []
+        ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some(if folder { "Start in" } else { "Private key" }), can_choose_files: !folder, can_choose_directories: folder, directory: if there { .Some(ssh_dir) } else { .None } })? ?? []
     } catch { _ => {
         bt_form_say(mut app, wi, "The window to choose a file could not open. Write the path", false, false)
         return
     } }
     if picked.is_empty() { return }
     app.wins[wi].model.form.focus = i
-    let key: str = app.wins[wi].model.form.fields[i].key.clone()
     app.wins[wi].model.form.put(key, picked[0u64])
     bt_form_changed(mut app.wins[wi].model.form)
     app.wins[wi].model.dirty = true
@@ -160,8 +161,8 @@ priv fn bt_found_keys() -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
     out
 }
 
-/// Opens the form of session `idx`, or of a new one. An address on the clipboard fills the new one.
-priv fn bt_edit_session(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+/// Opens the form of session `idx`, or of a new one in `folder`. An address on the clipboard fills the new one.
+priv fn bt_edit_session(mut app: BtApp, win_id: u64, idx: Option<u64>, folder: str) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     bt_drop_browser(mut app)
     let s: sessions.Session = sessions.Session { id: "bl${std.sys.Clock.now()}" }
     if idx is .Some(i) {
@@ -174,10 +175,12 @@ priv fn bt_edit_session(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { u
             if sessions.from_address(clip, s.id) is .Some(found) { s = found.clone() }
         }
     }
-    let others: Vec<str> = []
-    for o in app.sessions { if o.id != s.id && o.protocol == "ssh" { others.push(o.name.clone()) } }
+    s.folder = if idx.is_none() { folder.clone() } else { s.folder.clone() }
+    let lists = BtSessionLists { keys: bt_found_keys(), folders: bt_known_folders(app) }
+    for o in app.sessions { if o.id != s.id && o.protocol == "ssh" { lists.others.push(o.name.clone()) } }
+    for shell in app.shells { if shell.id.starts_with("wsl:") { lists.distros.push(shell.id[4u64..shell.id.len()].clone()) } }
     let has: bool = idx.is_some() && bt_secret("has", s.id, "")
-    bt_open_form(mut app, win_id, bt_session_form(s, idx.is_none(), bt_found_keys().view_of(), others.view_of(), has))
+    bt_open_form(mut app, win_id, bt_session_form(s, idx.is_none(), lists, has))
 }
 
 /// What the form for session `id` says, checked. As an error, what is wrong.
@@ -195,7 +198,7 @@ priv fn bt_form_session(app: BtApp, wi: u64, id: str) -> std.Result<sessions.Ses
         if !bt_is_file(path) { return .Err("Key file not found: ${s.key_path}") }
     }
     if s.auth_method == "password" && app.wins[wi].model.form.text("password").is_empty() && !bt_secret("has", id, "") {
-        return .Err("Enter a password, or switch authentication to Auto or Private key")
+        return .Err("Enter a password, or sign in with Automatic or Private key")
     }
     .Ok(s)
 }
@@ -330,6 +333,7 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
             if done { bt_close_form(mut app, wi) } else { bt_form_say(mut app, wi, "The answer could not be given", false, false) }
         },
         .Session { id } => {
+            bt_form_split(mut app.wins[wi].model.form)
             let s: sessions.Session = match bt_form_session(app, wi, id) {
                 .Ok(v) => v.clone(),
                 .Err(why) => {

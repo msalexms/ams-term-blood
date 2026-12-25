@@ -87,6 +87,9 @@ priv struct BtConfig {
     cursor_blink: bool = true,
     cursor_smooth: bool = true,
     cursor_style: BtCursor = .Bar,
+    /// Commands typed before are suggested, and Tab takes the suggestion besides the right arrow.
+    suggest_commands: bool = true,
+    suggest_with_tab: bool = true,
     /// The list of the file panel: taller rows, its letter, and names in the font of the terminal kind.
     files_roomy: bool = false,
     files_mono: bool = false,
@@ -464,6 +467,12 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "cursor_blink" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.cursor_blink = v
+        },
+        "suggest_commands" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.suggest_commands = v
+        },
+        "suggest_with_tab" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.suggest_with_tab = v
         },
         "cursor_smooth" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.cursor_smooth = v
@@ -1005,6 +1014,8 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_str(mut out, "backdrop", cfg.backdrop)
     cfg_push_kv_bool(mut out, "cursor_blink", cfg.cursor_blink)
     cfg_push_kv_bool(mut out, "cursor_smooth", cfg.cursor_smooth)
+    cfg_push_kv_bool(mut out, "suggest_commands", cfg.suggest_commands)
+    cfg_push_kv_bool(mut out, "suggest_with_tab", cfg.suggest_with_tab)
     cfg_push_kv_str(mut out, "cursor_style", cfg_cursor_str(cfg.cursor_style))
     cfg_push_kv_bool(mut out, "files_roomy", cfg.files_roomy)
     cfg_push_kv_bool(mut out, "files_mono", cfg.files_mono)

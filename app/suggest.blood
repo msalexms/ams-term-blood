@@ -1,0 +1,162 @@
+/// Commands typed before, suggested in grey after the cursor. The history is the file of the Rust
+/// ams-term, `command_history.txt`, next to its settings.
+namespace amsterm
+
+priv const BT_HISTORY_FILE: str = "command_history.txt"
+
+/// Where the commands of a terminal are typed, as `family:name`.
+priv fn bt_command_place(launch: Option<winshells.Shell>, program: str, saved: [sessions.Session]) -> str {
+    if launch is .Some(shell) && shell.id.starts_with("ssh:") {
+        let id: str = shell.id[4u64..shell.id.len()].clone()
+        for s in saved { if s.id == id { return "posix:${s.username}@${s.host}" } }
+        return "posix:$id"
+    }
+    match program {
+        "powershell" | "pwsh" => "powershell:local",
+        "cmd" => "cmd:local",
+        "bash" | "sh" => "posix:GitBash",
+        "wsl" => "posix:Wsl",
+        "" => if bt_windows() { "powershell:local" } else { "posix:local" },
+        _ => "posix:$program",
+    }
+}
+
+/// Reads the history the first time that it is needed.
+priv fn bt_history_ready(mut app: BtApp) needs { std.sys.Env, std.sys.Fs } {
+    if app.history_read { return }
+    app.history_read = true
+    if app.is_headless || bt_settings_base().is_empty() { return }
+    app.history_file = bt_under(bt_config_folder(), BT_HISTORY_FILE)
+    let text: str = try { {
+        let raw: std.bytes.Bytes = std.bytes.Bytes.new()
+        std.sys.Fs.read_into(app.history_file, mut raw)?
+        std.text.from_utf8_lossy(raw.view_of())
+    } } catch { _ => return }
+    app.history = autosuggest.History.parse(text)
+    // It only grows while it is in use, so it is tidied up here.
+    let lines: u64 = 0u64
+    for b in std.bytes.of_str(text) { if b == '\n' { lines += 1u64 } }
+    if lines > app.history.entries.len() + 1000u64 {
+        let fresh: str = "${app.history_file}.new"
+        let _ = try {
+            std.sys.Fs.write(fresh, std.bytes.of_str(app.history.text()))?
+            std.sys.Fs.rename(fresh, app.history_file)?
+            true
+        } catch { _ => false }
+    }
+}
+
+/// Whether a terminal may get suggestions now.
+priv fn bt_suggests_in(app: BtApp, wi: u64, pi: u64) -> bool {
+    let s = app.wins[wi].model.panes[pi].state
+    app.cfg.suggest_commands && app.wins[wi].model.panes[pi].running && s.focused && (s.overlay is .None) && (s.term.modes.mouse_tracking is .None)
+}
+
+/// Remembers the commands that were entered.
+priv fn bt_history_turn(mut app: BtApp) needs { std.sys.Env, std.sys.Fs } {
+    if app.entered.is_empty() { return }
+    bt_history_ready(mut app)
+    let typed: Vec<(str, str)> = std.mem.replace(mut app.entered, [])
+    for one in typed {
+        if app.history.record(one.0, one.1) && !app.history_file.is_empty() { let _ = bt_append(app.history_file, autosuggest.line_of(one.0, one.1.trim_end())) }
+    }
+}
+
+/// Looks for what to suggest in the terminal in front of a window, if what it shows changed.
+priv fn bt_suggest_turn(mut app: BtApp, wi: u64, now_ns: u64) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
+    if !bt_suggests_in(app, wi, pi) {
+        bt_ghost_clear(mut app.wins[wi].model.panes[pi])
+        return
+    }
+    if app.wins[wi].model.panes[pi].state.has_pending_snapshot() {
+        // It is not drawn yet either.
+        if dm_elapsed_ns(app.wins[wi].last_present_ns, now_ns) < app.wins[wi].pace_ns { return }
+        app.wins[wi].model.panes[pi].state.flush_snapshot()
+    }
+    let seen: u64 = app.wins[wi].model.panes[pi].state.snap.generation
+    if app.wins[wi].model.panes[pi].ghost_seen == seen + 1u64 { return }
+    bt_history_ready(mut app)
+    bt_ghost_clear(mut app.wins[wi].model.panes[pi])
+    app.wins[wi].model.panes[pi].ghost_seen = seen + 1u64
+    let .Some(line) = autosuggest.read_line(app.wins[wi].model.panes[pi].state.snap) else { return }
+    let .Some(found) = app.wins[wi].model.panes[pi].typed.lookup(line) else { return }
+    let place: str = bt_command_place(app.wins[wi].model.panes[pi].launch, app.wins[wi].model.panes[pi].program, app.sessions.view_of())
+    let .Some(whole) = app.history.suggest(place, found.0) else { return }
+    app.wins[wi].model.panes[pi].ghost = whole[found.0.len()..whole.len()].clone()
+    app.wins[wi].model.panes[pi].ghost_room = found.1
+    app.wins[wi].model.panes[pi].ghost_whole = .Some(whole)
+    app.wins[wi].model.panes[pi].state.dirty = true
+}
+
+priv fn bt_ghost_clear(mut p: BtPaneEntry) {
+    if !p.ghost.is_empty() { p.state.dirty = true }
+    p.ghost = ""
+    p.ghost_whole = .None
+    p.ghost_seen = 0u64
+}
+
+/// What a key is for the line being typed; `.None` for what doesn't change it.
+priv fn bt_line_key(inp: ui.terminal.PaneInput, selected: bool) -> Option<autosuggest.Key> {
+    match inp {
+        .Commit { text, .. } => if text.is_empty() { .None } else { .Some(.Text(text.clone())) },
+        .Paste(text) => .Some(.Paste(text.clone())),
+        .Key(ev) => {
+            if ev.action is .Release { return .None }
+            let m: vt.KeyMods = ev.mods
+            let plain: bool = !m.shift && !m.alt && !m.ctrl && !m.super_key
+            match ev.key {
+                .Enter => .Some(if plain { .Enter } else { .Drop }),
+                .Tab => .Some(if plain { .Tab } else { .Other }),
+                .Right => .Some(if plain { .Right } else { .Other }),
+                .Backspace => .Some(if plain { .Backspace } else { .Other }),
+                .Char(c) => {
+                    // Its text comes on its own, but not that of the space bar.
+                    if !m.ctrl && !m.alt { return if c == 32u32 && !ev.text.is_empty() { .Some(.Text(" ")) } else { .None } }
+                    let low: u32 = c | 32u32
+                    if m.ctrl && !m.alt && low == 99u32 { return if selected { .None } else { .Some(.Drop) } }
+                    if m.ctrl && !m.alt && low == 117u32 { return .Some(.Drop) }
+                    // AltGr writes characters.
+                    if m.ctrl && m.alt { .None } else { .Some(.Other) }
+                }
+                .F(_) => .None,
+                _ => .Some(.Other),
+            }
+        }
+        _ => .None,
+    }
+}
+
+/// A key on its way to terminal `pi`: the same one, or what it stands for when it takes a suggestion.
+/// The command that Enter runs is noted for `bt_suggest_turn`.
+priv fn bt_suggest_key(mut app: BtApp, wi: u64, pi: u64, inp: ui.terminal.PaneInput, now_ns: u64) -> ui.terminal.PaneInput {
+    if !bt_suggests_in(app, wi, pi) { return inp.clone() }
+    let selected: bool = app.wins[wi].model.panes[pi].state.selection is .Some(_)
+    let .Some(key) = bt_line_key(inp, selected) else { return inp.clone() }
+    let .Some(line) = autosuggest.read_line(app.wins[wi].model.panes[pi].state.snap) else { return inp.clone() }
+    let whole: Option<str> = app.wins[wi].model.panes[pi].ghost_whole.clone()
+    // The echo comes later; meanwhile what is in grey may no longer fit.
+    match app.wins[wi].model.panes[pi].typed.key(line, whole, app.cfg.suggest_with_tab, selected, key, now_ns) {
+        .Pass => inp.clone(),
+        .Type(rest) => ui.terminal.PaneInput.Commit { text: rest.clone(), composed: true },
+        .PressRight => ui.terminal.PaneInput.Key(vt.KeyEvent { key: .Right }),
+        .Entered(command) => {
+            let place: str = bt_command_place(app.wins[wi].model.panes[pi].launch, app.wins[wi].model.panes[pi].program, app.sessions.view_of())
+            app.entered.push((place, command.clone()))
+            inp.clone()
+        }
+    }
+}
+
+/// Forgets every command, in the file too.
+priv fn bt_history_clear(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.Env, std.sys.Fs } {
+    bt_history_ready(mut app)
+    app.history = autosuggest.History {}
+    for w in 0u64..app.wins.len() { for p in 0u64..app.wins[w].model.panes.len() { bt_ghost_clear(mut app.wins[w].model.panes[p]) } }
+    let gone: bool = try {
+        if !app.history_file.is_empty() && std.sys.Fs.exists(app.history_file)? { std.sys.Fs.remove(app.history_file)? }
+        true
+    } catch { _ => false }
+    bt_set_toast(mut app, win_id, if gone { "The remembered commands were deleted" } else { "The file of the remembered commands could not be deleted" }, now_ns)
+}

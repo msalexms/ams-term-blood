@@ -1,0 +1,22 @@
+namespace amsterm
+
+test "where a command is typed" {
+    let ssh: Option<winshells.Shell> = .Some(winshells.Shell { id: "ssh:a", label: "web", program: "ssh.exe", args: [] })
+    assert bt_command_place(ssh, "ssh", [sessions.Session { id: "a", host: "h.example", username: "ana" }]) == "posix:ana@h.example"
+    assert bt_command_place(ssh, "ssh", []) == "posix:a"
+    assert bt_command_place(.None, "pwsh", []) == "powershell:local" && bt_command_place(.None, "cmd", []) == "cmd:local"
+    assert bt_command_place(.None, "bash", []) == "posix:GitBash" && bt_command_place(.None, "wsl", []) == "posix:Wsl"
+}
+
+test "keys for the line being typed" {
+    let ctrl = vt.KeyMods { ctrl: true }
+    assert bt_line_key(.Key(vt.KeyEvent { key: .Tab }), false) is .Some(.Tab)
+    assert bt_line_key(.Key(vt.KeyEvent { key: .Tab, action: .Release }), false) is .None
+    assert bt_line_key(.Key(vt.KeyEvent { key: .Char(97u32), text: "a" }), false) is .None
+    assert bt_line_key(.Key(vt.KeyEvent { key: .Char(32u32), text: " " }), false) is .Some(.Text(_))
+    assert bt_line_key(.Key(vt.KeyEvent { key: .Char(99u32), mods: ctrl }), false) is .Some(.Drop)
+    assert bt_line_key(.Key(vt.KeyEvent { key: .Char(99u32), mods: ctrl }), true) is .None
+    assert bt_line_key(.Key(vt.KeyEvent { key: .Char(119u32), mods: ctrl }), false) is .Some(.Other)
+    assert bt_line_key(.Commit { text: "a", composed: false }, false) is .Some(.Text(_))
+    assert bt_line_key(.Focus(true), false) is .None
+}

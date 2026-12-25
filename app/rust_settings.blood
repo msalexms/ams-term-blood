@@ -33,6 +33,8 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     cfg.cursor_style = cfg_parse_cursor(theirs.cursor_style.key()) ?? cfg.cursor_style
     cfg.cursor_smooth = theirs.cursor_smooth
     cfg.copy_on_select = theirs.copy_on_select
+    cfg.suggest_commands = theirs.suggest_commands
+    cfg.suggest_with_tab = theirs.suggest_with_tab
     cfg.right_click_paste = theirs.right_click_paste
     // It closes a terminal without asking.
     cfg.confirm_close = false

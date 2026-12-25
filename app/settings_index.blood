@@ -20,7 +20,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 49] = [
+priv const BT_SETTINGS: [BtSetting; 52] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
@@ -48,6 +48,9 @@ priv const BT_SETTINGS: [BtSetting; 49] = [
     BtSetting { title: "Cursor Shape", words: "caret bar block underline style", tab: .Terminal },
     BtSetting { title: "Scrollback Lines", words: "history buffer", tab: .Terminal },
     BtSetting { title: "Shell Integration", words: "prompt marks folder", tab: .Terminal },
+    BtSetting { title: "Suggest Commands as You Type", words: "autosuggestions history grey complete ghost", tab: .Terminal },
+    BtSetting { title: "Tab Takes the Suggestion", words: "autosuggestions complete key", tab: .Terminal },
+    BtSetting { title: "Remembered Commands", words: "history delete clear suggestions privacy", tab: .Terminal },
     BtSetting { title: "Option as Alt", words: "meta key mac", tab: .Terminal },
     BtSetting { title: "Copy on Select", words: "clipboard selection mouse", tab: .Terminal },
     BtSetting { title: "Right Click Pastes", words: "clipboard mouse button context menu", tab: .Terminal },

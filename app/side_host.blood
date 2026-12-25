@@ -143,3 +143,142 @@ priv fn bt_side_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(now) { app.wins[now].model.dirty = true }
     true
 }
+
+/// A saved session that is held in the sidebar, by its number and its folder.
+priv struct BtSideGrab { n: u64, folder: str, x: f32, y: f32, moving: bool = false }
+
+/// The folders of `sessions.toml`, with those that have no sessions.
+priv fn bt_read_folders() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    if bt_settings_base().is_empty() { return out }
+    let found: Vec<sessions.Folder> = try { sessions.folders(std.sys.Fs.read_text(bt_under(bt_config_folder(), "sessions.toml"))?)? } catch { _ => return out }
+    for f in found { out.push(f.name.clone()) }
+    out
+}
+
+/// Those that were left closed: each in a line, after an equals sign.
+priv fn bt_read_folded() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    if bt_own_dir().is_empty() { return out }
+    let text: str = try { std.sys.Fs.read_text(bt_under(bt_own_dir(), "folded.txt"))? } catch { _ => return out }
+    for line in text.split("\n") { if line.starts_with("=") { out.push(line[1u64..line.len()].trim().clone()) } }
+    out
+}
+
+priv fn bt_known_folders(app: BtApp) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in bt_side_groups(bt_saved_of(app.sessions.view_of()).view_of(), app.folders.view_of()) { if !name.is_empty() { out.push(name.clone()) } }
+    out
+}
+
+/// The name of folder `g` of the sidebar.
+priv fn bt_group_name(app: BtApp, wi: u64, g: u64) -> Option<str> {
+    let groups: Vec<str> = bt_side_groups(app.wins[wi].model.saved.view_of(), app.folders.view_of())
+    if g < groups.len() { .Some(groups[g].clone()) } else { .None }
+}
+
+/// Opens or closes folder `g`, in every window and for the next time.
+priv fn bt_side_fold(mut app: BtApp, wi: u64, g: u64) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(name) = bt_group_name(app, wi, g) else { return }
+    let out: Vec<str> = []
+    for f in app.folded { if f != name { out.push(f.clone()) } }
+    if out.len() == app.folded.len() { out.push(name) }
+    let text: str = ""
+    for f in out { text = "$text=$f\n" }
+    app.folded = out
+    for w in 0u64..app.wins.len() {
+        app.wins[w].model.side_folded = app.folded.clone()
+        app.wins[w].model.dirty = true
+    }
+    if app.is_headless || app.is_demo || bt_own_dir().is_empty() { return }
+    let _ = try {
+        std.sys.Fs.make_dir_all(bt_own_dir())?
+        std.sys.Fs.write(bt_under(bt_own_dir(), "folded.txt"), std.bytes.of_str(text))?
+        true
+    } catch { _ => false }
+}
+
+/// Removes folder `g`; its sessions stay, in none.
+priv fn bt_side_unfolder(mut app: BtApp, win_id: u64, g: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(name) = bt_group_name(app, wi, g) else { return }
+    let path: str = bt_config_file("sessions.toml")
+    let why: str = try {
+        let old: str = std.sys.Fs.read_text(path)?
+        let new: sessions.Moved = sessions.rename_folder(old, name, "")?
+        std.sys.Fs.write("$path.bak", std.bytes.of_str(old))?
+        std.sys.Fs.write(path, std.bytes.of_str(new.text))?
+        ""
+    } catch {
+        sessions.Invalid { message } => message.clone(),
+        _ => "sessions.toml could not be read or written",
+    }
+    bt_saved_done(mut app, win_id, why, now_ns)
+    if why.is_empty() { bt_set_toast(mut app, win_id, "Folder $name removed", now_ns) }
+}
+
+priv fn bt_session_to_folder(mut app: BtApp, win_id: u64, n: u64, folder: str, now_ns: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
+    let s: sessions.Session = app.sessions[n].clone()
+    s.folder = folder.clone()
+    bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), now_ns)
+}
+
+/// The left button went down: the session under it may be going to be dragged.
+priv fn bt_session_pressed(mut win: BtWin, x: f32, y: f32) {
+    win.side_from = .None
+    let .Some(row) = bt_side_row_at(win.model, x, y) else { return }
+    let rows: Vec<BtSideRow> = bt_window_side_rows(win.model)
+    if rows[row] is .Session(_, n) { win.side_from = .Some(BtSideGrab { n, folder: win.model.saved[n].folder.trim().clone(), x, y }) }
+}
+
+/// The pointer moved. Whether a session is being dragged.
+priv fn bt_session_dragged(mut win: BtWin, x: f32, y: f32) -> bool {
+    let .Some(from) = win.side_from.clone() else { return false }
+    if !from.moving {
+        if std.f32.abs(x - from.x) < BT_FILE_DRAG_PT && std.f32.abs(y - from.y) < BT_FILE_DRAG_PT { return false }
+        win.side_from = .Some(BtSideGrab { n: from.n, folder: from.folder.clone(), x: from.x, y: from.y, moving: true })
+    }
+    let to: Option<u64> = .None
+    if bt_side_row_at(win.model, x, y) is .Some(row) {
+        let rows: Vec<BtSideRow> = bt_window_side_rows(win.model)
+        if bt_side_group_at(rows.view_of(), row) is .Some(g) {
+            let groups: Vec<str> = bt_side_groups(win.model.saved.view_of(), win.model.side_folders.view_of())
+            if groups[g] != from.folder { to = .Some(g) }
+        }
+    }
+    win.model.side_drop = to
+    win.model.side_drag = if from.n < win.model.saved.len() { .Some((win.model.saved[from.n].name.clone(), x, y)) } else { .None }
+    win.model.dirty = true
+    true
+}
+
+/// The button went up. Whether a session was being dragged; then it goes to the folder under it.
+priv fn bt_session_dropped(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, now_ns: u64) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
+    let from: Option<BtSideGrab> = app.wins[wi].side_from.clone()
+    let to: Option<u64> = app.wins[wi].model.side_drop
+    app.wins[wi].side_from = .None
+    app.wins[wi].model.side_drop = .None
+    app.wins[wi].model.side_drag = .None
+    let .Some(one) = from else { return false }
+    if !one.moving { return false }
+    app.wins[wi].bar_press_active = false
+    app.wins[wi].model.dirty = true
+    // Away from the row, so that it doesn't count as a click.
+    let _ = bt_scene_input(mut app.wins[wi], ui.engine.HostEvent { a: -1600i32, b: -1600i32, ..ev }, -100.0, -100.0)
+    if to is .Some(g) && one.n < app.sessions.len() {
+        if bt_group_name(app, wi, g) is .Some(name) { bt_session_to_folder(mut app, win_id, one.n, name, now_ns) }
+    }
+    true
+}
+
+/// The name of what is being dragged, beside the pointer.
+priv fn bt_draw_held(name: str, x: f32, y: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let place_st: ui.StyleId = v.style(ui.Style { overlay: true, pad: ui.Insets { left: x + 14.0, top: y + 10.0, right: 0.0, bottom: 0.0 } })
+    v.col("bt_held", ui.Box { style: place_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.decorative()
+        let card_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_surface(pal, 0.07, 1.0)), border: .Some(ch_accent(pal, 1.0)), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 5.0) })
+        let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.95)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
+        v.row("card", ui.Box { style: card_st, w: .Hug, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v => v.text("name", ch_truncate_utf8(name, 40u64), text_st) }
+        v.decorative()
+    }
+}

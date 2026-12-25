@@ -1768,6 +1768,8 @@ priv struct BtWin {
     dock_last_ns: u64 = 0u64,
     /// The same with a row of the file panel.
     file_from: Option<BtFileGrab> = .None,
+    /// And with a session of the sidebar.
+    side_from: Option<BtSideGrab> = .None,
     /// The tab that was last pressed and when: twice in a row gives it a name.
     tab_last: Option<(u64, u64)> = .None,
     has_ptr: bool = false,
@@ -1825,6 +1827,14 @@ priv struct BtApp {
     shells: Vec<winshells.Shell> = [],
     snippets: Vec<snippets.Snippet> = [],
     sessions: Vec<sessions.Session> = [],
+    /// Their folders, and those that are closed in the sidebar.
+    folders: Vec<str> = [],
+    folded: Vec<str> = [],
+    /// Commands typed before, the file with them, and those just entered with where.
+    history: autosuggest.History = autosuggest.History {},
+    history_file: str = "",
+    history_read: bool = false,
+    entered: Vec<(str, str)> = [],
     /// The open remote file browser, at most one.
     browsers: Vec<BtBrowser> = [],
     /// Its connection while it is being made, at most one.
@@ -3233,6 +3243,8 @@ priv fn bt_open_window(
         win_id,
         sidebar_open,
         saved: bt_saved_of(app.sessions.view_of()),
+        side_folders: app.folders.clone(),
+        side_folded: app.folded.clone(),
         panel_title: "",
         panel_rows: [],
         panel_scroll: 0u64,
@@ -4357,6 +4369,7 @@ priv fn bt_send_pane_input(mut app: BtApp, win_id: u64, pid: PaneId, inp: ui.ter
     if app.wins[wi].model.panes[pi].state.has_pending_snapshot() {
         app.wins[wi].model.panes[pi].state.flush_snapshot()
     }
+    if inp is .Paste(_) { let _ = bt_suggest_key(mut app, wi, pi, inp, now_ns) }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
     if actions.len() > 0u64 {
@@ -4705,7 +4718,7 @@ priv fn bt_exec_action(
                 bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             }
         }
-        .SaveSession => bt_edit_session(mut app, win_id, .None),
+        .SaveSession => bt_edit_session(mut app, win_id, .None, ""),
         .SaveSnippet => bt_edit_snippet(mut app, win_id, .None),
         .EditFile => bt_edit_file(mut app, win_id, false, mux, now_ns),
         .EditBeside => bt_edit_file(mut app, win_id, true, mux, now_ns),
@@ -4769,10 +4782,10 @@ priv fn bt_exec_action(
             }
             bt_drop_browser(mut app)
             app.pick_import = true
-            if clipboard.ends_with(".json") && bt_is_file(clipboard) {
+            if bt_holds_sessions(clipboard) && bt_is_file(clipboard) {
                 bt_picked(mut app, win_id, clipboard, mux, now_ns)
             } else {
-                bt_pick_show(mut app, win_id, bt_pick_home(), "Choose the sessions file (.json)")
+                bt_pick_show(mut app, win_id, bt_pick_home(), "Sessions of AMS Term (.json) or of MobaXterm")
             }
         }
         .ExportSessions => {
@@ -4826,7 +4839,12 @@ priv fn bt_handle_msg(
         },
         .SideConnect => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_side_enter(mut app, win_id, wi, mux, now_ns) },
         .Side(what) => bt_side_do(mut app, win_id, what, mux, now_ns),
-        .SideNew => bt_edit_session(mut app, win_id, .None),
+        .SideNew => bt_edit_session(mut app, win_id, .None, ""),
+        .SideFold(g) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_side_fold(mut app, wi, g) },
+        .SideNewIn(g) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            if bt_group_name(app, wi, g) is .Some(name) { bt_edit_session(mut app, win_id, .None, name) }
+        },
+        .SideUnfolder(g) => bt_side_unfolder(mut app, win_id, g, now_ns),
         .SideExchange => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, bt_exchange_menu())
         },
@@ -4847,6 +4865,7 @@ priv fn bt_handle_msg(
         .FormFocus(i) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if i < app.wins[wi].model.form.fields.len() { app.wins[wi].model.form.focus = i }
+                bt_form_changed(mut app.wins[wi].model.form)
                 app.wins[wi].model.dirty = true
             }
         }
@@ -4854,11 +4873,16 @@ priv fn bt_handle_msg(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if i < app.wins[wi].model.form.fields.len() {
                     app.wins[wi].model.form.focus = i
-                    if app.wins[wi].model.form.fields[i].kind is .Switch {
+                    if app.wins[wi].model.form.fields[i].kind is .Switch | .Fold {
                         let _ = app.wins[wi].model.form.press_key(ui.engine.HOST_KEY_SPACE, false, false)
                     } else if n < app.wins[wi].model.form.fields[i].options.len() {
-                        let (value, _) = app.wins[wi].model.form.fields[i].options[n]
-                        app.wins[wi].model.form.fields[i].value = value.clone()
+                        let value: str = app.wins[wi].model.form.fields[i].options[n].0.clone()
+                        let key: str = app.wins[wi].model.form.fields[i].key.clone()
+                        app.wins[wi].model.form.put(key, value)
+                        if value == BT_NEW_FOLDER {
+                            bt_form_changed(mut app.wins[wi].model.form)
+                            app.wins[wi].model.form.focus = app.wins[wi].model.form.find("new_folder") ?? i
+                        }
                     }
                     bt_form_changed(mut app.wins[wi].model.form)
                     app.wins[wi].model.dirty = true
@@ -4866,13 +4890,13 @@ priv fn bt_handle_msg(
             }
         }
         .FormBrowse(i) => bt_form_browse(mut app, win_id, i),
-        .FormNext(i) => {
+        .FormMenu(i) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if i < app.wins[wi].model.form.fields.len() {
                     app.wins[wi].model.form.focus = i
-                    app.wins[wi].model.form.fields[i].turn(false)
                     bt_form_changed(mut app.wins[wi].model.form)
-                    app.wins[wi].model.dirty = true
+                    let rows: Vec<BtMenuRow> = bt_field_menu(app.wins[wi].model.form, i)
+                    bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
                 }
             }
         }
@@ -5063,6 +5087,17 @@ priv fn bt_handle_msg(
             bt_persist_field(mut app, win_id, "cursor_smooth", if app.cfg.cursor_smooth { "true" } else { "false" }, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
+        .ToggleSuggest => {
+            app.cfg.suggest_commands = !app.cfg.suggest_commands
+            bt_persist_field(mut app, win_id, "suggest_commands", if app.cfg.suggest_commands { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleSuggestTab => {
+            app.cfg.suggest_with_tab = !app.cfg.suggest_with_tab
+            bt_persist_field(mut app, win_id, "suggest_with_tab", if app.cfg.suggest_with_tab { "true" } else { "false" }, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ClearHistory => bt_history_clear(mut app, win_id, now_ns),
         .StepScrollback(dir) => {
             let next: u64 = bt_step_scrollback(app.cfg.scrollback_lines, dir)
             if next != app.cfg.scrollback_lines {
@@ -5521,7 +5556,8 @@ priv fn bt_forward_ev_to_pane(
         app.platform,
         ime_text,
     )
-    if inp_opt is .Some(inp) {
+    if inp_opt is .Some(pressed) {
+        let inp: ui.terminal.PaneInput = bt_suggest_key(mut app, wi, pi, pressed, now_ns)
         if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT {
             app.wins[wi].model.panes[pi].watch.input()
         }
@@ -6078,7 +6114,7 @@ priv fn bt_handle_host_event(
             }
             return true
         }
-        if bt_doc_dragged(mut app.wins[wi], px, py) || bt_tab_dragged(mut app.wins[wi], px) || bt_files_dragged(mut app.wins[wi], px, py) { return true }
+        if bt_doc_dragged(mut app.wins[wi], px, py) || bt_tab_dragged(mut app.wins[wi], px) || bt_session_dragged(mut app.wins[wi], px, py) || bt_files_dragged(mut app.wins[wi], px, py) { return true }
         if app.wins[wi].pane_drag_active {
             if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                 let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pid)
@@ -6132,6 +6168,7 @@ priv fn bt_handle_host_event(
             }
             return true
         }
+        if bt_session_dropped(mut app, win_id, wi, ev, now_ns) { return true }
         if bt_files_dropped(mut app, win_id, wi, ev, mux, now_ns) { return true }
         if bt_doc_released(mut app.wins[wi], ev) { return true }
         if bt_tab_released(mut app.wins[wi], ev) {
@@ -7230,6 +7267,7 @@ priv fn bt_run_app_inner(
         }
         bt_tick_windows(mut app, mux, post_ns)
         bt_watch_panes(mut app, mux, post_ns)
+        bt_history_turn(mut app)
         bt_count_tunnels(mut app, post_ns)
         if !app.recordings.is_empty() { bt_sweep_recordings(mut app, false) }
         bt_workspace_turn(mut app, post_ns)
@@ -7272,6 +7310,7 @@ priv fn bt_run_app_inner(
         }
         for wid in move win_ids {
             if bt_find_win_idx(app.wins.view_of(), wid) is .Some(idx) {
+                bt_suggest_turn(mut app, idx, post_ns)
                 let before: u64 = std.sys.Clock.now()
                 bt_step_present_window(mut app.wins[idx], post_ns, false, false)
                 // Counted from `post_ns`, so twice what it took leaves the other half for reading.
@@ -7376,6 +7415,8 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     let app: BtApp = BtApp {
         snippets: move saved_snippets,
         sessions: move remote,
+        folders: if is_demo { [] } else { bt_read_folders() },
+        folded: if is_demo { [] } else { bt_read_folded() },
         shells: move shells,
         is_demo,
         is_headless,
@@ -7642,14 +7683,6 @@ priv fn bt_leave_home(mut app: BtApp, win_id: u64) {
             app.wins[wi].model.dirty = true
         }
     }
-}
-
-priv fn bt_session_folders(list: [sessions.Session]) -> Vec<str> {
-    let out = Vec.new<str>()
-    for session in list {
-        out.push(session.folder.clone())
-    }
-    out
 }
 
 priv fn bt_show_home(mut win: BtWin) {
@@ -8014,6 +8047,7 @@ priv fn bt_refresh_targets(mut app: BtApp) {
         app.wins[i].model.side_titles = bt_copy_titles(app.keymap.shell_titles.view_of())
         app.wins[i].model.side_icons = bt_launch_icons(app.shells.view_of())
         app.wins[i].model.saved = bt_saved_of(app.sessions.view_of())
+        app.wins[i].model.side_folders = app.folders.clone()
         app.wins[i].model.dirty = true
     }
 }
@@ -8152,6 +8186,7 @@ priv fn bt_reload_sessions(mut app: BtApp) needs { std.sys.Env, std.sys.Fs, std.
     app.shells.retain { x => !x.id.starts_with("ssh:") }
     app.sessions.retain { _ => false }
     bt_add_saved_sessions(mut app.shells, mut app.sessions)
+    app.folders = bt_read_folders()
     bt_refresh_targets(mut app)
 }
 
@@ -8213,7 +8248,7 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
     let change: BtSessionChange = if step == 2u8 {
         if row == 1u64 {
             let pick: u64 = app.delete_pick
-            bt_edit_session(mut app, win_id, .Some(pick))
+            bt_edit_session(mut app, win_id, .Some(pick), "")
             return
         } else if row == 2u64 {
             let why: str = bt_copy_session(app.sessions[app.delete_pick])

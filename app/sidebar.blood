@@ -42,6 +42,9 @@ priv fn bt_agent_label(mode: u8) -> str {
 priv enum BtSideRow {
     /// The title of a group and, sometimes, how many it has.
     Heading(str, u64),
+    /// A folder of sessions: its place among `bt_side_groups`, its name, how many it has and whether they
+    /// are seen. The first one, without a name, is of those in no folder.
+    Folder(u64, str, u64, bool),
     /// An address typed in the field.
     Connect(str),
     /// An open terminal: its place among those of the window.
@@ -56,8 +59,9 @@ priv enum BtSideRow {
 }
 
 /// The rows for the launch targets `titles` (`New Tab: X` or `SSH: X`, these in the same order as
-/// `saved`) and `live` open terminals, with what `filter` lets through.
-priv fn bt_side_rows(titles: [str], saved: [BtSaved], live: u64, filter: str) -> Vec<BtSideRow> {
+/// `saved`) and `live` open terminals, with what `filter` lets through. `folders` are all of them, and
+/// `folded` those that are closed.
+priv fn bt_side_rows(titles: [str], saved: [BtSaved], live: u64, filter: str, folders: [str], folded: [str]) -> Vec<BtSideRow> {
     let out = Vec.new<BtSideRow>()
     if bt_home_address(filter) is .Some(address) { out.push(.Connect(address.clone())) }
     if live > 0u64 {
@@ -89,25 +93,58 @@ priv fn bt_side_rows(titles: [str], saved: [BtSaved], live: u64, filter: str) ->
         titled = true
         out.push(.Shell(i, name))
     }
-    if saved.is_empty() {
+    let all: bool = filter.trim().is_empty()
+    let groups: Vec<str> = bt_side_groups(saved, folders)
+    if saved.is_empty() && groups.len() == 1u64 {
         out.push(.Heading("SAVED SESSIONS", 0u64))
         out.push(.Note("None yet. Make one with +"))
         out.push(.Note("or import ~/.ssh/config."))
         return out
     }
-    let groups: Vec<str> = []
-    for n in seen { if !saved[n].starred && !groups.contains(bt_side_group(saved[n])) { groups.push(bt_side_group(saved[n])) } }
-    groups.sort_by_key({ name => name.ascii_lower_str() })
-    for group in groups {
+    let closed: Vec<str> = []
+    for name in folded { closed.push(name.clone()) }
+    for g in 0u64..groups.len() {
         let rows: Vec<BtSideRow> = []
-        for n in seen { if !saved[n].starred && bt_side_group(saved[n]) == group { rows.push(.Session(place[n], n)) } }
-        out.push(.Heading(std.text.ascii_upper_str(group), rows.len()))
-        for row in rows { out.push(row.clone()) }
+        for n in seen { if !saved[n].starred && saved[n].folder.trim() == groups[g] { rows.push(.Session(place[n], n)) } }
+        if rows.is_empty() {
+            // One without sessions is seen, but not one whose sessions are all pinned.
+            if !all || groups[g].is_empty() { continue }
+            let empty: bool = true
+            for s in saved { if s.folder.trim() == groups[g] { empty = false } }
+            if !empty { continue }
+        }
+        // A search shows what it finds, in the closed ones too.
+        let open: bool = !all || !closed.contains(groups[g])
+        out.push(.Folder(g, groups[g].clone(), rows.len(), open))
+        if open { for row in rows { out.push(row.clone()) } }
     }
     out
 }
 
-priv fn bt_side_group(s: BtSaved) -> str { if s.folder.trim().is_empty() { "Saved sessions" } else { s.folder.trim().clone() } }
+/// The folders in order, where "Saved sessions" has the place of its name.
+priv fn bt_side_groups(saved: [BtSaved], folders: [str]) -> Vec<str> {
+    let out: Vec<str> = [""]
+    for f in folders { if !out.contains(f.trim()) { out.push(f.trim().clone()) } }
+    for s in saved { if !out.contains(s.folder.trim()) { out.push(s.folder.trim().clone()) } }
+    out.sort_by_key({ name => bt_folder_title(name).ascii_lower_str() })
+    out
+}
+
+priv fn bt_folder_title(name: str) -> str { if name.is_empty() { "Saved sessions" } else { name.clone() } }
+
+/// The folder that row `n` is, or is in.
+priv fn bt_side_group_at(rows: [BtSideRow], n: u64) -> Option<u64> {
+    let i: u64 = n + 1u64
+    while i > 0u64 {
+        i -= 1u64
+        match rows[i] {
+            .Folder(g, _, _, _) => return .Some(g),
+            .Session(_, _) => {}
+            _ => return .None,
+        }
+    }
+    .None
+}
 
 priv fn bt_side_match(s: BtSaved, filter: str) -> bool { bt_home_matches("${s.name} ${s.meta} ${s.folder}", filter.trim()) }
 
@@ -159,11 +196,11 @@ priv fn bt_window_side_rows(m: BtWinModel) -> Vec<BtSideRow> {
         return out
     }
     let live: u64 = if m.side_filter.trim().is_empty() { m.panes.len() } else { 0u64 }
-    bt_side_rows(m.side_titles.view_of(), m.saved.view_of(), live, m.side_filter)
+    bt_side_rows(m.side_titles.view_of(), m.saved.view_of(), live, m.side_filter, m.side_folders.view_of(), m.side_folded.view_of())
 }
 
 priv fn bt_side_row_height(row: BtSideRow) -> f32 {
-    match row { .Heading(_, _) => 26.0, .Session(_, _) => 32.0, .Note(_) => 18.0, .Panel(row) => bt_panel_row_height(row), _ => 28.0 }
+    match row { .Heading(_, _) | .Folder(_, _, _, _) => 26.0, .Session(_, _) => 32.0, .Note(_) => 18.0, .Panel(row) => bt_panel_row_height(row), _ => 28.0 }
 }
 
 /// Whether the load of the server is at its foot.
@@ -208,6 +245,7 @@ priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
 /// The menu to bring sessions in and take them out.
 priv fn bt_exchange_menu() -> Vec<BtMenuRow> {
     [
+        bt_menu_title("AMS Term JSON or MobaXterm bookmarks"),
         bt_menu_row("Import sessions from file\u{2026}", .Act(.ImportSessions)),
         bt_menu_row("Import from ~/.ssh/config", .Act(.ImportSshConfig)),
         BtMenuRow { apart: true, ..bt_menu_row("Export all sessions", .Act(.ExportSessions)) },
@@ -277,17 +315,19 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
     let front: bool = match row { .Live(i) => ly_active_pane(m.ws) == .Some(m.panes[i].id), _ => false }
     let msg: BtMsg = match row {
         .Heading(_, _) | .Note(_) | .Panel(_) => .Noop,
+        .Folder(g, _, _, _) => .SideFold(g),
         .Connect(_) => .SideConnect,
         .Live(i) => .GoPane(m.panes[i].id),
         .Shell(shell, _) => .SideShell(shell),
         .Session(shell, _) => .SideShell(shell),
     }
     let still: bool = msg == BtMsg.Noop
+    let target: bool = m.side_drop.is_some() && (match row { .Folder(g, _, _, _) => m.side_drop == .Some(g), _ => false })
     let row_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if front { ch_accent(pal, 0.13) } else { ui.Color.clear() }),
         hover_bg: .Some(if still { ui.Color.clear() } else if front { ch_accent(pal, 0.18) } else { ch_fg(pal, 0.08) }),
         pressed_bg: .Some(if still { ui.Color.clear() } else { ch_fg(pal, 0.14) }),
-        border: .Some(if front { ch_accent(pal, 0.3) } else { ui.Color.clear() }),
+        border: .Some(if target { ch_accent(pal, 1.0) } else if front { ch_accent(pal, 0.3) } else { ui.Color.clear() }),
         border_w: 1.0,
         radius: 8.0,
         pad: ui.Insets { left: 7.0, top: 0.0, right: 1.0, bottom: 0.0 },
@@ -308,6 +348,17 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                 }
             }
             .Panel(_) => {}
+            .Folder(g, name, count, open) => {
+                let title: str = bt_folder_title(name)
+                v.describe(0u8, "$title, $count. ${if open { "Fold this group" } else { "Show this group's sessions" }}")
+                bt_draw_chevron(open, ch_fg(pal, 0.5), mut v)
+                bt_draw_icon(m, mut v, "icon", if open { .FolderOpen } else { .Folder }, 14.0, bt_ink(pal, 0.55))
+                v.row("title", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("name", ch_truncate_utf8(title, bt_letters_in(17u64, BT_SIDEBAR_W_PT, width)), text_st)
+                    v.text("count", "$count", quiet_st)
+                }
+                bt_files_button(m, "add", .Plus, if name.is_empty() { "New saved session" } else { "New session in $title" }, 22.0, true, BtMsg.SideNewIn(g), pal, mut v)
+            }
             .Note(text) => v.text("note", text, quiet_st),
             .Connect(address) => {
                 bt_draw_icon(m, mut v, "icon", .Bolt, 15.0, ch_accent(pal, 1.0))

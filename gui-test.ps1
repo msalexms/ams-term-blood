@@ -115,8 +115,9 @@ try {
     Check 'rename' { (Read-Config 'sessions.toml') -match 'name = "Web renamed"' }
 
     Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'
-    Keys '{TAB 3}'; Fill 'moved.invalid'; Keys '{TAB}'; Fill 'ana'; Keys '{TAB}'; Fill '99999'; Keys '^{ENTER}'
+    Keys '+{TAB 5}'; Fill 'moved.invalid'; Keys '{TAB}'; Fill 'ana'; Keys '{TAB}'; Fill '99999'; Keys '^{ENTER}'
     Check 'a port that does not exist is not saved' { (Read-Config 'sessions.toml') -notmatch '99999|moved' }
+    if ($Shots) { Shot 'session-edit' }
     Fill '2200'; Keys '^{ENTER}'
     Check 'change address' { $t = Read-Config 'sessions.toml'; $t -match 'host = "moved.invalid"' -and $t -match 'port = 2200' -and $t -match 'username = "ana"' }
 
@@ -126,7 +127,8 @@ try {
     Set-Clipboard 'root@new.invalid:2222'
     Palette 'New Session'; Keys '^{ENTER}'
     Check 'a new session, filled from the clipboard' { $t = Read-Config 'sessions.toml'; $t -match 'host = "new.invalid"' -and $t -match 'name = "root@new.invalid"' -and $t -match 'port = 2222' }
-    Palette 'New Session'; Fill 'given.up'; Keys '{ESC}'
+    Palette 'New Session'; if ($Shots) { Shot 'session-new'; Keys '+{TAB}'; Keys '{RIGHT}'; Shot 'session-local'; Keys '{LEFT}{TAB}' }
+    Fill 'given.up'; Keys '{ESC}'
     Check 'Esc saves nothing' { (Read-Config 'sessions.toml') -notmatch 'given\.up' }
 
     # "Demo db" is not a favorite, so it is listed after the renamed one.
@@ -150,6 +152,10 @@ try {
     Set-Clipboard 'not a path'
     Palette 'Import Sessions'; Keys 'docs'; Keys '{ENTER}'; Keys 'other'; Keys '{ENTER}'; Keys '{ESC}'
     Check 'import a sessions file' { $t = Read-Config 'sessions.toml'; $t -match 'name = "From file"' -and $t -match 'port = 2201' }
+    [IO.File]::WriteAllText("$root\home\docs\moba.mxtsessions", "[Bookmarks]`r`nSubRep=West`r`nImgNum=41`r`nMoba web=#109#0%moba.invalid%2202%eva%%-1%-1`r`nA folder=#91#4%x.invalid%3389%%0`r`n", $utf8)
+    Set-Clipboard "$root\home\docs\moba.mxtsessions"
+    Palette 'Import Sessions'; Keys '{ESC}'
+    Check 'import the bookmarks of MobaXterm' { $t = Read-Config 'sessions.toml'; $t -match 'host = "moba.invalid"' -and $t -match 'port = 2202' -and $t -match 'folder = "West"' -and $t -notmatch 'x\.invalid' }
     $before = Read-Config 'sessions.toml'
     Set-Clipboard $export
     Palette 'Import Sessions'; Keys '{ESC}'

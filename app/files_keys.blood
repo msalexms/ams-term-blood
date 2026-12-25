@@ -159,6 +159,7 @@ priv fn bt_files_pressed(mut win: BtWin, mods: vt.KeyMods, x: f32, y: f32) {
     }
     win.model.press_ctrl = mods.ctrl || mods.super_key
     win.model.press_shift = mods.shift
+    bt_session_pressed(mut win, x, y)
     win.file_from = .None
     if bt_file_row_at(win.model, x, y) is .Some(row) {
         if win.model.panel_rows[row].entry is .Some(entry) { win.file_from = .Some(BtFileGrab { row, entry, x, y }) }

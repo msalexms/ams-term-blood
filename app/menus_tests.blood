@@ -34,12 +34,12 @@ test "the menu of a session, its colours and its folders" {
     assert colors.len() == 7u64 && colors[5u64].ticked && !colors[0u64].ticked && colors[5u64].msg == BtMsg.Saved(4u64, .Color(5i64))
     let folders: Vec<str> = ["Work", "", "home ", "Work"]
     assert bt_folder_names(folders.view_of()) == ["home", "Work"]
-    let menu: Vec<BtMenuRow> = bt_folder_menu(2u64, folders.view_of())
+    let menu: Vec<BtMenuRow> = bt_folder_menu(2u64, "home", folders.view_of())
     assert mn_texts(menu.view_of()) == ["No folder", "home", "Work"]
     assert menu[1u64].ticked && !menu[0u64].ticked && menu[2u64].msg == BtMsg.Saved(2u64, .Folder(2u64))
-    assert bt_folder_menu(1u64, folders.view_of())[0u64].ticked
+    assert bt_folder_menu(1u64, "", folders.view_of())[0u64].ticked
     // Without any folder, where to write one.
-    assert bt_folder_menu(0u64, ["", ""]).len() == 2u64
+    assert bt_folder_menu(0u64, "", ["", ""]).len() == 2u64
 }
 
 test "a menu stays inside the window and its rows go round" {
