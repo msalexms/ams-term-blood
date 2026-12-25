@@ -1,0 +1,242 @@
+/// The floating bar of buttons and what is told beside it. The bar is dragged to any place of the
+/// window, and its icons swell under the mouse, as in the Rust ams-term.
+namespace amsterm
+
+priv const BT_FLOAT_BTN_PT: f32 = 42.0
+priv const BT_FLOAT_GAP_PT: f32 = 4.0
+/// The line between two groups, with its room.
+priv const BT_FLOAT_APART_PT: f32 = 9.0
+priv const BT_FLOAT_PAD_PT: f32 = 6.0
+/// From the foot of the window, where nobody moved it.
+priv const BT_FLOAT_FOOT_PT: f32 = 4.0
+/// How near of a button the mouse has to be for it to swell.
+priv const BT_SWELL_PT: f32 = 78.0
+priv const BT_SWELL_NS: u64 = 110_000_000u64
+/// What an icon may rise over the bar.
+priv const BT_FLOAT_RISE_PT: f32 = 24.0
+
+/// The bar being used with the mouse.
+@derive(Copy)
+priv struct BtDockTouch {
+    /// Where the middle of its lower edge is while it is dragged.
+    drag: Option<(f32, f32)> = .None,
+    /// The mouse, the last time that it was near.
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    near: bool = false,
+    /// From 0 to 1, how much of the swelling there is.
+    swell: f32 = 0.0,
+    ticked_ns: u64 = 0u64,
+}
+
+/// Whether the bar with the buttons floats in this window.
+priv fn bt_floats(m: BtWinModel) -> bool { m.cfg.dock == .Floating && bt_dock_height(m) > 0.0 }
+
+/// Where the button of each item starts, from the left of the bar, and how wide the bar is.
+priv fn bt_dock_places(items: [BtDockItem]) -> (Vec<f32>, f32) {
+    let out: Vec<f32> = []
+    let x: f32 = BT_FLOAT_PAD_PT
+    for i in 0u64..items.len {
+        if i > 0u64 { x += BT_FLOAT_GAP_PT }
+        if items[i].apart { x += BT_FLOAT_APART_PT }
+        out.push(x)
+        x += BT_FLOAT_BTN_PT
+    }
+    (out, x + BT_FLOAT_PAD_PT)
+}
+
+/// The bar, in window points: all of it is always inside.
+priv fn bt_dock_rect(m: BtWinModel, wide: f32) -> LyRect {
+    let tall: f32 = BT_FLOAT_BTN_PT + BT_FLOAT_PAD_PT * 2.0
+    let at: (f32, f32) = match m.dock.drag {
+        .Some(p) => p,
+        .None => if m.cfg.dock_x > 0.0 && m.cfg.dock_y > 0.0 { (m.cfg.dock_x * m.win_w, m.cfg.dock_y * m.win_h) } else { (m.win_w / 2.0, m.win_h - BT_FLOAT_FOOT_PT) },
+    }
+    LyRect { x: ch_clamp_f32(at.0 - wide / 2.0, 0.0, std.f32.max(0.0, m.win_w - wide)), y: ch_clamp_f32(at.1 - tall, 0.0, std.f32.max(0.0, m.win_h - tall)), w: wide, h: tall }
+}
+
+priv fn bt_dock_here(m: BtWinModel) -> LyRect { bt_dock_rect(m, bt_dock_places(bt_dock_items(m).view_of()).1) }
+
+priv fn bt_in_rect(r: LyRect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// Whether the floating bar is under a point.
+priv fn bt_over_dock(m: BtWinModel, x: f32, y: f32) -> bool { bt_floats(m) && bt_in_rect(bt_dock_here(m), x, y) }
+
+/// Whether a point is of the strip at the foot.
+priv fn bt_over_foot(m: BtWinModel, y: f32) -> bool { bt_dock_height(m) > 0.0 && y >= m.win_h - bt_dock_height(m) }
+
+/// Whether the mouse is near enough of the bar for its icons to swell.
+priv fn bt_near_dock(r: LyRect, x: f32, y: f32) -> bool {
+    y > r.y + BT_FLOAT_PAD_PT - 26.0 && y < r.y + r.h - BT_FLOAT_PAD_PT + 14.0 && x > r.x - BT_SWELL_PT && x < r.x + r.w + BT_SWELL_PT
+}
+
+/// How much a button swells with the mouse `far` from its middle.
+priv fn bt_swell(far: f32) -> f32 {
+    let near: f32 = 1.0 - ch_clamp_f32(std.f32.abs(far) / BT_SWELL_PT, 0.0, 1.0)
+    near * near * (3.0 - 2.0 * near)
+}
+
+/// The swelling comes and goes little by little. Whether there is more to come.
+priv fn bt_dock_tick(mut m: BtWinModel, now_ns: u64) -> bool {
+    let to: f32 = if m.dock.near && bt_floats(m) && m.dock.drag is .None { 1.0 } else { 0.0 }
+    if m.dock.swell == to { m.dock.ticked_ns = 0u64; return false }
+    let gone: u64 = if m.dock.ticked_ns == 0u64 { 8_000_000u64 } else { now_ns.saturating_sub(m.dock.ticked_ns) }
+    let step: f32 = gone.to_f32() / BT_SWELL_NS.to_f32()
+    m.dock.swell = if to > m.dock.swell { std.f32.min(to, m.dock.swell + step) } else { std.f32.max(to, m.dock.swell - step) }
+    m.dock.ticked_ns = now_ns
+    m.dirty = true
+    true
+}
+
+/// Something placed at a point of the box it is in.
+priv fn bt_at(mut v: ui.View<BtMsg>, x: f32, y: f32) -> ui.StyleId { v.style(ui.Style { pad: ui.Insets { left: std.f32.max(0.0, x), top: std.f32.max(0.0, y), right: 0.0, bottom: 0.0 } }) }
+
+priv fn bt_draw_floating(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let items: Vec<BtDockItem> = bt_dock_items(m)
+    let (places, wide) = bt_dock_places(items.view_of())
+    let r: LyRect = bt_dock_rect(m, wide)
+    let layer: ui.StyleId = bt_at(mut v, r.x, r.y - BT_FLOAT_RISE_PT)
+    let room: f32 = std.f32.min(r.y, BT_FLOAT_RISE_PT)
+    v.col("bt_float", ui.Box { style: layer, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.stack("bar", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h + room } }) { mut v =>
+            let down: ui.StyleId = bt_at(mut v, 0.0, room)
+            v.col("pill_at", ui.Box { style: down, w: .Fill, h: .Fill }) { mut v =>
+                let st: ui.StyleId = v.style(ui.Style {
+                    bg: .Some(ch_surface(pal, 0.06, 1.0)), border: .Some(ch_fg(pal, 0.16)), border_w: 1.0, radius: 22.0,
+                    shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: if m.is_dark { 0.66 } else { 0.22 },
+                })
+                v.rect("pill", ui.Box { style: st, w: .Fill, h: .Fill })
+                v.decorative()
+            }
+            for n in 0u64..items.len() { bt_draw_float_button(m, pal, items[n], n, r, places[n], room, mut v) }
+        }
+    }
+    if m.dock.swell <= 0.02 { return }
+    for n in 0u64..items.len() {
+        let x: f32 = r.x + places[n]
+        if m.dock.x < x || m.dock.x >= x + BT_FLOAT_BTN_PT || !bt_in_rect(r, m.dock.x, m.dock.y) { continue }
+        let w: f32 = bt_letters(items[n].label).to_f32() * 6.3 + 20.0
+        let top: f32 = r.y + BT_FLOAT_PAD_PT - 14.0 - 24.0 - 6.0 * m.dock.swell
+        let at: ui.StyleId = bt_at(mut v, ch_clamp_f32(x + (BT_FLOAT_BTN_PT - w) / 2.0, 8.0, std.f32.max(8.0, m.win_w - w - 8.0)), if top < 4.0 { r.y + r.h + 8.0 } else { top })
+        v.col("bt_float_name", ui.Box { style: at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+            v.decorative()
+            let st: ui.StyleId = v.style(ui.Style {
+                bg: .Some(ch_surface(pal, 0.09, m.dock.swell)), border: .Some(ch_fg(pal, 0.14 * m.dock.swell)), border_w: 1.0, radius: 9.0,
+                shadow_blur: 8.0, shadow_dy: 4.0, shadow_alpha: 0.27 * m.dock.swell,
+            })
+            v.row("name", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v =>
+                let text: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, m.dock.swell)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
+                v.text("text", items[n].label, text)
+                v.decorative()
+            }
+        }
+    }
+}
+
+priv fn bt_draw_float_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, r: LyRect, x: f32, room: f32, mut v: ui.View<BtMsg>) {
+    let middle: f32 = x + BT_FLOAT_BTN_PT / 2.0
+    let swell: f32 = bt_swell(m.dock.x - r.x - middle) * m.dock.swell
+    let hover: f32 = if std.f32.abs(m.dock.x - r.x - middle) < BT_FLOAT_BTN_PT / 2.0 && bt_in_rect(r, m.dock.x, m.dock.y) { m.dock.swell } else { 0.0 }
+    let top: f32 = room + BT_FLOAT_PAD_PT
+    if item.apart {
+        let at: ui.StyleId = bt_at(mut v, x - (BT_FLOAT_GAP_PT + BT_FLOAT_APART_PT + 1.0) / 2.0, top + 10.0)
+        v.col("apart", ui.Box { style: at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+            v.decorative()
+            let line: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.18)) })
+            v.rect("line", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 22.0 } })
+            v.decorative()
+        }
+    }
+    let at: ui.StyleId = bt_at(mut v, x, top)
+    v.col("button${n}", ui.Box { style: at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        let st: ui.StyleId = v.style(ui.Style { bg: .Some(if item.active { ch_fg(pal, 0.10) } else { ui.Color.clear() }), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 14.0 })
+        v.stack("b", ui.Box { style: st, w: .Fixed { pt: BT_FLOAT_BTN_PT }, h: .Fixed { pt: BT_FLOAT_BTN_PT } }) { mut v =>
+            v.on_click(BtMsg.Act(item.act))
+            v.describe(0u8, item.label)
+            if item.active { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(BT_FLOAT_BTN_PT / 2.0 - 2.0, BT_FLOAT_BTN_PT - 5.5, 4.0, 4.0), fill: ch_accent(pal, 1.0), radius: 2.0 }) }
+        }
+    }
+    let size: f32 = 20.0 * (1.0 + 0.38 * swell)
+    let y: f32 = top + BT_FLOAT_BTN_PT / 2.0 - 7.0 * swell - 3.0 * hover
+    let icon_at: ui.StyleId = bt_at(mut v, middle - size / 2.0, y - size / 2.0)
+    if hover > 0.01 {
+        let glow: [(f32, f32); 3] = [(26.0, 0.05), (20.0, 0.07), (15.0, 0.09)]
+        for one in glow {
+            let far: f32 = one.0 * (0.9 + 0.1 * hover)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(middle - far, y - far, far * 2.0, far * 2.0), fill: ch_accent(pal, one.1 * hover), radius: far })
+        }
+    }
+    v.col("icon${n}", ui.Box { style: icon_at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.decorative()
+        bt_draw_icon(m, mut v, "icon", item.icon, size, bt_ink(pal, if item.active { 0.98 } else { 0.62 + 0.36 * hover }))
+    }
+}
+
+/// The strip at the foot, when the buttons float or there are none: what runs in front and how it
+/// goes at the left, and the text size, the agents and the theme at the right.
+priv fn bt_draw_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(14.0, 0.0), clip_children: true })
+    v.row("bt_foot", ui.Box { style: st, w: .Fill, h: .Fixed { pt: bt_dock_height(m) }, gap: 7.0, align: .Center }) { mut v =>
+        let quiet: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
+        let strong: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.95)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
+        let home: bool = m.overlay is .Home { .. }
+        let some: bool = !home && m.ws.active < m.ws.tabs.len()
+        if some {
+            bt_draw_icon(m, mut v, "what", bt_tab_icon(m, m.ws.tabs[m.ws.active]), 15.0, bt_ink(pal, 0.6))
+            v.text("name", ch_truncate_utf8(bt_tab_label(m, m.ws.tabs[m.ws.active], m.ws.active), 28u64), strong)
+        } else {
+            v.text("name", "Home", quiet)
+        }
+        let panes: u64 = if some { ly_pane_count(m.ws.tabs[m.ws.active]) } else { 0u64 }
+        // The bar where it always is would be over the rest.
+        let tight: bool = m.win_w < 900.0
+        if panes > 1u64 {
+            bt_foot_line(mut v, "l1", pal)
+            v.text("panes", "$panes panes", quiet)
+        }
+        if m.broadcast || panes > 1u64 {
+            bt_foot_line(mut v, "l2", pal)
+            bt_foot_button(m, pal, "broadcast", .None, if m.broadcast { "Broadcast ON" } else { "Broadcast" }, "Type in every pane", if m.broadcast { .Some(pal.warn) } else { .None }, BtMsg.Act(.Broadcast), mut v)
+        }
+        if !m.load_text.is_empty() && !home && !tight {
+            bt_foot_line(mut v, "l3", pal)
+            let load: ui.StyleId = v.style(ui.Style { color: .Some(if m.load_warn { ui.terminal.srgb_to_ui(pal.warn, 1.0) } else { ch_fg(pal, 0.6) }), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
+            v.text("load", m.load_text, load)
+        }
+        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+        let agents: (str, ui.terminal.Srgb) = if m.agent_mode == 2u8 { ("MCP", pal.ok) } else if m.agent_mode == 1u8 { ("MCP \u{00B7} Read only", pal.warn) } else { ("MCP off", m.theme.ansi[1u64]) }
+        bt_foot_button(m, pal, "agents", .Some(.Robot), agents.0, "What AI agents may do", .Some(agents.1), BtMsg.Act(.AiHub), mut v)
+        bt_foot_line(mut v, "l4", pal)
+        bt_foot_button(m, pal, "size", .None, "${(m.cfg.font_size + 0.5).to_u32()} pt", "Text size", .None, BtMsg.SizeMenu, mut v)
+        bt_foot_line(mut v, "l5", pal)
+        bt_foot_button(m, pal, "look", .Some(.Settings), "", "Themes and icons", .Some(pal.accent), BtMsg.Act(.Setting(0u64)), mut v)
+    }
+}
+
+priv fn bt_foot_line(mut v: ui.View<BtMsg>, key: str, pal: ChPalette) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.16)) })
+    v.rect(key, ui.Box { style: st, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 } })
+    v.decorative()
+}
+
+priv fn bt_foot_button(m: BtWinModel, pal: ChPalette, key: str, icon: Option<icons.Icon>, text: str, label: str, dot: Option<ui.terminal.Srgb>, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.08)), pressed_bg: .Some(ch_fg(pal, 0.14)), radius: 7.0, pad: ui.Insets.xy(7.0, 0.0) })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 24.0 }, gap: 5.0, align: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        if dot is .Some(ink) {
+            let round: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), radius: 3.0 })
+            v.rect("dot", ui.Box { style: round, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
+            v.decorative()
+        }
+        if icon is .Some(one) { bt_draw_icon(m, mut v, "icon", one, 14.0, bt_ink(pal, 0.6)) }
+        if !text.is_empty() {
+            let said: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.7)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
+            v.text("text", text, said)
+        }
+    }
+}
+
+priv fn bt_size_menu(entries: [BtPaletteEntry]) -> Vec<BtMenuRow> {
+    [bt_menu_act("Bigger", .FontIncrease, entries), bt_menu_act("Smaller", .FontDecrease, entries), BtMenuRow { apart: true, ..bt_menu_act("Default size", .FontReset, entries) }]
+}

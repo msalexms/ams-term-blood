@@ -92,7 +92,8 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
     // Over a form, the settings or the palette there is nothing to open.
     if !at_home && !(app.wins[wi].model.overlay is .None) { return }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
-    if !at_home && y >= bar_h && !bt_over_side(app.wins[wi].model, x) {
+    if bt_over_dock(app.wins[wi].model, x, y) { return }
+    if !at_home && y >= bar_h && !bt_over_side(app.wins[wi].model, x) && !bt_over_foot(app.wins[wi].model, y) {
         bt_clicked_pane(mut app, win_id, click, x, y, mux, now_ns)
         return
     }

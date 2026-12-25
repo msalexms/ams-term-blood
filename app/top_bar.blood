@@ -21,8 +21,8 @@ priv enum BtTabDrop { Before(u64), Into(u64) }
 
 priv fn bt_wide_bar(m: BtWinModel) -> bool { !m.is_quick && m.win_w >= BT_WIDE_BAR_PT }
 
-/// Whether the load of the server is shown in the bar; the sidebar has it otherwise.
-priv fn bt_load_in_bar(m: BtWinModel) -> bool { bt_wide_bar(m) && !m.load_text.is_empty() }
+/// Whether the load of the server is shown in the bar; the strip at the foot or the sidebar have it otherwise.
+priv fn bt_load_in_bar(m: BtWinModel) -> bool { bt_wide_bar(m) && bt_dock_height(m) == 0.0 && !m.load_text.is_empty() }
 
 priv fn bt_load_width(m: BtWinModel) -> f32 { bt_letters(m.load_text).to_f32() * 5.8 + 32.0 }
 

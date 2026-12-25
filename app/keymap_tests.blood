@@ -411,7 +411,7 @@ test "km_palette_entries_for puts shells under New Tab and snippets before the t
     km.shell_titles = ["New Tab: A", "SSH: B"]
     km.snippet_titles = ["Disk Usage"]
     let entries: Vec<BtPaletteEntry> = km_palette_entries_for(platform, km)
-    assert entries.len() == 152u64
+    assert entries.len() == 153u64
     assert entries[0u64].title == "New Tab"
     assert entries[1u64].title == "New Tab: A"
     assert entries[2u64].title == "SSH: B"

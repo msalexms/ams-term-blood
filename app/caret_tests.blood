@@ -1,0 +1,36 @@
+namespace amsterm
+
+test "the cursor glides to a cell nearby and gets there" {
+    let c: BtCaret = bt_caret_step(BtCaret {}, 80.0, 40.0, 8.0, 18.0, 1000u64, true)
+    assert c.on && c.x == 80.0 && c.y == 40.0
+    let t: u64 = 1000u64
+    let last: f32 = c.x
+    c = bt_caret_step(c, 88.0, 40.0, 8.0, 18.0, t + 8_000_000u64, true)
+    assert c.x > last && c.x < 88.0 && c.next_ns == t + 16_000_000u64
+    for i in 2u64..40u64 { c = bt_caret_step(c, 88.0, 40.0, 8.0, 18.0, t + i * 8_000_000u64, true) }
+    assert c.x == 88.0 && c.y == 40.0 && c.next_ns == c.moved_ns + BT_BREATH_AFTER_NS
+}
+
+test "a long jump is not glided" {
+    let c: BtCaret = bt_caret_step(BtCaret {}, 0.0, 0.0, 8.0, 18.0, 1000u64, true)
+    assert bt_caret_step(c, 88.0, 0.0, 8.0, 18.0, 9000u64, true).x == 88.0
+    assert bt_caret_step(c, 0.0, 72.0, 8.0, 18.0, 9000u64, true).y == 72.0
+}
+
+test "it is whole while one types, closes and opens, and then rests" {
+    assert bt_breath(0u64) == 1.0 && bt_breath(599_000_000u64) == 1.0
+    assert bt_breath(BT_BREATH_AFTER_NS + BT_BREATH_NS / 2u64) < 0.01
+    assert bt_breath(BT_BREATH_AFTER_NS + BT_BREATH_NS) > 0.99
+    assert bt_breath(BT_BREATH_STOP_NS) == 1.0
+    let c: BtCaret = bt_caret_step(BtCaret {}, 0.0, 0.0, 8.0, 18.0, 1000u64, true)
+    assert bt_caret_step(c, 0.0, 0.0, 8.0, 18.0, BT_BREATH_STOP_NS + 1000u64, true).next_ns == 0u64
+    assert bt_caret_step(c, 0.0, 0.0, 8.0, 18.0, 2_000_000_000u64, false).next_ns == 0u64
+}
+
+test "the smooth cursor can be turned off" {
+    match cfg_parse_toml("cursor_smooth = false\n") {
+        .Ok(load) => assert !load.config.cursor_smooth && load.warnings.is_empty(),
+        .Err(_) => assert false,
+    }
+    assert BtConfig {}.cursor_smooth
+}

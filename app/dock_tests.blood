@@ -25,3 +25,25 @@ test "four presses bring the buttons back to where they were" {
     }
     assert dock == .Rail
 }
+
+test "the floating bar keeps its buttons apart and its icons swell near the mouse" {
+    let items: Vec<BtDockItem> = [
+        BtDockItem { icon: .Server, label: "a", act: .ToggleSidebar },
+        BtDockItem { icon: .Robot, label: "b", act: .AiHub },
+        BtDockItem { icon: .Settings, label: "c", act: .OpenSettings, apart: true },
+    ]
+    let (places, wide) = bt_dock_places(items.view_of())
+    assert places.len() == 3u64 && places[0u64] == 6.0 && places[1u64] == 52.0 && places[2u64] == 107.0 && wide == 155.0
+    assert bt_swell(0.0) == 1.0 && bt_swell(78.0) == 0.0 && bt_swell(-200.0) == 0.0
+    assert bt_swell(39.0) == 0.5
+    let r: LyRect = LyRect { x: 100.0, y: 500.0, w: 155.0, h: 54.0 }
+    assert bt_near_dock(r, 60.0, 520.0) && !bt_near_dock(r, 10.0, 520.0) && !bt_near_dock(r, 150.0, 470.0)
+}
+
+test "the place of the floating bar is kept as parts of the window" {
+    assert bt_part(500.0, 1000.0) == 0.5 && bt_part(-5.0, 1000.0) == 0.001 && bt_part(2000.0, 1000.0) == 1.0
+    match cfg_parse_toml("dock_x = 0.25\ndock_y = 0.5\n") {
+        .Ok(load) => assert load.config.dock_x == 0.25 && load.config.dock_y == 0.5 && load.warnings.is_empty(),
+        .Err(_) => assert false,
+    }
+}

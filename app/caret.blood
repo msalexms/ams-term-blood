@@ -1,0 +1,198 @@
+/// The smooth cursor of the terminals: it glides to where it goes, and while nobody types it closes
+/// from its ends and opens again. The toolkit draws its own when this one is off, or where this one
+/// can't.
+namespace amsterm
+
+/// A jump longer than this is not glided: the screen was cleared, or there is a new prompt.
+priv const BT_GLIDE_COLS: f32 = 10.0
+priv const BT_GLIDE_ROWS: f32 = 3.0
+/// How long a glide takes, more or less: the distance left falls by `e` each time.
+priv const BT_GLIDE_S: f32 = 0.022
+/// It is still for this long after it moved, then closes and opens in this time, and stops later.
+priv const BT_BREATH_AFTER_NS: u64 = 600_000_000u64
+priv const BT_BREATH_NS: u64 = 1_100_000_000u64
+priv const BT_BREATH_STOP_NS: u64 = 6_000_000_000u64
+priv const BT_BREATH_FRAME_NS: u64 = 33_000_000u64
+priv const BT_GLIDE_FRAME_NS: u64 = 8_000_000u64
+
+@derive(Copy, Eq, Show)
+priv struct BtCaret {
+    /// It is the one that is drawn, instead of the toolkit's.
+    on: bool = false,
+    /// Where it goes and where it is, from the first cell.
+    to_x: f32 = 0.0,
+    to_y: f32 = 0.0,
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    moved_ns: u64 = 0u64,
+    drawn_ns: u64 = 0u64,
+    /// 1 when it is whole, 0 when it is closed.
+    open: f32 = 1.0,
+    /// When it changes again; 0 when it stays as it is.
+    next_ns: u64 = 0u64,
+    /// The cell it is for, and its form there.
+    row: u64 = 0u64,
+    col: u64 = 0u64,
+    shape: vt.CursorShape = .Bar,
+}
+
+/// How open it is `since` after it last moved.
+priv fn bt_breath(since: u64) -> f32 {
+    if since < BT_BREATH_AFTER_NS || since >= BT_BREATH_STOP_NS { return 1.0 }
+    let phase: f32 = ((since - BT_BREATH_AFTER_NS) % BT_BREATH_NS).to_f32() / BT_BREATH_NS.to_f32()
+    let wave: f32 = 0.5 + 0.5 * std.f32.cos(phase * 6.2831855)
+    wave * wave * (3.0 - 2.0 * wave)
+}
+
+/// `was` a moment later, when the cursor is at `x`, `y` and the cells measure `cw` x `ch`.
+priv fn bt_caret_step(was: BtCaret, x: f32, y: f32, cw: f32, ch: f32, now_ns: u64, breathes: bool) -> BtCaret {
+    if !was.on { return BtCaret { on: true, to_x: x, to_y: y, x, y, moved_ns: now_ns, drawn_ns: now_ns, next_ns: if breathes { now_ns + BT_BREATH_AFTER_NS } else { 0u64 } } }
+    let out: BtCaret = was
+    if was.to_x != x || was.to_y != y { out.moved_ns = now_ns }
+    out.to_x = x
+    out.to_y = y
+    let dx: f32 = x - was.x
+    let dy: f32 = y - was.y
+    let near: bool = std.f32.abs(dx) <= cw * BT_GLIDE_COLS && std.f32.abs(dy) <= ch * BT_GLIDE_ROWS
+    let gone: f32 = std.f32.min(0.05, now_ns.saturating_sub(was.drawn_ns).to_f32() / 1000000000.0)
+    let part: f32 = 1.0 - std.f32.exp(0.0 - gone / BT_GLIDE_S)
+    out.x = was.x + dx * part
+    out.y = was.y + dy * part
+    let left: f32 = std.f32.abs(x - out.x) + std.f32.abs(y - out.y)
+    out.drawn_ns = now_ns
+    if !near || left < 0.4 {
+        out.x = x
+        out.y = y
+    }
+    let since: u64 = now_ns.saturating_sub(out.moved_ns)
+    out.open = if breathes { bt_breath(since) } else { 1.0 }
+    out.next_ns = if out.x != x || out.y != y {
+        now_ns + BT_GLIDE_FRAME_NS
+    } else if !breathes || since >= BT_BREATH_STOP_NS {
+        0u64
+    } else if since < BT_BREATH_AFTER_NS {
+        out.moved_ns + BT_BREATH_AFTER_NS
+    } else {
+        now_ns + BT_BREATH_FRAME_NS
+    }
+    out
+}
+
+/// What there is in the cell `col` of a row, when it is one plain character: empty for a blank, and
+/// `.None` for what this cursor can't draw again over itself.
+priv fn bt_plain_cell(row: vt.RowSnapshot, col: u64) -> Option<str> {
+    for run in row.runs {
+        if col < run.start_col || col >= run.end_col { continue }
+        let n: u64 = run.text.len()
+        if n != run.end_col - run.start_col { return .None }
+        for i in 0u64..n { if run.text.byte(i) >= 128u8 { return .None } }
+        let at: u64 = col - run.start_col
+        return .Some(if run.text.byte(at) == 32u8 { "" } else { run.text[at..at + 1u64].clone() })
+    }
+    .Some("")
+}
+
+/// Where the cursor of a terminal is and its form, when this program draws it.
+priv fn bt_caret_place(s: ui.terminal.PaneState) -> Option<(u64, u64, vt.CursorShape)> {
+    if !(s.overlay is .None) || !(s.ime is .Inactive) { return .None }
+    let .Visible { row, col, shape, blink: _ } = s.snap.cursor else { return .None }
+    if row >= s.snap.rows.len() || col >= s.snap.size.cols { return .None }
+    if !(s.snap.rows[row].line_size is .Single) { return .None }
+    if shape is .Block && bt_plain_cell(s.snap.rows[row], col).is_none() { return .None }
+    .Some((row, col, shape))
+}
+
+/// Brings the cursor of a terminal to `now_ns`.
+priv fn bt_caret_tick(mut p: BtPaneEntry, smooth: bool, blinks: bool, now_ns: u64) {
+    let place: Option<(u64, u64, vt.CursorShape)> = if smooth { bt_caret_place(p.state) } else { .None }
+    let was: BtCaret = p.caret
+    p.caret = match place {
+        .Some(at) => {
+            let cw: f32 = p.state.metrics.cell_w
+            let ch: f32 = p.state.metrics.cell_h
+            let next: BtCaret = bt_caret_step(p.caret, at.1.to_f32() * cw, at.0.to_f32() * ch, cw, ch, now_ns, blinks && p.state.focused)
+            BtCaret { row: at.0, col: at.1, shape: at.2, ..next }
+        }
+        .None => BtCaret {},
+    }
+    if was.on != p.caret.on || was.x != p.caret.x || was.y != p.caret.y || was.open != p.caret.open || was.shape != p.caret.shape { p.state.dirty = true }
+}
+
+/// What the toolkit had for the cursor of a terminal.
+@derive(Copy)
+priv struct BtTheirCaret { pane: u64, cursor: vt.CursorSnapshot, blinks: bool, shown: bool }
+
+/// The toolkit doesn't draw its cursor in the terminals that have this one.
+priv fn bt_carets_hide(mut panes: Vec<BtPaneEntry>) -> Vec<BtTheirCaret> {
+    let out: Vec<BtTheirCaret> = []
+    for i in 0u64..panes.len() {
+        if !panes[i].caret.on { continue }
+        out.push(BtTheirCaret { pane: i, cursor: panes[i].state.snap.cursor, blinks: panes[i].state.cursor_blink_enabled, shown: panes[i].state.cursor_blink_on })
+        // The one with the keyboard only closes it: who reads the screen aloud needs to know where it is.
+        panes[i].state.snap.cursor = if panes[i].state.focused { .Visible { row: panes[i].caret.row, col: panes[i].caret.col, shape: panes[i].caret.shape, blink: true } } else { .Hidden }
+        panes[i].state.cursor_blink_enabled = true
+        panes[i].state.cursor_blink_on = false
+    }
+    out
+}
+
+priv fn bt_carets_back(mut panes: Vec<BtPaneEntry>, theirs: Vec<BtTheirCaret>) {
+    for one in theirs {
+        panes[one.pane].state.snap.cursor = one.cursor
+        panes[one.pane].state.cursor_blink_enabled = one.blinks
+        panes[one.pane].state.cursor_blink_on = one.shown
+    }
+}
+
+/// A terminal and, over it, its cursor.
+priv fn bt_draw_screen(p: BtPaneEntry, mut v: ui.View<BtMsg>) {
+    if !p.caret.on {
+        ui.terminal.view_pane(p.state, mut v)
+        return
+    }
+    v.stack("with_caret", ui.Box.fill()) { mut v =>
+        ui.terminal.view_pane(p.state, mut v)
+        // In a box of its own: what a stack paints itself goes under what it holds.
+        v.stack("caret", ui.Box.fill()) { mut v => bt_draw_caret(p.state, p.caret, mut v) }
+    }
+}
+
+priv fn bt_vt_color(c: vt.Rgb) -> ui.Color { ui.Color.from_rgb((c.r.to_u32() << 16u32) | (c.g.to_u32() << 8u32) | c.b.to_u32(), 1.0) }
+
+priv fn bt_draw_caret(s: ui.terminal.PaneState, c: BtCaret, mut v: ui.View<BtMsg>) {
+    let cw: f32 = s.metrics.cell_w
+    let ch: f32 = s.metrics.cell_h
+    let x: f32 = s.metrics.pad_x + c.x
+    let y: f32 = s.metrics.pad_y + c.y
+    let open: f32 = std.f32.max(0.001, c.open)
+    let rgb: vt.Rgb = s.snap_palette.get(.Cursor)
+    let ink: ui.Color = bt_vt_color(rgb)
+    match c.shape {
+        .Bar => {
+            let h: f32 = ch * open
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y + (ch - h) * 0.5, 2.2, h), fill: ink.with_alpha(if s.focused { 1.0 } else { 0.55 }), radius: 1.1 })
+        }
+        .Underline => {
+            let w: f32 = cw * open
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + (cw - w) * 0.5, y + ch - 2.0, w, 2.0), fill: ink })
+        }
+        .Block => {
+            if !s.focused {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, cw, ch), fill: ui.Color.clear(), radius: 3.0, border_w: 1.2, border_color: ink.with_alpha(0.75) })
+                return
+            }
+            let k: f32 = std.f32.sqrt(open)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + cw * (1.0 - k) * 0.5, y + ch * (1.0 - k) * 0.5, cw * k, ch * k), fill: ink, radius: 3.0 })
+            let text: str = if c.row < s.snap.rows.len() { bt_plain_cell(s.snap.rows[c.row], c.col) ?? "" } else { "" }
+            if open <= 0.6 || text.is_empty() { return }
+            let back: vt.Rgb = s.snap_palette.get(.Background)
+            let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: s.metrics.pad_x + c.to_x, top: s.metrics.pad_y + c.to_y, right: 0.0, bottom: 0.0 } })
+            let letter: ui.StyleId = v.style(ui.Style { color: .Some(bt_vt_color(back)), font: ui.Font { scale: 1.0, face: s.mono_face, size_pt: s.font_size_pt, explicit_face: true } })
+            v.col("under", ui.Box { style: place, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+                v.decorative()
+                v.text_box("letter", text, .Fixed { pt: cw * 2.0 }, .Fixed { pt: ch }, letter)
+                v.decorative()
+            }
+        }
+    }
+}

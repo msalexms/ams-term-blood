@@ -153,7 +153,7 @@ priv fn bt_side_row_height(row: BtSideRow) -> f32 {
 }
 
 /// Whether the load of the server is at its foot.
-priv fn bt_side_foot(m: BtWinModel) -> bool { !m.load_text.is_empty() && !bt_load_in_bar(m) }
+priv fn bt_side_foot(m: BtWinModel) -> bool { !m.load_text.is_empty() && !bt_load_in_bar(m) && bt_dock_height(m) == 0.0 }
 
 /// The rows that are seen in a panel `height` tall, and where each starts from its top.
 priv fn bt_side_seen(m: BtWinModel, rows: [BtSideRow], height: f32) -> Vec<(u64, f32)> {

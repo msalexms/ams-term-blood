@@ -1750,6 +1750,9 @@ priv struct BtWin {
     /// The tab with the button down over it, where it was pressed, and whether it is being dragged.
     tab_from: Option<(u64, f32)> = .None,
     tab_moving: bool = false,
+    /// The floating bar while it is held, and when it was last pressed out of its buttons.
+    dock_grab: Option<BtDockGrab> = .None,
+    dock_last_ns: u64 = 0u64,
     /// The same with a row of the file panel.
     file_from: Option<BtFileGrab> = .None,
     /// The tab that was last pressed and when: twice in a row gives it a name.
@@ -2708,7 +2711,7 @@ priv fn bt_apply_pane_config(
 ) {
     pane.state.set_custom_theme(move bt_clone_theme(theme), theme_kind)
     pane.state.bg_alpha = bt_pane_bg_alpha(cfg, quick)
-    pane.state.cursor_blink_enabled = cfg.cursor_blink
+    pane.state.cursor_blink_enabled = cfg.cursor_blink && !cfg.cursor_smooth
     pane.state.copy_on_select = cfg.copy_on_select
     pane.state.set_option_as_alt(cfg.option_as_alt)
     pane.state.mono_face = reg_face
@@ -3028,7 +3031,7 @@ priv fn bt_spawn_pane(
     state.set_metrics(metrics, font_size)
     state.set_custom_theme(move theme, theme_kind)
     state.bg_alpha = bt_pane_bg_alpha(app.cfg, app.wins[wi].model.is_quick)
-    state.cursor_blink_enabled = app.cfg.cursor_blink
+    state.cursor_blink_enabled = app.cfg.cursor_blink && !app.cfg.cursor_smooth
     state.copy_on_select = app.cfg.copy_on_select
     state.set_option_as_alt(app.cfg.option_as_alt)
     state.mono_face = reg_face
@@ -3134,6 +3137,8 @@ priv fn bt_spawn_pane(
         notif_buf: Vec.new<DmNotifPending>(),
         a11y_tracker: DmA11yTracker {},
     })
+    // What is typed is for the new terminal.
+    app.wins[wi].model.typing = .Nowhere
     if actions.len() > 0u64 {
         bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, false, false)
     }
@@ -4871,6 +4876,10 @@ priv fn bt_handle_msg(
             let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of())
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
         },
+        .SizeMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            let rows: Vec<BtMenuRow> = bt_size_menu(app.wins[wi].model.palette_entries.view_of())
+            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
+        },
         .LayoutMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let at: u64 = app.wins[wi].model.ws.active
             let some: bool = at < app.wins[wi].model.ws.tabs.len()
@@ -5014,6 +5023,11 @@ priv fn bt_handle_msg(
             app.cfg.cursor_blink = !app.cfg.cursor_blink
             let raw: str = if app.cfg.cursor_blink { "true" } else { "false" }
             bt_persist_field(mut app, win_id, "cursor_blink", raw, false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
+        .ToggleCursorSmooth => {
+            app.cfg.cursor_smooth = !app.cfg.cursor_smooth
+            bt_persist_field(mut app, win_id, "cursor_smooth", if app.cfg.cursor_smooth { "true" } else { "false" }, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
         .StepScrollback(dir) => {
@@ -5867,6 +5881,9 @@ priv fn bt_handle_host_event(
             return true
         }
     }
+    if app.wins[wi].model.menu is .None && ((app.wins[wi].model.overlay is .None) || (app.wins[wi].model.overlay is .Home { .. })) && !app.wins[wi].dragging && app.wins[wi].moving is .None {
+        if bt_dock_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
+    }
     if !(app.wins[wi].model.overlay is BtOverlay.None) {
         if ev.kind == ui.engine.EV_MODS {
             bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
@@ -5941,11 +5958,11 @@ priv fn bt_handle_host_event(
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
         bt_files_pressed(mut app.wins[wi], ui.terminal.mods_from_host_for(ev.mods, app.platform), px, py)
-        if py >= bar_h && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px, bt_gap(app.wins[wi].model)) is .Some(panel) {
+        if py >= bar_h && !bt_over_foot(app.wins[wi].model, py) && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px, bt_gap(app.wins[wi].model)) is .Some(panel) {
             app.wins[wi].edge = .Some(panel)
             return true
         }
-        if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) {
+        if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || bt_over_foot(app.wins[wi].model, py) {
             app.wins[wi].bar_press_active = true
             app.wins[wi].last_ptr_in_bar = true
             if py < bar_h && bt_tab_pressed(mut app.wins[wi], px, now_ns) is .Some(i) {
@@ -6032,7 +6049,7 @@ priv fn bt_handle_host_event(
             app.wins[wi].model.head_open = open
             app.wins[wi].model.dirty = true
         }
-        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || head.is_some()
+        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || bt_over_foot(app.wins[wi].model, py) || head.is_some()
         let bar_pressed: bool = app.wins[wi].bar_press_active
         if in_bar || bar_pressed || app.wins[wi].last_ptr_in_bar {
             app.wins[wi].last_ptr_in_bar = in_bar
@@ -6160,7 +6177,7 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
         want_cursor = ui.PointerCursor.ResizeEW
     } else if win.model.overlay is BtOverlay.None {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
-        if !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x) || bt_head_at(win.model, win.pointer_x, win.pointer_y).is_some()) {
+        if !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x) || bt_over_foot(win.model, win.pointer_y) || bt_over_dock(win.model, win.pointer_x, win.pointer_y) || bt_head_at(win.model, win.pointer_x, win.pointer_y).is_some()) {
             want_kind = 0u8
             want_cursor = ui.PointerCursor.Default
         } else {
@@ -6253,7 +6270,10 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
 
 priv fn bt_win_step_host(mut win: BtWin) -> ui.engine.FrameKind needs { ui.WindowHost } {
     win.scene.invalidate()
-    win.scene.step_host_with(win.model, mut win.sh, bt_draw_window)
+    let theirs: Vec<BtTheirCaret> = bt_carets_hide(mut win.model.panes)
+    let kind: ui.engine.FrameKind = win.scene.step_host_with(win.model, mut win.sh, bt_draw_window)
+    bt_carets_back(mut win.model.panes, theirs)
+    kind
 }
 
 priv fn bt_step_present_window(
@@ -6265,6 +6285,7 @@ priv fn bt_step_present_window(
     if !win.sh.is_open() {
         return
     }
+    let _ = bt_dock_tick(mut win.model, now_ns)
     let any_pane_dirty: bool = false
     let i: u64 = 0u64
     while i < win.model.panes.len() {
@@ -6275,6 +6296,7 @@ priv fn bt_step_present_window(
             if win.model.panes[i].state.has_pending_media_sync() {
                 win.model.panes[i].state.sync_gpu_media(mut win.sh)
             }
+            bt_caret_tick(mut win.model.panes[i], win.model.cfg.cursor_smooth, win.model.cfg.cursor_blink, now_ns)
             if win.model.panes[i].state.dirty {
                 any_pane_dirty = true
             }
@@ -6659,6 +6681,7 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
         app.shells.push(move program)
         shell = .Some(app.shells.len() - 1u64)
     }
+    let typing: BtTyping = app.wins[wi].model.typing
     let started: bool = bt_spawn_pane(mut app, win_id, pane_id, size, cwd, "", true, shell, mux, now_ns)
     if shell is .Some(_) {
         try { let _ = app.shells.pop()? } catch { _ => {} }
@@ -6671,6 +6694,7 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
         if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) {
             app.wins[wi2].model.panes[pi2].tries = tries
+            app.wins[wi2].model.typing = typing
             // The same terminal for whoever is recording it.
             if bt_recording_at(app, mux_id) is .Some(r) {
                 app.recordings[r].mux_id = app.wins[wi2].model.panes[pi2].mux_id
@@ -6805,6 +6829,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
         return 0u64
     }
     let wait: u64 = if w.scene.wants_frame() && cur_wait > 16u64 { 16u64 } else { cur_wait }
+    if w.model.dock.ticked_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.dock.ticked_ns + dm_MIN_FRAME_NS)) }
     if w.model.bell_flash {
         wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.bell_until_ns))
     }
@@ -6828,6 +6853,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
             wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].retry_at_ns))
         }
         if in_active {
+            if w.model.panes[pi].caret.next_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].caret.next_ns)) }
             wait = dm_clamp_deadline_ms(wait, now_ns, w.model.panes[pi].state.next_animation_deadline_ns())
         }
         pi += 1u64

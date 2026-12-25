@@ -60,6 +60,23 @@ try {
         Palette 'Move the Buttons'
         if ($Shots) { Shot "buttons-$place" }
         Check "the buttons go to: $place" { (Read-Config 'config.toml') -match "dock = `"$place`"" }
+        if ($place -ne 'floating') { continue }
+        # The floating bar goes where it is dragged, also from a button, and that is no click.
+        $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
+        $c = New-Object Win+RECT; [void][Win]::GetClientRect($app.MainWindowHandle, [ref]$c); $w = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$w)
+        $side = ($w.R - $w.L - $c.R) / 2; $middle = $side + $c.R / 2; $low = $w.B - $w.T - $side - 31 * $k
+        [void][Win]::SetCursorPos($w.L + $middle - 20 * $k, $w.T + $low); Start-Sleep -Milliseconds 600
+        if ($Shots) { Shot 'dock-swell' }
+        Drag ($middle - 119 * $k) $low ($middle - 160 * $k) ($low - 250 * $k)
+        if ($Shots) { Shot 'dock-dragged' }
+        Check 'the floating bar is dragged and its place kept' { $t = Read-Config 'config.toml'; $t -match '(?m)^dock_y = 0\.[456]' -and $t -match '(?m)^dock_x = 0\.4' -and $t -notmatch '(?m)^sidebar = false' }
+        Click ($middle - 160 * $k) ($low - 250 * $k)
+        Check 'and its buttons work there' { (Read-Config 'config.toml') -match '(?m)^sidebar = false' }
+        Click ($middle - 160 * $k) ($low - 250 * $k)
+        [void][Win]::SetCursorPos($w.L + $middle - 184 * $k, $w.T + $low - 250 * $k); Start-Sleep -Milliseconds 500
+        for ($i = 0; $i -lt 2; $i++) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+        Start-Sleep -Milliseconds 500
+        Check 'pressed twice it goes back' { (Read-Config 'config.toml') -match '(?m)^dock_y = 0(\.0+)?\s*$' }
     }
 
     Palette 'Record This Terminal'; Answer-Dialog "$root\rec.log"

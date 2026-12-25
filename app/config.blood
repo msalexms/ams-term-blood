@@ -72,6 +72,10 @@ priv struct BtConfig {
     check_updates: bool = true,
     /// Where the buttons of the panels are, and how they are drawn.
     dock: BtDock = .Rail,
+    /// Where the floating bar was dragged to: the middle of its lower edge, as parts of the window. 0 for
+    /// its place.
+    dock_x: f32 = 0.0,
+    dock_y: f32 = 0.0,
     icons: BtIcons = .Signal,
     /// Opens the tabs of the last time.
     restore_tabs: bool = true,
@@ -79,6 +83,7 @@ priv struct BtConfig {
     /// `none`, a name of `backdrop.PRESETS`, or one's own as `backdrop.parse` reads it.
     backdrop: str = "midnight",
     cursor_blink: bool = true,
+    cursor_smooth: bool = true,
     cursor_style: BtCursor = .Bar,
     /// The list of the file panel: taller rows, its letter, and names in the font of the terminal kind.
     files_roomy: bool = false,
@@ -414,6 +419,12 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "files_outer" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.files_outer = v
         },
+        "dock_x" => if cfg_parse_toml_f32(val, key, 0.0, 1.0, mut warnings) is .Some(v) {
+            cfg.dock_x = v
+        },
+        "dock_y" => if cfg_parse_toml_f32(val, key, 0.0, 1.0, mut warnings) is .Some(v) {
+            cfg.dock_y = v
+        },
         "island_gap" => if cfg_parse_toml_f32(val, key, 4.0, 24.0, mut warnings) is .Some(v) {
             cfg.island_gap = v
         },
@@ -446,6 +457,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "cursor_blink" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.cursor_blink = v
+        },
+        "cursor_smooth" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.cursor_smooth = v
         },
         "quick_terminal_hotkey" => match val {
             .Str(v) => cfg.quick_terminal_hotkey = v.clone(),
@@ -983,6 +997,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "auto_reconnect", cfg.auto_reconnect)
     cfg_push_kv_str(mut out, "backdrop", cfg.backdrop)
     cfg_push_kv_bool(mut out, "cursor_blink", cfg.cursor_blink)
+    cfg_push_kv_bool(mut out, "cursor_smooth", cfg.cursor_smooth)
     cfg_push_kv_str(mut out, "cursor_style", cfg_cursor_str(cfg.cursor_style))
     cfg_push_kv_bool(mut out, "files_roomy", cfg.files_roomy)
     cfg_push_kv_bool(mut out, "files_mono", cfg.files_mono)
@@ -994,6 +1009,8 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "files_left", cfg.files_left)
     cfg_push_kv_bool(mut out, "files_outer", cfg.files_outer)
     cfg_push_kv_f32(mut out, "island_gap", cfg.island_gap)
+    cfg_push_kv_f32(mut out, "dock_x", cfg.dock_x)
+    cfg_push_kv_f32(mut out, "dock_y", cfg.dock_y)
     cfg_push_kv_str(mut out, "quick_terminal_hotkey", cfg.quick_terminal_hotkey)
     if cfg.keys.len() > 0u64 {
         out.push_str("\n[keys]\n")

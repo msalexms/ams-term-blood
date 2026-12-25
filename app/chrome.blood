@@ -120,6 +120,7 @@ priv enum BtMsg {
     GlowEdit(BtGlowEdit, i32),
     ToggleGlass,
     ToggleCursorBlink,
+    ToggleCursorSmooth,
     StepScrollback(i32),
     ToggleShellIntegration,
     CycleOptionAsAlt,
@@ -178,6 +179,7 @@ priv enum BtMsg {
     /// The menus of two buttons of the top bar.
     NewTabMenu,
     LayoutMenu,
+    SizeMenu,
     /// Something done with a saved session.
     Saved(u64, BtSavedDo),
 }
@@ -211,6 +213,7 @@ priv struct BtPaneEntry {
     far_cwd: str = "",
     /// Doesn't get what is typed for all the panes.
     skips_typing: bool = false,
+    caret: BtCaret = BtCaret {},
 }
 
 priv struct BtWinModel {
@@ -220,6 +223,7 @@ priv struct BtWinModel {
     head_open: Option<PaneId> = .None,
     /// Where the tab being dragged would go.
     tab_drop: Option<BtTabDrop> = .None,
+    dock: BtDockTouch = BtDockTouch {},
     /// The glow being changed in Settings.
     glow_pick: u64,
     /// The setting that was looked for, plus one; 0 for none.
@@ -643,7 +647,7 @@ priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32
         return
     }
     let clip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
-    v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v => ui.terminal.view_pane(m.panes[pi].state, mut v) }
+    v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v => bt_draw_screen(m.panes[pi], mut v) }
 }
 
 priv fn bt_draw_workspace(
@@ -1587,6 +1591,8 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
             m.cfg.cursor_blink,
             BtMsg.ToggleCursorBlink,
         )
+        ch_hairline_h(mut v, "l01", pal, 0.06)
+        ch_settings_toggle(mut v, "cursor_smooth", pal, "Smooth Cursor", "It glides to where it goes and blinks softly", m.cfg.cursor_smooth, BtMsg.ToggleCursorSmooth)
         ch_hairline_h(mut v, "l0", pal, 0.06)
         ch_settings_cycle(mut v, "cursor_style", pal, "Cursor Shape", "", match m.cfg.cursor_style { .Bar => "Bar", .Block => "Block", .Underline => "Underline" }, BtMsg.CycleCursor)
         ch_hairline_h(mut v, "l1", pal, 0.06)
@@ -2234,8 +2240,9 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             }
             bt_draw_panels(m, pal, room.h, false, mut v)
             }
-            if bt_dock_height(m) > 0.0 { bt_draw_floating(m, pal, mut v) }
+            if bt_dock_height(m) > 0.0 { bt_draw_foot(m, pal, mut v) }
         }
+        if bt_floats(m) { bt_draw_floating(m, pal, mut v) }
         if m.drop_rect is .Some(r) {
             let pad_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
             v.col("bt_drop", ui.Box { style: pad_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>

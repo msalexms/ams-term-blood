@@ -21,6 +21,7 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     if theirs.font_size >= 9.0 && theirs.font_size <= 32.0 { cfg.font_size = theirs.font_size }
     cfg.scrollback_lines = std.num.min(theirs.scrollback_lines, CFG_MAX_SCROLLBACK_LINES)
     cfg.cursor_style = cfg_parse_cursor(theirs.cursor_style.key()) ?? cfg.cursor_style
+    cfg.cursor_smooth = theirs.cursor_smooth
     cfg.copy_on_select = theirs.copy_on_select
     cfg.right_click_paste = theirs.right_click_paste
     // It closes a terminal without asking.
@@ -32,6 +33,10 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     cfg.check_updates = theirs.check_updates
     cfg.unfocused_split_opacity = if theirs.dim_unfocused { bt_round_2(1.0 - ch_clamp_f32(theirs.dim_strength, 0.05, 0.6)) } else { 1.0 }
     cfg.dock = cfg_parse_dock(theirs.dock_mode) ?? cfg.dock
+    if theirs.dock_pos is .Some(at) && at.0 > 0.0 && at.0 <= 1.0 && at.1 > 0.0 && at.1 <= 1.0 {
+        cfg.dock_x = at.0
+        cfg.dock_y = at.1
+    }
     cfg.icons = bt_parse_icons(theirs.icon_pack) ?? .Signal
     cfg.sidebar = theirs.sidebar_visible
     cfg.sidebar_right = theirs.sessions_right

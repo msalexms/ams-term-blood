@@ -3,7 +3,9 @@
 namespace amsterm
 
 priv const BT_RAIL_W_PT: f32 = 46.0
-priv const BT_FLOAT_H_PT: f32 = 52.0
+/// The strip at the foot with the floating bar, and without it.
+priv const BT_FLOAT_H_PT: f32 = 62.0
+priv const BT_FOOT_H_PT: f32 = 30.0
 priv const BT_DOCK_BTN_PT: f32 = 32.0
 /// The buttons in the tab bar.
 priv const BT_DOCK_SMALL_PT: f32 = 26.0
@@ -44,9 +46,10 @@ priv fn bt_rail_width(m: BtWinModel) -> f32 {
     if m.cfg.dock == .Rail && !m.is_quick && m.win_w > BT_SIDEBAR_W_PT * 2.0 { BT_RAIL_W_PT } else { 0.0 }
 }
 
-/// What the floating bar takes from its foot: the terminals never go under it.
+/// What the strip at the foot takes from the window.
 priv fn bt_dock_height(m: BtWinModel) -> f32 {
-    if m.cfg.dock == .Floating && !m.is_quick && m.win_h > 260.0 { BT_FLOAT_H_PT } else { 0.0 }
+    if m.is_quick || m.win_h <= 260.0 { return 0.0 }
+    match m.cfg.dock { .Floating => BT_FLOAT_H_PT, .Hidden => BT_FOOT_H_PT, _ => 0.0 }
 }
 
 /// What the buttons take in the tab bar.
@@ -127,10 +130,16 @@ priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: 
         pressed_bg: .Some(ch_fg(pal, 0.16)),
         radius: 7.0,
     })
-    v.row_ix(n, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
+    v.stack_ix(n, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
         v.on_click(BtMsg.Act(item.act))
         v.describe(0u8, item.label)
-        bt_draw_icon(m, mut v, "icon", item.icon, side * 0.6, bt_ink(pal, if item.active { 0.98 } else { 0.66 }))
+        // A dot beside what is open: at its left in the rail, under it in the tab bar.
+        let rail: bool = side > BT_DOCK_SMALL_PT
+        if item.active { let _ = v.paint_rect(ui.PaintRect { at: if rail { ui.Rect.new(0.2, side / 2.0 - 1.8, 3.6, 3.6) } else { ui.Rect.new(side / 2.0 - 1.8, side - 3.8, 3.6, 3.6) }, fill: ch_accent(pal, 1.0), radius: 1.8 }) }
+        v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            bt_draw_icon(m, mut v, "icon", item.icon, side * 0.6, bt_ink(pal, if item.active { 0.98 } else { 0.66 }))
+        }
     }
 }
 
@@ -146,7 +155,7 @@ priv fn bt_draw_rail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     }
 }
 
-/// The same in one line, for the tab bar and the floating bar.
+/// The same in one line, for the tab bar.
 priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.View<BtMsg>) {
     let line: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.18)) })
     v.row("bt_dock_row", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
@@ -156,22 +165,6 @@ priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.Vie
             bt_draw_dock_button(m, pal, item, n, side, mut v)
             n += 1u64
         }
-    }
-}
-
-priv fn bt_draw_floating(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    v.row("bt_float", ui.Box { w: .Fill, h: .Fixed { pt: BT_FLOAT_H_PT }, align: .Center, justify: .Center }) { mut v =>
-        let st: ui.StyleId = v.style(ui.Style {
-            bg: .Some(ch_surface(pal, 0.06, 1.0)),
-            border: .Some(ch_fg(pal, 0.14)),
-            border_w: 1.0,
-            radius: 12.0,
-            pad: ui.Insets.xy(6.0, 4.0),
-            shadow_blur: 14.0,
-            shadow_dy: 4.0,
-            shadow_alpha: 0.32,
-        })
-        v.row("pill", ui.Box { style: st, w: .Hug, h: .Hug, align: .Center }) { mut v => bt_draw_dock_row(m, pal, BT_DOCK_BTN_PT, mut v) }
     }
 }
 
