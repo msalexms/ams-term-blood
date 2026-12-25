@@ -1,0 +1,130 @@
+/// The files of a server that are open in the editor, seen as they change there: the copy is
+/// brought up to date and the editor reads it again. Nothing here waits for the server.
+namespace amsterm
+
+/// How often one of them is asked about.
+priv const BT_WATCH_NS: u64 = 2_000_000_000u64
+/// After something fails.
+priv const BT_WATCH_LATE_NS: u64 = 15_000_000_000u64
+
+/// What is on its way from the server. One file at a time.
+priv struct BtWatch {
+    /// When to ask again.
+    next_ns: u64 = 0u64,
+    /// Whose turn it is.
+    turn: u64 = 0u64,
+    remote: str = "",
+    asked: Vec<sftp.Question> = [],
+    coming: Vec<sftp.Download> = [],
+    /// Where what comes starts in the file, and whether it goes after what there is.
+    from: u64 = 0u64,
+    after: bool = false,
+    modified: u32 = 0u32,
+    /// The copy when this began: if it was saved meanwhile, that is what counts.
+    sent_ns: i64 = 0i64,
+    got: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+/// What to bring of a file that now has `size` bytes: from where, and whether it is only what was
+/// added. `None` when it can't be shown any more.
+priv fn bt_watch_plan(part: bool, whole: bool, from: u64, end: u64, size: u64) -> Option<(u64, bool)> {
+    if whole { return if size > end && size - end <= BT_EDIT_MAX_BYTES { .Some((end.saturating_sub(BT_OVERLAP_BYTES), true)) } else { .None } }
+    if !part { return if size > BT_EDIT_MAX_BYTES { .None } else { .Some((0u64, false)) } }
+    if size > end && size - end <= BT_EDIT_MAX_BYTES { return .Some((end, true)) }
+    if size == end { return .Some((from, false)) }
+    .Some((size.saturating_sub(BT_EDIT_NOW_BYTES), false))
+}
+
+priv fn bt_edit_of(b: BtBrowser, remote: str) -> Option<u64> {
+    for n in 0u64..b.edits.len() { if b.edits[n].remote == remote { return .Some(n) } }
+    .None
+}
+
+/// Whether something is on its way, so that the window looks often.
+priv fn bt_watch_busy(b: BtBrowser) -> bool { !b.watch.asked.is_empty() || !b.watch.coming.is_empty() }
+
+priv fn bt_watch_turn(mut b: BtBrowser, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs } {
+    if !bt_watch_busy(b) && (b.edits.is_empty() || !b.jobs.is_empty() || now_ns < b.watch.next_ns) { return }
+    let proc = b.proc
+    provide { sftp.Stream.Process(proc) } {
+        try { bt_watch_step(mut b, now_ns)? } catch {
+            _ => {
+                while !b.watch.coming.is_empty() {
+                    try { b.watch.coming[0u64].finish(mut b.client)? } catch { _ => {} }
+                    b.watch.coming.truncate(0u64)
+                }
+                b.watch.asked.truncate(0u64)
+                b.watch.next_ns = now_ns + BT_WATCH_LATE_NS
+            }
+        }
+    }
+}
+
+priv fn bt_watch_step(mut b: BtBrowser, now_ns: u64) needs { sftp.Stream, std.sys.Fs } fails { sftp.SftpError } {
+    if !b.watch.coming.is_empty() {
+        let some: std.bytes.Bytes = b.watch.coming[0u64].poll(mut b.client)?
+        b.watch.got.push_bytes(some.view_of())
+        if !b.watch.coming[0u64].is_done() { return }
+        b.watch.coming[0u64].finish(mut b.client)?
+        b.watch.coming.truncate(0u64)
+        bt_watch_apply(mut b)
+        b.watch.got = std.bytes.Bytes.new()
+        return
+    }
+    if !b.watch.asked.is_empty() {
+        let .Some(info) = b.watch.asked[0u64].answer(mut b.client)? else { return }
+        b.watch.asked.truncate(0u64)
+        let .Some(n) = bt_edit_of(b, b.watch.remote) else { return }
+        let size: u64 = info.size ?? 0u64
+        let modified: u32 = info.modified ?? 0u32
+        if size == b.edits[n].size && modified == b.edits[n].modified { return }
+        let .Some(plan) = bt_watch_plan(b.edits[n].part, b.edits[n].whole, b.edits[n].from, b.edits[n].end, size) else { return }
+        b.watch.from = plan.0
+        b.watch.after = plan.1
+        b.watch.modified = modified
+        b.watch.sent_ns = b.edits[n].sent_ns
+        b.watch.coming.push(b.client.download_from(b.watch.remote, plan.0)?)
+        return
+    }
+    b.watch.next_ns = now_ns + BT_WATCH_NS
+    for _ in 0u64..b.edits.len() {
+        b.watch.turn = if b.watch.turn + 1u64 < b.edits.len() { b.watch.turn + 1u64 } else { 0u64 }
+        let n: u64 = b.watch.turn
+        if b.edits[n].mux_id == 0u64 || b.edits[n].outside || b.edits[n].failed || bt_is_picture(b.edits[n].name) { continue }
+        b.watch.remote = b.edits[n].remote.clone()
+        b.watch.asked.push(b.client.ask(b.watch.remote)?)
+        return
+    }
+}
+
+/// Puts what came in the copy, unless it was saved meanwhile.
+priv fn bt_watch_apply(mut b: BtBrowser) needs { std.sys.Fs } {
+    let .Some(n) = bt_edit_of(b, b.watch.remote) else { return }
+    if b.edits[n].sent_ns != b.watch.sent_ns { return }
+    let end: u64 = b.watch.from + b.watch.got.len()
+    let from: u64 = if b.watch.after { b.edits[n].from } else { b.watch.from }
+    try {
+        if std.sys.Fs.stat(b.edits[n].local)?.modified.ns != b.edits[n].sent_ns { return }
+        if b.edits[n].whole {
+            bt_whole_grow(mut b, n, b.watch.from, b.watch.got.view_of(), b.watch.modified)?
+            return
+        }
+        let all = std.bytes.Bytes.new()
+        if b.watch.after { all.push_bytes(std.sys.Fs.read(b.edits[n].local)?.view_of()) }
+        all.push_bytes(b.watch.got.view_of())
+        // A log that goes on for long would fill the editor.
+        let cut: u64 = if b.edits[n].part && all.len() > BT_EDIT_MAX_BYTES { all.len() - BT_EDIT_NOW_BYTES } else { 0u64 }
+        if cut > 0u64 || (b.edits[n].part && !b.watch.after && from > 0u64 && from != b.edits[n].from) {
+            while cut < all.len() && all.view_of()[cut] != 10u8 { cut += 1u64 }
+            cut = if cut < all.len() { cut + 1u64 } else { 0u64 }
+        }
+        std.sys.Fs.write(b.edits[n].local, all.view_of()[cut..all.len()].to_vec())?
+        let now: i64 = std.sys.Fs.stat(b.edits[n].local)?.modified.ns
+        b.edits[n].sent_ns = now
+        b.edits[n].seen_ns = now
+        b.edits[n].from = from + cut
+        b.edits[n].end = end
+        b.edits[n].size = end
+        b.edits[n].modified = b.watch.modified
+    } catch { _ => {} }
+}

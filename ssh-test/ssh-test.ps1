@@ -157,9 +157,20 @@ try {
     [IO.File]::WriteAllText("$remote\hola.txt", "de otra persona`n", $utf8)
     Keys '!'; Keys '^s'; Start-Sleep -Seconds 3; Shot 'conflict'
     Check "somebody else's change is not overwritten at once" { [IO.File]::ReadAllText("$remote\hola.txt") -eq "de otra persona`n" }
-    Keys '?'; Keys '^s'
-    Check 'and saving again does' { [IO.File]::ReadAllText("$remote\hola.txt") -eq "uno dos!?`n" }
+    Keys '^s'
+    Check 'and saving again does' { [IO.File]::ReadAllText("$remote\hola.txt") -eq "uno dos!`n" }
     Keys '^q'
+
+    # A log of the server is followed: what is added there shows here.
+    [IO.File]::WriteAllText("$remote\vivo.log", "uno`n", $utf8)
+    Row (RowOf 'vivo.log'); Start-Sleep -Seconds 1; Keys '^t'
+    [IO.File]::AppendAllText("$remote\vivo.log", "dos`n", $utf8)
+    Check 'what is added to a log of the server comes to the editor' { @(Get-ChildItem "$root\local" -Recurse -Filter 'vivo.log' | Where-Object { [IO.File]::ReadAllText($_.FullName) -eq "uno`ndos`n" }).Count -eq 1 }
+    Start-Sleep -Seconds 2; Shot 'following'; Keys '^t'
+    [IO.File]::WriteAllText("$remote\vivo.log", "cambiado`n", $utf8); Start-Sleep -Seconds 5; Shot 'read-again'
+    Keys '^{HOME}'; Keys 'x'; Keys '^s'
+    Check 'and one that was changed there is read again before editing' { [IO.File]::ReadAllText("$remote\vivo.log") -eq "xcambiado`n" }
+    Keys '^q'; Remove-Item "$remote\vivo.log"
 
     # A larger one comes in the background, of one that is too large there is the end, and a picture is shown.
     $lines = "one line of a log`n" * 90000
@@ -171,6 +182,9 @@ try {
     Row (RowOf 'enorme.log'); Start-Sleep -Seconds 3; Shot 'end-of'; Keys 'x'; Keys '^s'; Start-Sleep -Seconds 1; Keys '^q'
     Check 'the end of a huge one is edited, and the rest stays' { (Get-Item "$remote\enorme.log").Length -eq $lines.Length * 3 + 6 }
     Shot 'after-end'; Keys '{ESC}'
+    Row (RowOf 'enorme.log') -Menu; Shot 'whole-menu'; Pick 3; Start-Sleep -Seconds 8; Shot 'whole'; Keys 'z'; Keys '^s'
+    Check 'or all of it is brought, and only what changed goes back' { $f = Get-Item "$remote\enorme.log"; $f.Length -eq $lines.Length * 3 + 7 -and [IO.File]::ReadAllText($f.FullName).StartsWith('zone line') }
+    Keys '^q'
     Row (RowOf 'foto.png'); Start-Sleep -Seconds 2; Shot 'picture-there'; Keys '^w'
     Remove-Item "$remote\largo.log", "$remote\enorme.log", "$remote\foto.png"
 

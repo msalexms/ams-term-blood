@@ -20,11 +20,12 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 48] = [
+priv const BT_SETTINGS: [BtSetting; 49] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
-    BtSetting { title: "Backdrop", words: "background gradient glow colors editor movement", tab: .Appearance },
+    BtSetting { title: "Backdrop", words: "background gradient colors", tab: .Appearance },
+    BtSetting { title: "Movement", words: "backdrop editor creator glows colors colours drag lava lamp", tab: .Appearance },
     BtSetting { title: "Background Opacity", words: "transparency transparent", tab: .Appearance },
     BtSetting { title: "Liquid Glass", words: "blur translucent vibrancy", tab: .Appearance },
     BtSetting { title: "Unfocused Split Opacity", words: "dim panels panes focus", tab: .Appearance },

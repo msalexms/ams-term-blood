@@ -35,3 +35,13 @@ test "the editor changes one thing at a time and stops at the ends" {
     // The chosen one goes.
     assert !(bt_glow_step(name, 0u64, .Count, -1i32) ?? "#ff0000").contains("#ff0000")
 }
+
+test "the glows and the colours are dragged" {
+    let name: str = "#000000 #ff0000@50,50,50 #0000ff@10,10,40"
+    let .Some(b) = bt_backdrop(name) else { assert false; return }
+    assert bt_nearest_glow(b, 0.55, 0.5) == 0u64 && bt_nearest_glow(b, 0.0, 0.0) == 1u64
+    assert (bt_pad_drag(name, 1u64, .Place, 0.2, 1.7) ?? "") == "#000000 #ff0000@50,50,50 #0000ff@20,100,40"
+    assert bt_pad_drag(name, 0u64, .Place, 0.5, 0.5).is_none() && bt_pad_drag(name, 9u64, .Place, 0.1, 0.1).is_none()
+    assert bt_colour_at(0.0, 0.4).hex() == "#ff0000" && bt_colour_at(0.0, 1.0).hex() == "#000000"
+    assert (bt_pad_drag(name, 0u64, .Base, 0.0, 0.4) ?? "").starts_with("#ff0000 #ff0000@") && bt_pad_drag("none", 0u64, .Base, 0.0, 0.0).is_none()
+}

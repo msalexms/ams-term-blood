@@ -35,6 +35,10 @@ priv struct BtRemoteEdit {
     outside: bool = false
     /// Where to start.
     line: u64 = 0u64
+    /// All of a big one is here: `whole_files.blood` has how it is saved.
+    whole: bool = false
+    /// The marks of its pieces as the server has them.
+    marks: Vec<u64> = []
 }
 
 /// Copies `entries[i]` into the new folder `folder` to edit it. `""` on success.
@@ -170,6 +174,9 @@ priv fn bt_edit_arrived(mut b: BtBrowser, move j: BtJob) -> str needs { std.sys.
         let now: i64 = try { std.sys.Fs.stat(edit.local)?.modified.ns } catch { _ => return "Could not write the copy to edit" }
         edit.sent_ns = now
         edit.seen_ns = now
+        if edit.whole && !edit.fixed {
+            try { bt_marks(edit.local, 0u64, mut edit.marks)? } catch { _ => return "Could not read the copy to edit" }
+        }
         b.edits.push(move edit)
     }
     ""
@@ -226,7 +233,7 @@ priv fn bt_edit_send(mut b: BtBrowser, n: u64) -> str needs { sftp.WinPipeSys, s
 priv fn bt_edit_sync(mut b: BtBrowser, now: bool) -> Option<str> needs { sftp.WinPipeSys, std.sys.Fs } {
     let said: Option<str> = .None
     for n in 0u64..b.edits.len() {
-        if b.edits[n].fixed { continue }
+        if b.edits[n].fixed || bt_is_sending(b, b.edits[n].remote) { continue }
         let at: i64 = try { std.sys.Fs.stat(b.edits[n].local)?.modified.ns } catch { _ => continue }
         if at == b.edits[n].sent_ns {
             continue
@@ -238,7 +245,7 @@ priv fn bt_edit_sync(mut b: BtBrowser, now: bool) -> Option<str> needs { sftp.Wi
         }
         b.edits[n].sent_ns = at
         b.edits[n].seen_ns = at
-        said = .Some(bt_edit_send(mut b, n))
+        said = .Some(if b.edits[n].whole { bt_whole_send(mut b, n) } else { bt_edit_send(mut b, n) })
     }
     said
 }

@@ -37,6 +37,33 @@ priv fn bt_names(b: BtBrowser) -> str {
     std.text.join(out, " ")
 }
 
+/// Asks about the open file and takes in what comes.
+priv fn bt_watch_until(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
+    b.watch.next_ns = 0u64
+    bt_watch_turn(mut b, 1u64)
+    let turns: u64 = 0u64
+    while bt_watch_busy(b) && turns < 5000000u64 {
+        bt_watch_turn(mut b, 1u64)
+        turns += 1u64
+    }
+    assert !bt_watch_busy(b) && b.watch.next_ns < BT_WATCH_LATE_NS
+}
+
+/// All the turns of the save under way: what it says at the end.
+priv fn bt_send_all(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    while !b.sending.is_empty() { if bt_sending_turn(mut b) is .Some(said) { return said.clone() } }
+    ""
+}
+
+test "what to bring of a file that changed" {
+    assert bt_watch_plan(false, false, 0u64, 0u64, 10u64) == .Some((0u64, false)) && bt_watch_plan(false, false, 0u64, 0u64, 5000000u64) is .None
+    assert bt_watch_plan(true, false, 100u64, 900u64, 950u64) == .Some((900u64, true))
+    assert bt_watch_plan(true, false, 100u64, 900u64, 900u64) == .Some((100u64, false))
+    assert bt_watch_plan(false, true, 0u64, 900000u64, 900100u64) == .Some((900000u64 - BT_OVERLAP_BYTES, true))
+    assert bt_watch_plan(false, true, 0u64, 900u64, 900u64) is .None && bt_watch_plan(false, true, 0u64, 900u64, 800u64) is .None
+    assert bt_watch_plan(true, false, 5000000u64, 6000000u64, 2000000u64) == .Some((2000000u64 - BT_EDIT_NOW_BYTES, false))
+}
+
 priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
     let b = bt_browser_start(bt_dial(sftp.Process.spawn(bt_sftp_server(), [])?, 1u64)?)?
     let home: str = b.dir.clone()
@@ -235,6 +262,82 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     b.edits[0u64].failed = false
     bt_edit_drop(mut b, 0u64)
     assert bt_all_text(std.bytes.of_str("a\u{F1}o")) && !bt_all_text([97u8, 255u8])
+    provide { sftp.Stream.Process(proc) } { b.client.remove_file(far)? }
+
+    // Or all of it is brought, and saving sends only the pieces that changed.
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, much.view_of())? }
+    assert bt_whole_fetch(mut b, far, "${local}/whole", 3u64) == "" && bt_browser_wait(mut b) == ""
+    assert b.edits[0u64].whole && !b.edits[0u64].fixed && b.edits[0u64].line == 3u64
+    assert b.edits[0u64].marks.len() == (much.len() + BT_PIECE_BYTES - 1u64) / BT_PIECE_BYTES
+    assert bt_whole_fetch(mut b, far, "${local}/twice", 0u64) == "It is already open"
+    let whole: str = b.edits[0u64].local.clone()
+    let mine = std.bytes.Bytes.new()
+    mine.push_str("ONE")
+    mine.push_bytes(much.view_of()[3u64..much.len()])
+    std.sys.Fs.write(whole, mine.view_of().to_vec())?
+    // Something no save would see, in a piece that did not change: it has to be there afterwards.
+    provide { sftp.Stream.Process(proc) } {
+        let file: sftp.File = b.client.open(far, sftp.FXF_WRITE, sftp.Attrs {})?
+        b.client.write_at(file, 600000u64, std.bytes.of_str("#"))?
+        b.client.close_file(file)?
+        b.edits[0u64].modified = b.client.stat(far)?.modified ?? 0u32
+    }
+    b.edits[0u64].sent_ns = 0i64
+    assert (bt_edit_sync(mut b, true) ?? "").starts_with("Saving") && bt_is_sending(b, far) && b.edits[0u64].failed
+    assert bt_edit_sync(mut b, true).is_none()
+    assert bt_send_all(mut b).starts_with("Saved") && !b.edits[0u64].failed
+    provide { sftp.Stream.Process(proc) } {
+        let there: Vec<u8> = b.client.read_file(far, 9000000u64)?
+        assert there.len() == mine.len() && there[0u64] == 'O' && there[600000u64] == '#'
+    }
+    // What is added to it comes, and only that.
+    b.edits[0u64].mux_id = 9u64
+    provide { sftp.Stream.Process(proc) } {
+        let file: sftp.File = b.client.open(far, sftp.FXF_WRITE, sftp.Attrs {})?
+        b.client.write_at(file, mine.len(), std.bytes.of_str("more\n"))?
+        b.client.close_file(file)?
+    }
+    bt_watch_until(mut b)
+    assert std.sys.Fs.stat(whole)?.len == mine.len() + 5u64 && b.edits[0u64].end == mine.len() + 5u64 && bt_edit_sync(mut b, true).is_none()
+    // Another one that changed it is not overwritten at once; the second save sends all of it, and cuts it.
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("somebody else"))? }
+    std.sys.Fs.write(whole, mine.view_of()[0u64..BT_PIECE_BYTES * 2u64].to_vec())?
+    assert (bt_edit_sync(mut b, true) ?? "").contains("changed on the server") && b.sending.is_empty()
+    b.edits[0u64].sent_ns = 0i64
+    assert (bt_edit_sync(mut b, true) ?? "").starts_with("Saving") && bt_send_all(mut b).starts_with("Saved")
+    provide { sftp.Stream.Process(proc) } { assert std.bytes.eq(b.client.read_file(far, 9000000u64)?, mine.view_of()[0u64..BT_PIECE_BYTES * 2u64]) }
+    std.sys.Fs.write(whole, std.bytes.of_str("short\n"))?
+    b.edits[0u64].sent_ns = 0i64
+    let _ = bt_edit_sync(mut b, true)
+    assert bt_send_all(mut b).starts_with("Saved") && b.edits[0u64].marks.len() == 1u64
+    provide { sftp.Stream.Process(proc) } {
+        assert std.text.from_utf8_lossy(b.client.read_file(far, 9000000u64)?) == "short\n"
+        b.client.remove_file(far)?
+    }
+    bt_edit_drop(mut b, 0u64)
+
+    // What changes in the server comes to the copy by itself.
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("one\n"))? }
+    assert bt_edit_fetch_path(mut b, far, "${local}/live", 0u64, false) == ""
+    let copy_of: str = b.edits[0u64].local.clone()
+    b.edits[0u64].mux_id = 9u64
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("one\ntwo\n"))? }
+    bt_watch_until(mut b)
+    assert (std.sys.Fs.read_text(copy_of) ?? "") == "one\ntwo\n" && bt_edit_sync(mut b, true).is_none()
+    // Of a part, only what was added.
+    b.edits[0u64].part = true
+    b.edits[0u64].from = 4u64
+    std.sys.Fs.write(copy_of, std.bytes.of_str("two\n"))?
+    b.edits[0u64].sent_ns = std.sys.Fs.stat(copy_of)?.modified.ns
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("one\ntwo\nthree\n"))? }
+    bt_watch_until(mut b)
+    assert (std.sys.Fs.read_text(copy_of) ?? "") == "two\nthree\n" && b.edits[0u64].from == 4u64 && b.edits[0u64].end == 14u64
+    // What was saved here and did not go yet is not lost.
+    std.sys.Fs.write(copy_of, std.bytes.of_str("mine\n"))?
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("one\ntwo\nthree\nfour\n"))? }
+    bt_watch_until(mut b)
+    assert (std.sys.Fs.read_text(copy_of) ?? "") == "mine\n"
+    bt_edit_drop(mut b, 0u64)
     provide { sftp.Stream.Process(proc) } { b.client.remove_file(far)? }
 
     // What is dragged onto a folder goes there after a yes, and never into itself.

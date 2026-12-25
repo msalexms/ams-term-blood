@@ -118,6 +118,7 @@ priv enum BtMsg {
     StepBackdrop(i32),
     GlowPick(i32),
     GlowEdit(BtGlowEdit, i32),
+    PadDrag(BtPad, ui.DragKind, f32, f32),
     ToggleGlass,
     ToggleCursorBlink,
     ToggleCursorSmooth,
@@ -193,6 +194,8 @@ priv enum BtMsg {
 priv struct BtPaneEntry {
     /// Recent output for agents; filled only while agent access is on.
     output: termstream.OutputRing,
+    /// What its programs ask to copy.
+    copies: termstream.ClipboardReader,
     /// The program started in it, without folder or `.exe`: `cmd`, `bash`, `ssh`...
     program: str,
     id: PaneId,
@@ -1424,6 +1427,8 @@ priv fn bt_settings_window(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
     for title in ["Sidebar on the Right", "Files on the Left", "Files at the Edge", "Roomy File List", "File List Font Size", "Monospace File Names"] {
         if bt_is_marked(pal.mark, title) { first = true }
     }
+    let glows: bool = bt_is_marked(pal.mark, "Movement")
+    if glows { bt_draw_glow_editor(m, pal, mut v) }
     if first { bt_settings_panels(m, pal, mut v) }
     bt_settings_dock(m, pal, mut v)
     ch_section_label(mut v, "sec_win", pal, "WINDOW")
@@ -1472,6 +1477,7 @@ priv fn bt_settings_window(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
         )
     }
     if !first { bt_settings_panels(m, pal, mut v) }
+    if !glows { bt_draw_glow_editor(m, pal, mut v) }
 }
 
 /// Where the panels are, and how the files are listed.
@@ -1494,7 +1500,6 @@ priv fn bt_settings_panels(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
         ch_hairline_h(mut v, "l2", pal, 0.06)
         ch_settings_toggle(mut v, "files_mono", pal, "Monospace File Names", "", m.cfg.files_mono, BtMsg.ToggleFilesMono)
     }
-    bt_draw_glow_editor(m, pal, mut v)
 }
 
 priv fn bt_settings_typography(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {

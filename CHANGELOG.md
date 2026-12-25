@@ -3,6 +3,14 @@
 ## 0.5.0
 
 - The end of a file of a server of more than 4 MB can be edited. The rest stays as it is, and so does what is added to it meanwhile, as in a log.
+- The files that were open in the editor open again with the rest of the tabs.
+- A file that changes while it is open in the editor is read again, also when it is in a server. Ctrl+T follows a log of a server as it grows.
+- A file of a server of more than 4 MB can also be opened whole, from its menu in the file panel: it comes in the background, all of it can be searched and filtered, and saving sends only the pieces that changed. Beyond 256 MB it is only to read.
+- What is copied in the editor goes to the clipboard of the system, and Ctrl+V pastes from it. Ctrl+Shift+K deletes the line and Ctrl+Shift+Z does again what was undone.
+- Programs can copy to the clipboard, as vim or tmux do, also from the other side of an SSH connection (OSC 52). "Clipboard Write" in Settings allows it, asks or denies it.
+- The editor of the backdrop in Settings: drag the glows, and pick their colours and the one behind them.
+- The commands "Show the Folder of Settings" and "Show the Folder of Backups".
+- Saving again after the warning that a file changed in the server works without changing anything else.
 
 ## 0.4.0
 

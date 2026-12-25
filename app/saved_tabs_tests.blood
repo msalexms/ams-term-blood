@@ -22,3 +22,9 @@ test "names can't break a line" {
     let line: str = bt_saved_line(BtSavedTab { front: false, focus: 0u64, title: "a\tb\nc", nodes: [BtSavedNode.Pane { shell: "cmd", cwd: "" }] })
     assert line == "0\t0\ta b c\tp:cmd|"
 }
+
+test "the copy of a server's file is not kept" {
+    assert bt_server_copy("C:\\Users\\ana\\AppData\\Local\\ams-term-blood\\remote\\1735091\\a.txt")
+    assert bt_server_copy("/home/ana/.cache/ams-term-blood/remote/1735091/end of a.log")
+    assert !bt_server_copy("/home/ana/remote/1735091/a.txt") && !bt_server_copy("a.txt")
+}

@@ -1,0 +1,130 @@
+/// What is dragged in the backdrop editor: the glows over a small backdrop, and the colours.
+namespace amsterm
+
+priv const BT_PAD_W: f32 = 400.0
+priv const BT_PAD_H: f32 = 170.0
+priv const BT_COLOURS_H: f32 = 64.0
+priv const BT_PAD_COLS: u64 = 16u64
+
+@derive(Copy, Eq, Show)
+priv enum BtPad { Place, Glow, Base }
+
+/// A part of a colour, lighter at the top of the pad (0) and darker at its foot (1).
+priv fn bt_shade(c: u8, down: f32) -> u8 {
+    let full: f32 = c.to_f32()
+    let out: f32 = if down < 0.4 { full + (255.0 - full) * (0.4 - down) * 2.0 } else { full * (1.0 - down) / 0.6 }
+    ch_clamp_f32(out + 0.5, 0.0, 255.0).to_u8()
+}
+
+/// The colour at a point of the pad of colours: the colour wheel across, from light to dark down.
+priv fn bt_colour_at(x: f32, y: f32) -> backdrop.Rgb {
+    let pure: backdrop.Rgb = backdrop.Rgb { r: 255u8, g: 0u8, b: 0u8 }.turned(ch_clamp_f32(x, 0.0, 1.0) * 359.0)
+    let down: f32 = ch_clamp_f32(y, 0.0, 1.0)
+    backdrop.Rgb { r: bt_shade(pure.r, down), g: bt_shade(pure.g, down), b: bt_shade(pure.b, down) }
+}
+
+/// The glow whose middle is nearest to a point.
+priv fn bt_nearest_glow(b: backdrop.Backdrop, x: f32, y: f32) -> u64 {
+    let best: u64 = 0u64
+    let least: f32 = 1000.0
+    for i in 0u64..b.glows.len() {
+        let dx: f32 = (b.glows[i].x - x) * BT_PAD_W
+        let dy: f32 = (b.glows[i].y - y) * BT_PAD_H
+        if dx * dx + dy * dy < least * least {
+            least = std.f32.sqrt(dx * dx + dy * dy)
+            best = i
+        }
+    }
+    best
+}
+
+/// The backdrop `name` after dragging in `pad` to `x`, `y`, from 0 to 1, as text for the settings.
+priv fn bt_pad_drag(name: str, at: u64, pad: BtPad, x: f32, y: f32) -> Option<str> {
+    let .Some(b) = bt_backdrop(name) else { return .None }
+    match pad {
+        .Base => b.base = bt_colour_at(x, y),
+        _ => {
+            if at >= b.glows.len() { return .None }
+            if pad == BtPad.Glow { b.glows[at].color = bt_colour_at(x, y) } else {
+                b.glows[at].x = ch_clamp_f32(x, 0.0, 1.0)
+                b.glows[at].y = ch_clamp_f32(y, 0.0, 1.0)
+            }
+        }
+    }
+    let next: str = b.text()
+    if next == name { .None } else { .Some(next) }
+}
+
+/// Paints `inks`, the corners of `cols` x `rows` cells, over `w` x `h`, `band` rows in each canvas.
+priv fn bt_draw_inks(inks: [ui.Color], w: f32, h: f32, cols: u64, rows: u64, band_rows: u64, mut v: ui.View<BtMsg>) {
+    let cell_w: f32 = w / cols.to_f32()
+    let cell_h: f32 = h / rows.to_f32()
+    for band in 0u64..rows / band_rows {
+        v.canvas_static("glow${band}", ui.Size { w, h: cell_h * band_rows.to_f32() }, { (mut c: ui.canvas.Ctx) -> () =>
+            for r in 0u64..band_rows {
+                let top: f32 = cell_h * r.to_f32()
+                let first: u64 = (band * band_rows + r) * (cols + 1u64)
+                for col in 0u64..cols {
+                    let left: f32 = cell_w * col.to_f32()
+                    let (a, z): (u64, u64) = (first + col, first + col + cols + 1u64)
+                    // Edges are smoothed, which would show as thin lines: each triangle goes
+                    // a little under the ones painted after it.
+                    c.tri(ui.canvas.Pt.new(left, top), ui.canvas.Pt.new(left + cell_w + 4.0, top), ui.canvas.Pt.new(left, top + cell_h + 4.0), inks[a], inks[a + 1u64], inks[z], 0u32)
+                    c.tri(
+                        ui.canvas.Pt.new(left + cell_w + 2.0, top), ui.canvas.Pt.new(left + cell_w + 2.0, top + cell_h + 2.0),
+                        ui.canvas.Pt.new(left, top + cell_h + 2.0), inks[a + 1u64], inks[z + 1u64], inks[z], 0u32,
+                    )
+                }
+            }
+        })
+    }
+}
+
+priv fn bt_inks(raw: [backdrop.Rgb]) -> Vec<ui.Color> {
+    let out: Vec<ui.Color> = []
+    for c in raw { out.push(ui.Color.srgb(c.r, c.g, c.b, 1.0)) }
+    out
+}
+
+/// One of the pads: what is painted, the marks over it and what takes the mouse.
+priv fn bt_draw_pad(key: str, label: str, pad: BtPad, raw: [backdrop.Rgb], h: f32, rows: u64, marks: [(f32, f32, backdrop.Rgb, bool)], mut v: ui.View<BtMsg>) {
+    let frame: ui.StyleId = v.style(ui.Style { radius: 8.0, clip_children: true })
+    v.row("${key}_row", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
+        v.stack(key, ui.Box { style: frame, w: .Fixed { pt: BT_PAD_W }, h: .Fixed { pt: h } }) { mut v =>
+            v.col("paint", ui.Box.fill()) { mut v =>
+                v.decorative()
+                bt_draw_inks(bt_inks(raw).view_of(), BT_PAD_W, h, BT_PAD_COLS, rows, 4u64, mut v)
+            }
+            if !marks.is_empty() {
+                v.canvas_static("marks", ui.Size { w: BT_PAD_W, h }, { (mut c: ui.canvas.Ctx) -> () =>
+                    for mark in marks {
+                        let at: ui.canvas.Pt = ui.canvas.Pt.new(mark.0 * BT_PAD_W, mark.1 * h)
+                        c.arc(at, 3.5, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 7.0, ink: ui.Color.srgb(mark.2.r, mark.2.g, mark.2.b, 1.0) })
+                        c.arc(at, 8.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 1.0) })
+                        if mark.3 { c.arc(at, 13.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.7) }) }
+                    }
+                })
+            }
+            let clear: ui.StyleId = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+            v.button_box("grab", label, .Fill, .Fill, clear, BtMsg.Noop)
+            v.on_drag(|ev: ui.DragEvent| -> Option<BtMsg> { .Some(BtMsg.PadDrag(pad, ev.kind, ev.ratio_x(), ev.ratio_y())) })
+        }
+    }
+}
+
+/// The small backdrop with its glows to take, and the colours of the chosen one and of the base.
+priv fn bt_draw_glow_pads(b: backdrop.Backdrop, at: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let spots: Vec<(f32, f32, backdrop.Rgb, bool)> = []
+    for i in 0u64..b.glows.len() { spots.push((b.glows[i].x, b.glows[i].y, b.glows[i].color, i == at)) }
+    bt_draw_pad("pad_place", "Drag a glow", .Place, b.grid(BT_PAD_W, BT_PAD_H, BT_PAD_COLS, 8u64, 0.0).view_of(), BT_PAD_H, 8u64, spots.view_of(), mut v)
+    ch_hairline_h(mut v, "gp1", pal, 0.06)
+    let wheel: Vec<backdrop.Rgb> = []
+    for row in 0u64..5u64 { for col in 0u64..BT_PAD_COLS + 1u64 { wheel.push(bt_colour_at(col.to_f32() / BT_PAD_COLS.to_f32(), row.to_f32() / 4.0)) } }
+    if !b.glows.is_empty() {
+        ch_settings_stepper(mut v, "g_hue", pal, "Colour of Glow ${at + 1u64}", "Or press it below", b.glows[at].color.hex(), BtMsg.GlowEdit(.Hue, -1i32), BtMsg.GlowEdit(.Hue, 1i32))
+        bt_draw_pad("pad_glow", "Colour of the glow", .Glow, wheel.view_of(), BT_COLOURS_H, 4u64, [], mut v)
+        ch_hairline_h(mut v, "gp2", pal, 0.06)
+    }
+    v.row("gp_base", ui.Box { w: .Fill, h: .Hug, min_h: 44.0, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 9.0) }) { mut v => ch_row_labels(mut v, pal, "Colour Behind Them", b.base.hex()) }
+    bt_draw_pad("pad_base", "Colour behind the glows", .Base, wheel.view_of(), BT_COLOURS_H, 4u64, [], mut v)
+}

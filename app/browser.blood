@@ -59,6 +59,9 @@ priv struct BtBrowser {
     stale: bool
     after: str
     edits: Vec<BtRemoteEdit>
+    watch: BtWatch
+    /// The saves of big files under way.
+    sending: Vec<BtSending>
     /// Whether the user was told that closing the panel ends saving to the server.
     warned: bool
     /// The search under way, at most one, and what the last one found.
@@ -325,6 +328,8 @@ priv fn bt_browser_start(move d: BtDial) -> BtBrowser needs { sftp.WinPipeSys, s
         stale: false,
         after: "",
         edits: [],
+        watch: BtWatch {},
+        sending: [],
         warned: false,
         search: Vec.new<BtSearch>(),
         found: Vec.new<BtHit>(),
@@ -570,7 +575,7 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
             if b.target.is_empty() { return "It is not there any more, or it is hidden" }
             ""
         },
-        .Nothing | .Filter | .New | .Here | .Places | .Options | .EditAt(_) | .Search | .Edit | .OpenWith | .DownloadTo | .CopyPath | .Rename | .Modes | .NewFolder | .NewFile | .Upload | .UploadFolder | .GoTo | .Terminal => "",
+        .Nothing | .Filter | .New | .Here | .Places | .Options | .EditAt(_) | .Search | .Edit | .EditWhole | .OpenWith | .DownloadTo | .CopyPath | .Rename | .Modes | .NewFolder | .NewFile | .Upload | .UploadFolder | .GoTo | .Terminal => "",
     }
 }
 
@@ -586,6 +591,7 @@ priv fn bt_browser_close(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs }
     let _ = bt_job_stop(mut b)
     bt_search_stop(mut b)
     let _ = bt_edit_sync(mut b, true)
+    while !b.sending.is_empty() { let _ = bt_sending_turn(mut b) }
     let proc = b.proc
     proc.close()
 }

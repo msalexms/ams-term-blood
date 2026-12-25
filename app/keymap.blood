@@ -89,6 +89,8 @@ priv enum BtAction {
     WhatsNew,
     CheckUpdates,
     RandomBackdrop,
+    SettingsFolder,
+    BackupsFolder,
     /// Opens the remote file browser for the saved session with this index.
     Files(u64),
     /// A row of the open file browser.
@@ -645,6 +647,8 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .WhatsNew
         | .CheckUpdates
         | .RandomBackdrop
+        | .SettingsFolder
+        | .BackupsFolder
         | .NewWindow
         | .ToggleQuickTerminal
         | .OpenSettings
@@ -882,6 +886,8 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "What's New", "Config", .WhatsNew, "", "")
     km_push_palette_cmd(mut out, is_mac, "Check for Updates", "Config", .CheckUpdates, "", "")
     km_push_palette_cmd(mut out, is_mac, "Random Backdrop", "View", .RandomBackdrop, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Show the Folder of Settings", "Config", .SettingsFolder, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Show the Folder of Backups", "Config", .BackupsFolder, "", "")
     km_push_palette_cmd(mut out, is_mac, "Restore a Backup...", "Config", .RestoreBackup, "", "")
     km_push_palette_cmd(mut out, is_mac, "AI Hub: agent access and setup...", "Config", .AiHub, "", "Ctrl+Shift+A")
     km_push_palette_cmd(mut out, is_mac, "Edit File...", "Edit", .EditFile, "", "Ctrl+O")
@@ -1160,8 +1166,15 @@ priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
 priv fn km_for_editor(chord: BtChord) -> bool {
     if chord.alt || chord.super_key { return false }
     if chord.key == ui.engine.HOST_KEY_F7 || chord.key == ui.engine.HOST_KEY_F8 { return !chord.ctrl }
-    // f, t, v, w: find, follow, paste and close.
-    chord.ctrl && !chord.shift && (chord.key == 102i32 || chord.key == 116i32 || chord.key == 118i32 || chord.key == 119i32)
+    // Ctrl with f, t or w: find, follow and close.
+    chord.ctrl && !chord.shift && (chord.key == 102i32 || chord.key == 116i32 || chord.key == 119i32)
+}
+
+/// The byte the editor takes for keys that a terminal doesn't tell apart: Ctrl+Shift+Z does again
+/// what was undone, and Ctrl+Shift+K deletes the line. 0 for the others.
+priv fn km_editor_byte(chord: BtChord) -> u8 {
+    if !chord.ctrl || !chord.shift || chord.alt || chord.super_key { return 0u8 }
+    if chord.key == 122i32 { 25u8 } else if chord.key == 107i32 { 11u8 } else { 0u8 }
 }
 
 priv fn km_chord_is_free(km: BtKeymap, chord: BtChord) -> bool {

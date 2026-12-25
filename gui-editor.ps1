@@ -18,6 +18,7 @@ function Write-Log([string]$file, [int]$from) {
 }
 # The line where a file is, as the editor keeps it while it is open.
 function Place([string]$name) { if ((Read-Config 'editor-places.txt') -match "(?m)^(\d+)`t.*$([regex]::Escape($name))") { [int]$Matches[1] } else { 0 } }
+function Text([string]$file) { if (Test-Path $file) { [IO.File]::ReadAllText($file) } else { '' } }
 $offer = (& $Exe --check-update) -like 'new *'
 
 try {
@@ -43,6 +44,18 @@ try {
     Check 'moving in one log moves the other to the same time' { (Place 'b.log') -eq 6 -and (Place 'a.log') -eq 16 }
     Keys '{F6}'; Keys '^g'; Keys '11{ENTER}'
     Check 'F6 again leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
+    Keys '^q'
+
+    # What the editor copies goes to the clipboard of the system, and what is there is pasted.
+    [IO.File]::WriteAllText("$root\home\copy.txt", "first`nsecond`n"); Set-Clipboard "$root\home\copy.txt"; Palette 'Edit Beside'; Start-Sleep -Seconds 1
+    Keys '^c'
+    Check 'the editor copies to the clipboard of the system' { (Get-Clipboard -Raw) -match '^first\r?\n' }
+    Set-Clipboard 'pasted '; Keys '^v'; Keys '^s'
+    Check 'and pastes from it' { (Text "$root\home\copy.txt") -eq "pasted first`nsecond`n" }
+    Keys '^+k'; Keys '^s'
+    Check 'Ctrl+Shift+K deletes the line' { (Text "$root\home\copy.txt") -eq "second`n" }
+    Keys '^z'; Keys '^+z'; Keys '^z'; Keys '^s'
+    Check 'undone, done again and undone' { (Text "$root\home\copy.txt") -eq "pasted first`nsecond`n" }
     Keys '^q'
 
     # A picture is shown, not edited, and its keys make it larger and put it back.

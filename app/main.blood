@@ -2923,7 +2923,8 @@ priv fn bt_dispatch_pane_actions(
                 if from_user {
                     let _ = app.wins[wi].sh.clipboard_write(text)
                 } else {
-                    match app.cfg.clipboard_write {
+                    // What the editor copies is copied by the user.
+                    match if bt_is_editor(app.wins[wi].model, pane_id) { BtClipboardPolicy.Allow } else { app.cfg.clipboard_write } {
                         .Allow => { let _ = app.wins[wi].sh.clipboard_write(text) }
                         .Deny => {}
                         .Ask => {
@@ -3118,6 +3119,7 @@ priv fn bt_spawn_pane(
     app.wins[wi].model.panes.push(BtPaneEntry {
         program,
         output: termstream.OutputRing.new(BT_AGENT_HISTORY_BYTES),
+        copies: termstream.ClipboardReader.new(),
         id: pane_id,
         mux_id,
         state: move state,
@@ -4242,12 +4244,10 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         // The first terminal of the tab, and then the splits.
         let lead: BtSavedNode = bt_first_saved(tab.nodes.view_of(), 0u64)
         let .Pane { shell, cwd } = lead else { continue }
-        // The list of distributions comes later.
-        if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
-        let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
-        // A session that was deleted, or a shell that was uninstalled.
+        let idx: Option<u64> = bt_saved_shell(mut app, win_id, shell, cwd)
+        // A file or a session that was deleted, or a shell that was uninstalled.
         if idx is .None && !shell.is_empty() { continue }
-        if !bt_open_tab_in(mut app, win_id, idx, bt_real_folder(cwd), mux, now_ns) { continue }
+        if !bt_open_tab_in(mut app, win_id, idx, if shell == "edit" { "" } else { bt_real_folder(cwd) }, mux, now_ns) { continue }
         opened += 1u64
         if tab.front { front = opened }
         bt_restore_splits(mut app, win_id, tab.nodes.view_of(), 0u64, mux, now_ns)
@@ -4257,6 +4257,7 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         let panes: Vec<PaneId> = ly_tab_panes(app.wins[wi].model.ws.tabs[at])
         if tab.focus < panes.len() { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panes[tab.focus]) }
     }
+    bt_restored(mut app, win_id)
     if opened == 0u64 { return false }
     // The window came with a terminal of its own.
     bt_close_tab_force(mut app, win_id, 0u64, mux, now_ns)
@@ -4276,10 +4277,8 @@ priv fn bt_restore_splits(mut app: BtApp, win_id: u64, nodes: [BtSavedNode], at:
     let lead: BtSavedNode = bt_first_saved(nodes, middle)
     let there: Option<PaneId> = .None
     if lead is .Pane { shell, cwd } {
-        // The list of distributions comes later.
-        if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
-        let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
-        if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, bt_real_folder(cwd), mux, now_ns) {
+        let idx: Option<u64> = bt_saved_shell(mut app, win_id, shell, cwd)
+        if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, if shell == "edit" { "" } else { bt_real_folder(cwd) }, mux, now_ns) {
             let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
             there = ly_active_pane(app.wins[w].model.ws)
             let _ = ly_resize_split(mut app.wins[w].model.ws, ly_last_split(app.wins[w].model.ws), parts.to_f32() / 1000.0)
@@ -4702,6 +4701,8 @@ priv fn bt_exec_action(
         .Welcome => bt_welcome_show(mut app, win_id),
         .WhatsNew => bt_news_show(mut app, win_id),
         .CheckUpdates => bt_update_command(mut app, win_id, now_ns),
+        .SettingsFolder => bt_show_folder(mut app, win_id, bt_config_folder()),
+        .BackupsFolder => bt_show_folder(mut app, win_id, bt_under(bt_config_folder(), "backups")),
         .RandomBackdrop => bt_set_backdrop(mut app, win_id, backdrop.random(now_ns).text(), mux, now_ns),
         .OpenTunnel => bt_choose_tunnel(mut app, win_id),
         .ManageSnippets => {
@@ -4990,6 +4991,23 @@ priv fn bt_handle_msg(
             let at: u64 = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.glow_pick } else { 0u64 }
             if bt_glow_step(app.cfg.backdrop, at, what, dir) is .Some(next) {
                 bt_set_backdrop(mut app, win_id, next, mux, now_ns)
+            }
+        }
+        .PadDrag(pad, kind, x, y) => {
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            if kind is .Start && pad == BtPad.Place && bt_backdrop(app.cfg.backdrop) is .Some(b) {
+                app.wins[wi].model.glow_pick = bt_nearest_glow(b, x, y)
+                app.wins[wi].model.dirty = true
+                return
+            }
+            if !(kind is .Cancel) && bt_pad_drag(app.cfg.backdrop, app.wins[wi].model.glow_pick, pad, x, y) is .Some(next) {
+                app.cfg.backdrop = next.clone()
+                bt_apply_config_all(mut app, mux, now_ns, false)
+            }
+            // The file is written once, not at every step.
+            if kind is .End | .Cancel {
+                let name: str = app.cfg.backdrop.clone()
+                bt_persist_field(mut app, win_id, "backdrop", name, true, now_ns)
             }
         }
         .StepUnfocusedOpacity(dir) => {
@@ -5886,7 +5904,7 @@ priv fn bt_handle_host_event(
     if bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
-        if bt_copy_and_unselect(mut app, win_id, wi, ev, mux, now_ns) { return true }
+        if bt_copy_and_unselect(mut app, win_id, wi, ev, mux, now_ns) || bt_editor_takes(mut app, wi, ev, mux) { return true }
         match if bt_editor_has(app.wins[wi].model, ev, app.platform) { BtKeyMatch.Unmatched } else { km_match_event_full(app.keymap, ev, app.platform) } {
             .Matched(action) => {
                 bt_exec_action(mut app, win_id, action, mux, now_ns)
@@ -6486,6 +6504,7 @@ priv fn bt_apply_mux_events(
                         app.kitty_limits,
                         mut actions,
                     )
+                    for text in app.wins[wi].model.panes[pi].copies.feed(bytes.view_of()) { actions.push(ui.terminal.PaneAction.CopyText(text.clone())) }
                     let is_active_tab: bool = match ly_find_pane(app.wins[wi].model.ws, pane_id) {
                         .Some(loc) => loc.tab_idx == app.wins[wi].model.ws.active,
                         .None => true,
@@ -7755,6 +7774,12 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
         return
     }
     let changed: Option<str> = bt_browser_step(mut app.browsers[0u64])
+    bt_watch_turn(mut app.browsers[0u64], now_ns)
+    if bt_sending_turn(mut app.browsers[0u64]) is .Some(said) {
+        let win_id: u64 = app.focused_win_id
+        bt_set_toast(mut app, win_id, said, now_ns)
+        changed = .Some(said.clone())
+    }
     if bt_search_turn(mut app.browsers[0u64], now_ns) { changed = .Some("") }
     bt_files_follow(mut app)
     if !app.browsers[0u64].edits.is_empty() && now_ns >= app.edit_check_ns {
@@ -7771,6 +7796,11 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
             // Its editor was closed: send what is left first.
             if bt_edit_sync(mut app.browsers[0u64], true) is .Some(said) {
                 edited = .Some(said.clone())
+            }
+            // A big one is still going: its copy waits.
+            if bt_is_sending(app.browsers[0u64], app.browsers[0u64].edits[n].remote) {
+                n += 1u64
+                continue
             }
             if app.browsers[0u64].edits[n].failed {
                 edited = .Some("Your copy is in ${app.browsers[0u64].edits[n].folder}")
@@ -7836,7 +7866,7 @@ priv fn bt_files_keep(mut app: BtApp, win_id: u64) -> bool needs { std.sys.Clock
 }
 
 priv fn bt_files_busy(app: BtApp) -> bool {
-    !app.browsers.is_empty() && (!app.browsers[0u64].jobs.is_empty() || !app.browsers[0u64].search.is_empty())
+    !app.browsers.is_empty() && (!app.browsers[0u64].jobs.is_empty() || bt_watch_busy(app.browsers[0u64]) || !app.browsers[0u64].sending.is_empty() || !app.browsers[0u64].search.is_empty())
 }
 
 priv fn bt_copy_titles(titles: [str]) -> Vec<str> {
@@ -7952,13 +7982,13 @@ priv fn bt_news_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
     bt_drop_browser(mut app)
     app.keymap.browser_titles = [
         "What's new in AMS Term. Esc to close",
-        "Right button: paste, or copy the selection",
-        "Shift and right button: the menu of a terminal",
-        "Right button on tabs, sessions and files: more",
-        "Middle button on a tab: close it",
-        "Drag the edge of a panel to make it wider",
-        "Settings, Panels: which side each one is on",
-        "Settings, Icon Style: six sets of pixels",
+        "Huge files of a server: open the end, or all",
+        "Ctrl+T in the editor follows a server's log",
+        "Files changed by others are read again",
+        "The files of the editor open again next time",
+        "Settings, Backdrop: drag the glows, pick colours",
+        "Drag a terminal by its header to move it",
+        "Drag a panel by its top to the other side",
     ]
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         bt_open_palette(mut app.wins[wi], app.keymap)
@@ -8001,6 +8031,12 @@ priv fn bt_welcome_row(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, n
         }
     }
     bt_exec_action(mut app, win_id, action, mux, now_ns)
+}
+
+/// Opens a folder of ours in the file manager of the system.
+priv fn bt_show_folder(mut app: BtApp, win_id: u64, path: str) needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process, std.Log } {
+    let there: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
+    if there { dm_open_link(ui.terminal.LinkTarget.File { path: path.clone(), line: .None, col: .None }, true) } else { bt_show_notice(mut app, win_id, "There is nothing there yet") }
 }
 
 priv fn bt_backup_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
@@ -8269,15 +8305,21 @@ priv fn bt_line_color(app: BtApp, win_id: u64) -> str {
     settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
 }
 
+/// What runs for `path` in the editor, at `line` or where it was left with 0.
+priv fn bt_editor_shell(app: BtApp, win_id: u64, path: str, line: u64) -> Option<winshells.Shell> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(program) = bt_companion("ams-term-edit") else { return .None }
+    .Some(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: if bt_is_picture(path) { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) } })
+}
+
 /// The same, with the cursor on `line`; 0 for the start.
 priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let .Some(program) = bt_companion("ams-term-edit") else {
+    let .Some(one) = bt_editor_shell(app, win_id, path, line) else {
         bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-edit")} was not found next to ams-term")
         return
     }
     let picture: bool = bt_is_picture(path)
     // A one-off launch target: it is not offered in the palette or the sidebar.
-    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: if picture { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) } })
+    app.shells.push(one.clone())
     let editor: Option<u64> = .Some(app.shells.len() - 1u64)
     let room: bool = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
@@ -8371,12 +8413,33 @@ priv fn bt_pick_row(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now_
     }
 }
 
+/// Whether pane `pid` is an editor that is open.
+priv fn bt_is_editor(m: BtWinModel, pid: PaneId) -> bool {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return false }
+    let .Some(shell) = m.panes[pi].launch else { return false }
+    shell.id == "edit" && !m.panes[pi].exited_banner
+}
+
+/// Sends the editor the keys that a terminal would send as others.
+priv fn bt_editor_takes(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux) -> bool needs { pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    if ev.kind != ui.engine.EV_KEY { return false }
+    let .Some(chord) = km_event_chord(ev, app.platform) else { return false }
+    let byte: u8 = km_editor_byte(chord)
+    if byte == 0u8 || !(app.wins[wi].model.overlay is BtOverlay.None) { return false }
+    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return false }
+    if !bt_is_editor(app.wins[wi].model, pid) { return false }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return false }
+    let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes([byte])
+    bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
+    true
+}
+
 /// Whether these keys are for the editor in the focused pane rather than for this program.
 priv fn bt_editor_has(m: BtWinModel, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool {
     let .Some(pid) = ly_active_pane(m.ws) else { return false }
-    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return false }
-    let .Some(shell) = m.panes[pi].launch else { return false }
-    if shell.id != "edit" || m.panes[pi].exited_banner { return false }
+    if !bt_is_editor(m, pid) { return false }
     let .Some(chord) = km_event_chord(ev, platform) else { return false }
     km_for_editor(chord)
 }

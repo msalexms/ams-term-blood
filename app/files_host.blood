@@ -61,7 +61,7 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
             bt_show_files(mut app, win_id, notice)
             return
         }
-        act = if app.browsers[0u64].target[0u64].attrs.is_dir() { .OpenIt } else { .Edit }
+        act = if app.browsers[0u64].target[0u64].attrs.is_dir() { .OpenIt } else if line > 0u64 && (app.browsers[0u64].target[0u64].attrs.size ?? 0u64) > BT_EDIT_MAX_BYTES { .EditWhole } else { .Edit }
     }
     // What has the keyboard from now on.
     app.wins[wi].model.typing = match act {
@@ -87,6 +87,11 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
             let _ = app.wins[wi].sh.clipboard_write(std.text.join(bt_target_paths(app.browsers[0u64]), "\n"))
             app.browsers[0u64].view = .Listing
             notice = "Copied"
+        },
+        .EditWhole => {
+            let path: str = app.browsers[0u64].target[0u64].path.clone()
+            notice = bt_whole_fetch(mut app.browsers[0u64], path, bt_edit_folder(), line)
+            if notice.is_empty() { app.browsers[0u64].view = .Listing }
         },
         .Edit | .OpenWith => {
             let .Some(i) = bt_target_index(app.browsers[0u64]) else { return }

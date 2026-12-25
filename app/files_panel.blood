@@ -56,6 +56,8 @@ pub enum BtFileAct {
     Places,
     Options,
     Edit,
+    /// All of a file so big that only its end is brought.
+    EditWhole,
     OpenWith,
     Download,
     DownloadTo,

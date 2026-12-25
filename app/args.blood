@@ -3,8 +3,8 @@
 /// the GUI host loop.
 namespace amsterm
 
-priv const VERSION_TRIPLE: str = "0.4.0"
-priv const VERSION: str = "ams-term (Blood) 0.4.0"
+priv const VERSION_TRIPLE: str = "0.5.0"
+priv const VERSION: str = "ams-term (Blood) 0.5.0"
 
 priv const dm_DEFAULT_COLS: u64 = 100u64
 priv const dm_DEFAULT_ROWS: u64 = 30u64

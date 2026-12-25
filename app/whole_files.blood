@@ -1,0 +1,168 @@
+/// Files of a server that are too big to be sent whole each time they are saved. The copy is
+/// brought once, in the turns of the panel, and saving sends only the pieces that are not as the
+/// server has them, also in turns.
+namespace amsterm
+
+/// How a file is compared and sent.
+priv const BT_PIECE_BYTES: u64 = 262144u64
+/// Beyond this it is only to read.
+priv const BT_WHOLE_EDIT_BYTES: u64 = 268435456u64
+/// How much of what was already here is asked again, to see that a file only grew.
+priv const BT_OVERLAP_BYTES: u64 = 65536u64
+
+/// The save under way of a file that is here whole.
+priv struct BtSending {
+    remote: str
+    /// The first piece that was not looked at yet.
+    piece: u64 = 0u64
+}
+
+/// The mark of a piece: two that have the same one are the same.
+priv fn bt_mark(data: [u8]) -> u64 { std.hash.wyhash(data, data.len) }
+
+/// The marks of the file `path`, from piece `first` on, after those of `marks` before it.
+priv fn bt_marks(path: str, first: u64, mut marks: Vec<u64>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    marks.truncate(first)
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.close_quiet(move fd)
+    let some = std.bytes.Bytes.new()
+    loop {
+        some.clear()
+        if std.sys.Fs.read_at(fd, marks.len() * BT_PIECE_BYTES, BT_PIECE_BYTES, mut some)? == 0u64 { return }
+        marks.push(bt_mark(some.view_of()))
+        if some.len() < BT_PIECE_BYTES { return }
+    }
+}
+
+/// Brings all of `remote`, whatever its size, to open it at `line`. `""`, or why not.
+priv fn bt_whole_fetch(mut b: BtBrowser, remote: str, folder: str, line: u64) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    let name: str = bt_last_part(remote)
+    if !sftp.is_safe_name(name) || name.contains(":") { return "Not opened: unsafe file name" }
+    if bt_edit_of(b, remote) is .Some(n) { return if b.edits[n].part { "Close its end first" } else { "It is already open" } }
+    if !b.jobs.is_empty() { return "Wait for the current work" }
+    try {
+        let proc = b.proc
+        let info: sftp.Attrs = provide { sftp.Stream.Process(proc) } { b.client.stat(remote)? }
+        let size: u64 = info.size ?? 0u64
+        std.sys.Fs.make_dir_all(folder)?
+        bt_job_opens(mut b, BtRemoteEdit {
+            remote: remote.clone(), local: bt_under(folder, name), name, folder: folder.clone(), sent_ns: 0i64, seen_ns: 0i64,
+            size, modified: info.modified ?? 0u32, mux_id: 0u64, failed: false, line, whole: true, fixed: size > BT_WHOLE_EDIT_BYTES, end: size,
+        })
+    } catch {
+        std.sys.IoError { .. } => "Could not write the copy to edit",
+        e => bt_browser_error(e),
+    }
+}
+
+/// Whether a save of `remote` is under way.
+priv fn bt_is_sending(b: BtBrowser, remote: str) -> bool {
+    for s in b.sending { if s.remote == remote { return true } }
+    false
+}
+
+/// Begins to send edit `n`. What to tell the user.
+priv fn bt_whole_send(mut b: BtBrowser, n: u64) -> str needs { sftp.WinPipeSys } {
+    let name: str = bt_short_path(b.edits[n].name, 20u64)
+    let remote: str = b.edits[n].remote.clone()
+    b.edits[n].failed = true
+    try {
+        let proc = b.proc
+        let info: sftp.Attrs = provide { sftp.Stream.Process(proc) } { b.client.stat(remote)? }
+        let size: u64 = info.size ?? 0u64
+        let modified: u32 = info.modified ?? 0u32
+        if size != b.edits[n].size || modified != b.edits[n].modified {
+            b.edits[n].size = size
+            b.edits[n].modified = modified
+            // What the server has now is not known, so all of it goes.
+            b.edits[n].marks = []
+            return "NOT saved: ${name} changed on the server. Save again to overwrite"
+        }
+        b.sending.push(BtSending { remote })
+        "Saving ${name}\u{2026}"
+    } catch { e => "NOT saved: ${bt_browser_error(e)}" }
+}
+
+/// Sends one piece more. What to tell the user when it ends.
+priv fn bt_sending_turn(mut b: BtBrowser) -> Option<str> needs { sftp.WinPipeSys, std.sys.Fs } {
+    if b.sending.is_empty() { return .None }
+    let .Some(n) = bt_edit_of(b, b.sending[0u64].remote) else {
+        try { let _ = b.sending.remove(0u64)? } catch { _ => {} }
+        return .None
+    }
+    let name: str = bt_short_path(b.edits[n].name, 20u64)
+    let proc = b.proc
+    let said: str = try {
+        provide { sftp.Stream.Process(proc) } { if !bt_send_piece(mut b, n)? { return .None } }
+        b.edits[n].failed = false
+        "Saved ${name} to the server"
+    } catch {
+        std.sys.IoError { .. } => "NOT saved: the copy of ${name} can't be read",
+        e => "NOT saved: ${bt_browser_error(e)}",
+    }
+    try { let _ = b.sending.remove(0u64)? } catch { _ => {} }
+    .Some(said)
+}
+
+/// Sends the next piece that is different, if there is one, or ends the file. Whether it ended.
+priv fn bt_send_piece(mut b: BtBrowser, n: u64) -> bool needs { sftp.Stream, std.sys.Fs } fails { sftp.SftpError, std.sys.IoError } {
+    let remote: str = b.edits[n].remote.clone()
+    let fd = std.sys.Fs.open(b.edits[n].local, std.sys.OpenHow.Read)?
+    defer std.sys.close_quiet(move fd)
+    let some = std.bytes.Bytes.new()
+    // Looking is quick, but not so much as to do it with a file of hundreds of megabytes at once.
+    for _ in 0u64..32u64 {
+        let i: u64 = b.sending[0u64].piece
+        some.clear()
+        let got: u64 = std.sys.Fs.read_at(fd, i * BT_PIECE_BYTES, BT_PIECE_BYTES, mut some)?
+        let mark: u64 = bt_mark(some.view_of())
+        if got > 0u64 && (i >= b.edits[n].marks.len() || b.edits[n].marks[i] != mark) {
+            let file: sftp.File = b.client.open(remote, sftp.FXF_WRITE, sftp.Attrs {})?
+            b.client.write_at(file, i * BT_PIECE_BYTES, some.view_of())?
+            b.client.close_file(file)?
+            if i < b.edits[n].marks.len() { b.edits[n].marks[i] = mark } else { b.edits[n].marks.push(mark) }
+            b.sending[0u64].piece = i + 1u64
+            if got == BT_PIECE_BYTES { return false }
+        }
+        if got == BT_PIECE_BYTES {
+            b.sending[0u64].piece = i + 1u64
+            continue
+        }
+        // The end: what the server has after it goes away.
+        let size: u64 = i * BT_PIECE_BYTES + got
+        b.edits[n].marks.truncate(if got > 0u64 { i + 1u64 } else { i })
+        let there: sftp.Attrs = b.client.stat(remote)?
+        if (there.size ?? 0u64) > size { b.client.set_attrs(remote, sftp.Attrs { size: .Some(size) })? }
+        let after: sftp.Attrs = b.client.stat(remote)?
+        b.edits[n].size = after.size ?? 0u64
+        b.edits[n].end = b.edits[n].size
+        b.edits[n].modified = after.modified ?? 0u32
+        return true
+    }
+    false
+}
+
+/// Puts what was added in the server to the end of the copy of edit `n`. `came` starts at `from`,
+/// before the end of the copy, and has to be the same up to there: if it isn't, the file didn't
+/// only grow, and saving will say it.
+priv fn bt_whole_grow(mut b: BtBrowser, n: u64, from: u64, came: [u8], modified: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let local: str = b.edits[n].local.clone()
+    let end: u64 = b.edits[n].end
+    let old: u64 = end - from
+    if came.len <= old { return }
+    {
+        let fd = std.sys.Fs.open(local, std.sys.OpenHow.ReadWrite)?
+        defer std.sys.close_quiet(move fd)
+        let here = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, from, old, mut here)?
+        if std.sys.Fs.size(fd)? != end || !std.bytes.eq(here.view_of(), came[0u64..old]) { return }
+        let _ = std.sys.Fs.write_at(fd, end, came[old..came.len])?
+    }
+    let now: i64 = std.sys.Fs.stat(local)?.modified.ns
+    b.edits[n].sent_ns = now
+    b.edits[n].seen_ns = now
+    b.edits[n].end = from + came.len
+    b.edits[n].size = b.edits[n].end
+    b.edits[n].modified = modified
+    if !b.edits[n].fixed { bt_marks(local, end / BT_PIECE_BYTES, mut b.edits[n].marks)? }
+}

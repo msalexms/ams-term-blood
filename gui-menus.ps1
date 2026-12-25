@@ -125,6 +125,14 @@ try {
     Palette 'Sidebar on the Right'
     if ($Shots) { Shot 'panels-settings' }
     Keys '{ESC}'
+    Palette 'Movement'
+    if ($Shots) { Shot 'glows' }
+    Drag ([int](515 * $s)) ([int](202 * $s)) ([int](636 * $s)) ([int](264 * $s))
+    Check 'a glow of the backdrop is dragged' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #[0-9a-f]{6}@(49|50|51),(49|50|51),' }
+    Click ([int](437 * $s)) ([int](444 * $s))
+    Check 'and its colour is picked' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #f[0-9a-f]{5}@' }
+    if ($Shots) { Shot 'glows-changed' }
+    Keys '{ESC}'
     [IO.File]::WriteAllText("$state\config.toml", "confirm_close = false`nsidebar_right = true`n"); Start-Sleep -Seconds 1
     if ($Shots) { Shot 'panels-right' }
     Palette 'Toggle Sidebar'

@@ -82,8 +82,10 @@ priv fn bt_draw_glow_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
     let .Some(b) = bt_backdrop(m.cfg.backdrop) else { return }
     let n: u64 = b.glows.len()
     let at: u64 = if m.glow_pick < n { m.glow_pick } else { 0u64 }
-    ch_section_label(mut v, "sec_glow", pal, "BACKDROP EDITOR")
+    ch_section_label(mut v, "sec_glow", pal, "BACKDROP EDITOR: DRAG THE GLOWS")
     v.col("grp_glow", ch_group_box(mut v, pal)) { mut v =>
+        bt_draw_glow_pads(b, at, pal, mut v)
+        ch_hairline_h(mut v, "gl0", pal, 0.06)
         ch_settings_stepper(mut v, "g_motion", pal, "Movement", "Drifts only while the window is in front", ch_fmt_pct(b.motion), BtMsg.GlowEdit(.Motion, -1i32), BtMsg.GlowEdit(.Motion, 1i32))
         ch_hairline_h(mut v, "gl1", pal, 0.06)
         ch_settings_stepper(mut v, "g_count", pal, "Glows", "Taking one away takes the chosen one", "${n}", BtMsg.GlowEdit(.Count, -1i32), BtMsg.GlowEdit(.Count, 1i32))
@@ -92,8 +94,6 @@ priv fn bt_draw_glow_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
             ch_hairline_h(mut v, "gl2", pal, 0.06)
             ch_settings_stepper(mut v, "g_pick", pal, "Glow to Change", "", "${at + 1u64} of ${n}", BtMsg.GlowPick(-1i32), BtMsg.GlowPick(1i32))
             ch_hairline_h(mut v, "gl3", pal, 0.06)
-            ch_settings_stepper(mut v, "g_hue", pal, "Colour", "", g.color.hex(), BtMsg.GlowEdit(.Hue, -1i32), BtMsg.GlowEdit(.Hue, 1i32))
-            ch_hairline_h(mut v, "gl4", pal, 0.06)
             ch_settings_stepper(mut v, "g_x", pal, "Across", "", ch_fmt_pct(g.x), BtMsg.GlowEdit(.Across, -1i32), BtMsg.GlowEdit(.Across, 1i32))
             ch_hairline_h(mut v, "gl5", pal, 0.06)
             ch_settings_stepper(mut v, "g_y", pal, "Down", "", ch_fmt_pct(g.y), BtMsg.GlowEdit(.Down, -1i32), BtMsg.GlowEdit(.Down, 1i32))
@@ -114,29 +114,8 @@ priv fn bt_draw_backdrop(b: backdrop.Backdrop, pal: ChPalette, w: f32, h: f32, a
         let ink: ui.Color = ui.Color.srgb(c.r, c.g, c.b, 1.0)
         inks.push(ui.Color.with_alpha(if pal.is_dark { ink } else { ui.Color.over_srgb(paper, ink, 0.10) }, alpha))
     }
-    let cell_w: f32 = w / BT_GLOW_COLS.to_f32()
-    let cell_h: f32 = h / BT_GLOW_ROWS.to_f32()
     v.col("bt_glows", ui.Box.fill()) { mut v =>
         v.decorative()
-        for band in 0u64..BT_GLOW_ROWS / BT_GLOW_BAND {
-            v.canvas_static("glow${band}", ui.Size { w, h: cell_h * BT_GLOW_BAND.to_f32() }, { (mut c: ui.canvas.Ctx) -> () =>
-                for r in 0u64..BT_GLOW_BAND {
-                    let top: f32 = cell_h * r.to_f32()
-                    let first: u64 = (band * BT_GLOW_BAND + r) * (BT_GLOW_COLS + 1u64)
-                    for col in 0u64..BT_GLOW_COLS {
-                        let left: f32 = cell_w * col.to_f32()
-                        let (a, z): (u64, u64) = (first + col, first + col + BT_GLOW_COLS + 1u64)
-                        let tl: ui.canvas.Pt = ui.canvas.Pt.new(left, top)
-                        // Edges are smoothed, which would show as thin lines: each triangle goes
-                        // a little under the ones painted after it.
-                        c.tri(tl, ui.canvas.Pt.new(left + cell_w + 4.0, top), ui.canvas.Pt.new(left, top + cell_h + 4.0), inks[a], inks[a + 1u64], inks[z], 0u32)
-                        c.tri(
-                            ui.canvas.Pt.new(left + cell_w + 2.0, top), ui.canvas.Pt.new(left + cell_w + 2.0, top + cell_h + 2.0),
-                            ui.canvas.Pt.new(left, top + cell_h + 2.0), inks[a + 1u64], inks[z + 1u64], inks[z], 0u32,
-                        )
-                    }
-                }
-            })
-        }
+        bt_draw_inks(inks.view_of(), w, h, BT_GLOW_COLS, BT_GLOW_ROWS, BT_GLOW_BAND, mut v)
     }
 }

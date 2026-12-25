@@ -117,6 +117,16 @@ try {
     Drag (380 * $s) $head ($right - 100 * $s) ($low - 20 * $s)
     if ($Shots) { Shot 'header-dragged' }
     Check 'by its header a pane goes to another place' { (Tabs) -ne $before }
+
+    # The files in the editor come back with the tabs, a picture too.
+    [IO.File]::WriteAllText("$root\home\kept.txt", "kept`n"); Copy-Item "$PSScriptRoot\..\assets\icon-256.png" "$root\home\kept.png"
+    foreach ($name in 'kept.txt', 'kept.png') { Set-Clipboard "$root\home\$name"; Palette 'Edit File'; Start-Sleep -Seconds 1 }
+    Check 'the open files are written with the tabs' { (Tabs) -match 'p:edit\|.*kept\.txt' -and (Tabs) -match 'p:edit\|.*kept\.png' }
+    $before = Tabs
+    Stop-Process -Id $app.Id -Force; Start-Sleep -Seconds 1
+    Open-App
+    Check 'and open again' { (Tabs) -eq $before -and (Shells 'ams-term-edit.exe') -eq 2 }
+    if ($Shots) { Shot 'files-back' }
 }
 finally {
     if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force }

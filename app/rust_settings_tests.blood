@@ -102,6 +102,7 @@ test "the bookmarks go to the session of their server" {
 }
 
 test "the editor keeps the keys that it needs" {
-    for text in ["ctrl+f", "ctrl+t", "ctrl+v", "ctrl+w", "f7", "shift+f8"] { assert km_for_editor(rst_chord(text)) }
-    for text in ["ctrl+k", "ctrl+shift+w", "ctrl+alt+left", "ctrl+tab", "f9"] { assert !km_for_editor(rst_chord(text)) }
+    for text in ["ctrl+f", "ctrl+t", "ctrl+w", "f7", "shift+f8"] { assert km_for_editor(rst_chord(text)) }
+    assert km_editor_byte(rst_chord("ctrl+shift+z")) == 25u8 && km_editor_byte(rst_chord("ctrl+shift+k")) == 11u8 && km_editor_byte(rst_chord("ctrl+z")) == 0u8
+    for text in ["ctrl+k", "ctrl+v", "ctrl+shift+w", "ctrl+alt+left", "ctrl+tab", "f9"] { assert !km_for_editor(rst_chord(text)) }
 }

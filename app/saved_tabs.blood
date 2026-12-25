@@ -1,9 +1,9 @@
 /// The tabs kept from one run to the next: which terminals were open, how they were split, and in
-/// which folder. Only what can be opened again: shells and saved sessions.
+/// which folder. Only what can be opened again: shells, saved sessions and the files in the editor.
 ///
 /// One tab in each line, with its fields separated by tabs: `1` for the tab in front, the place of
 /// the pane with the focus, the name of the tab, and then the splits before what they contain, as
-/// `h:500` or `v:500` (thousandths for the first half) and `p:shell|folder`.
+/// `h:500` or `v:500` (thousandths for the first half) and `p:shell|folder`, with the path of the file for `edit`.
 namespace amsterm
 
 @derive(std.Eq)
@@ -25,9 +25,22 @@ priv fn bt_plain_field(text: str) -> str { text.replace("\t", " ").replace("\n",
 /// What to open again for a pane; `None` when it can't be.
 priv fn bt_saved_pane(p: BtPaneEntry) -> Option<BtSavedNode> {
     let .Some(shell) = p.launch else { return .Some(BtSavedNode.Pane { shell: "", cwd: p.cwd.clone() }) }
-    if shell.id == "edit" || shell.id == "tunnel" || shell.id == "ssh:home" || shell.id.is_empty() { return .None }
+    if shell.id == "edit" {
+        if shell.args.is_empty() || p.exited_banner { return .None }
+        let file: str = shell.args[shell.args.len() - 1u64].clone()
+        return if bt_server_copy(file) { .None } else { .Some(BtSavedNode.Pane { shell: "edit", cwd: file }) }
+    }
+    if shell.id == "tunnel" || shell.id == "ssh:home" || shell.id.is_empty() { return .None }
     // The folder of a server means nothing here.
     .Some(BtSavedNode.Pane { shell: shell.id.clone(), cwd: if shell.id.starts_with("ssh:") { "" } else { p.cwd.clone() } })
+}
+
+/// Whether `path` is where a file of a server is edited, as in `remote/1735091`: it goes when it is closed.
+priv fn bt_server_copy(path: str) -> bool {
+    let parts: Vec<str> = []
+    for one in path.replace("\\", "/").split("/") { parts.push(one.clone()) }
+    if parts.len() < 4u64 || parts[parts.len() - 3u64] != "remote" { return false }
+    parts[parts.len() - 4u64] == "ams-term-blood" && bt_number(parts[parts.len() - 2u64]) is .Some(_)
 }
 
 /// The nodes from `idx` on. A split that loses one side is left as the other.
@@ -145,4 +158,34 @@ priv fn bt_workspace_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Env, std.
 priv fn bt_shell_by_id(shells: [winshells.Shell], id: str) -> Option<u64> {
     for i in 0u64..shells.len() { if shells[i].id == id { return .Some(i) } }
     .None
+}
+
+/// The shell to open again for what was saved, if it still can be. A file gets an entry of its own
+/// at the end of the list, that `bt_restored` takes away.
+priv fn bt_saved_shell(mut app: BtApp, win_id: u64, shell: str, cwd: str) -> Option<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if shell == "edit" {
+        let .Some(one) = bt_editor_shell(app, win_id, cwd, 0u64) else { return .None }
+        if bt_real_folder(cwd).is_empty() { return .None }
+        app.shells.push(one.clone())
+        return .Some(app.shells.len() - 1u64)
+    }
+    // The list of distributions comes later.
+    if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
+    bt_shell_by_id(app.shells.view_of(), shell)
+}
+
+/// Everything is open again: the pictures are shown, and the entries for the files go.
+priv fn bt_restored(mut app: BtApp, win_id: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let i: u64 = app.shells.len()
+    while i > 0u64 {
+        i -= 1u64
+        if app.shells[i].id == "edit" { let _ = app.shells.try_remove(i) }
+    }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    for n in 0u64..app.wins[wi].model.panes.len() {
+        let pane: PaneId = app.wins[wi].model.panes[n].id
+        let file: str = ""
+        if app.wins[wi].model.panes[n].launch is .Some(shell) { if shell.id == "edit" && !shell.args.is_empty() { file = shell.args[shell.args.len() - 1u64].clone() } }
+        if !file.is_empty() && bt_is_picture(file) && bt_picture_of(app.wins[wi].model, pane).is_none() { bt_picture_open(mut app.wins[wi], pane, file) }
+    }
 }
