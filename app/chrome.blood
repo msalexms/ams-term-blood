@@ -374,6 +374,8 @@ priv struct BtWinModel {
     panes: Vec<BtPaneEntry>,
     /// The pictures drawn over some of them.
     pictures: Vec<BtPicture> = [],
+    pdfs: Vec<BtPdf> = [],
+    plays: Vec<BtPlay> = [],
     /// The Markdown drawn over others, with how wide its letters are.
     mds: Vec<BtMd> = [],
     advances: BtAdvances = BtAdvances {},

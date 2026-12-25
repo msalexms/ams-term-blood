@@ -1,0 +1,88 @@
+namespace amsterm
+
+priv fn bt_a_pdf(sizes: Vec<(f32, f32)>) -> BtPdf needs { winpdf.WinPdfSys } {
+    let (ws, _p0): (LyWorkspace, PaneId) = ly_workspace_new()
+    let pages: Vec<BtPdfPage> = []
+    for _one in sizes { pages.push(BtPdfPage {}) }
+    let d: BtPdf = BtPdf { pane: ly_alloc_pane(mut ws), path: "a.pdf", doc: winpdf.open([], ""), sizes: sizes.clone(), pages }
+    bt_pdf_size(mut d, 832.0, 634.0)
+    bt_pdf_do(mut d, .Fit)
+    bt_pdf_scroll(mut d, 0.0)
+    d
+}
+
+test "documents and media are told by their names" {
+    assert bt_is_pdf("a/B.PDF") && !bt_is_pdf("pdf") && !bt_is_pdf("a.pdf.txt")
+    assert bt_is_media("a/B.MP4") && bt_is_media("x.flac") && bt_is_media("cam.m2ts") && !bt_is_media("mp4") && !bt_is_media("app.ts") && !bt_is_media("mod.mts")
+    assert bt_is_shown("a.png") && bt_is_shown("a.pdf") && bt_is_shown("a.ogg") && !bt_is_shown("a.rs")
+}
+
+test "a document fits by its usual page" {
+    provide { std.Unsafe } { provide { winpdf.WinPdfSys } {
+        let d: BtPdf = bt_a_pdf([(800.0, 1000.0), (800.0, 1000.0), (1600.0, 1000.0)])
+        assert d.fit && d.zoom == 1.0
+        assert bt_pdf_tall(d) == 3064.0
+        assert bt_pdf_seen(d) == (0u64, 1u64) && bt_pdf_page(d) == 1u64
+        // The wide one goes out by both sides, the others don't move.
+        assert bt_pdf_left(800.0, 832.0, 0.5) == 16.0
+        assert bt_pdf_over(d) == 800.0 && bt_pdf_left(1600.0, 832.0, 0.5) == -384.0
+        bt_pdf_scroll(mut d, 99999.0)
+        assert d.y == 2464.0 && bt_pdf_page(d) == 3u64
+    } }
+}
+
+test "the zoom goes by steps and keeps what is in the middle" {
+    provide { std.Unsafe } { provide { winpdf.WinPdfSys } {
+        let d: BtPdf = bt_a_pdf([(800.0, 1000.0), (800.0, 1000.0)])
+        bt_pdf_scroll(mut d, 700.0)
+        let was: f32 = (d.y + 300.0) / bt_pdf_tall(d)
+        bt_pdf_do(mut d, .Bigger)
+        assert d.zoom == 1.1 && !d.fit
+        assert std.f32.abs((d.y + 300.0) / bt_pdf_tall(d) - was) < 0.001
+        for _i in 0u64..20u64 { bt_pdf_do(mut d, .Bigger) }
+        assert d.zoom == 4.0
+        for _i in 0u64..20u64 { bt_pdf_do(mut d, .Smaller) }
+        assert d.zoom == 0.25
+        bt_pdf_do(mut d, .Fit)
+        assert d.zoom == 1.0
+        assert bt_pdf_button(120.0, 17.0) == .Some(.Smaller) && bt_pdf_button(200.0, 17.0) == .Some(.Bigger) && bt_pdf_button(260.0, 17.0) == .Some(.Fit) && bt_pdf_button(50.0, 17.0) is .None
+    } }
+}
+
+test "pages are drawn when they are seen, and let go of when they are far" {
+    provide { std.Unsafe } { provide { winpdf.WinPdfSys } {
+        let sizes: Vec<(f32, f32)> = []
+        for _i in 0u64..20u64 { sizes.push((800.0, 1000.0)) }
+        let d: BtPdf = bt_a_pdf(sizes)
+        assert bt_pdf_next(d, 2.0) == .Some((0u64, 1600u32))
+        d.pages[0].width = 1600u32
+        assert bt_pdf_next(d, 2.0) == .Some((1u64, 1600u32))
+        d.pages[1].failed = 1600u32
+        assert bt_pdf_next(d, 2.0) is .None
+        // A little bigger is good enough.
+        assert !bt_pdf_differs(1600u32, 1700u32) && bt_pdf_differs(1600u32, 1900u32) && bt_pdf_differs(1600u32, 1300u32)
+        assert bt_pdf_points((800.0, 1000.0), 4.0, 3.0) <= 3277u32
+        for i in 0u64..12u64 { d.pages[i].image = .Some(ui.ImageId.none()) }
+        assert bt_pdf_spare(d) is .None
+        d.pages[12].image = .Some(ui.ImageId.none())
+        assert bt_pdf_spare(d) == .Some(12u64)
+    } }
+}
+
+test "the time of a player" {
+    assert bt_play_time(0.0) == "0:00" && bt_play_time(83.9) == "1:23" && bt_play_time(3723.0) == "1:02:03" && bt_play_time(-1.0) == "0:00"
+}
+
+test "the bar of a player" {
+    let b: BtPlayBar = bt_play_bar(800.0)
+    assert b.seek.0 < b.seek.1 && b.seek.1 < b.length && b.length < b.mute && b.mute < b.volume.0 && b.volume.1 < b.again
+    assert bt_play_spot(800.0, 600.0, 20.0, 580.0) == .Toggle
+    assert bt_play_spot(800.0, 600.0, 400.0, 100.0) == .Stage
+    assert bt_play_spot(800.0, 600.0, 400.0, 580.0) == .Seek
+    assert bt_play_spot(800.0, 600.0, b.mute + 5.0, 580.0) == .Mute
+    assert bt_play_spot(800.0, 600.0, b.volume.0 + 5.0, 580.0) == .Volume
+    assert bt_play_spot(800.0, 600.0, b.again + 5.0, 580.0) == .Loop
+    assert bt_play_spot(800.0, 600.0, 900.0, 580.0) == .Nothing
+    assert bt_along(b.seek, 0.0) == 0.0 && bt_along(b.seek, 799.0) == 1.0
+    assert bt_play_place(1920.0, 1080.0, 960.0, 900.0) == (960.0, 540.0)
+}

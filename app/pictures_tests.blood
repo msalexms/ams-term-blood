@@ -9,7 +9,7 @@ test "a picture fits in its terminal and is never bigger than it is by itself" {
     assert bt_picture_scale(bt_a_picture(100.0, 50.0), 800.0, 600.0) == 1.0
     let wide: f32 = bt_picture_scale(bt_a_picture(1536.0, 100.0), 800.0, 600.0)
     assert wide == 0.5
-    assert bt_is_picture("a/B.PNG") && bt_is_picture("x.jpeg") && !bt_is_picture("png") && !bt_is_picture("a.png.txt")
+    assert bt_is_picture("a/B.PNG") && bt_is_picture("x.jpeg") && bt_is_picture("scan.TIF") && bt_is_picture("app.ico") && !bt_is_picture("png") && !bt_is_picture("a.png.txt")
 }
 
 test "it gets bigger and smaller, and is dragged no further than its edges" {

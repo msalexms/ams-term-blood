@@ -137,6 +137,11 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
         font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD),
         text_trim: .Cap,
     })
+    let term_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(ch_fg(pal, 0.45)),
+        font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD),
+        text_trim: .Cap,
+    })
     let dim_st: ui.StyleId = v.style(ui.Style {
         color: .Some(ch_fg(pal, 0.45)),
         font: ui.Font.sized(12.0, ui.FACE_REGULAR),
@@ -186,7 +191,11 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
     let width: f32 = std.f32.max(240.0, std.f32.min(700.0, m.win_w - bt_sidebar_width(m) - 48.0))
     let column: f32 = (width - 24.0) / 2.0
     v.col("bt_home", ui.Box { style: page_st, w: .Fill, h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(24.0, 24.0) }) { mut v =>
-        v.text("title", "ams\u{00B7}term", title_st)
+        v.row("brand", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            if m.logo is .Some(logo) { v.image("logo", ui.Size { w: 38.0, h: 38.0 }, logo) }
+            v.text("title", "ams", title_st)
+            v.text("term", "\u{00B7}term", term_st)
+        }
         v.text("tagline", "Connect anywhere in two keystrokes.", dim_st)
         v.row("field", ui.Box { style: field_st, w: .Fixed { pt: width }, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
             let shown: str = if query.is_empty() { "name, user@host or ssh user@host -p 2222" } else { "${query}|" }

@@ -28,12 +28,28 @@ priv struct BtPicture {
     grab: Option<(f32, f32, f32, f32)> = .None,
 }
 
-priv const BT_PICTURE_ENDS: [str; 6] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
+priv const BT_PICTURE_ENDS: [str; 9] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff"]
 
 priv fn bt_is_picture(name: str) -> bool {
     let low: str = name.ascii_lower_str()
     for one in BT_PICTURE_ENDS { if low.ends_with(one) { return true } }
     false
+}
+
+/// The points of a picture of any kind that is read here.
+priv fn bt_picture_points(bytes: [u8]) -> image.Image fails { image.Error } {
+    if ico.is_ico(bytes) {
+        let one: ico.Picture = ico.decode(bytes) catch { _ => fail image.Error.Malformed }
+        return image.Image { w: one.w.to_u32(), h: one.h.to_u32(), pixels: move one.pixels }
+    }
+    if tiff.is_tiff(bytes) {
+        let one: tiff.Picture = tiff.decode(bytes, tiff.Options { max_pixels: image.DEFAULT_MAX_PIXELS }) catch {
+            tiff.Error.TooLarge { w, h } => fail image.Error.PixelLimit { w: w.to_u32(), h: h.to_u32() }
+            _ => fail image.Error.Malformed
+        }
+        return image.Image { w: one.w.to_u32(), h: one.h.to_u32(), pixels: move one.pixels }
+    }
+    image.decode(bytes, image.Caps.default())?
 }
 
 priv fn bt_picture_of(m: BtWinModel, pane: PaneId) -> Option<u64> {

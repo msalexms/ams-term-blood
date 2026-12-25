@@ -42,7 +42,7 @@ priv fn bt_file_edit(app: BtApp, local: str) -> Option<(u64, u64)> {
 priv fn bt_file_menu_of(app: BtApp, wi: u64, i: u64) -> Option<Vec<BtMenuRow>> {
     let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return .None }
     .Some(bt_file_tab_menu(i, BtFileTab {
-        tabs: app.wins[wi].model.ws.tabs.len(), panes: ly_pane_count(app.wins[wi].model.ws.tabs[i]), single: bt_is_picture(path) || bt_tab_option(app.wins[wi].model, i, BT_VIEW).is_some(), server: bt_file_edit(app, path).is_some(),
+        tabs: app.wins[wi].model.ws.tabs.len(), panes: ly_pane_count(app.wins[wi].model.ws.tabs[i]), single: bt_is_shown(path) || bt_tab_option(app.wins[wi].model, i, BT_VIEW).is_some(), server: bt_file_edit(app, path).is_some(),
     }))
 }
 

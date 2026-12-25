@@ -1,0 +1,168 @@
+/// Drawing PDF documents and players.
+namespace amsterm
+
+/// Text in the middle of a room.
+priv fn bt_say_middle(pal: ChPalette, head: str, text: str, ink: ui.Color, mut v: ui.View<BtMsg>) {
+    v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        if !head.is_empty() { v.text("head", head, v.style(ui.Style { color: .Some(ch_fg(pal, 0.95)), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), text_trim: .Cap })) }
+        v.text("why", text, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap }))
+    }
+}
+
+/// A picture with its left and its top anywhere, also out of the room `w` x `h`.
+priv fn bt_image_at(n: u64, id: ui.ImageId, x: f32, y: f32, size: ui.Size, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    // Something centred that doesn't fit goes out at both sides.
+    let left: f32 = std.f32.max(0.0, 0.0 - x)
+    let up: f32 = std.f32.max(0.0, 0.0 - y)
+    v.col_ix(n, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let pad: ui.Insets = ui.Insets { left: x + left, top: y + up, right: 0.0, bottom: 0.0 }
+        v.col("at", ui.Box { w: .Fixed { pt: w + left * 2.0 }, h: .Fixed { pt: h + up * 2.0 }, align: .Start, justify: .Start, pad }) { mut v => v.image("image", size, id) }
+    }
+}
+
+priv fn bt_draw_pdf(d: BtPdf, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let back: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.screen, 1.0)), clip_children: true })
+    v.col("pdf", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v =>
+        let bar: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), clip_children: true })
+        let ready: bool = !d.sizes.is_empty()
+        v.row("bar", ui.Box { style: bar, w: .Fill, h: .Fixed { pt: BT_VIEW_BAR_PT } }) { mut v =>
+            let mid: f32 = BT_VIEW_BAR_PT * 0.5
+            bt_md_fill(0.0, BT_VIEW_BAR_PT - 1.0, w, 1.0, 0.0, ch_fg(pal, 0.12), mut v)
+            bt_md_say(12.0, mid, 96.0, if ready { "Page ${bt_pdf_page(d)} / ${d.sizes.len()}" } else { "Page \u{2014}" }, 12.0, ui.FACE_REGULAR, ch_fg(pal, 0.9), .Left, mut v)
+            for one in [118.0f32, 196.0f32] { bt_md_fill(one, 6.0, 26.0, 22.0, 5.0, ch_fg(pal, 0.07), mut v) }
+            bt_md_say(118.0, mid, 26.0, "\u{2212}", 13.0, ui.FACE_REGULAR, ch_fg(pal, if ready { 0.9 } else { 0.35 }), .Center, mut v)
+            bt_md_say(144.0, mid, 52.0, "${(d.zoom * 100.0 + 0.5).to_u32()} %", 12.0, ui.FACE_REGULAR, ch_fg(pal, 0.9), .Center, mut v)
+            bt_md_say(196.0, mid, 26.0, "+", 13.0, ui.FACE_REGULAR, ch_fg(pal, if ready { 0.9 } else { 0.35 }), .Center, mut v)
+            let edge: ui.Color = if d.fit && ready { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { ch_fg(pal, 0.2) }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(230.0, 6.0, 68.0, 22.0), fill: ui.Color.clear(), radius: 5.0, border_w: 1.0, border_color: edge })
+            bt_md_say(230.0, mid, 68.0, "Fit width", 12.0, ui.FACE_REGULAR, if d.fit && ready { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { ch_fg(pal, 0.9) }, .Center, mut v)
+        }
+        let room: ui.StyleId = v.style(ui.Style { clip_children: true })
+        let tall: f32 = std.f32.max(1.0, h - BT_VIEW_BAR_PT)
+        v.stack("pages", ui.Box { style: room, w: .Fill, h: .Fixed { pt: tall } }) { mut v =>
+            if !d.why.is_empty() {
+                bt_say_middle(pal, "Unable to open PDF", d.why, ch_fg(pal, 0.6), mut v)
+                return
+            }
+            if !ready {
+                bt_say_middle(pal, "", if d.doc.state is .Loading { "Loading PDF\u{2026}" } else { "This PDF has no pages" }, ch_fg(pal, 0.6), mut v)
+                return
+            }
+            let (from, to) = bt_pdf_seen(d)
+            let y: f32 = bt_pdf_top(d, from) - d.y
+            for i in from..to {
+                let size: ui.Size = ui.Size { w: std.f32.max(1.0, d.sizes[i].0 * d.zoom), h: std.f32.max(1.0, d.sizes[i].1 * d.zoom) }
+                let x: f32 = bt_pdf_left(size.w, w, d.pan)
+                bt_md_fill(x - 1.0, y - 1.0, size.w + 2.0, size.h + 2.0, 2.0, ch_fg(pal, 0.2), mut v)
+                if d.pages[i].image is .Some(id) {
+                    bt_image_at(i, id, x, y, size, w, tall, mut v)
+                } else {
+                    bt_md_fill(x, y, size.w, size.h, 1.0, ui.Color.from_rgb(if pal.is_dark { 0x36383Du32 } else { 0xE2E2E5u32 }, 1.0), mut v)
+                    bt_md_say(x, std.f32.max(y, 0.0) + std.f32.min(size.h, tall) * 0.5, size.w, if d.pages[i].failed > 0u32 { "This page can't be drawn" } else { "Loading\u{2026}" }, 12.5, ui.FACE_REGULAR, ch_fg(pal, 0.6), .Center, mut v)
+                }
+                y += size.h + BT_PDF_GAP
+            }
+            let (top, size) = bt_pdf_thumb(d)
+            if size > 0.0 {
+                // Over the pictures, that are drawn after what the room paints.
+                v.stack("thumb", ui.Box { w: .Fill, h: .Fill }) { mut v => bt_md_fill(w - 10.0, top + 2.0, 6.0, size - 4.0, 3.0, bt_soft(bt_blend(pal.screen, pal.fg, if d.grab is .Bar(_) { 0.7 } else { 0.45 }), 1.0), mut v) }
+            }
+        }
+    }
+}
+
+/// A line of the bar, with how much of it is done and its knob.
+priv fn bt_play_line(line: (f32, f32), mid: f32, done: f64, on: bool, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let wide: f32 = line.1 - line.0
+    bt_md_fill(line.0, mid - 2.0, wide, 4.0, 2.0, ch_fg(pal, 0.2), mut v)
+    if !on { return }
+    let to: f32 = wide * done.to_f32()
+    bt_md_fill(line.0, mid - 2.0, to, 4.0, 2.0, ui.terminal.srgb_to_ui(pal.accent, 1.0), mut v)
+    bt_md_fill(line.0 + to - 6.0, mid - 6.0, 12.0, 12.0, 6.0, ch_fg(pal, 0.95), mut v)
+}
+
+priv fn bt_play_icons(p: BtPlay, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) {
+    let bar: BtPlayBar = bt_play_bar(w)
+    let mid: f32 = BT_PLAY_BAR_PT * 0.5
+    let on: bool = p.player.loaded && p.player.problem.is_none()
+    let ink: ui.Color = ch_fg(pal, if on { 0.95 } else { 0.35 })
+    let quiet: bool = p.player.muted || p.player.volume <= 0.001
+    if !p.player.paused {
+        bt_md_fill(19.0, mid - 6.0, 3.6, 12.0, 1.0, ink, mut v)
+        bt_md_fill(25.4, mid - 6.0, 3.6, 12.0, 1.0, ink, mut v)
+    }
+    v.canvas("icons", ui.Size { w, h: BT_PLAY_BAR_PT }) { mut c, _t =>
+        if p.player.paused { c.tri_solid(ui.canvas.Pt.new(19.5, mid - 6.5), ui.canvas.Pt.new(19.5, mid + 6.5), ui.canvas.Pt.new(30.5, mid), ink, 0u32) }
+        let st: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.5, ..ui.canvas.StrokeStyle.plain(ch_fg(pal, 0.8)) }
+        // A speaker, with its waves or crossed out.
+        let x: f32 = bar.mute + 5.0
+        let edge: [(f32, f32); 6] = [(0.0, -2.5), (3.0, -2.5), (7.0, -6.0), (7.0, 6.0), (3.0, 2.5), (0.0, 2.5)]
+        for i in 0u64..6u64 {
+            let a: (f32, f32) = edge[i]
+            let b: (f32, f32) = edge[(i + 1u64) % 6u64]
+            c.line(ui.canvas.Pt.new(x + a.0, mid + a.1), ui.canvas.Pt.new(x + b.0, mid + b.1), st)
+        }
+        let more: [((f32, f32), (f32, f32)); 2] = if quiet { [((10.0, -3.0), (16.0, 3.0)), ((16.0, -3.0), (10.0, 3.0))] } else { [((10.5, -2.8), (10.5, 2.8)), ((14.0, -5.0), (14.0, 5.0))] }
+        for one in more { c.line(ui.canvas.Pt.new(x + one.0.0, mid + one.0.1), ui.canvas.Pt.new(x + one.1.0, mid + one.1.1), st) }
+        // Two arrows that go round.
+        let turn: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.5, ..ui.canvas.StrokeStyle.plain(if p.player.looping { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { ch_fg(pal, 0.8) }) }
+        let o: f32 = bar.again + 13.0
+        let lines: [((f32, f32), (f32, f32)); 8] = [
+            ((-6.0, 0.0), (-6.0, -4.0)), ((-6.0, -4.0), (5.0, -4.0)), ((5.5, -4.0), (3.0, -6.5)), ((5.5, -4.0), (3.0, -1.5)),
+            ((6.0, 0.0), (6.0, 4.0)), ((6.0, 4.0), (-5.0, 4.0)), ((-5.5, 4.0), (-3.0, 1.5)), ((-5.5, 4.0), (-3.0, 6.5)),
+        ]
+        for one in lines { c.line(ui.canvas.Pt.new(o + one.0.0, mid + one.0.1), ui.canvas.Pt.new(o + one.1.0, mid + one.1.1), turn) }
+    }
+}
+
+priv fn bt_draw_play(p: BtPlay, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let on: bool = p.player.loaded && p.player.problem.is_none()
+    let tall: f32 = std.f32.max(1.0, h - BT_PLAY_BAR_PT)
+    let black: bool = p.player.problem.is_none() && (!p.player.loaded || p.player.has_video)
+    let back: ui.StyleId = v.style(ui.Style { bg: .Some(if black { ui.Color.from_rgb(0u32, 1.0) } else { ui.terminal.srgb_to_ui(pal.screen, 1.0) }), clip_children: true })
+    v.col("play", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v =>
+        let room: ui.StyleId = v.style(ui.Style { clip_children: true })
+        v.stack("stage", ui.Box { style: room, w: .Fill, h: .Fixed { pt: tall } }) { mut v =>
+            if p.player.problem is .Some(why) {
+                bt_say_middle(pal, "Unable to play media", bt_play_problem(why), ch_fg(pal, 0.6), mut v)
+            } else if p.image is .Some(id) {
+                let size: (f32, f32) = bt_play_place(p.player.w.to_f32(), p.player.h.to_f32(), w, tall)
+                bt_image_at(0u64, id, (w - size.0) * 0.5, (tall - size.1) * 0.5, ui.Size { w: size.0, h: size.1 }, w, tall, mut v)
+            } else if black {
+                bt_say_middle(pal, "", "Loading\u{2026}", ui.Color.from_rgb(0xA0A0A0u32, 1.0), mut v)
+            } else {
+                let card_w: f32 = ch_clamp_f32(w - 48.0, 200.0, 380.0)
+                let card_h: f32 = ch_clamp_f32(tall - 32.0, 140.0, 220.0)
+                let x: f32 = (w - card_w) * 0.5
+                let y: f32 = (tall - card_h) * 0.5
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, card_w, card_h), fill: ch_surface(pal, 0.05, 1.0), radius: 12.0, border_w: 1.0, border_color: ch_fg(pal, 0.14) })
+                let mid: f32 = tall * 0.5 - 26.0
+                let ink: ui.Color = if p.player.paused { ch_fg(pal, 0.6) } else { ui.terminal.srgb_to_ui(pal.accent, 1.0) }
+                let soft: ui.Color = if p.player.paused { ch_fg(pal, 0.08) } else { ui.terminal.srgb_to_ui(pal.accent, 0.16) }
+                bt_md_fill(w * 0.5 - 34.0, mid - 34.0, 68.0, 68.0, 34.0, soft, mut v)
+                // A pair of notes.
+                bt_md_fill(w * 0.5 - 12.0, mid + 5.0, 9.0, 7.5, 3.7, ink, mut v)
+                bt_md_fill(w * 0.5 + 4.0, mid + 2.0, 9.0, 7.5, 3.7, ink, mut v)
+                bt_md_fill(w * 0.5 - 5.0, mid - 12.0, 2.0, 21.0, 0.0, ink, mut v)
+                bt_md_fill(w * 0.5 + 11.0, mid - 12.0, 2.0, 18.0, 0.0, ink, mut v)
+                bt_md_fill(w * 0.5 - 5.0, mid - 14.0, 18.0, 5.0, 1.0, ink, mut v)
+                bt_md_say(x + 16.0, mid + 58.0, card_w - 32.0, ch_truncate_utf8(p.name, 44u64), 13.5, ui.FACE_SEMIBOLD, ch_fg(pal, 0.95), .Center, mut v)
+                bt_md_say(x + 16.0, mid + 78.0, card_w - 32.0, if p.player.length > 0.0 { "Audio  \u{b7}  ${bt_play_time(p.player.length)}" } else { "Audio" }, 11.5, ui.FACE_REGULAR, ch_fg(pal, 0.6), .Center, mut v)
+            }
+        }
+        let bar_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), clip_children: true })
+        v.stack("bar", ui.Box { style: bar_st, w: .Fill, h: .Fixed { pt: BT_PLAY_BAR_PT } }) { mut v =>
+            let mid: f32 = BT_PLAY_BAR_PT * 0.5
+            let b: BtPlayBar = bt_play_bar(w)
+            bt_md_fill(0.0, 0.0, w, 1.0, 0.0, ch_fg(pal, 0.12), mut v)
+            let lit: Option<f32> = match p.over { .Toggle => .Some(10.0), .Mute => .Some(b.mute), .Loop => .Some(b.again), _ => .None }
+            if lit is .Some(x) { bt_md_fill(x, mid - 13.0, if p.over == .Toggle { 28.0 } else { 26.0 }, 26.0, 6.0, ch_fg(pal, 0.09), mut v) }
+            let at: f64 = match p.held { .Some(t) => t, .None => p.player.at }
+            bt_md_say(44.0, mid, 50.0, if on { bt_play_time(at) } else { "--:--" }, 11.5, ui.FACE_REGULAR, ch_fg(pal, 0.9), .Center, mut v)
+            bt_md_say(b.length, mid, 50.0, if p.player.length > 0.0 { bt_play_time(p.player.length) } else { "--:--" }, 11.5, ui.FACE_REGULAR, ch_fg(pal, 0.6), .Center, mut v)
+            bt_play_line(b.seek, mid, if p.player.length > 0.0 { std.f64.min(1.0, at / p.player.length) } else { 0.0 }, on && p.player.length > 0.0, pal, mut v)
+            if b.volume.1 > b.volume.0 { bt_play_line(b.volume, mid, if p.player.muted { 0.0 } else { p.player.volume }, true, pal, mut v) }
+            bt_play_icons(p, pal, w, mut v)
+        }
+    }
+}

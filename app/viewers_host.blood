@@ -1,0 +1,360 @@
+/// Opening documents and players, making their work go on, and the mouse and the keys on them.
+namespace amsterm
+
+/// The file that is shown in a terminal of the editor.
+priv fn bt_shown_file(p: BtPaneEntry) -> Option<str> {
+    if !p.running || p.exited_banner { return .None }
+    let .Some(shell) = p.launch else { return .None }
+    if shell.id != "edit" || shell.args.is_empty() { return .None }
+    let path: str = shell.args[shell.args.len() - 1u64].clone()
+    if bt_is_pdf(path) || bt_is_media(path) { .Some(path) } else { .None }
+}
+
+/// The room of a terminal in the window, if it is seen.
+priv fn bt_room_of(m: BtWinModel, pane: PaneId) -> Option<LyRect> {
+    for r in bt_cards(m).panes { if r.pane == pane { return .Some(bt_inside(m, pane, r.rect)) } }
+    .None
+}
+
+priv fn bt_viewers_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, winpdf.WinPdfSys, mediaplay.MediaSys } {
+    for wi in 0u64..app.wins.len() {
+        for pi in 0u64..app.wins[wi].model.panes.len() {
+            let .Some(path) = bt_shown_file(app.wins[wi].model.panes[pi]) else { continue }
+            let pane: PaneId = app.wins[wi].model.panes[pi].id
+            if bt_is_pdf(path) {
+                if bt_pdf_of(app.wins[wi].model, pane).is_some() { continue }
+                app.wins[wi].model.pdfs.push(bt_pdf_open(pane, path))
+            } else {
+                if bt_play_of(app.wins[wi].model, pane).is_some() { continue }
+                app.wins[wi].model.plays.push(BtPlay { pane, name: bt_last_name(path), player: mediaplay.open(path), path: path.clone() })
+            }
+            app.wins[wi].model.dirty = true
+        }
+        let i: u64 = app.wins[wi].model.pdfs.len()
+        while i > 0u64 {
+            i -= 1u64
+            if bt_still_shown(app.wins[wi].model, app.wins[wi].model.pdfs[i].pane, app.wins[wi].model.pdfs[i].path) {
+                bt_pdf_turn(mut app.wins[wi], i)
+                continue
+            }
+            app.wins[wi].model.pdfs[i].doc.close()
+            for n in 0u64..app.wins[wi].model.pdfs[i].pages.len() {
+                if app.wins[wi].model.pdfs[i].pages[n].image is .Some(id) { app.wins[wi].sh.release_image(id) }
+            }
+            let _ = app.wins[wi].model.pdfs.try_remove(i)
+            app.wins[wi].model.dirty = true
+        }
+        i = app.wins[wi].model.plays.len()
+        while i > 0u64 {
+            i -= 1u64
+            if bt_still_shown(app.wins[wi].model, app.wins[wi].model.plays[i].pane, app.wins[wi].model.plays[i].path) {
+                bt_play_turn(mut app.wins[wi], i, now_ns)
+                continue
+            }
+            app.wins[wi].model.plays[i].player.close()
+            if app.wins[wi].model.plays[i].image is .Some(id) { app.wins[wi].sh.release_image(id) }
+            let _ = app.wins[wi].model.plays.try_remove(i)
+            app.wins[wi].model.dirty = true
+        }
+    }
+}
+
+priv fn bt_still_shown(m: BtWinModel, pane: PaneId, path: str) -> bool {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return false }
+    bt_shown_file(m.panes[pi]) == .Some(path.clone())
+}
+
+priv fn bt_last_name(path: str) -> str {
+    let at: u64 = 0u64
+    for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1u64 } }
+    path[at..path.len()].clone()
+}
+
+priv fn bt_pdf_open(pane: PaneId, path: str) -> BtPdf needs { std.sys.Fs, winpdf.WinPdfSys } {
+    let why: str = "The file can't be read"
+    let data: Vec<u8> = []
+    try {
+        let size: u64 = std.sys.Fs.stat(path)?.len
+        if size > BT_PDF_MAX_BYTES { why = "It is too large to show: ${bt_file_size(size)}" } else {
+            data = std.sys.Fs.read(path)?
+            why = ""
+        }
+    } catch { _ => {} }
+    BtPdf { pane, path: path.clone(), doc: winpdf.open(data.view_of(), ""), why }
+}
+
+priv fn bt_pdf_turn(mut win: BtWin, n: u64) needs { ui.WindowHost, winpdf.WinPdfSys } {
+    if !win.model.pdfs[n].why.is_empty() { return }
+    let event: Option<winpdf.Event> = win.model.pdfs[n].doc.poll()
+    if win.model.pdfs[n].doc.state is .Failed { why } {
+        win.model.pdfs[n].why = bt_pdf_problem(why)
+        win.model.dirty = true
+        return
+    }
+    match event {
+        .Some(.Opened) => {
+            for one in win.model.pdfs[n].doc.pages {
+                win.model.pdfs[n].sizes.push((one.w, one.h))
+                win.model.pdfs[n].pages.push(BtPdfPage {})
+            }
+            win.model.pdfs[n].w = 0.0
+            win.model.dirty = true
+        }
+        .Some(.Drawn { page }) => {
+            win.model.pdfs[n].asked = .None
+            if win.model.pdfs[n].doc.take() is .Some(got) {
+                let old: Option<ui.ImageId> = win.model.pdfs[n].pages[page].image
+                let id: ui.ImageId = win.sh.upload_image(got.pixels.view_of(), got.w, got.h)
+                if old is .Some(was) { win.sh.release_image(was) }
+                win.model.pdfs[n].pages[page] = if id.is_none() { BtPdfPage { failed: got.w.to_u32() } } else { BtPdfPage { image: .Some(id), width: got.w.to_u32() } }
+                win.model.dirty = true
+            }
+        }
+        .Some(.Missed { page, .. }) => {
+            if win.model.pdfs[n].asked is .Some(it) { win.model.pdfs[n].pages[page].failed = it.1 }
+            win.model.pdfs[n].asked = .None
+            win.model.dirty = true
+        }
+        .None => {}
+    }
+    let .Some(room) = bt_room_of(win.model, win.model.pdfs[n].pane) else { return }
+    if win.model.pdfs[n].sizes.is_empty() { return }
+    if room.w != win.model.pdfs[n].w || room.h != win.model.pdfs[n].h {
+        let first: bool = win.model.pdfs[n].w == 0.0
+        bt_pdf_size(mut win.model.pdfs[n], room.w, room.h)
+        if first { bt_pdf_do(mut win.model.pdfs[n], .Fit) }
+        if first { win.model.pdfs[n].y = 0.0 }
+        win.model.dirty = true
+    }
+    let next: Option<(u64, u32)> = bt_pdf_next(win.model.pdfs[n], win.sh.ui_scale() * bt_screen_scale(win.sh))
+    if next is .Some(it) {
+        // What was asked for before is left, if it is not wanted now.
+        if next != win.model.pdfs[n].asked {
+            if win.model.pdfs[n].doc.draw(it.0, it.1) { win.model.pdfs[n].asked = next } else { win.model.pdfs[n].pages[it.0].failed = it.1 }
+        }
+    }
+    if bt_pdf_spare(win.model.pdfs[n]) is .Some(far) {
+        if win.model.pdfs[n].pages[far].image is .Some(id) { win.sh.release_image(id) }
+        win.model.pdfs[n].pages[far] = BtPdfPage {}
+    }
+}
+
+/// How many points of the screen there are in one of the window.
+priv fn bt_screen_scale(sh: ui.Window) -> f32 needs { ui.WindowHost } {
+    match sh.window_display() { .Some(dm) => if std.f32.is_finite(dm.scale) && dm.scale > 0.0 { dm.scale } else { 1.0 }, .None => 1.0 }
+}
+
+priv fn bt_play_turn(mut win: BtWin, n: u64, now_ns: u64) needs { ui.WindowHost, mediaplay.MediaSys } {
+    // Another file came in front of it in its editor.
+    let pane: PaneId = win.model.plays[n].pane
+    let behind: bool = ly_shown(win.model.ws, pane) != pane
+    if behind && !win.model.plays[n].behind { win.model.plays[n].player.pause() }
+    win.model.plays[n].behind = behind
+    let asks: Vec<BtPlayDo> = std.mem.replace(mut win.model.plays[n].asks, [])
+    for one in asks {
+        win.model.dirty = true
+        match one {
+            .Toggle => if win.model.plays[n].player.paused { win.model.plays[n].player.play() } else { win.model.plays[n].player.pause() },
+            .Seek(to) => {
+                // While it is dragged, some times a second are enough.
+                if win.model.plays[n].held.is_some() && now_ns < win.model.plays[n].said_ns + 80000000u64 { continue }
+                win.model.plays[n].said_ns = now_ns
+                win.model.plays[n].player.seek(to)
+            }
+            .Volume(to) => {
+                win.model.plays[n].player.set_volume(to)
+                if to > 0.0 && win.model.plays[n].player.muted { win.model.plays[n].player.set_muted(false) }
+            }
+            .Mute => {
+                let on: bool = !win.model.plays[n].player.muted
+                win.model.plays[n].player.set_muted(on)
+            }
+            .Loop => {
+                let on: bool = !win.model.plays[n].player.looping
+                win.model.plays[n].player.set_looping(on)
+            }
+        }
+    }
+    let room: Option<LyRect> = bt_room_of(win.model, pane)
+    if room is .Some(at) {
+        win.model.plays[n].w = at.w
+        win.model.plays[n].h = at.h
+        if win.model.plays[n].player.has_video {
+            let size: (f32, f32) = bt_play_place(win.model.plays[n].player.w.to_f32(), win.model.plays[n].player.h.to_f32(), at.w, std.f32.max(1.0, at.h - BT_PLAY_BAR_PT))
+            let long: f32 = std.f32.max(size.0, size.1) * win.sh.ui_scale() * bt_screen_scale(win.sh)
+            // By steps, for a window that is being resized.
+            win.model.plays[n].player.fit(std.num.min(1920u64, (long.to_u64() / 64u64 + 1u64) * 64u64))
+        }
+    }
+    if win.model.plays[n].player.poll() && room.is_some() { win.model.dirty = true }
+    if win.model.plays[n].player.take() is .Some(frame) {
+        let old: ui.ImageId = win.model.plays[n].image ?? ui.ImageId.none()
+        let id: ui.ImageId = if old.is_none() { win.sh.upload_image(frame.pixels.view_of(), frame.w, frame.h) } else { win.sh.replace_image(old, frame.pixels.view_of(), frame.w, frame.h) }
+        win.model.plays[n].image = if id.is_none() { .None } else { .Some(id) }
+    }
+}
+
+priv fn bt_viewers_wait_ms(app: BtApp, wait_ms: u64) -> u64 {
+    let out: u64 = wait_ms
+    for w in app.wins {
+        for d in w.model.pdfs { if d.why.is_empty() && d.doc.is_busy() { out = std.num.min(out, 8u64) } }
+        for p in w.model.plays {
+            let seen: bool = bt_pane_in_active_tab(w.model.ws, p.pane)
+            if seen && p.player.is_moving() { out = std.num.min(out, 8u64) } else if !p.player.paused || p.player.is_moving() { out = std.num.min(out, 200u64) }
+            if !p.asks.is_empty() { out = std.num.min(out, 40u64) }
+        }
+    }
+    out
+}
+
+/// Whether `ev` was for a document or a player. When the button goes down, the rest of the program sees
+/// it too, because the terminal gets the focus.
+priv fn bt_viewer_event(mut win: BtWin, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool {
+    if win.model.pdfs.is_empty() && win.model.plays.is_empty() { return false }
+    if !(win.model.overlay is .None) { return false }
+    if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT { return bt_viewer_key(mut win, ev, platform) }
+    let mouse: bool = ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP
+    if !mouse && ev.kind != ui.engine.EV_SCROLL { return false }
+    let x: f32 = if mouse { ev.a.to_f32() / 16.0 } else { win.pointer_x }
+    let y: f32 = if mouse { ev.b.to_f32() / 16.0 } else { win.pointer_y }
+    for r in bt_cards(win.model).panes {
+        let at: LyRect = bt_inside(win.model, r.pane, r.rect)
+        if bt_pdf_of(win.model, r.pane) is .Some(n) {
+            if bt_pdf_mouse(mut win, n, ev, ui.terminal.mods_from_host_for(ev.mods, platform), x - at.x, y - at.y, bt_in_rect(at, x, y)) {
+                win.pointer_x = x
+                win.pointer_y = y
+                return true
+            }
+        }
+        if bt_play_of(win.model, r.pane) is .Some(n) {
+            if bt_play_mouse(mut win, n, ev, x - at.x, y - at.y) {
+                win.pointer_x = x
+                win.pointer_y = y
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn bt_viewer_key(mut win: BtWin, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool {
+    if !(win.model.typing is .Nowhere) { return false }
+    let .Some(pane) = ly_active_pane(win.model.ws) else { return false }
+    if bt_pdf_of(win.model, pane) is .Some(n) {
+        if ev.kind == ui.engine.EV_TEXT {
+            let act: Option<BtPdfDo> = match ev.b { 43i32 | 61i32 => .Some(.Bigger), 45i32 => .Some(.Smaller), 48i32 => .Some(.Fit), _ => .None }
+            if act is .Some(it) { bt_pdf_do(mut win.model.pdfs[n], it) }
+            win.model.dirty = true
+            return true
+        }
+        let .Some(k) = km_event_chord(ev, platform) else { return false }
+        if k.alt || k.super_key || !bt_pdf_key(mut win.model.pdfs[n], k.key, k.ctrl, k.shift) { return false }
+        win.model.dirty = true
+        return true
+    }
+    let .Some(n) = bt_play_of(win.model, pane) else { return false }
+    if ev.kind == ui.engine.EV_TEXT { return true }
+    let .Some(k) = km_event_chord(ev, platform) else { return false }
+    if k.alt || k.super_key || k.ctrl || !win.model.plays[n].player.loaded { return false }
+    match k.key {
+        ui.engine.HOST_KEY_SPACE => if (ev.mods & ui.engine.MOD_REPEAT) == 0u32 { win.model.plays[n].asks.push(.Toggle) },
+        ui.engine.HOST_KEY_LEFT => win.model.plays[n].asks.push(.Seek(win.model.plays[n].player.at - BT_SEEK_STEP)),
+        ui.engine.HOST_KEY_RIGHT => win.model.plays[n].asks.push(.Seek(win.model.plays[n].player.at + BT_SEEK_STEP)),
+        _ => return false,
+    }
+    true
+}
+
+priv fn bt_pdf_mouse(mut win: BtWin, n: u64, ev: ui.engine.HostEvent, mods: vt.KeyMods, x: f32, y: f32, inside: bool) -> bool {
+    let room: f32 = bt_pdf_room(win.model.pdfs[n])
+    let tall: f32 = bt_pdf_tall(win.model.pdfs[n])
+    let held: BtPdfGrab = win.model.pdfs[n].grab
+    if held != .Nothing && (ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP) {
+        match held {
+            .Bar(by) => {
+                let size: f32 = bt_pdf_thumb(win.model.pdfs[n]).1
+                bt_pdf_scroll(mut win.model.pdfs[n], (y - BT_VIEW_BAR_PT - by) / std.f32.max(1.0, room - size) * (tall - room))
+            }
+            .Page(from_x, from_y, was_pan, was_y) => {
+                bt_pdf_scroll(mut win.model.pdfs[n], was_y + from_y - y)
+                let over: f32 = bt_pdf_over(win.model.pdfs[n])
+                if over > 0.0 { win.model.pdfs[n].pan = ch_clamp_f32(was_pan + (from_x - x) / over, 0.0, 1.0) }
+            }
+            .Nothing => {}
+        }
+        if ev.kind == ui.engine.EV_UP { win.model.pdfs[n].grab = .Nothing }
+        win.model.dirty = true
+        return true
+    }
+    if !inside || win.model.pdfs[n].sizes.is_empty() { return false }
+    if ev.kind == ui.engine.EV_SCROLL {
+        let up: bool = ev.b > 0i32
+        if mods.ctrl {
+            let at: f32 = (win.model.pdfs[n].y + room * 0.5) / tall
+            win.model.pdfs[n].fit = false
+            bt_pdf_zoom(mut win.model.pdfs[n], win.model.pdfs[n].zoom * if up { 1.1 } else { 1.0 / 1.1 }, at)
+        } else if mods.shift {
+            let _ = bt_pdf_key(mut win.model.pdfs[n], if up { ui.engine.HOST_KEY_LEFT } else { ui.engine.HOST_KEY_RIGHT }, false, false)
+        } else { bt_pdf_scroll(mut win.model.pdfs[n], win.model.pdfs[n].y + if up { -90.0 } else { 90.0 }) }
+        win.model.dirty = true
+        return true
+    }
+    if ev.kind != ui.engine.EV_DOWN { return false }
+    if y < BT_VIEW_BAR_PT {
+        if bt_pdf_button(x, y) is .Some(act) { bt_pdf_do(mut win.model.pdfs[n], act) }
+    } else if x >= win.model.pdfs[n].w - 14.0 && tall > room {
+        let (top, size) = bt_pdf_thumb(win.model.pdfs[n])
+        let at: f32 = y - BT_VIEW_BAR_PT
+        let by: f32 = if at >= top && at < top + size { at - top } else { size * 0.5 }
+        win.model.pdfs[n].grab = .Bar(by)
+        bt_pdf_scroll(mut win.model.pdfs[n], (at - by) / std.f32.max(1.0, room - size) * (tall - room))
+    } else { win.model.pdfs[n].grab = .Page(x, y, win.model.pdfs[n].pan, win.model.pdfs[n].y) }
+    win.model.dirty = true
+    false
+}
+
+priv fn bt_play_mouse(mut win: BtWin, n: u64, ev: ui.engine.HostEvent, x: f32, y: f32) -> bool {
+    let w: f32 = win.model.plays[n].w
+    let bar: BtPlayBar = bt_play_bar(w)
+    let length: f64 = win.model.plays[n].player.length
+    let held: BtPlayGrab = win.model.plays[n].grab
+    if held != .Nothing && (ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP) {
+        let up: bool = ev.kind == ui.engine.EV_UP
+        if held == .Seek {
+            let to: f64 = bt_along(bar.seek, x) * length
+            win.model.plays[n].held = if up { .None } else { .Some(to) }
+            win.model.plays[n].asks.push(.Seek(to))
+        } else { win.model.plays[n].asks.push(.Volume(bt_along(bar.volume, x))) }
+        if up { win.model.plays[n].grab = .Nothing }
+        win.model.dirty = true
+        return true
+    }
+    let spot: BtPlaySpot = bt_play_spot(w, win.model.plays[n].h, x, y)
+    if ev.kind == ui.engine.EV_MOVE {
+        if spot != win.model.plays[n].over {
+            win.model.plays[n].over = spot
+            win.model.dirty = true
+        }
+        return false
+    }
+    if spot == .Nothing { return false }
+    // The wheel doesn't move the empty terminal under it.
+    if ev.kind == ui.engine.EV_SCROLL { return true }
+    if ev.kind != ui.engine.EV_DOWN { return false }
+    win.model.dirty = true
+    if spot == .Mute { win.model.plays[n].asks.push(.Mute) }
+    if spot == .Loop { win.model.plays[n].asks.push(.Loop) }
+    if spot == .Volume {
+        win.model.plays[n].grab = .Volume
+        win.model.plays[n].asks.push(.Volume(bt_along(bar.volume, x)))
+    }
+    if !win.model.plays[n].player.loaded || win.model.plays[n].player.problem.is_some() { return false }
+    if spot == .Toggle || (spot == .Stage && win.model.plays[n].player.has_video) { win.model.plays[n].asks.push(.Toggle) }
+    if spot == .Seek && length > 0.0 {
+        let to: f64 = bt_along(bar.seek, x) * length
+        win.model.plays[n].grab = .Seek
+        win.model.plays[n].held = .Some(to)
+        win.model.plays[n].asks.push(.Seek(to))
+    }
+    false
+}

@@ -180,7 +180,7 @@ priv fn bt_md_load(mut app: BtApp, wi: u64, n: u64, src: str) needs { ui.WindowH
         if data is .Some(bytes) {
             one.why = "not a picture that is understood here"
             try {
-                let made: image.Image = image.decode(bytes.view_of(), image.Caps.default())?
+                let made: image.Image = bt_picture_points(bytes.view_of())?
                 one.w = made.w.to_f32()
                 one.h = made.h.to_f32()
                 let id: ui.ImageId = bt_picture_upload(mut app.wins[wi], made)

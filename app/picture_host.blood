@@ -10,7 +10,7 @@ priv fn bt_picture_open(mut win: BtWin, pane: PaneId, path: str) needs { ui.Wind
             p.why = "It is too large to show: ${bt_file_size(p.bytes)}"
         } else {
             let data: Vec<u8> = std.sys.Fs.read(path)?
-            let read: Result<image.Image, image.Error> = try { .Ok(image.decode(data.view_of(), image.Caps.default())?) } catch { e => .Err(e) }
+            let read: Result<image.Image, image.Error> = try { .Ok(bt_picture_points(data.view_of())?) } catch { e => .Err(e) }
             match move read {
                 .Ok(one) => {
                     p.w = one.w.to_f32()
@@ -39,6 +39,10 @@ priv fn bt_picture_upload(mut win: BtWin, one: image.Image) -> ui.ImageId needs 
 /// Lets go of the pictures whose terminal was closed.
 priv fn bt_pictures_turn(mut app: BtApp) needs { ui.WindowHost } {
     for wi in 0u64..app.wins.len() {
+        if app.wins[wi].model.logo.is_none() && app.wins[wi].model.overlay is BtOverlay.Home { .. } {
+            app.wins[wi].model.logo = bt_logo_upload(mut app.wins[wi])
+            app.wins[wi].model.dirty = true
+        }
         let i: u64 = app.wins[wi].model.pictures.len()
         while i > 0u64 {
             i -= 1u64

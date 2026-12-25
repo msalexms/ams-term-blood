@@ -30,7 +30,7 @@ priv fn bt_entry_menu(b: BtBrowser) -> Vec<BtMenuRow> {
     }
     if one && !dir {
         let size: u64 = b.target[0u64].attrs.size ?? 0u64
-        if size > BT_EDIT_MAX_BYTES && !bt_is_picture(b.target[0u64].name) { out.push(bt_file_item("Open whole file (${bt_file_size(size)})", .EditWhole)) }
+        if size > BT_EDIT_MAX_BYTES && !bt_is_shown(b.target[0u64].name) { out.push(bt_file_item("Open whole file (${bt_file_size(size)})", .EditWhole)) }
     }
     out.push(BtMenuRow { apart: one, ..bt_file_item(if dir { "Download folder" } else { "Download" }, .Download) })
     out.push(bt_file_item("Download to\u{2026}", .DownloadTo))

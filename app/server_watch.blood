@@ -90,7 +90,7 @@ priv fn bt_watch_step(mut b: BtBrowser, now_ns: u64) needs { sftp.Stream, std.sy
     for _ in 0u64..b.edits.len() {
         b.watch.turn = if b.watch.turn + 1u64 < b.edits.len() { b.watch.turn + 1u64 } else { 0u64 }
         let n: u64 = b.watch.turn
-        if b.edits[n].mux_id == 0u64 || b.edits[n].outside || b.edits[n].failed || bt_is_picture(b.edits[n].name) { continue }
+        if b.edits[n].mux_id == 0u64 || b.edits[n].outside || b.edits[n].failed || bt_is_shown(b.edits[n].name) { continue }
         b.watch.remote = b.edits[n].remote.clone()
         b.watch.asked.push(b.client.ask(b.watch.remote)?)
         return

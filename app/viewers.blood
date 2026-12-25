@@ -1,0 +1,365 @@
+/// The files that the editor shows instead of writing in them, besides pictures: PDF documents, and
+/// audio and video. As with those, the terminal of an editor is under them.
+namespace amsterm
+
+priv const BT_VIEW_BAR_PT: f32 = 34.0
+priv const BT_PLAY_BAR_PT: f32 = 44.0
+priv const BT_PDF_GAP: f32 = 16.0
+priv const BT_PDF_KEPT: u64 = 12u64
+priv const BT_PDF_MAX_BYTES: u64 = 268435456u64
+priv const BT_PDF_ZOOMS: [f32; 15] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0]
+priv const BT_SEEK_STEP: f64 = 5.0
+/// Not `.ts` and `.mts`, that nearly always are TypeScript.
+priv const BT_PLAY_ENDS: [str; 22] = [
+    ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".3gp", ".mpg", ".mpeg",
+    ".m2ts", ".mp3", ".wav", ".m4a", ".aac", ".flac", ".wma", ".ogg", ".oga", ".opus", ".aiff", ".aif",
+]
+
+priv fn bt_is_pdf(name: str) -> bool { name.ascii_lower_str().ends_with(".pdf") }
+
+priv fn bt_is_media(name: str) -> bool {
+    let low: str = name.ascii_lower_str()
+    for one in BT_PLAY_ENDS { if low.ends_with(one) { return true } }
+    false
+}
+
+/// Whether a file is shown and not edited.
+priv fn bt_is_shown(name: str) -> bool { bt_is_picture(name) || bt_is_pdf(name) || bt_is_media(name) }
+
+/// How a page is drawn: with how many points across, and the last time that it was seen.
+priv struct BtPdfPage {
+    image: Option<ui.ImageId> = .None,
+    width: u32 = 0u32,
+    /// The width it couldn't be drawn with.
+    failed: u32 = 0u32,
+}
+
+priv struct BtPdf {
+    pane: PaneId,
+    path: str,
+    doc: winpdf.Document,
+    /// Why there is nothing.
+    why: str = "",
+    sizes: Vec<(f32, f32)> = [],
+    pages: Vec<BtPdfPage> = [],
+    asked: Option<(u64, u32)> = .None,
+    w: f32 = 0.0,
+    h: f32 = 0.0,
+    fit: bool = true,
+    zoom: f32 = 1.0,
+    /// How far down it is, and how far right, from 0 to 1: it starts in the middle.
+    y: f32 = 0.0,
+    pan: f32 = 0.5,
+    grab: BtPdfGrab = .Nothing,
+}
+
+/// What of a document the button of the mouse holds: the page, from a point with where it was, or
+/// the bar at the right, by a place of it.
+@derive(Copy, Eq, Show)
+priv enum BtPdfGrab { Nothing, Page(f32, f32, f32, f32), Bar(f32) }
+
+@derive(Copy, Eq, Show)
+priv enum BtPdfDo { Smaller, Bigger, Fit }
+
+priv fn bt_pdf_problem(why: winpdf.Problem) -> str {
+    match why {
+        .NoEngine => "PDF documents are shown with the engine of Windows, and this system doesn't have it",
+        .Password => "This PDF is protected with a password",
+        .Damaged => "It is damaged, or it is not a PDF",
+        .System { code } => "Windows can't open it (error ${bt_hex_code(code)})",
+    }
+}
+
+/// An error of Windows as it is looked for: `0x80004005`.
+priv fn bt_hex_code(code: i32) -> str {
+    let n: u64 = (code.to_i64() & 4294967295i64).to_u64()
+    let out: str = "0x"
+    for i in 0u64..8u64 {
+        let d: u64 = n >> (28u64 - i * 4u64) & 15u64
+        out.push("0123456789ABCDEF"[d..d + 1u64].clone())
+    }
+    out
+}
+
+/// The zoom with which the usual page fits: a few wide ones don't make the rest small.
+priv fn bt_pdf_fit(sizes: [(f32, f32)], w: f32) -> f32 {
+    if sizes.len == 0u64 { return 1.0 }
+    let all: Vec<f32> = []
+    for one in sizes { all.push(one.0) }
+    all.sort_by(|a: f32, b: f32| -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    ch_clamp_f32((w - BT_PDF_GAP * 2.0) / std.f32.max(1.0, all[all.len() / 2u64]), 0.25, 4.0)
+}
+
+/// Where page `n` starts, from the top of the document, and where all of them end.
+priv fn bt_pdf_top(d: BtPdf, n: u64) -> f32 {
+    let y: f32 = BT_PDF_GAP
+    for i in 0u64..n { y += std.f32.max(1.0, d.sizes[i].1 * d.zoom) + BT_PDF_GAP }
+    y
+}
+
+priv fn bt_pdf_tall(d: BtPdf) -> f32 { bt_pdf_top(d, d.sizes.len()) }
+
+/// The room for the pages.
+priv fn bt_pdf_room(d: BtPdf) -> f32 { std.f32.max(1.0, d.h - BT_VIEW_BAR_PT) }
+
+/// How much of the widest page is out of sight.
+priv fn bt_pdf_over(d: BtPdf) -> f32 {
+    let wide: f32 = 0.0
+    for one in d.sizes { wide = std.f32.max(wide, one.0 * d.zoom) }
+    std.f32.max(0.0, wide + BT_PDF_GAP * 2.0 - d.w)
+}
+
+/// Where a page starts from the left: in the middle, or moved when it doesn't fit. Each is placed on
+/// its own, so a wide one doesn't push the others.
+priv fn bt_pdf_left(page_w: f32, w: f32, pan: f32) -> f32 {
+    let over: f32 = page_w + BT_PDF_GAP * 2.0 - w
+    if over <= 0.0 { (w - page_w) * 0.5 } else { BT_PDF_GAP - pan * over }
+}
+
+priv fn bt_pdf_scroll(mut d: BtPdf, y: f32) { d.y = ch_clamp_f32(y, 0.0, std.f32.max(0.0, bt_pdf_tall(d) - bt_pdf_room(d))) }
+
+/// The room that it has now.
+priv fn bt_pdf_size(mut d: BtPdf, w: f32, h: f32) {
+    if w == d.w && h == d.h { return }
+    let at: f32 = (d.y + bt_pdf_room(d) * 0.5) / bt_pdf_tall(d)
+    let first: bool = d.w == 0.0
+    d.w = w
+    d.h = h
+    if !d.fit || first { bt_pdf_scroll(mut d, d.y) } else { bt_pdf_zoom(mut d, bt_pdf_fit(d.sizes.view_of(), w), at) }
+}
+
+/// Another zoom, with what was at `at` of the document (from 0 to 1) in the middle.
+priv fn bt_pdf_zoom(mut d: BtPdf, zoom: f32, at: f32) {
+    d.zoom = ch_clamp_f32(zoom, 0.25, 4.0)
+    bt_pdf_scroll(mut d, at * bt_pdf_tall(d) - bt_pdf_room(d) * 0.5)
+}
+
+priv fn bt_pdf_do(mut d: BtPdf, act: BtPdfDo) {
+    if d.sizes.is_empty() { return }
+    let at: f32 = (d.y + bt_pdf_room(d) * 0.5) / bt_pdf_tall(d)
+    let to: f32 = d.zoom
+    match act {
+        .Fit => to = bt_pdf_fit(d.sizes.view_of(), d.w),
+        .Bigger => {
+            to = 4.0
+            for i in 0u64..15u64 { if BT_PDF_ZOOMS[14u64 - i] > d.zoom + 0.005 { to = BT_PDF_ZOOMS[14u64 - i] } }
+        }
+        .Smaller => {
+            to = 0.25
+            for one in BT_PDF_ZOOMS { if one < d.zoom - 0.005 { to = one } }
+        }
+    }
+    d.fit = act == .Fit
+    bt_pdf_zoom(mut d, to, at)
+}
+
+/// The pages that are seen, the first and after the last.
+priv fn bt_pdf_seen(d: BtPdf) -> (u64, u64) {
+    let y: f32 = BT_PDF_GAP - d.y
+    let first: Option<u64> = .None
+    let end: u64 = 0u64
+    for i in 0u64..d.sizes.len() {
+        let tall: f32 = std.f32.max(1.0, d.sizes[i].1 * d.zoom)
+        if y + tall > 0.0 && y < bt_pdf_room(d) {
+            if first.is_none() { first = .Some(i) }
+            end = i + 1u64
+        }
+        y += tall + BT_PDF_GAP
+    }
+    match first { .Some(i) => (i, end), .None => (0u64, 0u64) }
+}
+
+/// The page in the middle, from 1.
+priv fn bt_pdf_page(d: BtPdf) -> u64 {
+    let y: f32 = BT_PDF_GAP - d.y
+    let mid: f32 = bt_pdf_room(d) * 0.5
+    let best: (f32, u64) = (1000000000.0, 0u64)
+    for i in 0u64..d.sizes.len() {
+        let tall: f32 = std.f32.max(1.0, d.sizes[i].1 * d.zoom)
+        let far: f32 = std.f32.abs(y + tall * 0.5 - mid)
+        if far < best.0 { best = (far, i) }
+        y += tall + BT_PDF_GAP
+    }
+    best.1 + 1u64
+}
+
+/// The points across to draw a page with, on a screen with `scale` of them in each.
+priv fn bt_pdf_points(size: (f32, f32), zoom: f32, scale: f32) -> u32 {
+    let most: f32 = 4096.0 / std.f32.max(1.0, size.1 / std.f32.max(1.0, size.0))
+    ch_clamp_f32(std.f32.min(size.0 * zoom * scale + 0.5, most), 64.0, 4096.0).to_u32()
+}
+
+/// Whether what was drawn with `have` points looks bad, or is too much, for `want`.
+priv fn bt_pdf_differs(have: u32, want: u32) -> bool {
+    if have == 0u32 { return true }
+    let k: f32 = want.to_f32() / have.to_f32()
+    k > 1.15 || k < 1.0 / 1.15
+}
+
+/// The next page to draw: those that are seen, then the one before and the one after.
+priv fn bt_pdf_next(d: BtPdf, scale: f32) -> Option<(u64, u32)> {
+    let (from, to) = bt_pdf_seen(d)
+    if to == 0u64 { return .None }
+    let all: Vec<u64> = []
+    for i in from..to { all.push(i) }
+    if from > 0u64 { all.push(from - 1u64) }
+    if to < d.sizes.len() { all.push(to) }
+    for i in all {
+        let want: u32 = bt_pdf_points(d.sizes[i], d.zoom, scale)
+        if bt_pdf_differs(d.pages[i].width, want) && (d.pages[i].failed == 0u32 || bt_pdf_differs(d.pages[i].failed, want)) { return .Some((i, want)) }
+    }
+    .None
+}
+
+/// The page whose picture is let go of, when there are too many: the furthest one.
+priv fn bt_pdf_spare(d: BtPdf) -> Option<u64> {
+    let (from, to) = bt_pdf_seen(d)
+    let held: u64 = 0u64
+    let out: Option<u64> = .None
+    let far: u64 = 0u64
+    for i in 0u64..d.pages.len() {
+        if d.pages[i].image.is_none() { continue }
+        held += 1u64
+        let away: u64 = if i < from { from - i } else if i >= to { i + 1u64 - to } else { 0u64 }
+        if away > far {
+            far = away
+            out = .Some(i)
+        }
+    }
+    if held > std.num.max(BT_PDF_KEPT, to - from) { out } else { .None }
+}
+
+/// The thumb of the bar at the right: where it starts under the buttons, and how tall it is.
+priv fn bt_pdf_thumb(d: BtPdf) -> (f32, f32) {
+    let room: f32 = bt_pdf_room(d)
+    let tall: f32 = bt_pdf_tall(d)
+    if tall <= room { return (0.0, 0.0) }
+    let size: f32 = std.f32.max(28.0, room * room / tall)
+    (d.y / (tall - room) * (room - size), size)
+}
+
+/// The button at a place of the bar of a document.
+priv fn bt_pdf_button(x: f32, y: f32) -> Option<BtPdfDo> {
+    if y < 4.0 || y >= BT_VIEW_BAR_PT - 4.0 { return .None }
+    if x >= 118.0 && x < 144.0 { .Some(.Smaller) } else if x >= 196.0 && x < 222.0 { .Some(.Bigger) } else if x >= 230.0 && x < 298.0 { .Some(.Fit) } else { .None }
+}
+
+/// What a key does in a document. `ctrl` is with Control.
+priv fn bt_pdf_key(mut d: BtPdf, key: i32, ctrl: bool, shift: bool) -> bool {
+    let page: f32 = bt_pdf_room(d) * 0.9
+    let to: f32 = match key {
+        ui.engine.HOST_KEY_HOME => 0.0,
+        ui.engine.HOST_KEY_END => 1000000000.0,
+        ui.engine.HOST_KEY_UP if !ctrl => d.y - 48.0,
+        ui.engine.HOST_KEY_DOWN if !ctrl => d.y + 48.0,
+        ui.engine.HOST_KEY_PAGE_UP if !ctrl => d.y - page,
+        ui.engine.HOST_KEY_PAGE_DOWN if !ctrl => d.y + page,
+        ui.engine.HOST_KEY_SPACE if !ctrl => if shift { d.y - page } else { d.y + page },
+        ui.engine.HOST_KEY_LEFT | ui.engine.HOST_KEY_RIGHT if !ctrl => {
+            let over: f32 = bt_pdf_over(d)
+            if over > 0.0 { d.pan = ch_clamp_f32(d.pan + (if key == ui.engine.HOST_KEY_LEFT { -48.0 } else { 48.0 }) / over, 0.0, 1.0) }
+            return true
+        }
+        _ => return false,
+    }
+    bt_pdf_scroll(mut d, to)
+    true
+}
+
+/// A file that is played.
+priv struct BtPlay {
+    pane: PaneId,
+    path: str,
+    name: str,
+    player: mediaplay.Player,
+    image: Option<ui.ImageId> = .None,
+    w: f32 = 0.0,
+    h: f32 = 0.0,
+    /// What was asked for with the keys and the mouse, that is done in the next turn.
+    asks: Vec<BtPlayDo> = [],
+    /// Where the pointer has the clock, and when it was last said to the player.
+    held: Option<f64> = .None,
+    said_ns: u64 = 0u64,
+    grab: BtPlayGrab = .Nothing,
+    over: BtPlaySpot = .Nothing,
+    /// Another file of its editor is in front.
+    behind: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+priv enum BtPlayGrab { Nothing, Seek, Volume }
+
+@derive(Copy, Eq, Show)
+priv enum BtPlayDo { Toggle, Seek(f64), Volume(f64), Mute, Loop }
+
+/// What there is at a point of a player.
+@derive(Copy, Eq, Show)
+priv enum BtPlaySpot { Nothing, Stage, Toggle, Seek, Mute, Volume, Loop }
+
+priv fn bt_play_problem(why: mediaplay.Problem) -> str {
+    match why {
+        .NoEngine => "Audio and video are played with the engine of Windows, and this system doesn't have it",
+        .Unreadable => "The file can't be read",
+        .Unsupported => "Windows has no codec for this kind of file",
+        .Damaged => "It is damaged",
+        .Protected => "It is protected against copying",
+        .System { code } => "Windows can't play it (error ${bt_hex_code(code)})",
+    }
+}
+
+/// `1:23`, or `1:02:03` past an hour.
+priv fn bt_play_time(secs: f64) -> str {
+    let all: u64 = if secs > 0.0 { secs.to_u64() } else { 0u64 }
+    let two: str = "${all % 60u64}"
+    if two.len() < 2u64 { two = "0$two" }
+    let mins: str = "${all / 60u64 % 60u64}"
+    if all < 3600u64 { return "$mins:$two" }
+    if mins.len() < 2u64 { mins = "0$mins" }
+    "${all / 3600u64}:$mins:$two"
+}
+
+/// Where the parts of the bar are: the clock, the length, the sound, its volume and the loop. Without
+/// room there is no volume.
+@derive(Copy, Eq, Show)
+priv struct BtPlayBar { seek: (f32, f32), length: f32, mute: f32, volume: (f32, f32), again: f32 }
+
+priv fn bt_play_bar(w: f32) -> BtPlayBar {
+    let again: f32 = w - 36.0
+    let sound: f32 = if w < 360.0 { 0.0 } else { 66.0 }
+    let volume: f32 = again - 10.0 - sound
+    let mute: f32 = volume - 32.0
+    let length: f32 = mute - 54.0
+    BtPlayBar { seek: (100.0, std.f32.max(110.0, length - 10.0)), length, mute, volume: (volume, volume + sound), again }
+}
+
+priv fn bt_play_spot(w: f32, h: f32, x: f32, y: f32) -> BtPlaySpot {
+    if x < 0.0 || y < 0.0 || x >= w || y >= h { return .Nothing }
+    if y < h - BT_PLAY_BAR_PT { return .Stage }
+    let b: BtPlayBar = bt_play_bar(w)
+    if x >= 10.0 && x < 38.0 { return .Toggle }
+    if x >= b.seek.0 - 6.0 && x < b.seek.1 + 6.0 { return .Seek }
+    if x >= b.mute && x < b.mute + 26.0 { return .Mute }
+    if x >= b.again && x < b.again + 26.0 { return .Loop }
+    if b.volume.1 > b.volume.0 && x >= b.volume.0 - 4.0 && x < b.volume.1 + 6.0 { return .Volume }
+    .Nothing
+}
+
+/// From 0 to 1 along a line of the bar.
+priv fn bt_along(line: (f32, f32), x: f32) -> f64 { ch_clamp_f32((x - line.0) / std.f32.max(1.0, line.1 - line.0), 0.0, 1.0).to_f64() }
+
+/// The place of a video of `w` x `h` inside of a room: as large as it can be.
+priv fn bt_play_place(w: f32, h: f32, room_w: f32, room_h: f32) -> (f32, f32) {
+    if w <= 0.0 || h <= 0.0 { return (room_w, room_h) }
+    let k: f32 = std.f32.min(room_w / w, room_h / h)
+    (std.f32.max(1.0, w * k), std.f32.max(1.0, h * k))
+}
+
+priv fn bt_pdf_of(m: BtWinModel, pane: PaneId) -> Option<u64> {
+    for i in 0u64..m.pdfs.len() { if m.pdfs[i].pane == pane { return .Some(i) } }
+    .None
+}
+
+priv fn bt_play_of(m: BtWinModel, pane: PaneId) -> Option<u64> {
+    for i in 0u64..m.plays.len() { if m.plays[i].pane == pane { return .Some(i) } }
+    .None
+}

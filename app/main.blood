@@ -6057,6 +6057,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
+    if bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
     if bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_md_key(mut app, win_id, wi, ev, mux) || bt_md_pointer(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_picture_event(mut app.wins[wi], ev) { return true }
@@ -7253,7 +7254,7 @@ priv fn bt_run_app_inner(
     mut app: BtApp,
     parsed: DmArgs,
     mux: view BtMux,
-) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> u8 needs { winpdf.WinPdfSys, mediaplay.MediaSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let now0: u64 = std.sys.Clock.now()
     app.last_cfg_poll_ns = now0
     if app.is_demo {
@@ -7323,7 +7324,7 @@ priv fn bt_run_app_inner(
             wait_ms = BT_AGENT_WAIT_MS
         }
         wait_ms = bt_clicks_wait_ms(app, bt_mcp_wait_ms(app, wait_ms))
-        wait_ms = bt_mds_wait_ms(app, bt_guides_wait_ms(app, std.sys.Clock.now(), wait_ms))
+        wait_ms = bt_viewers_wait_ms(app, bt_mds_wait_ms(app, bt_guides_wait_ms(app, std.sys.Clock.now(), wait_ms)))
         if wait_ms > BT_GLOW_FRAME_NS / 1000000u64 && bt_drifts(app) {
             wait_ms = BT_GLOW_FRAME_NS / 1000000u64
         }
@@ -7401,6 +7402,7 @@ priv fn bt_run_app_inner(
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)
         bt_mds_turn(mut app, post_ns)
+        bt_viewers_turn(mut app, post_ns)
         bt_mirrors_turn(mut app)
         bt_lists_turn(mut app, mux, post_ns)
         if !app.open_outside.is_empty() {
@@ -7479,7 +7481,7 @@ priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, sftp.
 }
 
 priv fn bt_run_app(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { winpdf.WinPdfSys, mediaplay.MediaSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     let is_demo: bool = parsed.mode is DmMode.Demo
     let is_headless: bool = parsed.screenshot is .Some(_)
@@ -7624,7 +7626,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
 }
 
 priv fn dm_run(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { winpdf.WinPdfSys, mediaplay.MediaSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     if parsed.error is .Some(msg) {
         dm_write_stderr(std.text.concat("ams-term: ", std.text.concat(msg, "\n")))
@@ -7680,7 +7682,8 @@ pub fn main() -> u8 {
                 provide { log.Stderr(log.Stderr.Config { format: .Text, min_level: .Warn }) } {
                     std.sys.Process.ignore_sigpipe()
                     let words: Vec<str> = std.os.args()
-                    dm_run(dm_parse_args(words))
+                    // They call the objects of Windows by their addresses.
+                    provide { std.Unsafe } { provide { winpdf.WinPdfSys, mediaplay.MediaSys } { dm_run(dm_parse_args(words)) } }
                 }
             }
         }
@@ -8447,10 +8450,10 @@ priv fn bt_origin_label(name: str, who: str) -> str {
 /// What runs for `path` in the editor, at `line` or where it was left with 0.
 priv fn bt_editor_shell(app: BtApp, win_id: u64, path: str, line: u64) -> Option<winshells.Shell> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let .Some(program) = bt_companion("ams-term-edit") else { return .None }
-    let args: Vec<str> = if bt_is_picture(path) { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) }
-    if !bt_is_picture(path) { bt_bar_args(app, path, mut args) }
-    if !bt_is_picture(path) { try { args.insert(0u64, "$BT_MIRROR${bt_under(bt_scratch_dir(), "mirror-${std.sys.Clock.now()}")}")? } catch { _ => {} } }
-    if !bt_is_picture(path) { try { args.insert(0u64, "$BT_LISTS${bt_under(bt_scratch_dir(), "lists/${std.sys.Clock.now()}")}")? } catch { _ => {} } }
+    let args: Vec<str> = if bt_is_shown(path) { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) }
+    if !bt_is_shown(path) { bt_bar_args(app, path, mut args) }
+    if !bt_is_shown(path) { try { args.insert(0u64, "$BT_MIRROR${bt_under(bt_scratch_dir(), "mirror-${std.sys.Clock.now()}")}")? } catch { _ => {} } }
+    if !bt_is_shown(path) { try { args.insert(0u64, "$BT_LISTS${bt_under(bt_scratch_dir(), "lists/${std.sys.Clock.now()}")}")? } catch { _ => {} } }
     .Some(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: move args })
 }
 

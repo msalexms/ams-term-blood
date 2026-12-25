@@ -187,7 +187,7 @@ priv fn bt_has_look(d: BtDoc, w: f32) -> bool { w >= 260.0 && bt_is_markdown(d.p
 /// The room for the tabs in a header of width `w`.
 priv fn bt_docs_room(docs: [BtDoc], here: BtDoc, w: f32, several: bool) -> f32 {
     let step: f32 = BT_DOC_H_PT + 2.0
-    w - 24.0 - step * (if bt_is_picture(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 }) - (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
+    w - 24.0 - step * (if bt_is_shown(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 }) - (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
 }
 
 /// The rows of the list of files.
@@ -222,7 +222,7 @@ priv fn bt_doc_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
         out.push(BtMenuRow { apart, keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) })
         apart = false
     }
-    if !d.view && !bt_is_picture(d.path) { out.push(BtMenuRow { apart, ..bt_menu_row("Show in the other editor too", .File(one, .Twin)) }) }
+    if !d.view && !bt_is_shown(d.path) { out.push(BtMenuRow { apart, ..bt_menu_row("Show in the other editor too", .File(one, .Twin)) }) }
     out.push(BtMenuRow { apart: true, ..bt_menu_row("Copy path", .File(one, .Path)) })
     if at.server { out.push(bt_menu_row("Go to its terminal", .File(one, .Server))) }
     out
@@ -233,7 +233,7 @@ priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
     let one: PaneId = d.pane
     let low: str = d.path.ascii_lower_str()
     let out: Vec<BtMenuRow> = []
-    if !bt_is_picture(d.path) {
+    if !bt_is_shown(d.path) {
         if bt_is_markdown(d.path) {
             out.push(BtMenuRow { keys: "Ctrl+Shift+V", ticked: at.looks, ..bt_menu_row("Show Markdown rendered", .File(one, .Look)) })
             if !d.view { out.push(bt_menu_row("Rendered view to the side", .File(one, .Twin))) }
@@ -253,8 +253,8 @@ priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
     }
     if at.beside { out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("Full width", .File(one, .Whole)) }) }
     if at.other || at.files > 1u64 { out.push(BtMenuRow { keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) }) }
-    if !d.view && !bt_is_picture(d.path) && !bt_is_markdown(d.path) { out.push(bt_menu_row("Show in both editors", .File(one, .Twin))) }
-    if !bt_is_picture(d.path) { out.push(BtMenuRow { ticked: at.synced, ..bt_menu_row("Sync editors by time", .File(one, .Sync)) }) }
+    if !d.view && !bt_is_shown(d.path) && !bt_is_markdown(d.path) { out.push(bt_menu_row("Show in both editors", .File(one, .Twin))) }
+    if !bt_is_shown(d.path) { out.push(BtMenuRow { ticked: at.synced, ..bt_menu_row("Sync editors by time", .File(one, .Sync)) }) }
     out
 }
 
@@ -271,7 +271,7 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
     let .Some(here) = bt_doc(m.panes[pi]) else { return }
     let at: u64 = 0u64
     for i in 0u64..docs.len() { if docs[i].pane == pane { at = i } }
-    let text: bool = !bt_is_picture(here.path)
+    let text: bool = !bt_is_shown(here.path)
     let room: f32 = bt_docs_room(docs.view_of(), here, w, several)
     let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: BT_HEAD_SIDE_PT, bottom: 0.0 }, clip_children: true })
     v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_HEAD_PT } }) { mut v =>
