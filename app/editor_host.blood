@@ -21,6 +21,7 @@ priv fn bt_editor_load(mut app: BtApp, wi: u64) needs { std.sys.Env, std.sys.Fs 
     app.wins[wi].model.editor.numbers = s.editor_line_numbers
     app.wins[wi].model.editor.highlight = s.editor_highlight_current_line
     app.wins[wi].model.editor.map = s.editor_show_minimap
+    app.wins[wi].model.editor.markdown = s.editor_markdown_preview
     app.wins[wi].model.editor.rules = s.editor_rules.clone()
     if app.wins[wi].model.editor.at >= s.editor_rules.len() { app.wins[wi].model.editor.at = 0u64 }
     app.wins[wi].model.dirty = true

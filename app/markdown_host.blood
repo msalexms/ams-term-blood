@@ -1,0 +1,568 @@
+/// The Markdown drawn over the editors: keeping it like their text, its pictures, and what the mouse
+/// and the keys do in it.
+namespace amsterm
+
+/// Neither a longer document nor a heavier picture is drawn.
+priv const BT_MD_MAX_BYTES: u64 = 10485760u64
+priv const BT_MD_PICTURE_BYTES: u64 = 16777216u64
+/// How often the text of the editor is looked at: while it is waited for, and later.
+priv const BT_MD_SOON_NS: u64 = 40000000u64
+priv const BT_MD_LOOK_NS: u64 = 150000000u64
+priv const BT_MD_DOUBLE_NS: u64 = 450000000u64
+
+/// The upright letters serve where there are no italics.
+priv fn bt_md_bind(mut sh: ui.Window) -> BtMdFaces needs { ui.WindowHost, std.sys.Env } {
+    // Windows only finds the upright letters by name.
+    let fonts: str = "${std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"}\\Fonts"
+    let out: BtMdFaces = BtMdFaces { plain: ui.FACE_REGULAR, bold: ui.FACE_BOLD, italic: ui.FACE_REGULAR, bold_italic: ui.FACE_BOLD }
+    for one in ["$fonts\\segoeuii.ttf", "HelveticaNeue-Italic", "Cantarell-Italic", "NotoSans-Italic", "DejaVuSans-Oblique", "LiberationSans-Italic"] {
+        if out.italic == ui.FACE_REGULAR && sh.font(ui.FACE_USER + 4u8, one, 0u8) { out.italic = ui.FACE_USER + 4u8 }
+    }
+    for one in ["$fonts\\segoeuiz.ttf", "HelveticaNeue-BoldItalic", "Cantarell-BoldItalic", "NotoSans-BoldItalic", "DejaVuSans-BoldOblique", "LiberationSans-BoldItalic"] {
+        if out.bold_italic == ui.FACE_BOLD && sh.font(ui.FACE_USER + 5u8, one, 0u8) { out.bold_italic = ui.FACE_USER + 5u8 }
+    }
+    out
+}
+
+/// Lays out what is about to be drawn.
+priv fn bt_mds_lay(mut win: BtWin) needs { ui.WindowHost } {
+    if win.model.mds.is_empty() { return }
+    for r in bt_cards(win.model).panes {
+        let .Some(n) = bt_md_shown(win.model, r.pane) else { continue }
+        let .Some(pi) = bt_find_pane_idx(win.model.panes.view_of(), r.pane) else { continue }
+        let .Some(faces) = win.model.md_faces else { return }
+        let at: LyRect = bt_inside(win.model, r.pane, r.rect)
+        let h: f32 = bt_md_height(win.model.panes[pi].state, at.h)
+        bt_md_lay(mut win.model.mds[n], win.sh, mut win.model.advances, faces, at.w, h, win.model.cfg.editor_font_size + 1.0)
+    }
+}
+
+/// The Markdown document of an editor, and the file where its text is.
+priv fn bt_md_doc(p: BtPaneEntry) -> Option<(str, str, bool)> {
+    if !p.running || p.exited_banner { return .None }
+    let .Some(shell) = p.launch else { return .None }
+    if shell.id != "edit" || shell.args.is_empty() || bt_is_list(shell) { return .None }
+    let path: str = shell.args[shell.args.len() - 1u64].clone()
+    if !bt_is_markdown(path) { return .None }
+    if bt_shell_option(shell, BT_VIEW) is .Some(file) { return .Some((path, file.clone(), true)) }
+    match bt_shell_option(shell, BT_MIRROR) { .Some(file) => .Some((path, file.clone(), false)), .None => .None }
+}
+
+/// Whether the text that the editor leaves in `file` is drawn somewhere.
+priv fn bt_md_reads(app: BtApp, file: str) -> bool {
+    for w in app.wins { for d in w.model.mds { if d.on && d.mirror == file { return true } } }
+    false
+}
+
+/// Begins with the documents just opened, ends with those closed, and brings the rest up to date.
+priv fn bt_mds_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs } {
+    for wi in 0u64..app.wins.len() {
+        let n: u64 = app.wins[wi].model.mds.len()
+        while n > 0u64 {
+            n -= 1u64
+            let pane: PaneId = app.wins[wi].model.mds[n].pane
+            let open: bool = match bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) { .Some(pi) => bt_md_doc(app.wins[wi].model.panes[pi]).is_some(), .None => false }
+            if open { continue }
+            for k in 0u64..app.wins[wi].model.mds[n].pictures.len() {
+                if app.wins[wi].model.mds[n].pictures[k].image is .Some(id) { app.wins[wi].sh.release_image(id) }
+            }
+            let _ = app.wins[wi].model.mds.try_remove(n)
+            app.wins[wi].model.dirty = true
+        }
+        for pi in 0u64..app.wins[wi].model.panes.len() {
+            let pane: PaneId = app.wins[wi].model.panes[pi].id
+            if !bt_runs_editor(app.wins[wi].model.panes[pi]) || bt_md_of(app.wins[wi].model, pane).is_some() { continue }
+            let .Some((path, mirror, view)) = bt_md_doc(app.wins[wi].model.panes[pi]) else { continue }
+            // Opened at a line, that line is what is wanted.
+            let on: bool = view || (!bt_opened_at_line(app.wins[wi].model.panes[pi]) && settings.parse(bt_editor_text(bt_editor_file()) ?? "").editor_markdown_preview)
+            let d: BtMd = BtMd { pane, path: path.clone(), mirror: mirror.clone(), on, stamp: (0u64, 0i64) }
+            if on { bt_md_read_file(mut d) }
+            if app.wins[wi].model.md_faces.is_none() { app.wins[wi].model.md_faces = .Some(bt_md_bind(mut app.wins[wi].sh)) }
+            app.wins[wi].model.mds.push(move d)
+            app.wins[wi].model.dirty = true
+        }
+        for k in 0u64..app.wins[wi].model.mds.len() {
+            if !app.wins[wi].model.mds[k].on { continue }
+            bt_md_look(mut app, wi, k, now_ns)
+            if !bt_pane_in_active_tab(app.wins[wi].model.ws, app.wins[wi].model.mds[k].pane) { continue }
+            if bt_md_wanted(app.wins[wi].model.mds[k]) is .Some(src) { bt_md_load(mut app, wi, k, src) }
+        }
+    }
+}
+
+priv fn bt_opened_at_line(p: BtPaneEntry) -> bool {
+    let .Some(shell) = p.launch else { return false }
+    for i in 0u64..shell.args.len() - 1u64 { if shell.args[i].starts_with("+") { return true } }
+    false
+}
+
+/// The file as it is, until the editor says what it has.
+priv fn bt_md_read_file(mut d: BtMd) needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.stat(d.path)?.len > BT_MD_MAX_BYTES { return }
+        let text: str = std.sys.Fs.read_text(d.path)?
+        bt_md_put(mut d, if text.starts_with("\u{FEFF}") { text[3u64..text.len()].clone() } else { text })
+    } catch { _ => {} }
+}
+
+/// Asks the editor for its text, or reads it when it changed.
+priv fn bt_md_look(mut app: BtApp, wi: u64, n: u64, now_ns: u64) needs { std.sys.Fs } {
+    let known: (u64, i64) = app.wins[wi].model.mds[n].stamp
+    if now_ns.saturating_sub(app.wins[wi].model.mds[n].looked_ns) < (if known.0 == 0u64 { BT_MD_SOON_NS } else { BT_MD_LOOK_NS }) { return }
+    app.wins[wi].model.mds[n].looked_ns = now_ns
+    let file: str = app.wins[wi].model.mds[n].mirror.clone()
+    let now: Option<(u64, i64)> = try {
+        let info = std.sys.Fs.stat(file)?
+        .Some((info.len, info.modified.ns))
+    } catch { _ => .None }
+    let .Some(stamp) = now else {
+        app.wins[wi].model.mds[n].stamp = (0u64, 0i64)
+        if bt_editor_with(app, BT_MIRROR, file).is_none() { return }
+        try { std.sys.Fs.write(file, std.bytes.of_str(""))? } catch { _ => return }
+        for k in 0u64..app.mirrors.len() {
+            if app.mirrors[k].file == file {
+                app.mirrors[k].viewed = true
+                return
+            }
+        }
+        app.mirrors.push(BtMirror { file, viewed: true })
+        return
+    }
+    if stamp.0 == 0u64 || stamp == known { return }
+    let .Some(text) = (try { bt_md_told(std.sys.Fs.read_text(file)?) } catch { _ => .None }) else { return }
+    app.wins[wi].model.mds[n].stamp = stamp
+    if app.wins[wi].model.mds[n].ready && app.wins[wi].model.mds[n].source == text { return }
+    bt_md_put(mut app.wins[wi].model.mds[n], text)
+    app.wins[wi].model.dirty = true
+}
+
+/// The text in what the editor left: its length, a line break and the text. Nothing while it is half written.
+priv fn bt_md_told(held: str) -> Option<str> {
+    let end: u64 = 0u64
+    while end < held.len() && held.byte(end) != '\n' { end += 1u64 }
+    if end == held.len() { return .None }
+    let len: i64 = bt_number(held[0u64..end].clone())?
+    if len < 0i64 || held.len() - end - 1u64 != len.to_u64() { .None } else { .Some(held[end + 1u64..held.len()].clone()) }
+}
+
+/// A picture in sight that was not looked for.
+priv fn bt_md_wanted(d: BtMd) -> Option<str> {
+    for i in d.first..std.num.min(d.last, d.doc.items.len()) {
+        let .Picture { src, .. } = d.doc.items[i].kind else { continue }
+        if !d.doc.is_hidden(i) && bt_md_picture(d, src).is_none() { return .Some(src.clone()) }
+    }
+    .None
+}
+
+/// Where the document is in its server, when it is of one: the connection and the path there.
+priv fn bt_md_far(app: BtApp, path: str) -> Option<(u64, str)> {
+    let (b, n) = bt_file_edit(app, path)?
+    .Some((b, app.browsers[b].edits[n].remote.clone()))
+}
+
+priv fn bt_md_load(mut app: BtApp, wi: u64, n: u64, src: str) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Fs } {
+    let one: BtMdPicture = BtMdPicture { src: src.clone(), why: "not found" }
+    let far: Option<(u64, str)> = bt_md_far(app, app.wins[wi].model.mds[n].path)
+    let base: str = match far { .Some(there) => there.1.clone(), .None => app.wins[wi].model.mds[n].path.clone() }
+    if bt_md_resolve(base, src) is .Some(path) {
+        let data: Option<Vec<u8>> = match far {
+            .Some(there) => {
+                let proc = app.browsers[there.0].proc
+                try { provide { sftp.Stream.Process(proc) } { .Some(app.browsers[there.0].client.read_file(path, BT_MD_PICTURE_BYTES)?) } } catch { _ => .None }
+            }
+            .None => try {
+                if std.sys.Fs.stat(path)?.len > BT_MD_PICTURE_BYTES {
+                    one.why = "too large"
+                    .None
+                } else { .Some(std.sys.Fs.read(path)?) }
+            } catch { _ => .None },
+        }
+        if data is .Some(bytes) {
+            one.why = "not a picture that is understood here"
+            try {
+                let made: image.Image = image.decode(bytes.view_of(), image.Caps.default())?
+                one.w = made.w.to_f32()
+                one.h = made.h.to_f32()
+                let id: ui.ImageId = bt_picture_upload(mut app.wins[wi], made)
+                if !id.is_none() { one.image = .Some(id) }
+            } catch { _ => {} }
+        }
+    }
+    app.wins[wi].model.mds[n].pictures.push(move one)
+    for i in 0u64..app.wins[wi].model.mds[n].doc.items.len() {
+        let same: bool = match app.wins[wi].model.mds[n].doc.items[i].kind { .Picture { src: it, .. } => it == src, _ => false }
+        if same { app.wins[wi].model.mds[n].slots[i].measured = false }
+    }
+    app.wins[wi].model.dirty = true
+}
+
+priv fn bt_mds_wait_ms(app: BtApp, wait_ms: u64) -> u64 {
+    let out: u64 = wait_ms
+    for w in app.wins {
+        for d in w.model.mds {
+            if !d.on || !bt_pane_in_active_tab(w.model.ws, d.pane) { continue }
+            if bt_md_wanted(d).is_some() { return std.num.min(wait_ms, 5u64) }
+            out = std.num.min(out, if d.stamp.0 == 0u64 { 40u64 } else if w.model.is_focused { 150u64 } else { 1000u64 })
+        }
+    }
+    out
+}
+
+/// The line of `source` where the byte `at` is, from 1, and the byte where line `line` starts.
+priv fn bt_md_line_of(source: str, at: u64) -> u64 {
+    let n: u64 = 1u64
+    for i in 0u64..std.num.min(at, source.len()) { if source.byte(i) == '\n' { n += 1u64 } }
+    n
+}
+
+priv fn bt_md_byte_of(source: str, line: u64) -> u64 {
+    let n: u64 = 1u64
+    let i: u64 = 0u64
+    while i < source.len() && n < line {
+        if source.byte(i) == '\n' { n += 1u64 }
+        i += 1u64
+    }
+    i
+}
+
+/// The first line number in sight in an editor; 0 without them.
+priv fn bt_first_number(s: ui.terminal.PaneState) -> u64 {
+    for r in 0u64..std.num.min(4u64, s.snap.rows.len()) {
+        let row: str = bt_row_shown(s.snap.rows[r]).trim().clone()
+        let end: u64 = 0u64
+        while end < row.len() && row.byte(end) >= '0' && row.byte(end) <= '9' { end += 1u64 }
+        if end > 0u64 && end < 9u64 && (end == row.len() || row.byte(end) == ' ') { return (bt_number(row[0u64..end].clone()) ?? 0i64).to_u64() }
+    }
+    0u64
+}
+
+/// Shows the document of `pane` as it looks, or its text, at the same place.
+priv fn bt_md_switch(mut app: BtApp, win_id: u64, pane: PaneId, on: bool, mux: view BtMux) needs { pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log, std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(n) = bt_md_of(app.wins[wi].model, pane) else { return }
+    if app.wins[wi].model.mds[n].on == on { return }
+    app.wins[wi].model.mds[n].on = on
+    app.wins[wi].model.mds[n].over = .Nothing
+    app.wins[wi].model.mds[n].grab = .Nothing
+    app.wins[wi].model.dirty = true
+    if on {
+        app.wins[wi].model.mds[n].stamp = (0u64, 0i64)
+        app.wins[wi].model.mds[n].looked_ns = 0u64
+        if !app.wins[wi].model.mds[n].ready { bt_md_read_file(mut app.wins[wi].model.mds[n]) }
+        let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
+        let line: u64 = bt_first_number(app.wins[wi].model.panes[pi].state)
+        if line > 1u64 { app.wins[wi].model.mds[n].show_byte = .Some(bt_md_byte_of(app.wins[wi].model.mds[n].source, line)) } else { app.wins[wi].model.mds[n].offset = 0.0 }
+        return
+    }
+    let first: u64 = app.wins[wi].model.mds[n].first
+    if app.wins[wi].model.mds[n].offset <= 0.0 || first >= app.wins[wi].model.mds[n].doc.items.len() { return }
+    let line: u64 = bt_md_line_of(app.wins[wi].model.mds[n].source, app.wins[wi].model.mds[n].doc.items[first].src)
+    bt_doc_send(mut app, win_id, pane, "\x07$line\r", mux)
+}
+
+/// Copies `text`, if there is any.
+priv fn bt_md_copy(mut win: BtWin, text: str) needs { ui.WindowHost } { if !text.is_empty() { let _ = win.sh.clipboard_write(text) } }
+
+/// What the keys do in a rendered document. False for those that are not for it.
+priv fn bt_md_key(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux) -> bool needs { ui.WindowHost, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log, std.sys.Fs } {
+    if app.wins[wi].model.mds.is_empty() || (ev.kind != ui.engine.EV_KEY && ev.kind != ui.engine.EV_TEXT && ev.kind != ui.engine.EV_COMMIT && ev.kind != ui.engine.EV_PREEDIT) || !(app.wins[wi].model.typing is .Nowhere) { return false }
+    let .Some(pane) = ly_active_pane(app.wins[wi].model.ws) else { return false }
+    let .Some(n) = bt_md_of(app.wins[wi].model, pane) else { return false }
+    let chord: Option<BtChord> = if ev.kind == ui.engine.EV_KEY { km_event_chord(ev, app.platform) } else { .None }
+    if chord == .Some(BtChord { key: 118i32, ctrl: true, alt: false, shift: true, super_key: false }) {
+        let on: bool = app.wins[wi].model.mds[n].on
+        if (ev.mods & ui.engine.MOD_REPEAT) == 0u32 { bt_md_switch(mut app, win_id, pane, !on, mux) }
+        return true
+    }
+    if bt_md_shown(app.wins[wi].model, pane).is_none() { return false }
+    // Nothing is written here.
+    if ev.kind != ui.engine.EV_KEY { return true }
+    let .Some(k) = chord else { return false }
+    if k.alt || k.super_key { return false }
+    if !k.ctrl {
+        let page: f32 = app.wins[wi].model.mds[n].h * 0.9
+        let step: Option<f32> = match k.key {
+            ui.engine.HOST_KEY_UP => .Some(0.0 - app.wins[wi].model.mds[n].em * 3.0),
+            ui.engine.HOST_KEY_DOWN => .Some(app.wins[wi].model.mds[n].em * 3.0),
+            ui.engine.HOST_KEY_PAGE_UP => .Some(0.0 - page),
+            ui.engine.HOST_KEY_PAGE_DOWN => .Some(page),
+            ui.engine.HOST_KEY_SPACE => .Some(if k.shift { 0.0 - page } else { page }),
+            ui.engine.HOST_KEY_HOME => .Some(-1000000000.0),
+            ui.engine.HOST_KEY_END => .Some(1000000000.0),
+            _ => .None,
+        }
+        if step is .Some(by) {
+            bt_md_move(mut app.wins[wi].model.mds[n], by)
+            app.wins[wi].model.dirty = true
+            return true
+        }
+    }
+    match bt_md_key_for(k) {
+        .Editor => false,
+        .Text => {
+            bt_md_switch(mut app, win_id, pane, false, mux)
+            false
+        }
+        .Select => {
+            bt_md_select_all(mut app.wins[wi].model.mds[n])
+            app.wins[wi].model.dirty = true
+            true
+        }
+        .Copy => {
+            let text: str = bt_md_selected(app.wins[wi].model.mds[n])
+            bt_md_copy(mut app.wins[wi], text)
+            true
+        }
+        .Start | .End => {
+            bt_md_move(mut app.wins[wi].model.mds[n], if k.key == ui.engine.HOST_KEY_HOME { -1000000000.0 } else { 1000000000.0 })
+            app.wins[wi].model.dirty = true
+            true
+        }
+        // The rest of the program has its own shortcuts.
+        .Nothing => !(km_match_event_full(app.keymap, ev, app.platform) is .Matched(_)),
+    }
+}
+
+/// Who a key without Alt is for in a rendered document: the editor behind, its text, which has to be
+/// seen for that, or this.
+@derive(Copy, Eq, Show)
+priv enum BtMdKey { Nothing, Editor, Text, Select, Copy, Start, End }
+
+priv fn bt_md_key_for(k: BtChord) -> BtMdKey {
+    let f: bool = k.key == ui.engine.HOST_KEY_F2 || k.key == ui.engine.HOST_KEY_F3 || k.key == ui.engine.HOST_KEY_F4 || k.key == ui.engine.HOST_KEY_F5 || k.key == ui.engine.HOST_KEY_F7 || k.key == ui.engine.HOST_KEY_F8
+    if f && !k.ctrl { return .Text }
+    if !k.ctrl || k.shift { return if k.ctrl && k.key == 122i32 { .Editor } else { .Nothing } }
+    match k.key {
+        97i32 => .Select,
+        99i32 => .Copy,
+        ui.engine.HOST_KEY_HOME => .Start,
+        ui.engine.HOST_KEY_END => .End,
+        // f, g, h and l; q, s, t, w, y and z.
+        102i32 | 103i32 | 104i32 | 108i32 => .Text,
+        113i32 | 115i32 | 116i32 | 119i32 | 121i32 | 122i32 => .Editor,
+        _ => .Nothing,
+    }
+}
+
+/// Further than the end is the end: the layout says where that is.
+priv fn bt_md_move(mut d: BtMd, by: f32) { d.offset = std.f32.max(0.0, d.offset + by) }
+
+/// The document at a point of the window, and where in it.
+priv fn bt_md_under(m: BtWinModel, x: f32, y: f32) -> Option<(u64, f32, f32)> {
+    if m.mds.is_empty() || !(m.overlay is .None) { return .None }
+    for r in bt_cards(m).panes {
+        let .Some(n) = bt_md_shown(m, r.pane) else { continue }
+        let at: LyRect = bt_inside(m, r.pane, r.rect)
+        if x >= at.x && x < at.x + m.mds[n].w && y >= at.y && y < at.y + m.mds[n].h { return .Some((n, x - at.x, y - at.y)) }
+    }
+    .None
+}
+
+/// The wheel, and the pointer while it goes over a document or holds something of it.
+priv fn bt_md_pointer(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.wins[wi].model.mds.is_empty() { return false }
+    if ev.kind == ui.engine.EV_SCROLL {
+        let .Some((n, x, y)) = bt_md_under(app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y) else { return false }
+        let down: bool = ev.b < 0i32
+        let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+        let code: Option<u64> = bt_md_code_at(app.wins[wi].model.mds[n], x, y)
+        if mods.shift && code is .Some(i) {
+            let to: f32 = bt_md_slide(app.wins[wi].model.mds[n], i) + if down { 60.0 } else { -60.0 }
+            bt_md_slide_to(mut app.wins[wi].model.mds[n], i, to)
+        } else {
+            bt_md_move(mut app.wins[wi].model.mds[n], app.wins[wi].model.mds[n].em * if down { 5.0 } else { -5.0 })
+        }
+        app.wins[wi].model.dirty = true
+        return true
+    }
+    if ev.kind != ui.engine.EV_MOVE && ev.kind != ui.engine.EV_UP { return false }
+    let x: f32 = ev.a.to_f32() / 16.0
+    let y: f32 = ev.b.to_f32() / 16.0
+    for r in bt_cards(app.wins[wi].model).panes {
+        let .Some(n) = bt_md_shown(app.wins[wi].model, r.pane) else { continue }
+        if app.wins[wi].model.mds[n].grab == .Nothing { continue }
+        app.wins[wi].pointer_x = x
+        app.wins[wi].pointer_y = y
+        let at: LyRect = bt_inside(app.wins[wi].model, r.pane, r.rect)
+        app.wins[wi].model.dirty = true
+        bt_md_dragged(mut app.wins[wi].model, n, x - at.x, y - at.y)
+        if ev.kind == ui.engine.EV_MOVE { return true }
+        let text: bool = app.wins[wi].model.mds[n].grab == .Text
+        app.wins[wi].model.mds[n].grab = .Nothing
+        if text && app.wins[wi].model.mds[n].from == app.wins[wi].model.mds[n].to {
+            if bt_md_over(app.wins[wi].model.mds[n], x - at.x, y - at.y) is .Link(url) { bt_md_open(mut app, win_id, wi, n, url, mux, now_ns) }
+        }
+        return true
+    }
+    if ev.kind == ui.engine.EV_UP { return false }
+    let here: Option<(u64, f32, f32)> = bt_md_under(app.wins[wi].model, x, y)
+    for n in 0u64..app.wins[wi].model.mds.len() {
+        let over: BtMdOver = .Nothing
+        let code: Option<u64> = .None
+        if here is .Some(p) {
+            if p.0 == n {
+                over = bt_md_over(app.wins[wi].model.mds[n], p.1, p.2)
+                code = bt_md_code_at(app.wins[wi].model.mds[n], p.1, p.2)
+            }
+        }
+        if over == app.wins[wi].model.mds[n].over && code == app.wins[wi].model.mds[n].code_over { continue }
+        app.wins[wi].model.mds[n].over = over
+        app.wins[wi].model.mds[n].code_over = code
+        app.wins[wi].model.dirty = true
+    }
+    false
+}
+
+/// The pointer at `x`, `y` of the document with something held.
+priv fn bt_md_dragged(mut m: BtWinModel, n: u64, x: f32, y: f32) {
+    match m.mds[n].grab {
+        .Nothing => {}
+        .Bar(held) => bt_md_drag_bar(mut m.mds[n], y, held),
+        .Lane(i, from, was) => {
+            if i >= m.mds[n].slots.len() { return }
+            let room: f32 = bt_md_place(m.mds[n], i).w - m.mds[n].em * 1.8
+            let more: f32 = bt_md_lane(m.mds[n], i)
+            let tall: f32 = std.f32.max(24.0, room * room / (room + more))
+            bt_md_slide_to(mut m.mds[n], i, was + (x - from) * more / std.f32.max(1.0, room - tall))
+        }
+        .Text => {
+            let .Some(faces) = m.md_faces else { return }
+            // Past an edge there is more to select.
+            if y < 0.0 { bt_md_move(mut m.mds[n], y * 0.5) } else if y > m.mds[n].h { bt_md_scroll(mut m.mds[n], m.mds[n].offset + (y - m.mds[n].h) * 0.5) }
+            if m.mds[n].clicks > 1u64 { return }
+            m.mds[n].to = bt_md_point(m.mds[n], m.advances, faces, x, std.f32.max(0.0, std.f32.min(y, m.mds[n].h - 1.0)))
+        }
+    }
+}
+
+/// The left button over a document that already has the focus. False when it is not over one.
+priv fn bt_md_pressed(mut app: BtApp, win_id: u64, wi: u64, x: f32, y: f32, now_ns: u64) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let .Some((n, px, py)) = bt_md_under(app.wins[wi].model, x, y) else { return false }
+    let .Some(faces) = app.wins[wi].model.md_faces else { return false }
+    app.wins[wi].model.dirty = true
+    match bt_md_over(app.wins[wi].model.mds[n], px, py) {
+        .Bar => {
+            let (top, tall) = bt_md_thumb(app.wins[wi].model.mds[n])
+            let held: f32 = if py >= top && py < top + tall { py - top } else { tall * 0.5 }
+            app.wins[wi].model.mds[n].grab = .Bar(held)
+            bt_md_drag_bar(mut app.wins[wi].model.mds[n], py, held)
+        }
+        .Lane(i) => app.wins[wi].model.mds[n].grab = .Lane(i, px, bt_md_slide(app.wins[wi].model.mds[n], i)),
+        .Fold(f) => {
+            let open: bool = app.wins[wi].model.mds[n].doc.folds[f].open
+            app.wins[wi].model.mds[n].doc.folds[f].open = !open
+            app.wins[wi].model.mds[n].stale = true
+        }
+        .Copy(i) => {
+            if app.wins[wi].model.mds[n].doc.items[i].kind is .Code { text, .. } {
+                bt_md_copy(mut app.wins[wi], text.clone())
+                bt_set_toast(mut app, win_id, "Copied", now_ns)
+            }
+        }
+        .Task(at) => bt_md_tick(mut app, win_id, wi, n, at, now_ns),
+        .Nothing | .Text | .Link(_) => {
+            let to: BtMdPoint = bt_md_point(app.wins[wi].model.mds[n], app.wins[wi].model.advances, faces, px, py)
+            let again: bool = now_ns.saturating_sub(app.wins[wi].model.mds[n].click_ns) < BT_MD_DOUBLE_NS && app.wins[wi].model.mds[n].from.item == to.item && app.wins[wi].model.mds[n].from.cell == to.cell
+            app.wins[wi].model.mds[n].clicks = if again { app.wins[wi].model.mds[n].clicks % 3u64 + 1u64 } else { 1u64 }
+            app.wins[wi].model.mds[n].click_ns = now_ns
+            app.wins[wi].model.mds[n].from = to
+            app.wins[wi].model.mds[n].to = to
+            app.wins[wi].model.mds[n].grab = .Text
+            // Two clicks take a word, and three all of the paragraph.
+            let clicks: u64 = app.wins[wi].model.mds[n].clicks
+            if clicks > 1u64 {
+                let text: str = bt_md_words(app.wins[wi].model.mds[n], to.item, to.cell)
+                let part: (u64, u64) = if clicks == 2u64 { bt_md_word(text, to.at) } else { (0u64, text.len()) }
+                app.wins[wi].model.mds[n].from.at = part.0
+                app.wins[wi].model.mds[n].to.at = part.1
+            }
+        }
+    }
+    true
+}
+
+/// Ticks a box, or clears it: here at once, and in the editor as a change that can be undone.
+priv fn bt_md_tick(mut app: BtApp, win_id: u64, wi: u64, n: u64, at: u64, now_ns: u64) needs { std.sys.Fs } {
+    let was: str = app.wins[wi].model.mds[n].source.clone()
+    let now: str = mdblocks.toggle_task(was, at)
+    if now == was { return }
+    let file: str = "${app.wins[wi].model.mds[n].mirror}.put"
+    let made: str = "$at 3\n${was[at..at + 3u64]}${now[at..at + 3u64]}"
+    try { std.sys.Fs.write(file, std.bytes.of_str(made))? } catch { _ => {
+        bt_set_toast(mut app, win_id, "The editor could not be told", now_ns)
+        return
+    } }
+    bt_md_put(mut app.wins[wi].model.mds[n], now)
+}
+
+/// Goes where a link says: a page, a part of the document, or a file beside it.
+priv fn bt_md_open(mut app: BtApp, win_id: u64, wi: u64, n: u64, url: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if url.starts_with("#") {
+        if app.wins[wi].model.mds[n].doc.find_anchor(url) is .Some(i) { app.wins[wi].model.mds[n].go_to = .Some(i) }
+        app.wins[wi].model.dirty = true
+        return
+    }
+    let low: str = url.ascii_lower_str()
+    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") {
+        try { ui.desktop.open_url(url)? } catch { _ => bt_set_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
+        return
+    }
+    let own: str = app.wins[wi].model.mds[n].path.clone()
+    let far: Option<(u64, str)> = bt_md_far(app, own)
+    let base: str = match far { .Some(there) => there.1.clone(), .None => own }
+    let .Some(path) = bt_md_resolve(base, url) else {
+        bt_set_toast(mut app, win_id, "Links like this are not opened: ${ch_truncate_utf8(url, 60u64)}", now_ns)
+        return
+    }
+    if far is .Some(there) {
+        app.wanted.push(BtWantedPath { win_id, session: app.browsers[there.0].session.clone(), path, line: 0u64 })
+        return
+    }
+    let said: str = bt_open_here(mut app, win_id, path, 0u64, mux, now_ns)
+    if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+}
+
+/// The right button over a document: what is selected is copied, and otherwise its menu opens.
+priv fn bt_md_clicked(mut app: BtApp, win_id: u64, wi: u64, right: bool, x: f32, y: f32, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(p) = bt_md_under(app.wins[wi].model, x, y) else { return false }
+    if !right { return true }
+    let text: str = bt_md_selected(app.wins[wi].model.mds[p.0])
+    if text.is_empty() {
+        bt_doc_do(mut app, win_id, app.wins[wi].model.mds[p.0].pane, .More, mux, now_ns)
+        return true
+    }
+    bt_md_copy(mut app.wins[wi], text)
+    app.wins[wi].model.mds[p.0].from = app.wins[wi].model.mds[p.0].to
+    app.wins[wi].model.dirty = true
+    bt_set_toast(mut app, win_id, "Copied", now_ns)
+    true
+}
+
+/// What a button or a row of the menu of a file does when that file is Markdown. False when the
+/// editor has to do it.
+priv fn bt_md_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    let .Some(n) = bt_md_of(app.wins[wi].model, pane) else { return false }
+    match act {
+        .Look => {
+            bt_md_switch(mut app, win_id, pane, !app.wins[wi].model.mds[n].on, mux)
+            true
+        }
+        .Twin => {
+            // The text here, and how it looks beside.
+            bt_md_switch(mut app, win_id, pane, false, mux)
+            false
+        }
+        .Find | .Json | .Encoding | .SaveEncoding | .Bytes | .Wrap | .Table => {
+            bt_md_switch(mut app, win_id, pane, false, mux)
+            false
+        }
+        .Start | .End => {
+            if !app.wins[wi].model.mds[n].on { return false }
+            bt_md_move(mut app.wins[wi].model.mds[n], if act == .Start { -1000000000.0 } else { 1000000000.0 })
+            app.wins[wi].model.dirty = true
+            true
+        }
+        _ => false,
+    }
+}

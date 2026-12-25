@@ -1,0 +1,581 @@
+/// The Markdown of an editor as it looks when it is published, drawn over its terminal: the heights
+/// of its pieces, what of them is seen, and what is under the pointer. As in the Rust ams-term.
+namespace amsterm
+
+/// The widest that the text gets, in ems.
+priv const BT_MD_MAX_EM: f32 = 62.0
+priv const BT_MD_PAD_EM: f32 = 1.6
+priv const BT_MD_BAR_PT: f32 = 12.0
+priv const BT_MD_COPY: ui.Size = ui.Size { w: 46.0, h: 22.0 }
+
+/// A place of the text: a byte of a cell of an item. Only tables have more than one cell.
+@derive(Copy, Eq, Show)
+priv struct BtMdPoint { item: u64, cell: u64, at: u64 }
+
+priv struct BtMdPicture { src: str, image: Option<ui.ImageId> = .None, why: str = "", w: f32 = 0.0, h: f32 = 0.0 }
+
+/// How an item was laid out. Only those near what is seen keep their text.
+priv struct BtMdSlot { h: f32 = 0.0, measured: bool = false, laid: Vec<BtMdText> = [], code: mdblocks.Inline = mdblocks.Inline {} }
+
+/// What the button that is down is moving.
+@derive(Copy, Eq, Show)
+priv enum BtMdGrab {
+    Nothing,
+    Text,
+    /// The bar at the right, held this far from its top.
+    Bar(f32),
+    /// The one under a wide piece of code: where the pointer was and how far it was moved.
+    Lane(u64, f32, f32),
+}
+
+@derive(Eq, Show)
+priv enum BtMdOver { Nothing, Text, Link(str), Task(u64), Fold(u64), Copy(u64), Lane(u64), Bar }
+
+priv struct BtMd {
+    pane: PaneId,
+    path: str,
+    /// Where the editor leaves its text.
+    mirror: str,
+    /// Whether it is drawn, or the text of the editor is seen.
+    on: bool,
+    /// Whether there is something to draw yet.
+    ready: bool = false,
+    source: str = "",
+    /// The file of the editor when it was last read, and when it was last looked at.
+    stamp: (u64, i64),
+    looked_ns: u64 = 0u64,
+    doc: mdblocks.Doc = mdblocks.Doc {},
+    slots: Vec<BtMdSlot> = [],
+    /// Where each item starts, and the end of the last one.
+    tops: Vec<f32> = [],
+    stale: bool = true,
+    widths: Vec<Vec<f32>> = [],
+    w: f32 = 0.0,
+    h: f32 = 0.0,
+    /// The width of the text and the size of its letters.
+    width: f32 = 0.0,
+    em: f32 = 0.0,
+    offset: f32 = 0.0,
+    go_to: Option<u64> = .None,
+    show_byte: Option<u64> = .None,
+    first: u64 = 0u64,
+    last: u64 = 0u64,
+    pictures: Vec<BtMdPicture> = [],
+    /// How far each wide piece of code was moved.
+    lanes: Vec<(u64, f32)> = [],
+    over: BtMdOver = .Nothing,
+    code_over: Option<u64> = .None,
+    grab: BtMdGrab = .Nothing,
+    from: BtMdPoint = BtMdPoint { item: 0u64, cell: 0u64, at: 0u64 },
+    to: BtMdPoint = BtMdPoint { item: 0u64, cell: 0u64, at: 0u64 },
+    clicks: u64 = 0u64,
+    click_ns: u64 = 0u64,
+}
+
+priv fn bt_md_of(m: BtWinModel, pane: PaneId) -> Option<u64> {
+    for i in 0u64..m.mds.len() { if m.mds[i].pane == pane { return .Some(i) } }
+    .None
+}
+
+/// The one that is drawn over `pane`.
+priv fn bt_md_shown(m: BtWinModel, pane: PaneId) -> Option<u64> {
+    let n: u64 = bt_md_of(m, pane)?
+    if m.mds[n].on && m.mds[n].ready { .Some(n) } else { .None }
+}
+
+/// The room for it in a terminal `h` tall: the bar at the bottom of the editor stays in sight.
+priv fn bt_md_height(s: ui.terminal.PaneState, h: f32) -> f32 {
+    std.f32.max(1.0, std.f32.min(h, s.metrics.pad_y + s.snap.size.rows.saturating_sub(1u64).to_f32() * s.metrics.cell_h))
+}
+
+priv fn bt_md_pad(d: BtMd) -> f32 { d.em * BT_MD_PAD_EM }
+
+/// How tall all of it is.
+priv fn bt_md_total(d: BtMd) -> f32 { if d.tops.is_empty() { 0.0 } else { d.tops[d.tops.len() - 1u64] + bt_md_pad(d) * 2.0 } }
+
+priv fn bt_md_scroll(mut d: BtMd, to: f32) { d.offset = std.f32.max(0.0, std.f32.min(to, bt_md_total(d) - d.h)) }
+
+/// Puts `source` in it. The pieces that are as they were keep their height, so nothing moves.
+priv fn bt_md_put(mut d: BtMd, source: str) {
+    let doc: mdblocks.Doc = mdblocks.parse(source)
+    let slots: Vec<BtMdSlot> = []
+    for _ in 0u64..doc.items.len() { slots.push(BtMdSlot {}) }
+    let both: u64 = std.num.min(doc.items.len(), d.doc.items.len())
+    let same: u64 = 0u64
+    while same < both && doc.items[same].kind == d.doc.items[same].kind && doc.items[same].indent == d.doc.items[same].indent {
+        slots[same].h = d.slots[same].h
+        same += 1u64
+    }
+    let tail: u64 = 0u64
+    while tail < both - same {
+        let a: u64 = doc.items.len() - 1u64 - tail
+        let b: u64 = d.doc.items.len() - 1u64 - tail
+        if doc.items[a].kind != d.doc.items[b].kind || doc.items[a].indent != d.doc.items[b].indent { break }
+        slots[a].h = d.slots[b].h
+        tail += 1u64
+    }
+    if doc.folds.len() == d.doc.folds.len() { for i in 0u64..doc.folds.len() { doc.folds[i].open = d.doc.folds[i].open } }
+    let widths: Vec<Vec<f32>> = []
+    for _ in 0u64..doc.tables.len() { widths.push([]) }
+    d.widths = move widths
+    d.slots = move slots
+    d.doc = move doc
+    d.source = source.clone()
+    d.stale = true
+    d.ready = true
+    d.from = BtMdPoint { item: 0u64, cell: 0u64, at: 0u64 }
+    d.to = d.from
+    if d.grab == .Text { d.grab = .Nothing }
+    d.over = .Nothing
+    d.code_over = .None
+    d.first = 0u64
+    d.last = 0u64
+}
+
+/// The item at `y` of the document, without its margin.
+priv fn bt_md_at(d: BtMd, y: f32) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = d.tops.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if d.tops[mid] <= y { lo = mid + 1u64 } else { hi = mid }
+    }
+    std.num.min(lo.saturating_sub(1u64), d.doc.items.len().saturating_sub(1u64))
+}
+
+priv fn bt_md_size(em: f32, level: u64) -> f32 {
+    let k: f32 = match level { 1u64 => 1.85, 2u64 => 1.5, 3u64 => 1.25, 4u64 => 1.1, 6u64 => 0.92, _ => 1.0 }
+    std.f32.floor(em * k + 0.5)
+}
+
+priv fn bt_md_guess_text(len: u64, size: f32, w: f32) -> f32 { std.f32.max(1.0, std.f32.ceil(len.to_f32() * size * 0.5 / std.f32.max(60.0, w))) * size * BT_MD_LINE }
+
+/// About how tall item `i` will be, without laying it out.
+priv fn bt_md_guess(d: BtMd, i: u64) -> f32 {
+    let em: f32 = d.em
+    let h: f32 = match d.doc.items[i].kind {
+        .Text { inline, level } => bt_md_guess_text(inline.text.len(), bt_md_size(em, level), d.width - d.doc.items[i].indent * em),
+        .Code { text, .. } => {
+            let n: u64 = 1u64
+            for c in 0u64..text.len() { if text.byte(c) == '\n' { n += 1u64 } }
+            n.to_f32() * em * 1.25 + em * 1.4
+        }
+        .Row { cells, .. } => {
+            let most: f32 = em * 1.4
+            for c in cells { most = std.f32.max(most, bt_md_guess_text(c.text.len(), em, d.width / cells.len().to_f32())) }
+            most + em * 0.8
+        }
+        .Picture { .. } => em * 12.0,
+        .Rule => 1.0,
+    }
+    h + d.doc.items[i].gap * em
+}
+
+priv fn bt_md_tops(mut d: BtMd) {
+    if !d.stale { return }
+    d.stale = false
+    d.tops.clear()
+    let y: f32 = 0.0
+    for i in 0u64..d.doc.items.len() {
+        d.tops.push(y)
+        if d.doc.is_hidden(i) { continue }
+        if d.slots[i].h == 0.0 { d.slots[i].h = bt_md_guess(d, i) }
+        y += d.slots[i].h
+    }
+    d.tops.push(y)
+}
+
+/// How big a picture is drawn: as wide as asked, or as it is, but not more than there is.
+priv fn bt_md_picture_size(w: f32, h: f32, asked: Option<u64>, room: f32) -> ui.Size {
+    let one: f32 = std.f32.max(1.0, std.f32.min(match asked { .Some(n) => n.to_f32(), .None => w }, room))
+    ui.Size { w: one, h: h * one / std.f32.max(1.0, w) }
+}
+
+priv fn bt_md_picture(d: BtMd, src: str) -> Option<u64> {
+    for i in 0u64..d.pictures.len() { if d.pictures[i].src == src { return .Some(i) } }
+    .None
+}
+
+priv fn bt_md_columns(mut d: BtMd, sh: ui.Window, mut adv: BtAdvances, faces: BtMdFaces, table: u64, width: f32) needs { ui.WindowHost } {
+    if !d.widths[table].is_empty() { return }
+    let pad: f32 = d.em * 1.5
+    let want: Vec<f32> = []
+    let least: Vec<f32> = []
+    // The titles are bold, and so wider than a text that is as long.
+    let titles: Vec<f32> = []
+    for i in 0u64..d.doc.items.len() {
+        let .Row { table: of, cells, header, .. } = d.doc.items[i].kind else { continue }
+        if of != table || !header { continue }
+        for one in cells {
+            bt_advances_of(mut adv, sh, faces, one)
+            titles.push(bt_md_text(adv, faces, one, d.em, 1000000.0).w)
+        }
+        break
+    }
+    for c in 0u64..d.doc.tables[table].longest.len() {
+        bt_advances_of(mut adv, sh, faces, d.doc.tables[table].longest[c])
+        let all: f32 = std.f32.max(if c < titles.len() { titles[c] } else { 0.0 }, bt_md_text(adv, faces, d.doc.tables[table].longest[c], d.em, 1000000.0).w) + pad + 2.0
+        let word: str = d.doc.tables[table].word[c].clone()
+        // It may be in the header, which is bold.
+        bt_advances_learn(mut adv, sh, faces.bold, word)
+        let long: f32 = 0.0
+        for l: u32 in word.chars() { long += (bt_advance(adv, faces.bold, l) ?? 0.0) * d.em / BT_ADVANCE_PT }
+        want.push(all)
+        least.push(std.f32.min(std.f32.min(long * 1.08 + pad, all), width * 0.5))
+    }
+    d.widths[table] = bt_md_share(want.view_of(), least.view_of(), width)
+}
+
+/// Lays out item `i` and says how much its height changed.
+priv fn bt_md_measure(mut d: BtMd, sh: ui.Window, mut adv: BtAdvances, faces: BtMdFaces, i: u64) -> f32 needs { ui.WindowHost } {
+    if d.slots[i].measured { return 0.0 }
+    let em: f32 = d.em
+    let w: f32 = std.f32.max(60.0, d.width - d.doc.items[i].indent * em)
+    if d.doc.items[i].kind is .Row { table, .. } { bt_md_columns(mut d, sh, mut adv, faces, table, w) }
+    let laid: Vec<BtMdText> = []
+    let code: mdblocks.Inline = mdblocks.Inline {}
+    let h: f32 = match d.doc.items[i].kind {
+        .Text { inline, level } => {
+            bt_advances_of(mut adv, sh, faces, inline)
+            laid.push(bt_md_text(adv, faces, inline, bt_md_size(em, level), w))
+            bt_md_text_h(laid[0u64]) + if level == 1u64 || level == 2u64 { em * 0.45 } else { 0.0 }
+        }
+        .Code { lang, text } => {
+            code = bt_md_code(lang, text)
+            bt_advances_of(mut adv, sh, faces, code)
+            laid.push(bt_md_text(adv, faces, code, em, 1000000.0))
+            laid[0u64].line_h = std.f32.floor(em * 1.25 + 0.5)
+            bt_md_text_h(laid[0u64]) + em * 1.4
+        }
+        .Row { table, cells, .. } => {
+            let most: f32 = em
+            for c in 0u64..std.num.min(cells.len(), d.widths[table].len()) {
+                bt_advances_of(mut adv, sh, faces, cells[c])
+                laid.push(bt_md_text(adv, faces, cells[c], em, std.f32.max(20.0, d.widths[table][c] - em * 1.5)))
+                most = std.f32.max(most, bt_md_text_h(laid[c]))
+            }
+            most + em * 0.8
+        }
+        .Picture { src, width, .. } => match bt_md_picture(d, src) {
+            .Some(n) => if d.pictures[n].image.is_some() { bt_md_picture_size(d.pictures[n].w, d.pictures[n].h, width, w).h } else { em * 2.6 },
+            .None => em * 2.6,
+        },
+        .Rule => 1.0,
+    }
+    let now: f32 = h + d.doc.items[i].gap * em
+    let change: f32 = now - d.slots[i].h
+    d.slots[i] = BtMdSlot { h: now, measured: true, laid: move laid, code: move code }
+    if std.f32.abs(change) > 0.01 { d.stale = true }
+    change
+}
+
+/// Lays out what is seen in `w` x `h` with letters of `em`. When something above changes its height
+/// the view moves with it, so that what is being read stays in its place.
+priv fn bt_md_lay(mut d: BtMd, sh: ui.Window, mut adv: BtAdvances, faces: BtMdFaces, w: f32, h: f32, em: f32) needs { ui.WindowHost } {
+    let width: f32 = std.f32.max(120.0, std.f32.min(w - em * 3.4, em * BT_MD_MAX_EM))
+    if d.width != width || d.em != em {
+        let top: u64 = if d.tops.is_empty() { 0u64 } else { bt_md_at(d, d.offset - bt_md_pad(d)) }
+        for i in 0u64..d.slots.len() { d.slots[i] = BtMdSlot { h: d.slots[i].h } }
+        for i in 0u64..d.widths.len() { d.widths[i].clear() }
+        if d.go_to.is_none() && d.offset > 0.0 { d.go_to = .Some(top) }
+        d.width = width
+        d.em = em
+        d.stale = true
+    }
+    d.w = w
+    d.h = h
+    bt_md_tops(mut d)
+    let n: u64 = d.doc.items.len()
+    if d.show_byte is .Some(byte) {
+        d.show_byte = .None
+        if n > 0u64 { d.go_to = .Some(d.doc.item_at(byte)) }
+    }
+    let pad: f32 = bt_md_pad(d)
+    let at: f32 = d.offset - pad
+    if d.go_to is .Some(i) {
+        d.go_to = .None
+        if i < n {
+            if d.doc.reveal(i) { d.stale = true }
+            bt_md_tops(mut d)
+            let _ = bt_md_measure(mut d, sh, mut adv, faces, i)
+            bt_md_tops(mut d)
+            at = d.tops[i]
+        }
+    }
+    let first: u64 = 0u64
+    let last: u64 = 0u64
+    for _ in 0u64..200u64 {
+        at = std.f32.max(0.0 - pad, std.f32.min(at, d.tops[n] + pad - h))
+        first = bt_md_at(d, at)
+        last = first
+        let again: bool = false
+        while last < n && d.tops[last] < at + h {
+            if !d.doc.is_hidden(last) {
+                let above: bool = d.tops[last] < at
+                let change: f32 = bt_md_measure(mut d, sh, mut adv, faces, last)
+                if std.f32.abs(change) > 0.01 {
+                    bt_md_tops(mut d)
+                    if above && last == first && at > 0.0 {
+                        at += change
+                        again = true
+                        break
+                    }
+                }
+            }
+            last += 1u64
+        }
+        if !again && at <= std.f32.max(0.0 - pad, d.tops[n] + pad - h) + 0.5 { break }
+    }
+    d.offset = at + pad
+    for i in d.first.saturating_sub(20u64)..std.num.min(n, d.last + 20u64) {
+        if (i + 20u64 < first || i > last + 20u64) && d.slots[i].measured { d.slots[i] = BtMdSlot { h: d.slots[i].h } }
+    }
+    d.first = first
+    d.last = last
+}
+
+/// Where item `i` is seen: its left side, the top of what it draws, its width and its end.
+@derive(Copy)
+priv struct BtMdPlace { x: f32, top: f32, w: f32, bottom: f32 }
+
+priv fn bt_md_left(d: BtMd) -> f32 { std.f32.max(d.em, (d.w - d.width) * 0.5) }
+
+priv fn bt_md_place(d: BtMd, i: u64) -> BtMdPlace {
+    let y: f32 = bt_md_pad(d) + d.tops[i] - d.offset
+    let side: f32 = d.doc.items[i].indent * d.em
+    BtMdPlace { x: bt_md_left(d) + side, top: y + d.doc.items[i].gap * d.em, w: std.f32.max(60.0, d.width - side), bottom: y + d.slots[i].h }
+}
+
+priv fn bt_md_slide(d: BtMd, i: u64) -> f32 {
+    for one in d.lanes { if one.0 == i { return one.1 } }
+    0.0
+}
+
+/// How far the code of item `i` can be moved: 0 when all of it fits.
+priv fn bt_md_lane(d: BtMd, i: u64) -> f32 {
+    if d.slots[i].laid.is_empty() || !(d.doc.items[i].kind is .Code { .. }) { return 0.0 }
+    std.f32.max(0.0, d.slots[i].laid[0u64].w - bt_md_place(d, i).w + d.em * 1.8)
+}
+
+priv fn bt_md_slide_to(mut d: BtMd, i: u64, x: f32) {
+    let to: f32 = ch_clamp_f32(x, 0.0, bt_md_lane(d, i))
+    for n in 0u64..d.lanes.len() {
+        if d.lanes[n].0 == i {
+            d.lanes[n] = (i, to)
+            return
+        }
+    }
+    d.lanes.push((i, to))
+}
+
+/// One of the texts of an item: where it is, its width, and the part of the free room that goes
+/// before each line.
+@derive(Copy)
+priv struct BtMdSpot { x: f32, y: f32, w: f32, side: f32 }
+
+priv fn bt_md_spot(d: BtMd, i: u64, cell: u64) -> BtMdSpot {
+    let p: BtMdPlace = bt_md_place(d, i)
+    match d.doc.items[i].kind {
+        .Code { .. } => BtMdSpot { x: p.x + d.em * 0.9 - bt_md_slide(d, i), y: p.top + d.em * 0.7, w: p.w, side: 0.0 },
+        .Row { table, .. } => {
+            let x: f32 = p.x + d.em * 0.75
+            for c in 0u64..cell { x += d.widths[table][c] }
+            BtMdSpot { x, y: p.top + d.em * 0.4, w: d.widths[table][cell] - d.em * 1.5, side: match d.doc.tables[table].aligns[cell] { .Center => 0.5, .Right => 1.0, .Left => 0.0 } }
+        }
+        _ => BtMdSpot { x: p.x, y: p.top, w: p.w, side: if d.doc.items[i].centred { 0.5 } else { 0.0 } },
+    }
+}
+
+/// The text of a cell of an item, as it is drawn.
+priv fn bt_md_words(d: BtMd, i: u64, cell: u64) -> str {
+    match d.doc.items[i].kind {
+        .Text { inline, .. } => inline.text.clone(),
+        .Code { text, .. } => text.replace("\t", "    "),
+        .Row { cells, .. } => if cell < cells.len() { cells[cell].text.clone() } else { "" },
+        _ => "",
+    }
+}
+
+priv fn bt_md_before(a: BtMdPoint, b: BtMdPoint) -> bool {
+    a.item < b.item || (a.item == b.item && (a.cell < b.cell || (a.cell == b.cell && a.at < b.at)))
+}
+
+/// What is selected, from its start to its end.
+priv fn bt_md_picked(d: BtMd) -> (BtMdPoint, BtMdPoint) { if bt_md_before(d.to, d.from) { (d.to, d.from) } else { (d.from, d.to) } }
+
+/// The bytes selected of a cell with `len`.
+priv fn bt_md_picked_in(d: BtMd, i: u64, cell: u64, len: u64) -> Option<(u64, u64)> {
+    let (a, b) = bt_md_picked(d)
+    if a == b { return .None }
+    let start: BtMdPoint = BtMdPoint { item: i, cell, at: 0u64 }
+    let end: BtMdPoint = BtMdPoint { item: i, cell, at: len }
+    if !bt_md_before(start, b) || bt_md_before(end, a) { return .None }
+    let from: u64 = if bt_md_before(start, a) { a.at } else { 0u64 }
+    let to: u64 = if bt_md_before(b, end) { b.at } else { len }
+    if to > from { .Some((from, to)) } else { .None }
+}
+
+/// The selected text: a line for each piece, with tabs between the cells.
+priv fn bt_md_selected(d: BtMd) -> str {
+    let (a, b) = bt_md_picked(d)
+    let out: str = ""
+    if a == b || b.item >= d.doc.items.len() { return out }
+    let begun: bool = false
+    for i in a.item..b.item + 1u64 {
+        if d.doc.is_hidden(i) { continue }
+        let cells: u64 = match d.doc.items[i].kind { .Row { cells, .. } => cells.len(), .Text { .. } | .Code { .. } => 1u64, _ => 0u64 }
+        let one: str = ""
+        let some: bool = false
+        for c in 0u64..cells {
+            let text: str = bt_md_words(d, i, c)
+            if bt_md_picked_in(d, i, c, text.len()) is .Some(part) {
+                if some { one.push("\t") }
+                one.push(text[part.0..part.1])
+                some = true
+            }
+        }
+        if !some { continue }
+        if begun { out.push("\n") }
+        out.push(one)
+        begun = true
+    }
+    out
+}
+
+priv fn bt_md_select_all(mut d: BtMd) {
+    if d.doc.items.is_empty() { return }
+    let last: u64 = d.doc.items.len() - 1u64
+    let cell: u64 = match d.doc.items[last].kind { .Row { cells, .. } => cells.len().saturating_sub(1u64), _ => 0u64 }
+    d.from = BtMdPoint { item: 0u64, cell: 0u64, at: 0u64 }
+    d.to = BtMdPoint { item: last, cell, at: bt_md_words(d, last, cell).len() }
+}
+
+/// The item seen at `y`; none when it is under the last one.
+priv fn bt_md_item(d: BtMd, y: f32) -> Option<u64> {
+    let i: u64 = d.first
+    while i < d.last {
+        if !d.doc.is_hidden(i) && y < bt_md_place(d, i).bottom { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// The cell of the table row `i` at `x`.
+priv fn bt_md_cell(d: BtMd, i: u64, x: f32) -> u64 {
+    let .Row { table, .. } = d.doc.items[i].kind else { return 0u64 }
+    let right: f32 = bt_md_place(d, i).x
+    let n: u64 = d.slots[i].laid.len()
+    for c in 0u64..n {
+        right += d.widths[table][c]
+        if x < right { return c }
+    }
+    n.saturating_sub(1u64)
+}
+
+/// The letter nearest to a point.
+priv fn bt_md_point(d: BtMd, adv: BtAdvances, faces: BtMdFaces, x: f32, y: f32) -> BtMdPoint {
+    let .Some(i) = bt_md_item(d, y) else {
+        if d.last <= d.first { return BtMdPoint { item: 0u64, cell: 0u64, at: 0u64 } }
+        let end: u64 = d.last - 1u64
+        let cell: u64 = d.slots[end].laid.len().saturating_sub(1u64)
+        return BtMdPoint { item: end, cell, at: bt_md_words(d, end, cell).len() }
+    }
+    let cell: u64 = bt_md_cell(d, i, x)
+    if cell >= d.slots[i].laid.len() { return BtMdPoint { item: i, cell: 0u64, at: 0u64 } }
+    let s: BtMdSpot = bt_md_spot(d, i, cell)
+    let at: u64 = match d.doc.items[i].kind {
+        .Text { inline, .. } => bt_md_near(adv, faces, d.slots[i].laid[cell], inline, x - s.x, y - s.y, s.side, s.w),
+        .Code { .. } => bt_md_near(adv, faces, d.slots[i].laid[cell], d.slots[i].code, x - s.x, y - s.y, s.side, s.w),
+        .Row { cells, .. } => bt_md_near(adv, faces, d.slots[i].laid[cell], cells[cell], x - s.x, y - s.y, s.side, s.w),
+        _ => 0u64,
+    }
+    BtMdPoint { item: i, cell, at }
+}
+
+/// The piece of code under the pointer, which shows its button.
+priv fn bt_md_code_at(d: BtMd, x: f32, y: f32) -> Option<u64> {
+    let i: u64 = bt_md_item(d, y)?
+    if !(d.doc.items[i].kind is .Code { .. }) { return .None }
+    let p: BtMdPlace = bt_md_place(d, i)
+    if x >= p.x && x < p.x + p.w && y >= p.top { .Some(i) } else { .None }
+}
+
+/// The corner of the button that copies the code of item `i`. It stays in sight.
+priv fn bt_md_copy_at(d: BtMd, i: u64) -> (f32, f32) {
+    let p: BtMdPlace = bt_md_place(d, i)
+    (p.x + p.w - 52.0, std.f32.max(p.top + 6.0, std.f32.min(6.0, p.bottom - BT_MD_COPY.h - 6.0)))
+}
+
+priv fn bt_md_near_box(x: f32, y: f32, left: f32, top: f32, w: f32, h: f32) -> bool { x >= left && x < left + w && y >= top && y < top + h }
+
+/// What there is at a point of the view.
+priv fn bt_md_over(d: BtMd, x: f32, y: f32) -> BtMdOver {
+    if x < 0.0 || y < 0.0 || x >= d.w || y >= d.h { return .Nothing }
+    if x >= d.w - BT_MD_BAR_PT && bt_md_total(d) > d.h { return .Bar }
+    let .Some(i) = bt_md_item(d, y) else { return .Nothing }
+    let em: f32 = d.em
+    let p: BtMdPlace = bt_md_place(d, i)
+    let line: f32 = if d.slots[i].laid.is_empty() { em * 1.4 } else { d.slots[i].laid[0u64].line_h }
+    if d.doc.items[i].marker is .Task { at, .. } {
+        let half: f32 = em * 0.475 + 3.0
+        if bt_md_near_box(x, y, p.x - em * 0.75 - half, p.top + line * 0.5 - half, half * 2.0, half * 2.0) { return .Task(at) }
+    }
+    if y < p.top { return .Nothing }
+    match d.doc.items[i].kind {
+        .Text { inline, .. } => {
+            if d.slots[i].laid.is_empty() { return .Nothing }
+            if d.doc.items[i].opens is .Some(f) { if x >= p.x - em * 1.5 && x < p.x + d.slots[i].laid[0u64].w { return .Fold(f) } }
+            let s: BtMdSpot = bt_md_spot(d, i, 0u64)
+            let link: u64 = bt_md_link(d.slots[i].laid[0u64], x - s.x, y - s.y, s.side, s.w)
+            if link > 0u64 && !inline.links[link - 1u64].is_empty() { .Link(inline.links[link - 1u64].clone()) } else { .Text }
+        }
+        .Row { cells, .. } => {
+            let c: u64 = bt_md_cell(d, i, x)
+            if c >= d.slots[i].laid.len() { return .Nothing }
+            let s: BtMdSpot = bt_md_spot(d, i, c)
+            let link: u64 = bt_md_link(d.slots[i].laid[c], x - s.x, y - s.y, s.side, s.w)
+            if link > 0u64 && !cells[c].links[link - 1u64].is_empty() { .Link(cells[c].links[link - 1u64].clone()) } else { .Text }
+        }
+        .Code { .. } => {
+            let (left, top) = bt_md_copy_at(d, i)
+            if bt_md_near_box(x, y, left, top, BT_MD_COPY.w, BT_MD_COPY.h) { return .Copy(i) }
+            if bt_md_lane(d, i) > 0.0 && y >= p.bottom - em * 0.7 && x >= p.x && x < p.x + p.w { .Lane(i) } else { .Text }
+        }
+        .Picture { link, src, width, .. } => {
+            let w: f32 = std.f32.min(p.w, em * 32.0)
+            if bt_md_picture(d, src) is .Some(n) { if d.pictures[n].image.is_some() { w = bt_md_picture_size(d.pictures[n].w, d.pictures[n].h, width, p.w).w } }
+            let left: f32 = if d.doc.items[i].centred { p.x + (p.w - w) * 0.5 } else { p.x }
+            if !link.is_empty() && x >= left && x < left + w { .Link(link.clone()) } else { .Nothing }
+        }
+        .Rule => .Nothing,
+    }
+}
+
+/// The top and the height of the piece of the bar at the right.
+priv fn bt_md_thumb(d: BtMd) -> (f32, f32) {
+    let total: f32 = std.f32.max(1.0, bt_md_total(d))
+    let tall: f32 = std.f32.max(28.0, d.h * d.h / total)
+    ((d.h - tall) * d.offset / std.f32.max(1.0, total - d.h), tall)
+}
+
+/// With that piece held `held` from its top and the pointer at `y`.
+priv fn bt_md_drag_bar(mut d: BtMd, y: f32, held: f32) {
+    let tall: f32 = bt_md_thumb(d).1
+    bt_md_scroll(mut d, (y - held) / std.f32.max(1.0, d.h - tall) * (bt_md_total(d) - d.h))
+}
+
+/// The word around the byte `at`.
+priv fn bt_md_word(text: str, at: u64) -> (u64, u64) {
+    let from: u64 = 0u64
+    let i: u64 = 0u64
+    for c: u32 in text.chars() {
+        let len: u64 = if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+        let part: bool = c >= 0x80u32 || c == 95u32 || (c >= 48u32 && c < 58u32) || (c >= 65u32 && c < 91u32) || (c >= 97u32 && c < 123u32)
+        if !part {
+            if i >= at { return (from, i) }
+            from = i + len
+        }
+        i += len
+    }
+    (from, i)
+}

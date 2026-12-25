@@ -49,7 +49,7 @@ try {
     Keys '{F8}'; Start-Sleep 1
 
     # The commands of the shell lose the part that is selected.
-    Keys "cd \{ENTER}"; Keys 'cls{ENTER}'; Start-Sleep 1
+    Start-Sleep 1; Keys 'cd \{ENTER}'; Start-Sleep 1; Keys 'cls{ENTER}'; Start-Sleep 1
     Keys 'echo keep gone > $env:USERPROFILE\er.txt'
     $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     [void][Win]::SetCursorPos($r.L + [int](447 * $k), $r.T + [int](59 * $k)); Start-Sleep -Milliseconds 700

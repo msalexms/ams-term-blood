@@ -61,10 +61,20 @@ function Click([int]$x, [int]$y, [string]$button = 'left', [switch]$Shift) {
     if ($Shift) { Start-Sleep -Milliseconds 60; [Win]::keybd_event(0x10, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 500
 }
-# Turns the wheel over a place, a step upwards or downwards.
 # In points of the window, whatever the scale of the screen.
 function Press([int]$x, [int]$y) { $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; Click ([int]($x * $k)) ([int]($y * $k)) }
+# Two quick clicks, and only the pointer.
+function Double([int]$x, [int]$y) {
+    Click $x $y; Start-Sleep -Milliseconds 300
+    foreach ($i in 1..2) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+    Start-Sleep -Milliseconds 400
+}
+function Hover([int]$x, [int]$y) {
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+    foreach ($i in 1, 0) { [void][Win]::SetCursorPos($r.L + $x + $i, $r.T + $y); Start-Sleep -Milliseconds 300 }
+}
 
+# Turns the wheel over a place, a step upwards or downwards.
 function Wheel([int]$x, [int]$y, [int]$steps, [switch]$Ctrl) {
     Focus
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)

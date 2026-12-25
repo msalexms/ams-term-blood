@@ -1,0 +1,298 @@
+/// Where each word of a Markdown document goes: the text of its paragraphs, headings, cells and
+/// code in lines, with the width of every letter known beforehand.
+namespace amsterm
+
+/// Besides those of `mdblocks`: a block of code, whose kind of word is in the bits from
+/// `BT_MD_KIND`.
+priv const BT_MD_BLOCK: u32 = 4096u32
+priv const BT_MD_KIND: u32 = 65536u32
+priv const BT_MD_MONO: u32 = 4096u32 | mdblocks.CODE | mdblocks.MATH
+
+/// The letters are measured at this size, and the rest is in proportion.
+priv const BT_ADVANCE_PT: f32 = 64.0
+priv const BT_ADVANCE_ROWS: u64 = 256u64
+priv const BT_MD_LINE: f32 = 1.42
+priv const BT_MD_SMALL: f32 = 0.75
+priv const BT_MD_CODE: f32 = 0.92
+
+/// How wide the letters of each typeface are.
+priv struct BtAdvances { faces: Vec<BtFaceWidths> = [] }
+
+priv struct BtFaceWidths { face: u8, rows: Vec<Vec<(u32, f32)>> }
+
+/// The typefaces of a document. Without italics, the upright ones.
+@derive(Copy)
+priv struct BtMdFaces { plain: u8, bold: u8, italic: u8, bold_italic: u8 }
+
+/// `Inline.text[from..to]`, from `x`.
+@derive(Copy)
+priv struct BtMdRun { from: u64, to: u64, x: f32, w: f32, style: u32, link: u64 }
+
+priv struct BtMdLine { runs: Vec<BtMdRun>, w: f32 }
+
+/// A paragraph, a heading or a cell in lines, all as tall.
+priv struct BtMdText { lines: Vec<BtMdLine>, size: f32, w: f32, line_h: f32 }
+
+priv fn bt_md_line_h(size: f32) -> f32 { std.f32.floor(size * BT_MD_LINE + 0.5) }
+
+priv fn bt_md_text_h(t: BtMdText) -> f32 { t.line_h * t.lines.len().to_f32() }
+
+priv fn bt_md_face(f: BtMdFaces, style: u32) -> u8 {
+    if (style & BT_MD_MONO) != 0u32 { return ui.FACE_MONO }
+    let bold: bool = (style & mdblocks.BOLD) != 0u32
+    if (style & mdblocks.ITALIC) != 0u32 { if bold { f.bold_italic } else { f.italic } } else if bold { f.bold } else { f.plain }
+}
+
+priv fn bt_md_run_size(style: u32, size: f32) -> f32 {
+    if (style & (mdblocks.SUP | mdblocks.SUB)) != 0u32 { size * BT_MD_SMALL } else if (style & BT_MD_MONO) != 0u32 { size * BT_MD_CODE } else { size }
+}
+
+priv fn bt_advance(a: BtAdvances, face: u8, c: u32) -> Option<f32> {
+    for f in a.faces {
+        if f.face != face { continue }
+        for one in f.rows[c.to_u64() % BT_ADVANCE_ROWS] { if one.0 == c { return .Some(one.1) } }
+    }
+    .None
+}
+
+priv fn bt_advance_put(mut a: BtAdvances, face: u8, c: u32, w: f32) {
+    let at: u64 = a.faces.len()
+    for i in 0u64..a.faces.len() { if a.faces[i].face == face { at = i } }
+    if at == a.faces.len() {
+        let rows: Vec<Vec<(u32, f32)>> = []
+        for _ in 0u64..BT_ADVANCE_ROWS { rows.push([]) }
+        a.faces.push(BtFaceWidths { face, rows: move rows })
+    }
+    a.faces[at].rows[c.to_u64() % BT_ADVANCE_ROWS].push((c, w))
+}
+
+/// Learns the letters of `text` that it doesn't have yet. Each is measured between two others: a
+/// space has no width by itself.
+priv fn bt_advances_learn(mut a: BtAdvances, sh: ui.Window, face: u8, text: str) needs { ui.WindowHost } {
+    for c: u32 in text.chars() {
+        if c < 32u32 || bt_advance(a, face, c).is_some() { continue }
+        let whole: f32 = sh.measure_text("n${std.text.from_scalar(c)}n", BT_ADVANCE_PT, face, "")
+        bt_advance_put(mut a, face, c, std.f32.max(0.0, whole - sh.measure_text("nn", BT_ADVANCE_PT, face, "")))
+    }
+}
+
+priv fn bt_advances_of(mut a: BtAdvances, sh: ui.Window, faces: BtMdFaces, i: mdblocks.Inline) needs { ui.WindowHost } {
+    let from: u64 = 0u64
+    for r in i.runs {
+        bt_advances_learn(mut a, sh, bt_md_face(faces, r.style), i.text[from..r.end].clone())
+        from = r.end
+    }
+}
+
+/// Between these a line can be cut anywhere.
+priv fn bt_is_wide_letter(c: u32) -> bool { (c >= 0x2E80u32 && c < 0xD7A4u32) || (c >= 0xF900u32 && c < 0xFB00u32) || (c >= 0xFF00u32 && c < 0xFFE0u32) || (c >= 0x20000u32 && c < 0x32000u32) }
+
+/// How wide `i.text[from..to]` is. `first` is a run that starts at `from` or before.
+priv fn bt_md_width(a: BtAdvances, faces: BtMdFaces, i: mdblocks.Inline, size: f32, first: u64, from: u64, to: u64) -> f32 {
+    let out: f32 = 0.0
+    let start: u64 = if first == 0u64 { 0u64 } else { i.runs[first - 1u64].end }
+    for n in first..i.runs.len() {
+        let r: mdblocks.Run = i.runs[n]
+        if start >= to { break }
+        let x: u64 = std.num.max(from, start)
+        let y: u64 = std.num.min(to, r.end)
+        start = r.end
+        if x >= y { continue }
+        let face: u8 = bt_md_face(faces, r.style)
+        let k: f32 = bt_md_run_size(r.style, size) / BT_ADVANCE_PT
+        for c: u32 in i.text[x..y].chars() { out += (bt_advance(a, face, c) ?? 0.0) * k }
+    }
+    out
+}
+
+/// `i.text[from..to]` as a line. The spaces at its end don't count.
+priv fn bt_md_line(a: BtAdvances, faces: BtMdFaces, i: mdblocks.Inline, size: f32, first: u64, from: u64, to: u64) -> BtMdLine {
+    let end: u64 = to
+    while end > from && i.text.byte(end - 1u64) == ' ' { end -= 1u64 }
+    let runs: Vec<BtMdRun> = []
+    let x: f32 = 0.0
+    let start: u64 = if first == 0u64 { 0u64 } else { i.runs[first - 1u64].end }
+    for n in first..i.runs.len() {
+        let r: mdblocks.Run = i.runs[n]
+        if start >= end { break }
+        let p: u64 = std.num.max(from, start)
+        let q: u64 = std.num.min(end, r.end)
+        start = r.end
+        if p >= q { continue }
+        let w: f32 = bt_md_width(a, faces, i, size, n, p, q)
+        runs.push(BtMdRun { from: p, to: q, x, w, style: r.style, link: r.link })
+        x += w
+    }
+    BtMdLine { runs: move runs, w: x }
+}
+
+/// `i` in lines of at most `width`, cut between words, or inside one that doesn't fit by itself.
+priv fn bt_md_text(a: BtAdvances, faces: BtMdFaces, i: mdblocks.Inline, size: f32, width: f32) -> BtMdText {
+    let lines: Vec<BtMdLine> = []
+    let from: u64 = 0u64
+    let next_word: u64 = 0u64
+    let x: f32 = 0.0
+    let at: u64 = 0u64
+    let run: u64 = 0u64
+    // The run where the line starts.
+    let first: u64 = 0u64
+    for c: u32 in i.text.chars() {
+        let len: u64 = if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+        while run + 1u64 < i.runs.len() && i.runs[run].end <= at { run += 1u64 }
+        if c == 10u32 {
+            lines.push(bt_md_line(a, faces, i, size, first, from, at))
+            at += 1u64
+            from = at
+            first = run
+            next_word = at
+            x = 0.0
+            continue
+        }
+        let style: u32 = i.runs[run].style
+        let w: f32 = (bt_advance(a, bt_md_face(faces, style), c) ?? 0.0) * bt_md_run_size(style, size) / BT_ADVANCE_PT
+        if c == 32u32 {
+            x += w
+            at += 1u64
+            next_word = at
+            continue
+        }
+        if bt_is_wide_letter(c) { next_word = at }
+        if x + w > width && at > from {
+            let cut: u64 = if next_word > from { next_word } else { at }
+            lines.push(bt_md_line(a, faces, i, size, first, from, cut))
+            from = cut
+            while first + 1u64 < i.runs.len() && i.runs[first].end <= from { first += 1u64 }
+            next_word = cut
+            x = bt_md_width(a, faces, i, size, first, from, at)
+        }
+        x += w
+        at += len
+        if bt_is_wide_letter(c) { next_word = at }
+    }
+    lines.push(bt_md_line(a, faces, i, size, first, from, i.text.len()))
+    let w: f32 = 0.0
+    for one in lines { w = std.f32.max(w, one.w) }
+    BtMdText { lines: move lines, size, w, line_h: bt_md_line_h(size) }
+}
+
+/// The byte of the text that is nearest to a point of it. `side` is the part of the free room that
+/// goes before each line, of `width`.
+priv fn bt_md_near(a: BtAdvances, faces: BtMdFaces, t: BtMdText, i: mdblocks.Inline, x: f32, y: f32, side: f32, width: f32) -> u64 {
+    if t.lines.is_empty() || y < 0.0 { return 0u64 }
+    let n: u64 = (y / t.line_h).to_u64()
+    if n >= t.lines.len() { return i.text.len() }
+    let px: f32 = x - (width - t.lines[n].w) * side
+    let out: u64 = 0u64
+    for r in t.lines[n].runs {
+        if px < r.x { return if out == 0u64 { r.from } else { out } }
+        out = r.to
+        if px > r.x + r.w { continue }
+        let face: u8 = bt_md_face(faces, r.style)
+        let k: f32 = bt_md_run_size(r.style, t.size) / BT_ADVANCE_PT
+        let left: f32 = r.x
+        let at: u64 = r.from
+        for c: u32 in i.text[r.from..r.to].chars() {
+            let w: f32 = (bt_advance(a, face, c) ?? 0.0) * k
+            if px < left + w * 0.5 { return at }
+            left += w
+            at += if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+        }
+    }
+    out
+}
+
+/// The link under a point of the text, and 0 without one.
+priv fn bt_md_link(t: BtMdText, x: f32, y: f32, side: f32, width: f32) -> u64 {
+    if y < 0.0 { return 0u64 }
+    let n: u64 = (y / t.line_h).to_u64()
+    if n >= t.lines.len() { return 0u64 }
+    let px: f32 = x - (width - t.lines[n].w) * side
+    for r in t.lines[n].runs { if px >= r.x && px < r.x + r.w { return r.link } }
+    0u64
+}
+
+/// Shares `total` among columns: all they want if it fits, and otherwise what each needs for its
+/// longest word and the rest in proportion.
+priv fn bt_md_share(want: [f32], least: [f32], total: f32) -> Vec<f32> {
+    let all: f32 = 0.0
+    let floor: f32 = 0.0
+    for w in want { all += w }
+    for l in least { floor += l }
+    let out: Vec<f32> = []
+    for i in 0u64..want.len {
+        out.push(if all <= total { want[i] } else if floor >= total { least[i] * total / floor } else { least[i] + (want[i] - least[i]) * (total - floor) / (all - floor) })
+    }
+    out
+}
+
+/// The path of `target`, written in the document `doc`, or nothing when it isn't a file beside it.
+priv fn bt_md_resolve(doc: str, target: str) -> Option<str> {
+    let end: u64 = target.len()
+    for i in 0u64..target.len() {
+        if target.byte(i) == '#' || target.byte(i) == '?' {
+            end = i
+            break
+        }
+    }
+    let bare: str = mdblocks.percent_decode(target[0u64..end].clone()).replace("\\", "/")
+    if bare.is_empty() || bare.contains(":") || bare.starts_with("//") { return .None }
+    let windows: bool = doc.contains("\\") || (doc.len() > 1u64 && doc.byte(1u64) == ':')
+    let parts: Vec<str> = []
+    if bare.starts_with("/") && !windows { parts.push("") } else {
+        for one in doc.replace("\\", "/").split("/") { parts.push(one.clone()) }
+        let _ = parts.try_remove(parts.len() - 1u64)
+        if parts.is_empty() { parts.push("") }
+    }
+    for one in bare.split("/") {
+        if one.is_empty() || one == "." { continue }
+        // Going up stops at the drive or the root.
+        if one != ".." { parts.push(one.clone()) } else if parts.len() > 1u64 { let _ = parts.try_remove(parts.len() - 1u64) }
+    }
+    .Some(std.text.join(parts, if windows { "\\" } else { "/" }))
+}
+
+priv fn bt_is_markdown(path: str) -> bool {
+    let low: str = path.ascii_lower_str()
+    low.ends_with(".md") || low.ends_with(".markdown") || low.ends_with(".mdown") || low.ends_with(".mkd") || low.ends_with(".mdx")
+}
+
+/// The language of a piece of code, by what follows its fence.
+priv fn bt_md_lang(name: str, text: str) -> highlight.Lang {
+    let low: str = name.ascii_lower_str()
+    let id: str = match low {
+        "" | "text" | "txt" | "plain" | "output" | "mermaid" => return highlight.Lang.Plain,
+        "console" | "shell-session" | "terminal" | "shell" | "bash" | "zsh" => "sh",
+        "rust" => "rs", "python" => "py", "javascript" => "js", "typescript" => "ts", "markdown" => "md", "ruby" => "rb", "csharp" | "c#" => "cs", "c++" => "cpp", "golang" => "go", "kotlin" => "kt", "powershell" | "pwsh" => "ps1",
+        _ => low,
+    }
+    highlight.detect(if id == "dockerfile" { "Dockerfile" } else if id == "makefile" || id == "make" { "Makefile" } else if id == "nginx" { "nginx.conf" } else { "x.$id" }, text)
+}
+
+/// A block of code as text with a run for each kind of word.
+priv fn bt_md_code(name: str, source: str) -> mdblocks.Inline {
+    let text: str = source.replace("\t", "    ")
+    let lang: highlight.Lang = bt_md_lang(name, text)
+    let runs: Vec<mdblocks.Run> = []
+    let state: highlight.State = highlight.State.start()
+    let at: u64 = 0u64
+    for one in text.split("\n") {
+        if at > 0u64 { runs.push(mdblocks.Run { end: at, style: BT_MD_BLOCK, link: 0u64 }) }
+        if lang == .Plain || one.len() > BT_MD_LONG_LINE {
+            runs.push(mdblocks.Run { end: at + one.len(), style: BT_MD_BLOCK, link: 0u64 })
+        } else {
+            let (spans, next) = highlight.line(lang, one, state)
+            state = next
+            for s in spans { runs.push(mdblocks.Run { end: at + s.end, style: BT_MD_BLOCK | BT_MD_KIND * bt_md_kind_ink(s.kind), link: 0u64 }) }
+        }
+        at += one.len() + 1u64
+    }
+    mdblocks.Inline { text, runs: move runs }
+}
+
+/// A longer line has no colours.
+priv const BT_MD_LONG_LINE: u64 = 20000u64
+
+/// Which of the 16 colours of the terminal, plus one; 0 is that of the text.
+priv fn bt_md_kind_ink(k: highlight.Kind) -> u32 {
+    match k { .Text | .Punct => 0u32, .Comment => 9u32, .String | .Ok => 3u32, .Number | .Heading | .Warn => 4u32, .Keyword => 6u32, .Func | .Key => 5u32, .Type => 7u32, .Error => 2u32 }
+}

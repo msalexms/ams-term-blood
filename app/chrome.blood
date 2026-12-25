@@ -374,6 +374,10 @@ priv struct BtWinModel {
     panes: Vec<BtPaneEntry>,
     /// The pictures drawn over some of them.
     pictures: Vec<BtPicture> = [],
+    /// The Markdown drawn over others, with how wide its letters are.
+    mds: Vec<BtMd> = [],
+    advances: BtAdvances = BtAdvances {},
+    md_faces: Option<BtMdFaces> = .None,
     cfg: BtConfig,
     theme: ui.terminal.Theme,
     is_dark: bool,

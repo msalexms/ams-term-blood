@@ -3,7 +3,7 @@
 namespace amsterm
 
 @derive(Copy, Eq, Show)
-priv enum BtEditorChange { Numbers, Highlight, Map, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults }
+priv enum BtEditorChange { Numbers, Highlight, Map, Markdown, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults }
 
 /// What the page shows: the rules, and which of them.
 priv struct BtEditorPage {
@@ -11,6 +11,7 @@ priv struct BtEditorPage {
     numbers: bool = true,
     highlight: bool = true,
     map: bool = true,
+    markdown: bool = true,
     at: u64 = 0u64,
     /// Why the last change was not kept.
     problem: str = "",
@@ -49,6 +50,7 @@ priv fn bt_editor_changed(text: str, ext: str, change: BtEditorChange) -> Option
             .Numbers => .Some(("editor_line_numbers", !now.editor_line_numbers)),
             .Highlight => .Some(("editor_highlight_current_line", !now.editor_highlight_current_line)),
             .Map => .Some(("editor_show_minimap", !now.editor_show_minimap)),
+            .Markdown => .Some(("editor_markdown_preview", !now.editor_markdown_preview)),
             _ => .None,
         }
         if switch is .Some(one) { return .Some(toml.set_value_with(text, one.0, "${one.1}", .V1_0)?) }
@@ -78,6 +80,8 @@ priv fn bt_settings_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
         ch_settings_toggle(mut v, "highlight", pal, "Highlight the Current Line", "", m.editor.highlight, BtMsg.EditorSet(.Highlight))
         ch_hairline_h(mut v, "a2", pal, 0.06)
         ch_settings_toggle(mut v, "map", pal, "Map of the File", "Errors and bookmarks at the right side", m.editor.map, BtMsg.EditorSet(.Map))
+        ch_hairline_h(mut v, "a3", pal, 0.06)
+        ch_settings_toggle(mut v, "markdown", pal, "Open Markdown Rendered", "Show .md files as they look instead of their text. Ctrl+Shift+V switches.", m.editor.markdown, BtMsg.EditorSet(.Markdown))
     }
     if m.editor.at < m.editor.rules.len() {
         let name: str = bt_rule_name(m.editor.rules[m.editor.at].ext)

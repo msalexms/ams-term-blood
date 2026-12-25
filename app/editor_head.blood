@@ -6,6 +6,7 @@ priv const BT_DOC_H_PT: f32 = 26.0
 priv const BT_DOC_NAME_MAX: u64 = 30u64
 priv const BT_DOC_LETTER_PT: f32 = 6.7
 priv const BT_DOC_EXTRA_PT: f32 = 58.0
+priv const BT_LOOK_PT: f32 = 60.0
 
 /// The options of ams-term-edit for a file in two editors: the first leaves its text where the
 /// second, that only shows it, asks for it.
@@ -36,6 +37,8 @@ priv enum BtFileDo {
     Encoding,
     SaveEncoding,
     Bytes,
+    /// The Markdown as it looks, or its text.
+    Look,
     /// To the other editor, or to one beside.
     Side,
     Twin,
@@ -178,10 +181,13 @@ priv fn bt_docs_first(m: BtWinModel, docs: [BtDoc], at: u64, room: f32) -> u64 {
 /// The first one when the last is at the end of the room: past it there is nothing to see.
 priv fn bt_last_first(docs: [BtDoc], room: f32) -> u64 { bt_first_doc(docs, docs.len() - 1u64, room) }
 
+/// Whether there is room for the button of a Markdown file; its menu says the same.
+priv fn bt_has_look(d: BtDoc, w: f32) -> bool { w >= 260.0 && bt_is_markdown(d.path) }
+
 /// The room for the tabs in a header of width `w`.
 priv fn bt_docs_room(docs: [BtDoc], here: BtDoc, w: f32, several: bool) -> f32 {
     let step: f32 = BT_DOC_H_PT + 2.0
-    w - 24.0 - step * (if bt_is_picture(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 })
+    w - 24.0 - step * (if bt_is_picture(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 }) - (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
 }
 
 /// The rows of the list of files.
@@ -201,6 +207,8 @@ priv struct BtDocPlace {
     server: bool,
     /// The editors move together by time.
     synced: bool = false,
+    /// Its Markdown is drawn.
+    looks: bool = false,
 }
 
 /// The menu of a tab.
@@ -226,6 +234,10 @@ priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
     let low: str = d.path.ascii_lower_str()
     let out: Vec<BtMenuRow> = []
     if !bt_is_picture(d.path) {
+        if bt_is_markdown(d.path) {
+            out.push(BtMenuRow { keys: "Ctrl+Shift+V", ticked: at.looks, ..bt_menu_row("Show Markdown rendered", .File(one, .Look)) })
+            if !d.view { out.push(bt_menu_row("Rendered view to the side", .File(one, .Twin))) }
+        }
         if d.dirty { out.push(BtMenuRow { keys: "Ctrl+S", ..bt_menu_row("Save", .File(one, .Save)) }) }
         if !d.view { out.push(BtMenuRow { keys: "Ctrl+T", ticked: d.live, ..bt_menu_row("Follow live changes", .File(one, .Live)) }) }
         if low.ends_with(".json") && !d.view { out.push(BtMenuRow { keys: "F5", ..bt_menu_row("Format JSON", .File(one, .Json)) }) }
@@ -241,7 +253,7 @@ priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
     }
     if at.beside { out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("Full width", .File(one, .Whole)) }) }
     if at.other || at.files > 1u64 { out.push(BtMenuRow { keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) }) }
-    if !d.view && !bt_is_picture(d.path) { out.push(bt_menu_row("Show in both editors", .File(one, .Twin))) }
+    if !d.view && !bt_is_picture(d.path) && !bt_is_markdown(d.path) { out.push(bt_menu_row("Show in both editors", .File(one, .Twin))) }
     if !bt_is_picture(d.path) { out.push(BtMenuRow { ticked: at.synced, ..bt_menu_row("Sync editors by time", .File(one, .Sync)) }) }
     out
 }
@@ -272,6 +284,10 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
             if docs.len() > 1u64 { bt_draw_head_pill("count", "${docs.len()} \u{2304}", "All the open files", pal.fg, 36.0, .File(pane, .List), pal, mut v) }
             if here.dirty { bt_draw_head_pill("save", "Save", "Save \u{b7} Ctrl+S", pal.accent, 48.0, .File(pane, .Save), pal, mut v) }
             if here.live { bt_draw_head_pill("live", "\u{25cf} Live", "Stop following \u{b7} Ctrl+T", pal.ok, 54.0, .File(pane, .Live), pal, mut v) }
+            if bt_has_look(here, w) {
+                let looks: bool = bt_md_shown(m, pane).is_some()
+                bt_draw_head_pill("look", if looks { "Edit" } else { "Preview" }, if looks { "Show the text \u{b7} Ctrl+Shift+V" } else { "Show it as it looks \u{b7} Ctrl+Shift+V" }, pal.fg, BT_LOOK_PT, .File(pane, .Look), pal, mut v)
+            }
             if text { bt_draw_head_icon(m, pal, "find", .Search, "Find \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
             let more_st: ui.StyleId = bt_head_icon_style(pal, mut v)
             v.row("more", ui.Box { style: more_st, w: .Fixed { pt: BT_DOC_H_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>

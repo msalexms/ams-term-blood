@@ -184,12 +184,13 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
         _ => {}
     }
     bt_doc_show(mut app, win_id, pane, mux, now_ns)
+    if bt_md_do(mut app, win_id, pane, act, mux, now_ns) { return }
     let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     match act {
         .More => {
             // What the editors share says so: it is empty while they don't.
             let synced: bool = try { std.sys.Fs.stat(bt_editor_sync())?.len > 0u64 } catch { _ => false }
-            let rows: Vec<BtMenuRow> = bt_more_menu(doc, BtDocPlace { synced, ..bt_doc_place(app.wins[w].model, pane, false) })
+            let rows: Vec<BtMenuRow> = bt_more_menu(doc, BtDocPlace { synced, looks: bt_md_shown(app.wins[w].model, pane).is_some(), ..bt_doc_place(app.wins[w].model, pane, false) })
             bt_menu_show(mut app.wins[w].model, x, y, move rows)
         }
         .Side => {

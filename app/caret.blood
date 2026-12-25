@@ -150,7 +150,14 @@ priv fn bt_draw_screen(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, m
         bt_draw_picture(m.pictures[n], pal, w, h, mut v)
         return
     }
-    bt_draw_pane_text(m.panes[pi], mut v)
+    let .Some(md) = bt_md_shown(m, m.panes[pi].id) else {
+        bt_draw_pane_text(m.panes[pi], mut v)
+        return
+    }
+    v.stack("rendered", ui.Box.fill()) { mut v =>
+        bt_draw_pane_text(m.panes[pi], mut v)
+        v.col("over", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v => bt_draw_markdown(m, pal, md, mut v) }
+    }
 }
 
 /// What the suggestion shows after the cursor, in the cells there are.

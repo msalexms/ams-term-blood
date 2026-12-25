@@ -1,0 +1,261 @@
+/// Drawing the Markdown of an editor.
+namespace amsterm
+
+priv fn bt_md_ink(m: BtWinModel, pal: ChPalette, style: u32) -> ui.Color {
+    if (style & BT_MD_BLOCK) != 0u32 {
+        let n: u32 = style / BT_MD_KIND
+        return if n == 0u32 { ch_fg(pal, 0.92) } else { ui.terminal.srgb_to_ui(m.theme.ansi[(n - 1u32).to_u64()], 1.0) }
+    }
+    if (style & mdblocks.LINK) != 0u32 { return ui.Color.from_rgb(if pal.is_dark { 0x6CB0FFu32 } else { 0x095BD0u32 }, 1.0) }
+    ch_fg(pal, if (style & mdblocks.STRIKE) != 0u32 { 0.6 } else { 0.92 })
+}
+
+priv fn bt_md_tint(pal: ChPalette, t: mdblocks.Tint) -> ui.Color {
+    match t {
+        .Plain => ch_fg(pal, 0.25),
+        .Note => ui.Color.from_rgb(0x4C8DF0u32, 1.0),
+        .Tip => ui.terminal.srgb_to_ui(pal.ok, 1.0),
+        .Important => ui.Color.from_rgb(0xA371F7u32, 1.0),
+        .Warning => ui.terminal.srgb_to_ui(pal.warn, 1.0),
+        .Caution => ui.terminal.srgb_to_ui(pal.danger, 1.0),
+    }
+}
+
+priv fn bt_md_fill(x: f32, y: f32, w: f32, h: f32, radius: f32, ink: ui.Color, mut v: ui.View<BtMsg>) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: ink, radius })
+}
+
+/// One line of words that starts at `x`, in the middle of `y`.
+priv fn bt_md_say(x: f32, y: f32, w: f32, text: str, size: f32, face: u8, ink: ui.Color, align: ui.TextAlign, mut v: ui.View<BtMsg>) {
+    let font: ui.Font = ui.Font { scale: 1.0, face, size_pt: size, explicit_face: true, align }
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y - size, w, size * 2.0), color: ink, font, trim_cap: true })
+}
+
+/// A text of a cell, whose lines are seen between 0 and `h`, with what is selected of it behind.
+priv fn bt_md_draw_text(m: BtWinModel, pal: ChPalette, faces: BtMdFaces, t: BtMdText, i: mdblocks.Inline, at: BtMdSpot, h: f32, picked: Option<(u64, u64)>, mut v: ui.View<BtMsg>) {
+    for n in 0u64..t.lines.len() {
+        let y: f32 = at.y + t.line_h * n.to_f32()
+        if y >= h { return }
+        if y + t.line_h <= 0.0 { continue }
+        let left: f32 = at.x + (at.w - t.lines[n].w) * at.side
+        let mid: f32 = y + t.line_h * 0.5
+        for r in t.lines[n].runs {
+            let x: f32 = left + r.x
+            let size: f32 = bt_md_run_size(r.style, t.size)
+            if (r.style & mdblocks.CODE) != 0u32 { bt_md_fill(x - 1.5, mid - size * 0.68, r.w + 3.0, size * 1.36, 4.0, ch_fg(pal, 0.11), mut v) }
+            if (r.style & mdblocks.MARK) != 0u32 { bt_md_fill(x, mid - size * 0.68, r.w, size * 1.36, 2.0, ui.terminal.srgb_to_ui(pal.warn, 0.3), mut v) }
+            let face: u8 = bt_md_face(faces, r.style)
+            if picked is .Some(part) {
+                let a: u64 = std.num.max(part.0, r.from)
+                let b: u64 = std.num.min(part.1, r.to)
+                if b > a {
+                    let k: f32 = size / BT_ADVANCE_PT
+                    let from: f32 = bt_md_long(m.advances, face, i.text[r.from..a].clone()) * k
+                    bt_md_fill(x + from, y, bt_md_long(m.advances, face, i.text[a..b].clone()) * k, t.line_h, 0.0, bt_soft(bt_blend(pal.screen, pal.accent, 0.3), 1.0), mut v)
+                }
+            }
+            let ink: ui.Color = bt_md_ink(m, pal, r.style)
+            let up: f32 = if (r.style & mdblocks.SUP) != 0u32 { 0.0 - t.size * 0.28 } else if (r.style & mdblocks.SUB) != 0u32 { t.size * 0.22 } else { 0.0 }
+            bt_md_say(x, mid + up, r.w + size * 2.0, i.text[r.from..r.to].clone(), size, face, ink, .Left, mut v)
+            if (r.style & mdblocks.UNDERLINE) != 0u32 { bt_md_fill(x, mid + size * 0.5, r.w, 1.0, 0.0, ink, mut v) }
+            if (r.style & mdblocks.STRIKE) != 0u32 { bt_md_fill(x, mid, r.w, 1.0, 0.0, ink, mut v) }
+        }
+    }
+}
+
+/// How wide `text` is at `BT_ADVANCE_PT`.
+priv fn bt_md_long(a: BtAdvances, face: u8, text: str) -> f32 {
+    let out: f32 = 0.0
+    for c: u32 in text.chars() { out += bt_advance(a, face, c) ?? 0.0 }
+    out
+}
+
+/// What goes at the left of item `i`.
+priv fn bt_md_draw_marker(pal: ChPalette, d: BtMd, i: u64, p: BtMdPlace, mut v: ui.View<BtMsg>) {
+    let em: f32 = d.em
+    let mid: f32 = p.top + (if d.slots[i].laid.is_empty() { em * 1.4 } else { d.slots[i].laid[0u64].line_h }) * 0.5
+    match d.doc.items[i].marker {
+        .None => {}
+        .Text { text } => if !text.is_empty() { bt_md_say(p.x - em * 6.45, mid, em * 6.0, text, em, ui.FACE_REGULAR, ch_fg(pal, 0.6), .Right, mut v) },
+        .Task { done, at } => {
+            let size: f32 = std.f32.floor(em * 0.95 + 0.5)
+            let x: f32 = p.x - em * 0.75 - size * 0.5
+            let y: f32 = mid - size * 0.5
+            if done {
+                bt_md_fill(x, y, size, size, 4.0, ui.terminal.srgb_to_ui(pal.accent, 1.0), mut v)
+            } else {
+                let over: bool = d.over == .Task(at)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, size, size), fill: ui.Color.clear(), radius: 4.0, border_w: 1.3, border_color: ch_fg(pal, if over { 0.92 } else { 0.6 }) })
+            }
+        }
+    }
+}
+
+/// The lines that no rectangle can draw: ticks, and the arrows of what folds.
+priv fn bt_md_draw_strokes(pal: ChPalette, d: BtMd, mut v: ui.View<BtMsg>) {
+    let shown: bool = false
+    for i in d.first..d.last { if !d.doc.is_hidden(i) && (d.doc.items[i].opens.is_some() || (d.doc.items[i].marker is .Task { done: true, .. })) { shown = true } }
+    if !shown { return }
+    v.canvas("strokes", ui.Size { w: d.w, h: d.h }) { mut c, _t =>
+        for i in d.first..d.last {
+            if d.doc.is_hidden(i) || d.slots[i].laid.is_empty() { continue }
+            let p: BtMdPlace = bt_md_place(d, i)
+            let mid: f32 = p.top + d.slots[i].laid[0u64].line_h * 0.5
+            if d.doc.items[i].opens is .Some(f) {
+                let st: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.6, ..ui.canvas.StrokeStyle.plain(ch_fg(pal, 0.6)) }
+                let x: f32 = p.x - d.em * 0.8
+                let r: f32 = d.em * 0.26
+                let a: (f32, f32) = if d.doc.folds[f].open { (r, r * 0.6) } else { (r * 0.6, r) }
+                let top: ui.canvas.Pt = ui.canvas.Pt.new(x - a.0, mid - a.1)
+                let tip: ui.canvas.Pt = if d.doc.folds[f].open { ui.canvas.Pt.new(x, mid + a.1) } else { ui.canvas.Pt.new(x + a.0, mid) }
+                let end: ui.canvas.Pt = if d.doc.folds[f].open { ui.canvas.Pt.new(x + a.0, mid - a.1) } else { ui.canvas.Pt.new(x - a.0, mid + a.1) }
+                c.line(top, tip, st)
+                c.line(tip, end, st)
+            }
+            if d.doc.items[i].marker is .Task { done: true, .. } {
+                let st: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.6, ..ui.canvas.StrokeStyle.plain(ui.terminal.srgb_to_ui(pal.on_accent, 1.0)) }
+                let size: f32 = std.f32.floor(d.em * 0.95 + 0.5)
+                let x: f32 = p.x - d.em * 0.75 - size * 0.5
+                let y: f32 = mid - size * 0.5
+                let knee: ui.canvas.Pt = ui.canvas.Pt.new(x + size * 0.43, y + size * 0.72)
+                c.line(ui.canvas.Pt.new(x + size * 0.24, y + size * 0.52), knee, st)
+                c.line(knee, ui.canvas.Pt.new(x + size * 0.77, y + size * 0.3), st)
+            }
+        }
+    }
+}
+
+priv fn bt_md_draw_row(m: BtWinModel, pal: ChPalette, faces: BtMdFaces, d: BtMd, i: u64, p: BtMdPlace, mut v: ui.View<BtMsg>) {
+    let .Row { table, cells, header, odd } = d.doc.items[i].kind else { return }
+    let wide: f32 = 0.0
+    for one in d.widths[table] { wide += one }
+    let line: ui.Color = ch_fg(pal, 0.16)
+    let tall: f32 = p.bottom - p.top
+    if header || odd { bt_md_fill(p.x, p.top, wide, tall, 0.0, ch_fg(pal, if header { 0.09 } else { 0.035 }), mut v) }
+    if header { bt_md_fill(p.x, p.top, wide, 1.0, 0.0, line, mut v) }
+    bt_md_fill(p.x, p.bottom - 1.0, wide, 1.0, 0.0, line, mut v)
+    bt_md_fill(p.x, p.top, 1.0, tall, 0.0, line, mut v)
+    let x: f32 = p.x
+    for c in 0u64..d.widths[table].len() {
+        x += d.widths[table][c]
+        bt_md_fill(x - 1.0, p.top, 1.0, tall, 0.0, line, mut v)
+        if c < d.slots[i].laid.len() { bt_md_draw_text(m, pal, faces, d.slots[i].laid[c], cells[c], bt_md_spot(d, i, c), d.h, bt_md_picked_in(d, i, c, cells[c].text.len()), mut v) }
+    }
+}
+
+/// The pieces of code that don't fit: each in a box of its own that hides the rest.
+priv fn bt_md_draw_lanes(m: BtWinModel, pal: ChPalette, faces: BtMdFaces, d: BtMd, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { clip_children: true })
+    for i in d.first..d.last {
+        if d.doc.is_hidden(i) || bt_md_lane(d, i) <= 0.0 { continue }
+        let p: BtMdPlace = bt_md_place(d, i)
+        let s: BtMdSpot = bt_md_spot(d, i, 0u64)
+        let top: f32 = std.f32.max(0.0, s.y)
+        let end: f32 = std.f32.min(d.h, p.bottom - d.em * 0.6)
+        if end <= top { continue }
+        let left: f32 = p.x + d.em * 0.9
+        v.col_ix(i, bt_spot(left, top)) { mut v =>
+            v.stack("lane", ui.Box { style: st, w: .Fixed { pt: p.w - d.em * 1.8 }, h: .Fixed { pt: end - top } }) { mut v =>
+                bt_md_draw_text(m, pal, faces, d.slots[i].laid[0u64], d.slots[i].code, BtMdSpot { x: s.x - left, y: s.y - top, w: s.w, side: 0.0 }, end - top, bt_md_picked_in(d, i, 0u64, d.slots[i].code.text.len()), mut v)
+            }
+        }
+    }
+}
+
+priv fn bt_md_draw_pictures(d: BtMd, mut v: ui.View<BtMsg>) {
+    for i in d.first..d.last {
+        if d.doc.is_hidden(i) { continue }
+        let .Picture { src, width, .. } = d.doc.items[i].kind else { continue }
+        let .Some(n) = bt_md_picture(d, src) else { continue }
+        let .Some(id) = d.pictures[n].image else { continue }
+        let p: BtMdPlace = bt_md_place(d, i)
+        let size: ui.Size = bt_md_picture_size(d.pictures[n].w, d.pictures[n].h, width, p.w)
+        // Something centred that doesn't fit goes out at both sides, and so also over the top.
+        let out: f32 = std.f32.max(0.0, 0.0 - p.top)
+        let x: f32 = if d.doc.items[i].centred { p.x + (p.w - size.w) * 0.5 } else { p.x }
+        v.col_ix(i, ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            let pad: ui.Insets = ui.Insets { left: x, top: p.top + out, right: 0.0, bottom: 0.0 }
+            v.col("tall", ui.Box { w: .Fill, h: .Fixed { pt: d.h + out * 2.0 }, align: .Start, justify: .Start, pad }) { mut v => v.image("image", size, id) }
+        }
+    }
+}
+
+/// The instance of `m` over the terminal.
+priv fn bt_draw_markdown(m: BtWinModel, pal: ChPalette, n: u64, mut v: ui.View<BtMsg>) {
+    let .Some(faces) = m.md_faces else { return }
+    let back: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.screen, 1.0)), clip_children: true })
+    v.stack("markdown", ui.Box { style: back, w: .Fixed { pt: m.mds[n].w }, h: .Fixed { pt: m.mds[n].h } }) { mut v =>
+        if m.mds[n].em == 0.0 { return }
+        let em: f32 = m.mds[n].em
+        // Where the bar of each quote ends, to go on from there.
+        let ends: Vec<(u64, f32)> = []
+        for i in m.mds[n].first..m.mds[n].last {
+            if m.mds[n].doc.is_hidden(i) { continue }
+            let p: BtMdPlace = bt_md_place(m.mds[n], i)
+            for b in m.mds[n].doc.items[i].bars {
+                let from: f32 = p.top
+                let known: bool = false
+                for e in 0u64..ends.len() {
+                    if ends[e].0 == b.quote {
+                        from = ends[e].1
+                        ends[e] = (b.quote, p.bottom)
+                        known = true
+                    }
+                }
+                if !known { ends.push((b.quote, p.bottom)) }
+                bt_md_fill(bt_md_left(m.mds[n]) + b.x * em, from, 3.0, p.bottom - from, 0.0, bt_md_tint(pal, b.tint), mut v)
+            }
+            bt_md_draw_marker(pal, m.mds[n], i, p, mut v)
+            match m.mds[n].doc.items[i].kind {
+                .Text { inline, level } => {
+                    if !m.mds[n].slots[i].laid.is_empty() { bt_md_draw_text(m, pal, faces, m.mds[n].slots[i].laid[0u64], inline, bt_md_spot(m.mds[n], i, 0u64), m.mds[n].h, bt_md_picked_in(m.mds[n], i, 0u64, inline.text.len()), mut v) }
+                    if level == 1u64 || level == 2u64 { bt_md_fill(p.x, p.bottom - 1.0, p.w, 1.0, 0.0, ch_fg(pal, 0.12), mut v) }
+                }
+                .Code { .. } => {
+                    bt_md_fill(p.x, p.top, p.w, p.bottom - p.top, 8.0, ch_fg(pal, 0.06), mut v)
+                    let more: f32 = bt_md_lane(m.mds[n], i)
+                    if more > 0.0 {
+                        let room: f32 = p.w - em * 1.8
+                        let tall: f32 = std.f32.max(24.0, room * room / (room + more))
+                        let held: bool = m.mds[n].over == .Lane(i) || (m.mds[n].grab is .Lane(_, _, _))
+                        bt_md_fill(p.x + em * 0.9 + (room - tall) * bt_md_slide(m.mds[n], i) / more, p.bottom - 7.0, tall, 4.0, 2.0, ch_fg(pal, if held { 0.4 } else { 0.2 }), mut v)
+                    } else if !m.mds[n].slots[i].laid.is_empty() {
+                        bt_md_draw_text(m, pal, faces, m.mds[n].slots[i].laid[0u64], m.mds[n].slots[i].code, bt_md_spot(m.mds[n], i, 0u64), m.mds[n].h, bt_md_picked_in(m.mds[n], i, 0u64, m.mds[n].slots[i].code.text.len()), mut v)
+                    }
+                }
+                .Row { .. } => bt_md_draw_row(m, pal, faces, m.mds[n], i, p, mut v),
+                .Picture { src, alt, .. } => {
+                    let at: Option<u64> = bt_md_picture(m.mds[n], src)
+                    let why: str = match at { .Some(k) => if m.mds[n].pictures[k].image.is_some() { "" } else { "  \u{b7}  ${m.mds[n].pictures[k].why}" }, .None => "\u{2026}" }
+                    if !why.is_empty() {
+                        bt_md_fill(p.x, p.top, std.f32.min(p.w, em * 32.0), p.bottom - p.top, 8.0, ch_fg(pal, 0.06), mut v)
+                        bt_md_say(p.x + em * 0.8, (p.top + p.bottom) * 0.5, std.f32.min(p.w, em * 32.0) - em * 1.6, "${if alt.is_empty() { src } else { alt }}$why", em * 0.9, faces.plain, ch_fg(pal, 0.6), .Left, mut v)
+                    }
+                }
+                .Rule => bt_md_fill(p.x, p.top, p.w, 1.5, 0.0, ch_fg(pal, 0.16), mut v),
+            }
+        }
+        bt_md_draw_strokes(pal, m.mds[n], mut v)
+        bt_md_draw_lanes(m, pal, faces, m.mds[n], mut v)
+        v.stack("pictures", ui.Box.fill()) { mut v => bt_md_draw_pictures(m.mds[n], mut v) }
+        if m.mds[n].code_over is .Some(i) {
+            if i >= m.mds[n].first && i < m.mds[n].last {
+                let (x, y) = bt_md_copy_at(m.mds[n], i)
+                bt_plate(x, y, BT_MD_COPY.w, BT_MD_COPY.h, 6.0, bt_soft(bt_blend(pal.screen, pal.fg, if m.mds[n].over == .Copy(i) { 0.2 } else { 0.12 }), 1.0), ch_fg(pal, 0.16), 1.0, 0.0, mut v)
+                let _ = bt_words(x + BT_MD_COPY.w * 0.5, y + BT_MD_COPY.h * 0.5, 0.5, "Copy", ui.Font.sized(11.0, ui.FACE_REGULAR), ch_fg(pal, 0.92), mut v)
+            }
+        }
+        if bt_md_total(m.mds[n]) > m.mds[n].h {
+            let (top, tall) = bt_md_thumb(m.mds[n])
+            let held: bool = m.mds[n].over == .Bar || (m.mds[n].grab is .Bar(_))
+            bt_plate(m.mds[n].w - 9.0, top + 2.0, 6.0, tall - 4.0, 3.0, ch_fg(pal, if held { 0.4 } else { 0.2 }), ui.Color.clear(), 0.0, 0.0, mut v)
+        }
+        if m.mds[n].over is .Link(url) {
+            // Where the link goes, as browsers say it.
+            let said: str = ch_truncate_utf8(url, 100u64)
+            let font: ui.Font = ui.Font.sized(11.5, ui.FACE_REGULAR)
+            bt_plate(6.0, m.mds[n].h - 28.0, v.measure_text(said, font) + 20.0, 22.0, 6.0, bt_soft(bt_blend(pal.screen, pal.fg, 0.12), 1.0), ch_fg(pal, 0.16), 1.0, 0.0, mut v)
+            let _ = bt_words(16.0, m.mds[n].h - 17.0, 0.0, said, font, ch_fg(pal, 0.85), mut v)
+        }
+    }
+}

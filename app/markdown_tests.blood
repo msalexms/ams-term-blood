@@ -1,0 +1,111 @@
+/// The rendered Markdown: its lines, its columns and where its links go.
+namespace amsterm
+
+priv const BT_TEST_FACES: BtMdFaces = BtMdFaces { plain: 0u8, bold: 2u8, italic: 0u8, bold_italic: 2u8 }
+
+/// Every letter as wide as the size of its text.
+priv fn bt_test_advances() -> BtAdvances {
+    let a: BtAdvances = BtAdvances {}
+    for face in [0u8, 2u8, ui.FACE_MONO] {
+        for c in 32u32..127u32 { bt_advance_put(mut a, face, c, BT_ADVANCE_PT) }
+        bt_advance_put(mut a, face, 0x65E5u32, BT_ADVANCE_PT)
+    }
+    a
+}
+
+priv fn bt_test_inline(text: str) -> mdblocks.Inline {
+    let d: mdblocks.Doc = mdblocks.parse(text)
+    match d.items[0u64].kind { .Text { inline, .. } => mdblocks.Inline { text: inline.text.clone(), runs: inline.runs.clone(), links: inline.links.clone() }, _ => mdblocks.Inline {} }
+}
+
+priv fn bt_test_lines(t: BtMdText, i: mdblocks.Inline) -> str {
+    let out: Vec<str> = []
+    for l in t.lines {
+        let one: str = ""
+        for r in l.runs { one.push(i.text[r.from..r.to]) }
+        out.push(one)
+    }
+    std.text.join(out, "|")
+}
+
+test "a paragraph of Markdown is cut between words" {
+    let a: BtAdvances = bt_test_advances()
+    let i: mdblocks.Inline = bt_test_inline("one **two** three  \nfour incomprehensible")
+    let t: BtMdText = bt_md_text(a, BT_TEST_FACES, i, 10.0, 75.0)
+    assert bt_test_lines(t, i) == "one two|three|four|incompr|ehensib|le"
+    assert t.w == 70.0 && t.lines[0u64].runs.len() == 2u64 && t.lines[0u64].runs[1u64].x == 40.0
+    let wide: mdblocks.Inline = bt_test_inline("a \u{65E5}\u{65E5}\u{65E5}\u{65E5}")
+    assert bt_test_lines(bt_md_text(a, BT_TEST_FACES, wide, 10.0, 40.0), wide) == "a \u{65E5}\u{65E5}|\u{65E5}\u{65E5}"
+    assert bt_md_text(a, BT_TEST_FACES, mdblocks.Inline {}, 10.0, 40.0).lines.len() == 1u64
+}
+
+test "a point of the text is a letter, and a link" {
+    let a: BtAdvances = bt_test_advances()
+    let i: mdblocks.Inline = bt_test_inline("ab [cd](x) ef gh")
+    let t: BtMdText = bt_md_text(a, BT_TEST_FACES, i, 10.0, 85.0)
+    let h: f32 = t.line_h
+    assert bt_test_lines(t, i) == "ab cd ef|gh"
+    assert bt_md_near(a, BT_TEST_FACES, t, i, 34.0, 2.0, 0.0, 85.0) == 3u64 && bt_md_near(a, BT_TEST_FACES, t, i, 36.0, 2.0, 0.0, 85.0) == 4u64
+    assert bt_md_near(a, BT_TEST_FACES, t, i, 500.0, 2.0, 0.0, 85.0) == 8u64 && bt_md_near(a, BT_TEST_FACES, t, i, 0.0, h + 1.0, 0.0, 85.0) == 9u64
+    assert bt_md_near(a, BT_TEST_FACES, t, i, 0.0, 900.0, 0.0, 85.0) == 11u64 && bt_md_near(a, BT_TEST_FACES, t, i, 5.0, -1.0, 0.0, 85.0) == 0u64
+    assert bt_md_link(t, 35.0, 2.0, 0.0, 85.0) == 1u64 && bt_md_link(t, 15.0, 2.0, 0.0, 85.0) == 0u64 && bt_md_link(t, 35.0, h + 2.0, 0.0, 85.0) == 0u64
+}
+
+test "the columns of a table share the width" {
+    assert bt_md_share([30.0, 40.0], [10.0, 10.0], 100.0) == [30.0, 40.0]
+    assert bt_md_share([100.0, 300.0], [50.0, 50.0], 200.0)[1u64] > 130.0
+    assert bt_md_share([500.0, 500.0], [300.0, 100.0], 200.0) == [150.0, 50.0]
+}
+
+test "links beside a document" {
+    assert bt_md_resolve("C:\\docs\\a.md", "../img/b%20c.png#x") == .Some("C:\\img\\b c.png")
+    assert bt_md_resolve("/srv/docs/a.md", "b.md") == .Some("/srv/docs/b.md") && bt_md_resolve("/srv/a.md", "/etc/x") == .Some("/etc/x")
+    assert bt_md_resolve("C:\\a.md", "../../../x") == .Some("C:\\x") && bt_md_resolve("/a.md", "../../x") == .Some("/x")
+    assert bt_md_resolve("/a.md", "http://x.y").is_none() && bt_md_resolve("/a.md", "#top").is_none() && bt_md_resolve("/a.md", "//host/x").is_none()
+    assert bt_is_markdown("README.MD") && !bt_is_markdown("md") && bt_md_lang("rust", "") == highlight.Lang.Rust && bt_md_lang("", "x") == highlight.Lang.Plain && bt_md_lang("bash", "ls") == highlight.Lang.Shell
+}
+
+priv fn bt_test_md(source: str) -> BtMd {
+    let d: BtMd = BtMd { pane: PaneId { raw: 1u64 }, path: "a.md", mirror: "", on: true, stamp: (0u64, 0i64), em: 14.0, width: 600.0, w: 700.0, h: 300.0 }
+    bt_md_put(mut d, source)
+    bt_md_tops(mut d)
+    d
+}
+
+test "what changes in a document keeps the height of the rest" {
+    let d: BtMd = bt_test_md("# One\n\nfirst\n\nsecond\n\nthird\n")
+    for i in 0u64..4u64 { d.slots[i].h = 100.0 + i.to_f32() }
+    bt_md_put(mut d, "# One\n\nfirst\n\nnew\n\nanother\n\nthird\n")
+    assert d.slots.len() == 5u64 && d.slots[1u64].h == 101.0 && d.slots[2u64].h == 0.0 && d.slots[3u64].h == 0.0 && d.slots[4u64].h == 103.0
+    bt_md_tops(mut d)
+    assert d.tops[1u64] == 100.0 && d.slots[2u64].h > 0.0 && bt_md_at(d, 50.0) == 0u64 && bt_md_at(d, 150.0) == 1u64 && bt_md_at(d, 100000.0) == 4u64
+    bt_md_scroll(mut d, 100000.0)
+    assert d.offset == std.f32.max(0.0, bt_md_total(d) - d.h)
+}
+
+test "the selection of a document as text" {
+    let d: BtMd = bt_test_md("Hello **big** world\n\n| a | b |\n|---|---|\n| c | d |\n\n```\nx\ty\n```\n")
+    d.from = BtMdPoint { item: 0u64, cell: 0u64, at: 10u64 }
+    d.to = BtMdPoint { item: 0u64, cell: 0u64, at: 6u64 }
+    assert bt_md_selected(d) == "big "
+    bt_md_select_all(mut d)
+    assert bt_md_selected(d) == "Hello big world\na\tb\nc\td\nx    y"
+    assert bt_md_word("one two-three", 5u64) == (4u64, 7u64) && bt_md_word("one", 1u64) == (0u64, 3u64)
+}
+
+test "the text that the editor leaves, and its lines" {
+    assert bt_md_told("5\nhello") == .Some("hello") && bt_md_told("6\nhello").is_none() && bt_md_told("").is_none() && bt_md_told("x\nab").is_none()
+    assert bt_md_line_of("a\nb\nc", 4u64) == 3u64 && bt_md_byte_of("a\nb\nc", 3u64) == 4u64 && bt_md_byte_of("a", 9u64) == 1u64
+}
+
+test "which keys leave a rendered document" {
+    let ctrl: BtChord = BtChord { key: 102i32, ctrl: true, alt: false, shift: false, super_key: false }
+    assert bt_md_key_for(ctrl) == .Text && bt_md_key_for(BtChord { key: 115i32, ..ctrl }) == .Editor && bt_md_key_for(BtChord { key: 118i32, ..ctrl }) == .Nothing
+    assert bt_md_key_for(BtChord { key: 99i32, ..ctrl }) == .Copy && bt_md_key_for(BtChord { key: ui.engine.HOST_KEY_F5, ctrl: false, ..ctrl }) == .Text && bt_md_key_for(BtChord { key: 97i32, ctrl: false, ..ctrl }) == .Nothing
+}
+
+test "code is a run for each kind of word" {
+    let i: mdblocks.Inline = bt_md_code("rust", "fn a() {\n\tb\n}")
+    assert i.text == "fn a() {\n    b\n}" && i.runs[i.runs.len() - 1u64].end == i.text.len() && (i.runs[0u64].style / BT_MD_KIND) == 6u32
+    for r in i.runs { assert bt_md_face(BT_TEST_FACES, r.style) == ui.FACE_MONO }
+}

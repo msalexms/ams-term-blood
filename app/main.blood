@@ -6058,6 +6058,7 @@ priv fn bt_handle_host_event(
         return true
     }
     if bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
+    if bt_md_key(mut app, win_id, wi, ev, mux) || bt_md_pointer(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_picture_event(mut app.wins[wi], ev) { return true }
     if bt_side_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     if bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
@@ -6188,6 +6189,7 @@ priv fn bt_handle_host_event(
                 if res.panes.len() > 1u64 { app.wins[wi2].moving = .Some(pr.pane) }
                 return true
             }
+            if bt_md_pressed(mut app, win_id, wi2, px, py, now_ns) { return true }
             app.wins[wi2].pane_drag_active = true
             let at: LyRect = bt_inside(app.wins[wi2].model, pr.pane, pr.rect)
             let shifted: ui.engine.HostEvent = bt_shift_ev_xy(ev, at.x, at.y)
@@ -6390,10 +6392,16 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
                     }
                     }
                 }
+                let drawn: Option<(u64, f32, f32)> = if win.has_ptr { bt_md_under(win.model, win.pointer_x, win.pointer_y) } else { .None }
+                let plain: bool = false
+                if drawn is .Some(p) {
+                    over_link = win.model.mds[p.0].over is (.Link(_) | .Task(_) | .Fold(_) | .Copy(_))
+                    plain = win.model.mds[p.0].over is (.Nothing | .Bar | .Lane(_)) && win.model.mds[p.0].grab != .Text
+                }
                 if over_link {
                     want_kind = 4u8
                     want_cursor = ui.PointerCursor.Pointer
-                } else {
+                } else if !plain {
                     want_kind = 3u8
                     want_cursor = ui.PointerCursor.Text
                 }
@@ -6505,6 +6513,7 @@ priv fn bt_step_present_window(
     let announce: Option<str> = .None
     if need_draw {
         win.model.frame_ns = now_ns
+        bt_mds_lay(mut win)
         win.model.dirty = false
         win.input_dirty = false
         win.first_frame = false
@@ -7314,7 +7323,7 @@ priv fn bt_run_app_inner(
             wait_ms = BT_AGENT_WAIT_MS
         }
         wait_ms = bt_clicks_wait_ms(app, bt_mcp_wait_ms(app, wait_ms))
-        wait_ms = bt_guides_wait_ms(app, std.sys.Clock.now(), wait_ms)
+        wait_ms = bt_mds_wait_ms(app, bt_guides_wait_ms(app, std.sys.Clock.now(), wait_ms))
         if wait_ms > BT_GLOW_FRAME_NS / 1000000u64 && bt_drifts(app) {
             wait_ms = BT_GLOW_FRAME_NS / 1000000u64
         }
@@ -7391,6 +7400,7 @@ priv fn bt_run_app_inner(
         bt_guides_turn(mut app, post_ns)
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)
+        bt_mds_turn(mut app, post_ns)
         bt_mirrors_turn(mut app)
         bt_lists_turn(mut app, mux, post_ns)
         if !app.open_outside.is_empty() {
@@ -8450,7 +8460,10 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         if bt_pane_with(app.wins[wi].model, path) is .Some(pane) {
             bt_leave_home(mut app, win_id)
             bt_doc_show(mut app, win_id, pane, mux, now_ns)
-            if line > 0u64 { bt_doc_send(mut app, win_id, pane, "\x07$line\r", mux) }
+            if line > 0u64 {
+                bt_md_switch(mut app, win_id, pane, false, mux)
+                bt_doc_send(mut app, win_id, pane, "\x07$line\r", mux)
+            }
             return
         }
     }
