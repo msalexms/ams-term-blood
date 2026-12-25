@@ -1,5 +1,5 @@
 {
- "updated": "25/12/2026 04:10",
+ "updated": "25/12/2026 11:08",
  "components": [
   {
    "name": "ams-core",
@@ -26,8 +26,8 @@
     {
      "name": "lib",
      "lines": 32,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Solo declara los módulos."
     },
     {
      "name": "output_ring",
@@ -38,20 +38,20 @@
     {
      "name": "runtime_info",
      "lines": 59,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "La dirección y el token para los agentes, en runtime.json."
     },
     {
      "name": "session",
      "lines": 1719,
-     "state": "curso",
+     "state": "hecho",
      "note": "blood-sessions lee, añade, edita y borra sesiones; se gestionan desde la app."
     },
     {
      "name": "sftp",
      "lines": 259,
-     "state": "curso",
-     "note": "Parte en blood-sftp."
+     "state": "hecho",
+     "note": "En la librería blood-sftp."
     },
     {
      "name": "sftp_tree",
@@ -68,14 +68,14 @@
     {
      "name": "storage",
      "lines": 1788,
-     "state": "curso",
+     "state": "hecho",
      "note": "sessions.toml con copia de seguridad; importa ~/.ssh/config e importa y exporta el JSON de la versión Rust."
     },
     {
      "name": "terminal",
      "lines": 755,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Lo hace el terminal de Blood (pkg/ui), con blood-termstream."
     },
     {
      "name": "tunnel",
@@ -98,14 +98,14 @@
     {
      "name": "lib",
      "lines": 911,
-     "state": "curso",
+     "state": "hecho",
      "note": "ConPTY vía pkg/pty; librería blood-winshells y selector en la paleta."
     },
     {
      "name": "wsl_files",
      "lines": 276,
      "state": "pend",
-     "note": ""
+     "note": "Falta: el panel de archivos no abre todavía los de una distribución de WSL."
     }
    ]
   },
@@ -134,8 +134,8 @@
     {
      "name": "lib",
      "lines": 15,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Solo declara los módulos."
     },
     {
      "name": "sftp",
@@ -165,7 +165,7 @@
      "name": "build",
      "lines": 15,
      "state": "pend",
-     "note": ""
+     "note": "Falta ponerle el icono a ams-term-mcp.exe."
     },
     {
      "name": "http_client",
@@ -176,8 +176,8 @@
     {
      "name": "lib",
      "lines": 5,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Solo declara los módulos."
     },
     {
      "name": "main",
@@ -194,8 +194,8 @@
     {
      "name": "tests/integration",
      "lines": 558,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Tests de blood-mcp y blood-agent, y mcp-http-test.py con la app abierta."
     }
    ]
   },
@@ -206,7 +206,7 @@
     {
      "name": "lib",
      "lines": 3561,
-     "state": "curso",
+     "state": "hecho",
      "note": "Librería blood-agent; en la app, listar, leer, escribir, ejecutar, esperar, abrir y cerrar."
     }
    ]
@@ -218,20 +218,20 @@
     {
      "name": "build",
      "lines": 15,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "El icono lo pone set-icon.ps1 al compilar."
     },
     {
      "name": "actions",
      "lines": 568,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Los mensajes de la app."
     },
     {
      "name": "app",
      "lines": 10166,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "La ventana y su estado, repartidos en varios archivos."
     },
     {
      "name": "app/sftp_ops",
@@ -248,14 +248,14 @@
     {
      "name": "columns",
      "lines": 108,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Paneles a izquierda o derecha, con el ancho a mano."
     },
     {
      "name": "editor",
      "lines": 4925,
      "state": "curso",
-     "note": "Editor de terminal (blood-editor + blood-edit) en una pestaña. Con resaltado de sintaxis. Edita archivos del servidor y los sube al guardar. Se abre junto al terminal o en una pestaña. Muestra imágenes. Con su propio tamaño de letra."
+     "note": "Editor de terminal (blood-editor + blood-edit) en una pestaña. Con resaltado de sintaxis. Edita archivos del servidor y los sube al guardar. Se abre junto al terminal o en una pestaña. Muestra imágenes. Con su propio tamaño de letra. Falta ver al momento los cambios del mismo archivo en dos editores."
     },
     {
      "name": "filesearch",
@@ -266,20 +266,20 @@
     {
      "name": "fonts",
      "lines": 158,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "La fuente se elige en Ajustes."
     },
     {
      "name": "home",
      "lines": 846,
-     "state": "curso",
+     "state": "hecho",
      "note": "Pantalla de inicio con buscador, shells y sesiones."
     },
     {
      "name": "keymap",
      "lines": 338,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Los mismos atajos que en Rust; se cambian en Ajustes."
     },
     {
      "name": "logtime",
@@ -290,26 +290,26 @@
     {
      "name": "main",
      "lines": 254,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Arranque y argumentos."
     },
     {
      "name": "menu",
      "lines": 164,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Menús del botón derecho."
     },
     {
      "name": "modals",
      "lines": 5505,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Ajustes, formularios, paleta y avisos."
     },
     {
      "name": "pixel_icons",
      "lines": 1462,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Los seis juegos de iconos de Rust."
     },
     {
      "name": "sftp_view",
@@ -320,20 +320,20 @@
     {
      "name": "sidebar",
      "lines": 4379,
-     "state": "curso",
+     "state": "hecho",
      "note": "Barra con herramientas, shells y sesiones SSH. Con carpetas."
     },
     {
      "name": "signal_icons",
      "lines": 470,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Librería blood-icons."
     },
     {
      "name": "split_pane",
      "lines": 414,
-     "state": "pend",
-     "note": ""
+     "state": "hecho",
+     "note": "Dividir, distribuciones y mover paneles."
     },
     {
      "name": "syntax",
@@ -344,8 +344,8 @@
     {
      "name": "terminal_widget",
      "lines": 3231,
-     "state": "curso",
-     "note": "Lo cubre pkg/ui/terminal. Falta paridad."
+     "state": "hecho",
+     "note": "Lo hace el terminal de Blood (pkg/ui). Copiar desde vim o tmux por SSH, sin probar."
     },
     {
      "name": "theme",
@@ -375,7 +375,7 @@
      "name": "winfx",
      "lines": 158,
      "state": "pend",
-     "note": ""
+     "note": "Falta: la ventana translúcida. El toolkit de Blood todavía no la admite en Windows y el ajuste no hace efecto allí."
     }
    ]
   }
@@ -448,7 +448,7 @@
    ]
   },
   {
-   "title": "Librerías independientes (23 repos públicos)",
+   "title": "Librerías independientes (24 repos públicos)",
    "items": [
     {
      "text": "blood-ssh: SSH 2 completo, sin programas externos",
@@ -609,7 +609,7 @@
    "title": "Linux",
    "items": [
     {
-     "text": "23 librerías pasan sus tests en Linux, con cada cambio",
+     "text": "24 librerías pasan sus tests en Linux, con cada cambio",
      "done": true
     },
     {
@@ -670,7 +670,7 @@
      "done": true
     },
     {
-     "text": "Tests de la app: 182 de 182",
+     "text": "Tests de la app: 217 de 217",
      "done": true
     },
     {
@@ -976,11 +976,36 @@
     {
      "text": "Versión 0.5.0 publicada para Windows y Linux",
      "done": true
+    },
+    {
+     "text": "Panel de archivos para las distribuciones de WSL",
+     "done": false
+    },
+    {
+     "text": "Ventana translúcida en Windows (el toolkit aún no la admite)",
+     "done": false
+    },
+    {
+     "text": "Ver al momento el mismo archivo en dos editores",
+     "done": false
+    },
+    {
+     "text": "Probar en Linux con Wayland y con una tarjeta gráfica real",
+     "done": false
+    },
+    {
+     "text": "Probar a copiar desde vim y tmux por SSH",
+     "done": false
+    },
+    {
+     "text": "Probar la descarga desde el aviso de versión nueva",
+     "done": false
     }
    ]
   }
  ],
  "log": [
+  "Corregido este panel: muchos módulos terminados seguían como pendientes y el porcentaje salía muy bajo. La revisión sacó dos cosas sin apuntar: los archivos de WSL y la ventana translúcida.",
   "Publicada la versión 0.5.0 para Windows y Linux. Los archivos enormes del servidor se abren enteros y al guardar solo va lo que cambia; los que cambian allí se vuelven a leer. El editor y los programas copian al portapapeles del sistema. El fondo se hace arrastrando los focos. Publicadas blood-edit 0.14.0 y blood-termstream 0.5.0. 217 tests de la app, también en Linux.",
   "Publicada la versión 0.4.0 para Windows y Linux. El editor tiene su propio tamaño de letra, los paneles se cambian de lado arrastrándolos y el final de un archivo enorme del servidor se puede editar sin tocar el resto. 214 tests de la app, también en Linux.",
   "La ventana se parece a la de Rust: terminales en tarjetas, barra superior, panel de archivos, barra lateral, cursor suave y barra flotante. Las imágenes se ven en la ventana, la pestaña de un archivo tiene su menú y los archivos grandes del servidor llegan en segundo plano. Publicadas la versión 0.3.0 y blood-edit 0.12.0. 213 tests de la app.",
