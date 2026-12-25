@@ -32,12 +32,15 @@ priv fn bt_settings_base() -> str needs { std.sys.Env } {
 
 /// What only this program writes: how it was left, bookmarks and agent access.
 priv fn bt_own_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("AMS_CONFIG_DIR") is .Some(dir) { return bt_under(dir, "ams-term-blood") }
     let base: str = bt_settings_base()
     if base.is_empty() { "" } else { bt_under(base, "ams-term-blood") }
 }
 
-/// Sessions, snippets and known servers, shared with the Rust ams-term.
+/// Sessions, snippets and known servers, shared with the Rust ams-term. As there, `AMS_CONFIG_DIR`
+/// takes a second copy of the program (tests, measurements) away from those of the user.
 priv fn bt_config_folder() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("AMS_CONFIG_DIR") is .Some(dir) { return dir.clone() }
     bt_under(bt_settings_base(), if bt_windows() { "amstech/ams-term/config" } else { "ams-term" })
 }
 

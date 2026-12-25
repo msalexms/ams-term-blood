@@ -289,17 +289,16 @@ priv fn bt_files_pane(app: BtApp, win_id: u64) -> Option<(u64, u64)> {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .None }
     let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return .None }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return .None }
-    let .Some(shell) = app.wins[wi].model.panes[pi].launch else { return .None }
-    if (bt_files_of(shell) ?? "") == app.browsers[0u64].session { .Some((wi, pi)) } else { .None }
+    if (bt_pane_files(app.wins[wi].model.panes[pi]) ?? "") == app.browsers[0u64].session { .Some((wi, pi)) } else { .None }
 }
 
 /// What takes the terminal with the focus to the folder of the panel.
-priv fn bt_cd_there(app: BtApp, win_id: u64) -> str {
+priv fn bt_cd_there(app: BtApp, win_id: u64) -> str needs { std.sys.Env, std.sys.Fs } {
     let dir: str = app.browsers[0u64].dir.clone()
     let .Some(at) = bt_files_pane(app, win_id) else { return "" }
     if app.browsers[0u64].session != BT_PC { return bt_cd_line(dir) }
-    let .Some(shell) = app.wins[at.0].model.panes[at.1].launch else { return "" }
-    bt_pc_cd_line(shell.program, dir, bt_windows())
+    let program: str = match app.wins[at.0].model.panes[at.1].launch { .Some(shell) => shell.program.clone(), .None => dm_pick_local_shell(bt_windows()) }
+    bt_pc_cd_line(program, dir, bt_windows())
 }
 
 priv fn bt_copied_paths(b: BtBrowser) -> Vec<str> {

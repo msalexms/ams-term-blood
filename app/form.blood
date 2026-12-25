@@ -394,9 +394,9 @@ priv fn bt_draw_form(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<Bt
 
 priv fn bt_form_button(pal: ChPalette, main: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
     v.style(ui.Style {
-        bg: .Some(if main { ch_accent(pal, 0.92) } else { ch_fg(pal, 0.08) }),
-        hover_bg: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.13) }),
-        border: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.12) }),
+        bg: .Some(if main { ch_accent(pal, 0.92) } else { ch_fg(pal, 0.10) }),
+        hover_bg: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.18) }),
+        border: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.28) }),
         border_w: 1.0,
         radius: 7.0,
         pad: ui.Insets.xy(14.0, 0.0),

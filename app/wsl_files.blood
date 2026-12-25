@@ -16,8 +16,13 @@ priv fn bt_front_files(m: BtWinModel) -> Option<str> {
     let .Some(pid) = ly_active_pane(m.ws) else { return .None }
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return .None }
     if !m.panes[pi].running { return .None }
-    let .Some(shell) = m.panes[pi].launch else { return .None }
-    bt_files_of(shell)
+    bt_pane_files(m.panes[pi])
+}
+
+/// What the files of the terminal `p` are asked with. The one without a program of its own is the
+/// shell of this computer.
+priv fn bt_pane_files(p: BtPaneEntry) -> Option<str> {
+    match p.launch { .Some(shell) => bt_files_of(shell), .None => .Some(BT_PC) }
 }
 
 /// How the panel calls it.

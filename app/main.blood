@@ -5625,6 +5625,15 @@ priv fn bt_forward_ev_to_pane(
         ime_text,
     )
     if inp_opt is .Some(pressed) {
+        if bt_erase_keys(app.wins[wi].model.panes[pi].state, pressed) is .Some(how) {
+            // What was known of the line no longer holds.
+            let _ = bt_suggest_key(mut app, wi, pi, .Key(vt.KeyEvent { key: .Home }), now_ns)
+            let erasing: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+            if !how.0.is_empty() { erasing.push(ui.terminal.PaneAction.CopyText(how.0.clone())) }
+            for key in how.1 { app.wins[wi].model.panes[pi].state.handle_input(key.clone(), now_ns, mut erasing) }
+            bt_dispatch_pane_actions(mut app, win_id, pane_id, mut erasing, mux, now_ns, true, true)
+            return
+        }
         let inp: ui.terminal.PaneInput = bt_suggest_key(mut app, wi, pi, pressed, now_ns)
         if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT {
             app.wins[wi].model.panes[pi].watch.input()

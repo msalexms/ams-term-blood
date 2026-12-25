@@ -151,7 +151,7 @@ priv fn bt_tab_server(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_
     let session: str = app.browsers[0u64].session.clone()
     let there: Option<PaneId> = .None
     for p in app.wins[wi].model.panes {
-        if p.running && p.launch is .Some(shell) && (bt_files_of(shell) ?? "") == session { there = .Some(p.id) }
+        if p.running && (bt_pane_files(p) ?? "") == session { there = .Some(p.id) }
     }
     if there is .Some(pane) {
         bt_go_pane(mut app, win_id, pane, mux, now_ns)

@@ -103,16 +103,14 @@ priv fn bt_draw_glow_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
     }
 }
 
-/// Paints the backdrop over `w` x `h`. A light theme only takes a hint of the colours.
+/// Paints the backdrop over `w` x `h`, with its colours subdued where they would hide what is written on it.
 priv fn bt_draw_backdrop(b: backdrop.Backdrop, pal: ChPalette, w: f32, h: f32, alpha: f32, mut v: ui.View<BtMsg>) {
     // Whole hours are dropped so that the sines keep their precision.
     let seconds: f64 = (v.now_ns / 1000000u64 % 36000000u64).to_f64() / 1000.0
-    let raw: Vec<backdrop.Rgb> = b.grid(w, h, BT_GLOW_COLS, BT_GLOW_ROWS, seconds)
-    let paper: ui.Color = ch_bg(pal, 1.0)
+    let raw: Vec<backdrop.Rgb> = b.suited(backdrop.Rgb { r: pal.back.r, g: pal.back.g, b: pal.back.b }, pal.is_dark).grid(w, h, BT_GLOW_COLS, BT_GLOW_ROWS, seconds)
     let inks: Vec<ui.Color> = Vec.with_capacity<ui.Color>(raw.len())
     for c in raw {
-        let ink: ui.Color = ui.Color.srgb(c.r, c.g, c.b, 1.0)
-        inks.push(ui.Color.with_alpha(if pal.is_dark { ink } else { ui.Color.over_srgb(paper, ink, 0.10) }, alpha))
+        inks.push(ui.Color.srgb(c.r, c.g, c.b, alpha))
     }
     v.col("bt_glows", ui.Box.fill()) { mut v =>
         v.decorative()

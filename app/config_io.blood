@@ -224,6 +224,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
 /// Resolves the default `bterm` config file path from `XDG_CONFIG_HOME`, `APPDATA` (on Windows)
 /// or `HOME`.
 priv fn cio_default_config_path() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("AMS_CONFIG_DIR") is .Some(dir) { return .Some(cio_join_rel(dir, "ams-term-blood/config.toml", '/')) }
     if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(xdg) {
         return .Some(cio_join_rel(xdg, "ams-term-blood/config.toml", '/'))
     }

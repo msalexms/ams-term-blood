@@ -21,6 +21,13 @@ test "settings, shared sessions and lost files have their folder" {
     }
 }
 
+test "a second copy of the program can have a folder of its own" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("APPDATA", "C:\\r"), ("HOME", "/home/me"), ("XDG_CONFIG_HOME", "/x"), ("AMS_CONFIG_DIR", "/own")])?) } {
+        assert bt_config_folder() == "/own" && bt_own_dir() == bt_under("/own", "ams-term-blood")
+        assert (cio_default_config_path() ?? "") == "/own/ams-term-blood/config.toml"
+    }
+}
+
 test "a file with secrets is replaced whole, and on Linux only its owner reads it" {
     provide { std.sys.Host } {
         let base: str = std.sys.Env.var_non_empty(if bt_windows() { "TEMP" } else { "TMPDIR" }) ?? "/tmp"

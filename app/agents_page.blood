@@ -28,10 +28,10 @@ priv fn bt_port_of(text: str) -> Option<u16> {
 
 priv fn bt_agents_button(pal: ChPalette, main: bool, on: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
     v.style(ui.Style {
-        bg: .Some(if main { ch_accent(pal, 0.16) } else { ch_fg(pal, 0.07) }),
-        hover_bg: .Some(if !on { ch_fg(pal, 0.07) } else if main { ch_accent(pal, 0.24) } else { ch_fg(pal, 0.13) }),
-        pressed_bg: .Some(ch_fg(pal, if on { 0.18 } else { 0.07 })),
-        border: .Some(if main { ch_accent(pal, 0.7) } else { ch_fg(pal, 0.14) }),
+        bg: .Some(if main { ch_accent(pal, 0.16) } else { ch_fg(pal, 0.10) }),
+        hover_bg: .Some(if !on { ch_fg(pal, 0.10) } else if main { ch_accent(pal, 0.24) } else { ch_fg(pal, 0.18) }),
+        pressed_bg: .Some(ch_fg(pal, if on { 0.24 } else { 0.10 })),
+        border: .Some(if main { ch_accent(pal, 0.7) } else { ch_fg(pal, 0.28) }),
         border_w: 1.0,
         radius: 7.0,
         pad: ui.Insets.xy(12.0, 0.0),

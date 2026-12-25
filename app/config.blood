@@ -86,7 +86,7 @@ priv struct BtConfig {
     restore_tabs: bool = true,
     auto_reconnect: bool = true,
     /// `none`, a name of `backdrop.PRESETS`, or one's own as `backdrop.parse` reads it.
-    backdrop: str = "midnight",
+    backdrop: str = "aurora",
     cursor_blink: bool = true,
     cursor_smooth: bool = true,
     cursor_style: BtCursor = .Bar,

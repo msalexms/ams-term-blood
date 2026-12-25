@@ -1,0 +1,46 @@
+namespace amsterm
+
+priv fn ett_state(text: str) -> ui.terminal.PaneState {
+    let s: ui.terminal.PaneState = ui.terminal.PaneState.new(4u64, 40u64, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    s.feed(std.bytes.of_str(text), 1u64, mut actions)
+    s.flush_snapshot()
+    s
+}
+
+priv fn ett_sel(from: u64, to: u64, kind: vt.SelectionKind) -> vt.Selection {
+    vt.Selection { anchor: vt.AbsPoint { abs_row: 0u64, col: from }, focus: vt.AbsPoint { abs_row: 0u64, col: to }, kind }
+}
+
+priv fn ett_how(text: str, sel: vt.Selection, said: str) -> str {
+    match bt_erase_of(ett_state(text).snap, sel, said) {
+        .Some(e) => "${if e.right { ">" } else { "<" }}${e.steps} ${e.gone}",
+        .None => "",
+    }
+}
+
+test "erasing what is selected of the typed line moves there and erases" {
+    let line: str = "PS> git status --short"
+    // "status " with the cursor at the end.
+    assert ett_how(line, ett_sel(8u64, 14u64, .Char), "") == "<7 7"
+    assert ett_how(line, ett_sel(14u64, 8u64, .Char), "") == "<7 7"
+    // Past the text only what was typed goes.
+    assert ett_how(line, ett_sel(18u64, 38u64, .Char), "") == "<0 4"
+    // With the cursor before it.
+    assert ett_how("$line\x1b[5G", ett_sel(8u64, 13u64, .Char), "") == ">10 6"
+    assert ett_how(line, ett_sel(10u64, 10u64, .Word), "status") == "<8 6"
+    assert ett_how("PS> a \u{65e5}\u{672c} b", ett_sel(6u64, 9u64, .Char), "") == "<2 2"
+}
+
+test "what isn't being typed isn't erased" {
+    assert ett_how("one\r\ntwo", ett_sel(0u64, 2u64, .Char), "") == ""
+    assert ett_how("\x1b[?1049hone", ett_sel(0u64, 2u64, .Char), "") == ""
+    assert ett_how("one", ett_sel(0u64, 2u64, .Block), "") == ""
+    assert ett_how("one", ett_sel(20u64, 22u64, .Char), "") == ""
+}
+
+test "the keys that erase what is selected" {
+    assert bt_erases(.Key(vt.KeyEvent { key: .Backspace })) == .Some(false) && bt_erases(.Key(vt.KeyEvent { key: .Delete })) == .Some(false)
+    assert bt_erases(.Key(vt.KeyEvent { key: .Char(120u32), mods: vt.KeyMods { ctrl: true } })) == .Some(true)
+    assert bt_erases(.Key(vt.KeyEvent { key: .Char(120u32) })).is_none() && bt_erases(.Key(vt.KeyEvent { key: .Backspace, action: .Release })).is_none()
+}

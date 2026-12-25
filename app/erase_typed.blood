@@ -1,0 +1,100 @@
+/// Backspace, Delete and Ctrl+X with a part of the command that is being typed selected: they
+/// erase it with the keys that the shell's own editing has.
+namespace amsterm
+
+/// What erasing takes: the presses of an arrow, to the right or to the left, and those of Backspace.
+priv struct BtErase {
+    right: bool,
+    steps: u64,
+    gone: u64,
+}
+
+/// The characters of a row with the column of each one, without the blank end.
+priv fn bt_row_chars(row: vt.RowSnapshot) -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = Vec.new<(u64, u32)>()
+    let done: u64 = 0u64
+    for run in row.runs {
+        for col in done..run.start_col { out.push((col, 32u32)) }
+        let col: u64 = run.start_col
+        for c: u32 in run.text.chars() {
+            let wide: u64 = ui.tokens.scalar_width(c)
+            // What joins the one before it goes away with it.
+            if wide > 0u64 { out.push((col, c)) }
+            col += wide
+        }
+        done = run.end_col
+    }
+    while !out.is_empty() && out[out.len() - 1u64].1 == 32u32 { let _ = out.try_remove(out.len() - 1u64) }
+    out
+}
+
+/// How to erase what is selected, when it is in the row of the cursor and no program has the whole
+/// screen. Blank cells after the text aren't characters the shell knows about.
+priv fn bt_erase_of(snap: vt.Snapshot, sel: vt.Selection, text: str) -> Option<BtErase> {
+    let .Visible { row, col, .. } = snap.cursor else { return .None }
+    if !(snap.screen is .Primary) || row >= snap.rows.len() || sel.kind is .Block { return .None }
+    let top: u64 = snap.scroll.scrollback_len.saturating_sub(snap.scroll.viewport_offset)
+    let (from, to) = sel.ordered()
+    if from.abs_row != top + row || to.abs_row != top + row { return .None }
+    let chars: Vec<(u64, u32)> = bt_row_chars(snap.rows[row])
+    let last: u64 = if chars.is_empty() { 0u64 } else { chars[chars.len() - 1u64].0 + 1u64 }
+    while last < col {
+        chars.push((last, 32u32))
+        last += 1u64
+    }
+    let start: u64 = from.col
+    let end: u64 = to.col + 1u64
+    if sel.kind is .Line { start = 0u64; end = snap.size.cols }
+    if sel.kind is .Word {
+        // It only says where it was pressed: the word goes from there to both sides.
+        let word: Vec<u32> = Vec.new<u32>()
+        for c: u32 in text.trim_end().chars() { if ui.tokens.scalar_width(c) > 0u64 { word.push(c) } }
+        let at: u64 = 0u64
+        while at + 1u64 < chars.len() && chars[at + 1u64].0 <= from.col { at += 1u64 }
+        while !bt_word_at(chars.view_of(), at, word.view_of()) {
+            if at == 0u64 { return .None }
+            at -= 1u64
+        }
+        if word.is_empty() { return .None }
+        start = chars[at].0
+        end = chars[at + word.len() - 1u64].0 + 1u64
+    }
+    let gone: u64 = 0u64
+    let steps: u64 = 0u64
+    let right: bool = false
+    for c in chars {
+        if c.0 >= start && c.0 < end { gone += 1u64 }
+        if c.0 >= col && c.0 < end { steps += 1u64; right = true }
+        if c.0 >= end && c.0 < col { steps += 1u64 }
+    }
+    if gone == 0u64 { .None } else { .Some(BtErase { right, steps, gone }) }
+}
+
+priv fn bt_word_at(chars: [(u64, u32)], at: u64, word: [u32]) -> bool {
+    if at + word.len() > chars.len() { return false }
+    for i in 0u64..word.len() { if chars[at + i].1 != word[i] { return false } }
+    true
+}
+
+/// Whether `inp` erases what is selected, and whether it copies it first.
+priv fn bt_erases(inp: ui.terminal.PaneInput) -> Option<bool> {
+    let .Key(ev) = inp else { return .None }
+    if ev.action is .Release || ev.mods.alt || ev.mods.shift || ev.mods.super_key { return .None }
+    match ev.key {
+        .Backspace | .Delete => if ev.mods.ctrl { .None } else { .Some(false) },
+        .Char(c) => if ev.mods.ctrl && (c == 120u32 || c == 88u32) { .Some(true) } else { .None },
+        _ => .None,
+    }
+}
+
+/// The keys that stand for `inp`, or nothing when it is as it was. What Ctrl+X copies goes first.
+priv fn bt_erase_keys(state: ui.terminal.PaneState, inp: ui.terminal.PaneInput) -> Option<(str, Vec<ui.terminal.PaneInput>)> {
+    let copies: bool = bt_erases(inp)?
+    let sel: vt.Selection = state.selection?
+    let text: str = state.term.selected_text()
+    let how: BtErase = bt_erase_of(state.snap, sel, text)?
+    let out: Vec<ui.terminal.PaneInput> = Vec.new<ui.terminal.PaneInput>()
+    for i in 0u64..how.steps { out.push(ui.terminal.PaneInput.Key(vt.KeyEvent { key: if how.right { .Right } else { .Left } })) }
+    for i in 0u64..how.gone { out.push(ui.terminal.PaneInput.Key(vt.KeyEvent { key: .Backspace })) }
+    .Some((if copies { text } else { "" }, move out))
+}

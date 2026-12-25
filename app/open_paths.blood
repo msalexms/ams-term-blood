@@ -92,12 +92,6 @@ priv fn bt_want_path(mut app: BtApp, wi: u64, pi: u64, target: ui.terminal.LinkT
     true
 }
 
-/// Whether the start of a file has bytes that text never has. It is not read when it can't be.
-priv fn bt_looks_binary(path: str) -> bool needs { std.sys.Fs } {
-    let head: str = try { std.sys.Fs.read_text(path)? } catch { _ => return true }
-    head.contains("\0")
-}
-
 priv fn bt_wanted_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if app.wanted.is_empty() { return }
     let win_id: u64 = app.wanted[0u64].win_id
@@ -126,9 +120,7 @@ priv fn bt_wanted_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.
 priv fn bt_open_here(mut app: BtApp, win_id: u64, path: str, line: u64, mux: view BtMux, now_ns: u64) -> str needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let there: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
     if !there { return "Not found: ${bt_short_path(path, 40u64)}" }
-    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { _ => 0u64 }
-    let shown: bool = bt_is_picture(path) && size <= BT_PICTURE_MAX_BYTES
-    if !bt_is_file(path) || (!shown && size <= BT_EDIT_MAX_BYTES && bt_looks_binary(path)) {
+    if !bt_is_file(path) {
         dm_open_link(ui.terminal.LinkTarget.File { path: path.clone(), line: .None, col: .None }, true)
         return ""
     }

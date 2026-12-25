@@ -31,11 +31,14 @@ test "the menus of a file have what can be done with it" {
     assert !ept_has(tab.view_of(), "Close others") && !ept_has(tab.view_of(), "Open to the side") && ept_has(tab.view_of(), "Copy path")
     let more: Vec<BtMenuRow> = bt_more_menu(ept_doc(1u64, "a.json"), alone)
     assert ept_has(more.view_of(), "Format JSON") && !ept_has(more.view_of(), "Table view") && !ept_has(more.view_of(), "Save")
+    assert ept_has(more.view_of(), "Reopen with encoding") && ept_has(more.view_of(), "Save with encoding") && ept_has(more.view_of(), "Show bytes (hex)")
     let place: BtDocPlace = BtDocPlace { files: 2u64, last: false, other: true, beside: true, server: true }
     let doc: BtDoc = BtDoc { dirty: true, ..ept_doc(1u64, "a.csv") }
     let both: Vec<BtMenuRow> = bt_doc_menu(doc, place)
     assert ept_has(both.view_of(), "Close others") && ept_has(both.view_of(), "Close to the right") && ept_has(both.view_of(), "Move to the other editor") && ept_has(both.view_of(), "Go to its terminal")
     assert ept_has(bt_more_menu(doc, place).view_of(), "Save") && ept_has(bt_more_menu(doc, place).view_of(), "Table view")
+    // Not with changes to save, which would be lost.
+    assert !ept_has(bt_more_menu(doc, place).view_of(), "Reopen with encoding") && !ept_has(bt_more_menu(doc, place).view_of(), "Show bytes (hex)")
     for r in bt_more_menu(doc, BtDocPlace { synced: true, ..place }) { assert r.ticked == (r.text == "Sync editors by time") }
     // A picture has nothing to write or to look for.
     let picture: Vec<BtMenuRow> = bt_more_menu(ept_doc(1u64, "a.png"), place)

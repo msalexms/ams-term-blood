@@ -11,14 +11,19 @@ priv fn settings_base() -> str needs { std.sys.Env } {
     if home.is_empty() { "" } else { "$home/.config" }
 }
 
+/// The folder of a second copy of the program, which replaces the one of the user.
+priv fn own_folder() -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty("AMS_CONFIG_DIR") }
+
 /// `name` in the folder of the sessions and snippets, `""` when there is no such folder.
 priv fn config_file(name: str) -> str needs { std.sys.Env } {
+    if own_folder() is .Some(dir) { return "$dir/$name" }
     let base: str = settings_base()
     if base.is_empty() { "" } else if std.os.target() is .Windows { "$base\\amstech\\ams-term\\config\\$name" } else { "$base/ams-term/$name" }
 }
 
 /// Where the app says how to reach it.
 priv fn runtime_file() -> str needs { std.sys.Env } {
+    if own_folder() is .Some(dir) { return "$dir/ams-term-blood/runtime.json" }
     let base: str = settings_base()
     if std.os.target() is .Windows { "$base\\ams-term-blood\\runtime.json" } else { "$base/ams-term-blood/runtime.json" }
 }

@@ -32,6 +32,10 @@ priv enum BtFileDo {
     Start,
     End,
     Sync,
+    /// Reads or saves the file in another text encoding, and shows its bytes.
+    Encoding,
+    SaveEncoding,
+    Bytes,
     /// To the other editor, or to one beside.
     Side,
     Twin,
@@ -217,6 +221,11 @@ priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
         out.push(bt_menu_row("Wrap long lines", .File(one, .Wrap)))
         out.push(BtMenuRow { apart: true, keys: "Ctrl+Home", ..bt_menu_row("Jump to start of file", .File(one, .Start)) })
         out.push(BtMenuRow { keys: "Ctrl+End", ..bt_menu_row("Jump to end of file", .File(one, .End)) })
+        if !d.view {
+            if !d.dirty { out.push(BtMenuRow { apart: true, keys: "F3", ..bt_menu_row("Reopen with encoding", .File(one, .Encoding)) }) }
+            out.push(BtMenuRow { apart: d.dirty, keys: "Shift+F3", ..bt_menu_row("Save with encoding", .File(one, .SaveEncoding)) })
+            if !d.dirty { out.push(BtMenuRow { keys: "Ctrl+B", ..bt_menu_row("Show bytes (hex)", .File(one, .Bytes)) }) }
+        }
     }
     if at.beside { out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("Full width", .File(one, .Whole)) }) }
     if at.other || at.files > 1u64 { out.push(BtMenuRow { keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) }) }
