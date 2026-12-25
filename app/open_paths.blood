@@ -132,7 +132,8 @@ priv fn bt_open_here(mut app: BtApp, win_id: u64, path: str, line: u64, mux: vie
     let there: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
     if !there { return "Not found: ${bt_short_path(path, 40u64)}" }
     let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { _ => 0u64 }
-    if !bt_is_file(path) || (size <= BT_EDIT_MAX_BYTES && bt_looks_binary(path)) {
+    let shown: bool = bt_is_picture(path) && size <= BT_PICTURE_MAX_BYTES
+    if !bt_is_file(path) || (!shown && size <= BT_EDIT_MAX_BYTES && bt_looks_binary(path)) {
         dm_open_link(ui.terminal.LinkTarget.File { path: path.clone(), line: .None, col: .None }, true)
         return ""
     }
@@ -148,9 +149,9 @@ priv fn bt_open_there(mut app: BtApp, win_id: u64, path: str, line: u64, mux: vi
         bt_show_files(mut app, win_id, why)
         return ""
     }
-    let why: str = bt_edit_fetch_path(mut app.browsers[0u64], full, bt_edit_folder())
+    let why: str = bt_edit_fetch_path(mut app.browsers[0u64], full, bt_edit_folder(), line, false)
     if !why.is_empty() { return why }
-    bt_open_remote_edit(mut app, win_id, line, mux, now_ns)
+    bt_open_remote_edit(mut app, win_id, mux, now_ns)
     ""
 }
 

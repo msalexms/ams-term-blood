@@ -161,6 +161,19 @@ try {
     Check 'and saving again does' { [IO.File]::ReadAllText("$remote\hola.txt") -eq "uno dos!?`n" }
     Keys '^q'
 
+    # A larger one comes in the background, of one that is too large there is the end, and a picture is shown.
+    $lines = "one line of a log`n" * 90000
+    [IO.File]::WriteAllText("$remote\largo.log", $lines, $utf8); [IO.File]::WriteAllText("$remote\enorme.log", $lines * 3 + "last`n", $utf8)
+    Copy-Item "$PSScriptRoot\..\..\assets\icon-256.png" "$remote\foto.png"
+    Row (RowOf 'largo.log'); Shot 'coming'; Start-Sleep -Seconds 5; Shot 'large'; Keys 'x'; Keys '^s'
+    Check 'a large file of the server is edited too' { (Get-Item "$remote\largo.log").Length -eq $lines.Length + 1 }
+    Keys '^q'
+    Row (RowOf 'enorme.log'); Start-Sleep -Seconds 3; Shot 'end-of'; Keys 'x'; Keys '^s'; Start-Sleep -Seconds 1; Keys '^q'
+    Check 'the end of a huge one is only read' { (Get-Item "$remote\enorme.log").Length -eq $lines.Length * 3 + 5 }
+    Shot 'after-end'; Keys '{ESC}'
+    Row (RowOf 'foto.png'); Start-Sleep -Seconds 2; Shot 'picture-there'; Keys '^w'
+    Remove-Item "$remote\largo.log", "$remote\enorme.log", "$remote\foto.png"
+
     # Through the MCP server, as an assistant would.
     function Mcp([string]$tool, $arguments) {
         $call = @{ jsonrpc = '2.0'; id = 1; method = 'tools/call'; params = @{ name = $tool; arguments = $arguments } } | ConvertTo-Json -Compress -Depth 6

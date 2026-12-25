@@ -180,6 +180,11 @@ priv enum BtMsg {
     NewTabMenu,
     LayoutMenu,
     SizeMenu,
+    /// Of the tab of a file: closes those after it, shows it twice, copies its path, goes to its server.
+    TabRest(u64),
+    TabTwin(u64),
+    TabPath(u64),
+    TabServer(u64),
     /// Something done with a saved session.
     Saved(u64, BtSavedDo),
 }
@@ -273,6 +278,8 @@ priv struct BtWinModel {
     top_inset: f32,
     ws: LyWorkspace,
     panes: Vec<BtPaneEntry>,
+    /// The pictures drawn over some of them.
+    pictures: Vec<BtPicture> = [],
     cfg: BtConfig,
     theme: ui.terminal.Theme,
     is_dark: bool,
@@ -647,7 +654,7 @@ priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32
         return
     }
     let clip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
-    v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v => bt_draw_screen(m.panes[pi], mut v) }
+    v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v => bt_draw_screen(m, pal, pi, w, h, mut v) }
 }
 
 priv fn bt_draw_workspace(

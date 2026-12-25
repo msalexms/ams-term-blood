@@ -103,7 +103,7 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         if !right {
             bt_handle_msg(mut app, win_id, BtMsg.CloseTab(i), mux, now_ns)
         } else if i < app.wins[wi].model.ws.tabs.len() {
-            let rows: Vec<BtMenuRow> = bt_tab_menu(i, app.wins[wi].model.ws.tabs.len(), app.wins[wi].model.ws.tabs[i].title is .Some(_))
+            let rows: Vec<BtMenuRow> = bt_file_menu_of(app, wi, i) ?? bt_tab_menu(i, app.wins[wi].model.ws.tabs.len(), app.wins[wi].model.ws.tabs[i].title is .Some(_))
             bt_menu_show(mut app.wins[wi].model, x, y, move rows)
         }
         return

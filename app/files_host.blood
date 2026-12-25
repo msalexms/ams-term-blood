@@ -90,15 +90,10 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
         },
         .Edit | .OpenWith => {
             let .Some(i) = bt_target_index(app.browsers[0u64]) else { return }
-            notice = bt_edit_fetch(mut app.browsers[0u64], i, bt_edit_folder())
+            notice = bt_edit_fetch(mut app.browsers[0u64], i, bt_edit_folder(), line, act == BtFileAct.OpenWith)
             if notice.is_empty() {
                 app.browsers[0u64].view = .Listing
-                if act == BtFileAct.OpenWith {
-                    let n: u64 = app.browsers[0u64].edits.len() - 1u64
-                    app.browsers[0u64].edits[n].mux_id = BT_OUTSIDE
-                    app.open_outside = app.browsers[0u64].edits[n].local.clone()
-                    notice = "Saving it there saves it on the server too"
-                }
+                if act == BtFileAct.OpenWith { notice = "Saving it there saves it on the server too" }
             }
         },
         .DownloadTo => {
@@ -123,7 +118,7 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
     }
     // Marking and ticking don't move what is under the mouse.
     if act is .Mark(_) | .MarkTo(_) | .MarkMode | .MarkOne | .Unmark | .Kill(_) | .Fetch(_) | .Delete | .Marked(_) | .MoveInto(_) | .Star | .StarThis | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
-    if act == BtFileAct.Edit && notice.is_empty() { bt_open_remote_edit(mut app, win_id, line, mux, now_ns) }
+    if act is .Edit | .OpenWith { bt_open_remote_edit(mut app, win_id, mux, now_ns) }
 }
 
 priv fn bt_ask_files(mut app: BtApp, win_id: u64, title: str, folder: bool, now_ns: u64) -> Vec<str> needs { ui.desktop.Host } {

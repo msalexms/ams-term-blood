@@ -159,8 +159,8 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     let _ = bt_browser_go(mut b, here)
 
     // Editing: the saved copy goes back; one changed on the server needs a second save.
-    assert bt_edit_fetch(mut b, 0u64, "${local}/edit") == ""
-    assert bt_edit_fetch(mut b, 0u64, "${local}/other") == "It is already open"
+    assert bt_edit_fetch(mut b, 0u64, "${local}/edit", 0u64, false) == ""
+    assert bt_edit_fetch(mut b, 0u64, "${local}/other", 0u64, false) == "It is already open"
     let copy: str = b.edits[0u64].local.clone()
     let target: str = b.edits[0u64].remote.clone()
     assert bt_edit_sync(mut b, true).is_none()
@@ -187,6 +187,26 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     bt_edit_drop(mut b, 0u64)
     assert b.edits.is_empty()
     assert !std.sys.Fs.exists("${local}/edit")?
+
+    // A file that takes a while comes in the turns of the panel, and is opened when it is whole.
+    let much = std.bytes.Bytes.new()
+    while much.len() < 1500000u64 { much.push_str("one line of a log\n") }
+    let far: str = sftp.join(b.dir, "slow.log")
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, much.view_of())? }
+    assert bt_edit_fetch_path(mut b, far, "${local}/slow", 7u64, false) == "" && b.edits.is_empty()
+    assert bt_edit_fetch_path(mut b, far, "${local}/again", 7u64, false) == "Wait for the current work"
+    assert bt_browser_wait(mut b) == ""
+    assert b.edits.len() == 1u64 && b.edits[0u64].line == 7u64 && std.sys.Fs.stat(b.edits[0u64].local)?.len == much.len()
+    bt_edit_drop(mut b, 0u64)
+    // Of one that is too big to edit there is the end, and nothing goes back.
+    while much.len() <= BT_EDIT_MAX_BYTES { much.push_str("one line of a log\n") }
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, much.view_of())? }
+    assert bt_edit_fetch_path(mut b, far, "${local}/big", 0u64, false).starts_with("Its last")
+    assert b.edits[0u64].part && (std.sys.Fs.read_text(b.edits[0u64].local) ?? "").starts_with("one line of a log\n")
+    b.edits[0u64].sent_ns = 0i64
+    assert bt_edit_sync(mut b, true).is_none()
+    bt_edit_drop(mut b, 0u64)
+    provide { sftp.Stream.Process(proc) } { b.client.remove_file(far)? }
 
     // What is dragged onto a folder goes there after a yes, and never into itself.
     let _ = bt_browser_do(mut b, .Up, local)

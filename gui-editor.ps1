@@ -45,6 +45,23 @@ try {
     Check 'F6 again leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
     Keys '^q'
 
+    # A picture is shown, not edited, and its keys make it larger and put it back.
+    function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count }
+    Copy-Item "$PSScriptRoot\..\assets\icon-256.png" "$root\home\photo.png"
+    Set-Clipboard "$root\home\photo.png"; Palette 'Edit Beside'; Start-Sleep -Seconds 1
+    if ($Shots) { Shot 'picture' }
+    Keys '{+}'; Keys '{+}'; if ($Shots) { Shot 'picture-large' }
+    Keys '0'; if ($Shots) { Shot 'picture-back' }
+    # The menu of its tab, the second one, with the keyboard.
+    $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
+    function Tab-Do([int]$row, [string]$name) { Click ([int](290 * $s)) ([int](50 * $s)) 'right'; if ($Shots) { Shot $name }; Keys "{DOWN $($row + 1)}{ENTER}" }
+    Set-Clipboard 'none'; Tab-Do 3 'menu-picture'
+    Check 'the menu of the tab copies the path of the picture' { (Get-Clipboard) -eq "$root\home\photo.png" }
+    Click ([int](780 * $s)) ([int](300 * $s)); $before = Editors
+    Tab-Do 3 'menu-file'
+    Check 'and shows a file twice' { (Editors) -eq $before + 1 }
+    if ($Shots) { Shot 'twice' }
+
     Palette 'Wrap Long Lines'
     if ($Shots) { Shot 'editor-page' }
     Check 'a setting of the editor is found by name' { -not $app.HasExited }

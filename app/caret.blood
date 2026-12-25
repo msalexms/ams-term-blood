@@ -144,8 +144,16 @@ priv fn bt_carets_back(mut panes: Vec<BtPaneEntry>, theirs: Vec<BtTheirCaret>) {
     }
 }
 
-/// A terminal and, over it, its cursor.
-priv fn bt_draw_screen(p: BtPaneEntry, mut v: ui.View<BtMsg>) {
+/// What is in a terminal, `w` x `h`: a picture, or its text and, over it, its cursor.
+priv fn bt_draw_screen(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    if bt_picture_of(m, m.panes[pi].id) is .Some(n) {
+        bt_draw_picture(m.pictures[n], pal, w, h, mut v)
+        return
+    }
+    bt_draw_pane_text(m.panes[pi], mut v)
+}
+
+priv fn bt_draw_pane_text(p: BtPaneEntry, mut v: ui.View<BtMsg>) {
     if !p.caret.on {
         ui.terminal.view_pane(p.state, mut v)
         return

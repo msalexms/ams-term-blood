@@ -183,7 +183,7 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
     v.col("card", ui.Box { style: card, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
         if head { bt_draw_head(m, pal, pi, w, front, several, mut v) }
         let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(BT_CARD_PAD_PT, 0.0), clip_children: true })
-        v.col("screen", ui.Box { style: side, w: .Fill, h: .Fill }) { mut v => bt_draw_screen(m.panes[pi], mut v) }
+        v.col("screen", ui.Box { style: side, w: .Fill, h: .Fill }) { mut v => bt_draw_screen(m, pal, pi, w - BT_CARD_PAD_PT * 2.0, h - pad.top - pad.bottom - if head { BT_HEAD_PT } else { 0.0 }, mut v) }
     }
 }
 

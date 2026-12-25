@@ -1,0 +1,106 @@
+/// Opening pictures and using the mouse and the keys on them.
+namespace amsterm
+
+/// Shows the picture `path` over terminal `pane`.
+priv fn bt_picture_open(mut win: BtWin, pane: PaneId, path: str) needs { ui.WindowHost, std.sys.Fs } {
+    let p: BtPicture = BtPicture { pane }
+    try {
+        p.bytes = std.sys.Fs.stat(path)?.len
+        if p.bytes > BT_PICTURE_MAX_BYTES {
+            p.why = "It is too large to show: ${bt_file_size(p.bytes)}"
+        } else {
+            let data: Vec<u8> = std.sys.Fs.read(path)?
+            let read: Result<image.Image, image.Error> = try { .Ok(image.decode(data.view_of(), image.Caps.default())?) } catch { e => .Err(e) }
+            match move read {
+                .Ok(one) => {
+                    p.w = one.w.to_f32()
+                    p.h = one.h.to_f32()
+                    let id: ui.ImageId = bt_picture_upload(mut win, one)
+                    if id.is_none() { p.why = "The picture could not be drawn" } else { p.image = .Some(id) }
+                }
+                .Err(.PixelLimit { w, h }) => p.why = "It has too many points to show: $w \u{00D7} $h",
+                .Err(_) => p.why = "It is damaged, or not a picture that is understood here",
+            }
+        }
+    } catch { _ => p.why = "The file can't be read" }
+    win.model.pictures.push(move p)
+    win.model.dirty = true
+}
+
+/// Gives a picture to the screen, smaller when it is too large for it.
+priv fn bt_picture_upload(mut win: BtWin, one: image.Image) -> ui.ImageId needs { ui.WindowHost } {
+    let long: u32 = std.num.max(one.w, one.h)
+    if long <= BT_PICTURE_SIDE { return win.sh.upload_image(one.pixels.view_of(), one.w.to_u64(), one.h.to_u64()) }
+    let k: f32 = BT_PICTURE_SIDE.to_f32() / long.to_f32()
+    let less: image.Image = try { image.resize(one, std.num.max(1u32, (one.w.to_f32() * k).to_u32()), std.num.max(1u32, (one.h.to_f32() * k).to_u32()))? } catch { _ => return ui.ImageId.none() }
+    win.sh.upload_image(less.pixels.view_of(), less.w.to_u64(), less.h.to_u64())
+}
+
+/// Lets go of the pictures whose terminal was closed.
+priv fn bt_pictures_turn(mut app: BtApp) needs { ui.WindowHost } {
+    for wi in 0u64..app.wins.len() {
+        let i: u64 = app.wins[wi].model.pictures.len()
+        while i > 0u64 {
+            i -= 1u64
+            let at: Option<u64> = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), app.wins[wi].model.pictures[i].pane)
+            if at is .Some(pi) && !app.wins[wi].model.panes[pi].exited_banner { continue }
+            if app.wins[wi].model.pictures[i].image is .Some(id) { app.wins[wi].sh.release_image(id) }
+            let _ = app.wins[wi].model.pictures.try_remove(i)
+            app.wins[wi].model.dirty = true
+        }
+    }
+}
+
+/// Whether `ev` was for a picture.
+priv fn bt_picture_event(mut win: BtWin, ev: ui.engine.HostEvent) -> bool {
+    if win.model.pictures.is_empty() { return false }
+    let res: LyLayoutResult = bt_cards(win.model)
+    if ev.kind == ui.engine.EV_TEXT {
+        let .Some(pane) = ly_active_pane(win.model.ws) else { return false }
+        let .Some(n) = bt_picture_of(win.model, pane) else { return false }
+        let .Some(act) = bt_picture_key(ev.b) else { return false }
+        for r in res.panes {
+            if r.pane != pane { continue }
+            let at: LyRect = bt_inside(win.model, pane, r.rect)
+            bt_picture_do(mut win.model.pictures[n], act, at.w, at.h)
+            win.model.dirty = true
+        }
+        return true
+    }
+    let mouse: bool = ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP
+    if !mouse && ev.kind != ui.engine.EV_SCROLL { return false }
+    let x: f32 = if mouse { ev.a.to_f32() / 16.0 } else { win.pointer_x }
+    let y: f32 = if mouse { ev.b.to_f32() / 16.0 } else { win.pointer_y }
+    for r in res.panes {
+        let .Some(n) = bt_picture_of(win.model, r.pane) else { continue }
+        let at: LyRect = bt_inside(win.model, r.pane, r.rect)
+        if win.model.pictures[n].grab is .Some(from) {
+            if ev.kind == ui.engine.EV_UP { win.model.pictures[n].grab = .None }
+            if ev.kind == ui.engine.EV_MOVE {
+                win.pointer_x = x
+                win.pointer_y = y
+                bt_picture_move(mut win.model.pictures[n], from.2 + x - from.0, from.3 + y - from.1, at.w, at.h)
+                win.model.dirty = true
+            }
+            return true
+        }
+        if !bt_in_rect(at, x, y) { continue }
+        if ev.kind == ui.engine.EV_SCROLL {
+            let by: f32 = if ev.b < 0i32 { -60.0 } else { 60.0 }
+            let was: (f32, f32) = (win.model.pictures[n].x, win.model.pictures[n].y)
+            bt_picture_move(mut win.model.pictures[n], was.0, was.1 + by, at.w, at.h)
+            win.model.dirty = true
+            return true
+        }
+        // The rest of the program sees it too: the terminal gets the focus.
+        if ev.kind != ui.engine.EV_DOWN { return false }
+        if bt_picture_button(x - at.x, y - at.y, at.w, at.h) is .Some(act) {
+            bt_picture_do(mut win.model.pictures[n], act, at.w, at.h)
+        } else {
+            win.model.pictures[n].grab = .Some((x, y, win.model.pictures[n].x, win.model.pictures[n].y))
+        }
+        win.model.dirty = true
+        return false
+    }
+    false
+}

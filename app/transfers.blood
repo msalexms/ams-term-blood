@@ -15,6 +15,8 @@ priv struct BtJob {
     did: str
     count: u64
     shown: str
+    /// The file that is brought to open it here.
+    opens: Option<BtRemoteEdit> = .None
 }
 
 /// What to show in the panel while `j` runs.
@@ -36,6 +38,13 @@ priv fn bt_job_start(mut b: BtBrowser, move tasks: Vec<sftp.Task>, doing: str, d
     b.marked = []
     b.marking = false
     ""
+}
+
+/// Brings a file to open it here. It is opened when it is whole.
+priv fn bt_job_opens(mut b: BtBrowser, move edit: BtRemoteEdit) -> str {
+    let why: str = bt_job_start(mut b, [.Download { path: edit.remote.clone(), to_dir: edit.folder.clone() }], "Opening", "Opened")
+    if why.is_empty() { b.jobs[0u64].opens = .Some(move edit) }
+    why
 }
 
 /// Saves what the menu is about into `folder`, under names that are free.
@@ -85,6 +94,7 @@ priv fn bt_browser_step(mut b: BtBrowser) -> Option<str> needs { sftp.WinPipeSys
     }
     b.stale = true
     b.after = bt_job_result(j)
+    if j.opens is .Some(_) { return .Some(bt_edit_arrived(mut b, move j)) }
     .Some(b.after.clone())
 }
 

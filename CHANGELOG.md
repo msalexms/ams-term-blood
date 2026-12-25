@@ -12,6 +12,9 @@
 - A terminal opened from the sidebar gets the keyboard at once.
 - The whole window takes the colours of the theme, not only the terminal.
 - The editor shows CSV files as tables (F4), lays out JSON (F5), comments (Ctrl+/) and moves lines (Alt+Up and Alt+Down), and changes files of more than 10 MB by parts. The line of the cursor stands out.
+- Pictures open in the window, from this computer or from a server, with buttons, keys and the wheel to make them larger and move them.
+- The tab of a file has a menu of its own: copy its path, show it twice side by side, close the others, or go to the terminal of its server.
+- Files of a server of up to 4 MB are edited, and those of more than 1 MB come in the background. Of a larger one you see the end.
 
 ## 0.3.0
 

@@ -4486,7 +4486,7 @@ priv fn bt_exec_action(
             bt_set_toast(mut app, win_id, "Buttons: ${bt_dock_label(app.cfg.dock)}", now_ns)
         }
         .FilesHere => bt_files_here(mut app, win_id, mux, now_ns),
-        .CloseOtherTabs => bt_close_other_tabs(mut app, win_id, mux, now_ns),
+        .CloseOtherTabs => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_close_tabs(mut app, win_id, app.wins[wi].model.ws.active, false, mux, now_ns) },
         .Reconnect => {
             let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
             let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
@@ -4876,6 +4876,10 @@ priv fn bt_handle_msg(
             let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of())
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
         },
+        .TabRest(i) => bt_close_tabs(mut app, win_id, i, true, mux, now_ns),
+        .TabTwin(i) => bt_tab_twin(mut app, win_id, i, mux, now_ns),
+        .TabPath(i) => bt_tab_path(mut app, win_id, i, now_ns),
+        .TabServer(i) => bt_tab_server(mut app, win_id, i, mux, now_ns),
         .SizeMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let rows: Vec<BtMenuRow> = bt_size_menu(app.wins[wi].model.palette_entries.view_of())
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
@@ -5892,6 +5896,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
+    if bt_picture_event(mut app.wins[wi], ev) { return true }
     if bt_side_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     if bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
@@ -6643,15 +6648,16 @@ priv fn bt_duplicate_tab(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u
 
 /// Closes the tabs that are not in front. If closing has to be confirmed, those with something
 /// running stay.
-priv fn bt_close_other_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_close_tabs(mut app: BtApp, win_id: u64, keep: u64, after: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let kept: u64 = ly_tab_raw(app.wins[wi].model.ws.tabs[app.wins[wi].model.ws.active].id)
+    if keep >= app.wins[wi].model.ws.tabs.len() { return }
+    let kept: u64 = ly_tab_raw(app.wins[wi].model.ws.tabs[keep].id)
     let busy: u64 = 0u64
     let i: u64 = app.wins[wi].model.ws.tabs.len()
     while i > 0u64 {
         i -= 1u64
         let .Some(now) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-        if ly_tab_raw(app.wins[now].model.ws.tabs[i].id) == kept { continue }
+        if ly_tab_raw(app.wins[now].model.ws.tabs[i].id) == kept { if after { break } else { continue } }
         if app.cfg.confirm_close && bt_count_running_in_tab(app.wins[now].model, i) > 0u64 {
             busy += 1u64
             continue
@@ -7171,6 +7177,8 @@ priv fn bt_run_app_inner(
         bt_load_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
+        bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
+        bt_pictures_turn(mut app)
         if !app.open_outside.is_empty() {
             if !bt_open_outside(app.open_outside) { bt_set_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
             app.open_outside = ""
@@ -7766,7 +7774,8 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
         let n: u64 = 0u64
         while n < app.browsers[0u64].edits.len() {
             let mux_id: u64 = app.browsers[0u64].edits[n].mux_id
-            if mux_id == BT_OUTSIDE || bt_agent_find(app, "t${mux_id}").is_some() {
+            // One that has just come has no editor yet.
+            if mux_id == 0u64 || mux_id == BT_OUTSIDE || bt_agent_find(app, "t${mux_id}").is_some() {
                 n += 1u64
                 continue
             }
@@ -7804,7 +7813,7 @@ priv fn bt_edit_folder() -> str needs { std.sys.Env, std.sys.Clock } {
 }
 
 /// Opens the editor on the copy just fetched, if there is one.
-priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, line: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if app.browsers.is_empty() || app.browsers[0u64].edits.is_empty() {
         return
     }
@@ -7812,8 +7821,14 @@ priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, line: u64, mux: view Bt
     if app.browsers[0u64].edits[n].mux_id != 0u64 {
         return
     }
-    let mux_id: u64 = app.next_mux_id
     let local: str = app.browsers[0u64].edits[n].local.clone()
+    if app.browsers[0u64].edits[n].outside {
+        app.browsers[0u64].edits[n].mux_id = BT_OUTSIDE
+        app.open_outside = local.clone()
+        return
+    }
+    let mux_id: u64 = app.next_mux_id
+    let line: u64 = app.browsers[0u64].edits[n].line
     bt_leave_home(mut app, win_id)
     bt_open_editor_at(mut app, win_id, local, line, true, mux, now_ns)
     app.browsers[0u64].edits[n].mux_id = mux_id
@@ -8271,8 +8286,9 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-edit")} was not found next to ams-term")
         return
     }
+    let picture: bool = bt_is_picture(path)
     // A one-off launch target: it is not offered in the palette or the sidebar.
-    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: bt_editor_args(bt_line_color(app, win_id), path, line) })
+    app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: if picture { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) } })
     let editor: Option<u64> = .Some(app.shells.len() - 1u64)
     let room: bool = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
@@ -8284,6 +8300,10 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         bt_exec_new_tab(mut app, win_id, editor, mux, now_ns)
     }
     try { let _ = app.shells.pop()? } catch { _ => {} }
+    if !picture { return }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        if ly_active_pane(app.wins[wi].model.ws) is .Some(pane) && bt_picture_of(app.wins[wi].model, pane).is_none() { bt_picture_open(mut app.wins[wi], pane, path) }
+    }
 }
 
 /// Shows `dir` in the palette; if it can't be listed, the picker stays where it was.

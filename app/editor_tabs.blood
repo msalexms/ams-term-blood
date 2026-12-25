@@ -1,0 +1,88 @@
+/// The menu of a tab with a file in the editor, with the same things as in the Rust ams-term.
+namespace amsterm
+
+/// What the menu needs to know about the tab.
+@derive(Copy)
+priv struct BtFileTab { tabs: u64, panes: u64, picture: bool, server: bool }
+
+priv fn bt_file_tab_menu(i: u64, t: BtFileTab) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [BtMenuRow { keys: "Ctrl+W", ..bt_menu_row("Close", .CloseTab(i)) }]
+    if t.tabs > 1u64 { out.push(bt_menu_row("Close others", .TabDo(i, .CloseOtherTabs))) }
+    if i + 1u64 < t.tabs { out.push(bt_menu_row("Close to the right", .TabRest(i))) }
+    if t.panes > 1u64 {
+        out.push(BtMenuRow { apart: true, ..bt_menu_row("Move to a tab of its own", .TabDo(i, .PaneToTab)) })
+    } else if i > 0u64 {
+        out.push(BtMenuRow { apart: true, ..bt_menu_row("Put beside the previous tab", .TabDo(i, .JoinPreviousTab)) })
+    }
+    if !t.picture { out.push(BtMenuRow { apart: t.panes < 2u64 && i == 0u64, ..bt_menu_row("Show it twice, side by side", .TabTwin(i)) }) }
+    out.push(BtMenuRow { apart: true, ..bt_menu_row("Copy path", .TabPath(i)) })
+    if t.server { out.push(bt_menu_row("Go to its terminal", .TabServer(i))) }
+    out.push(BtMenuRow { apart: true, ..bt_menu_row("Rename tab...", .TabName(i)) })
+    out
+}
+
+/// The file in the editor that has the focus in tab `i`.
+priv fn bt_tab_file(m: BtWinModel, i: u64) -> Option<str> {
+    if i >= m.ws.tabs.len() { return .None }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), m.ws.tabs[i].focused) else { return .None }
+    let .Some(shell) = m.panes[pi].launch else { return .None }
+    if shell.id != "edit" || shell.args.is_empty() || m.panes[pi].exited_banner { .None } else { .Some(shell.args[shell.args.len() - 1u64].clone()) }
+}
+
+/// Which of the files of the server `local` is the copy of.
+priv fn bt_file_edit(app: BtApp, local: str) -> Option<u64> {
+    if app.browsers.is_empty() { return .None }
+    for n in 0u64..app.browsers[0u64].edits.len() {
+        let e = app.browsers[0u64].edits[n]
+        if e.local == local { return .Some(n) }
+    }
+    .None
+}
+
+/// The menu for tab `i`, when it has a file.
+priv fn bt_file_menu_of(app: BtApp, wi: u64, i: u64) -> Option<Vec<BtMenuRow>> {
+    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return .None }
+    .Some(bt_file_tab_menu(i, BtFileTab {
+        tabs: app.wins[wi].model.ws.tabs.len(), panes: ly_pane_count(app.wins[wi].model.ws.tabs[i]), picture: bt_is_picture(path), server: bt_file_edit(app, path).is_some(),
+    }))
+}
+
+/// The same file in another editor, at its side.
+priv fn bt_tab_twin(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
+    bt_leave_home(mut app, win_id)
+    if ly_select_tab(mut app.wins[wi].model.ws, i) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
+    bt_open_editor_at(mut app, win_id, path, 0u64, true, mux, now_ns)
+}
+
+/// Of a file of the server, its path there.
+priv fn bt_tab_path(mut app: BtApp, win_id: u64, i: u64, now_ns: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
+    if bt_file_edit(app, path) is .Some(n) { path = app.browsers[0u64].edits[n].remote.clone() }
+    let _ = app.wins[wi].sh.clipboard_write(path)
+    bt_set_toast(mut app, win_id, "Path copied", now_ns)
+}
+
+/// Goes to a terminal of the server that the file is of, or opens one.
+priv fn bt_tab_server(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
+    if bt_file_edit(app, path).is_none() { return }
+    let id: str = "ssh:${app.browsers[0u64].session}"
+    let there: Option<PaneId> = .None
+    for p in app.wins[wi].model.panes {
+        if p.running && p.launch is .Some(shell) && shell.id == id { there = .Some(p.id) }
+    }
+    if there is .Some(pane) {
+        bt_go_pane(mut app, win_id, pane, mux, now_ns)
+        return
+    }
+    for n in 0u64..app.shells.len() {
+        if app.shells[n].id == id {
+            bt_exec_action(mut app, win_id, .NewShell(n), mux, now_ns)
+            return
+        }
+    }
+}
