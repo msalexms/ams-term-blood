@@ -118,6 +118,9 @@ pub fn main() -> u8 {
     provide { std.sys.Host, sftp.WinPipeSys } {
         if (std.sys.Env.arg(0) ?? "") == "file-job" { return job_main() }
     }
+    provide { std.sys.Host, sftp.WinPipeSys, std.tasks.PoolTasks, std.os.Libc } {
+        if (std.sys.Env.arg(0) ?? "") == "sync-job" { return sync_main() }
+    }
     provide { std.sys.Host, sftp.WinPipeSys, mcp.Tools.AmsTerm() } {
         try { mcp.serve("ams-term", "0.0.1")? } catch { std.sys.IoError { .. } => return 1 }
     }

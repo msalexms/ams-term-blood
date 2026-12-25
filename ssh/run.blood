@@ -5,6 +5,9 @@ namespace amstermssh
 @derive(std.Eq, std.Copy)
 enum Mode { Shell, Files, Command, Tunnel, Test }
 
+/// What a job says apart when its command ended without an exit code.
+priv const NO_CODE: str = "no exit code\n"
+
 /// What the person has been asked.
 enum Asking {
     Nothing
@@ -43,6 +46,9 @@ struct Run {
     terminal: bool
     /// What to run, for `Command`.
     command: str
+    /// For `Command`, with whoever started us at the other end of the pipes: how much is still to come
+    /// of the command's input. What it prints goes together, and our own words apart.
+    job: Option<u64>
     /// Where to leave how busy the server is, or nothing, and the channel that says it.
     load_file: str
     load_channel: Option<u32>
@@ -124,6 +130,7 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
         typed: std.bytes.Bytes.new()
         terminal
         command: ""
+        job: .None
         load_file: ""
         load_channel: .None
         load: std.bytes.Bytes.new()
@@ -207,6 +214,7 @@ fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.
                     if why is .Closed {
                         keys_open = false
                         if r.channel is .Some(id) { if r.mode != .Shell && r.mode != .Command { r.last_client_finish(id)? } }
+                        if r.job is .Some(_) { r.job_stop()? }
                         if r.mode == .Files && r.channel is .None { r.done = true }
                     }
                     break
@@ -285,7 +293,10 @@ priv fn Run.key_bytes(mut r: Run, bytes: [u8]) needs { std.sys.Random, std.sys.S
             for b in bytes { if b == 3 { r.finish(0)? } }
             return
         }
-        if r.mode == .Command { return }
+        if r.mode == .Command {
+            r.job_input(bytes)?
+            return
+        }
         if r.channel is .Some(id) { r.route.clients[r.route.last()].send(id, bytes)? }
         return
     }
@@ -322,6 +333,27 @@ priv fn Run.key_bytes(mut r: Run, bytes: [u8]) needs { std.sys.Random, std.sys.S
         }
     }
     if echo.len() > 0 { show(std.text.from_utf8_lossy(echo.view_of())) }
+}
+
+/// More of the input of a job; the command reads its end once it has it all.
+priv fn Run.job_input(mut r: Run, bytes: [u8]) needs { std.sys.Random } fails { ssh.SshError } {
+    let .Some(owed) = r.job else { return }
+    let .Some(id) = r.channel else { return }
+    let n: u64 = std.num.min(owed, bytes.len())
+    if n == 0 { return }
+    let last: u64 = r.route.last()
+    r.route.clients[last].send(id, bytes[0..n])?
+    r.job = .Some(owed - n)
+    if owed == n { r.route.clients[last].finish(id)? }
+}
+
+/// Whoever started the job has let go of it, on purpose or not: the command has to end too.
+priv fn Run.job_stop(mut r: Run) needs { std.sys.Random } fails { ssh.SshError } {
+    if r.channel is .Some(id) {
+        r.route.clients[r.route.last()].signal(id, "TERM")?
+        r.route.clients[r.route.last()].close(id)?
+    }
+    r.finish(0)?
 }
 
 priv fn Run.typing_is_seen(r: Run) -> bool {
@@ -369,7 +401,7 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
             if r.mode == .Tunnel || r.visitor(channel) is .Some(_) { r.to_visitor(channel, bytes.view_of()) } else { r.shown.push_bytes(bytes.view_of()) }
         },
         .ErrorData { bytes, .. } => {
-            if r.mode == .Shell { r.shown.push_bytes(bytes.view_of()) } else { show(std.text.from_utf8_lossy(bytes.view_of())) }
+            if r.mode == .Shell || r.job is .Some(_) { r.shown.push_bytes(bytes.view_of()) } else { show(std.text.from_utf8_lossy(bytes.view_of())) }
         },
         .Refused { request, .. } => {
             match request {
@@ -383,7 +415,10 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
             if request == "pty-req" { tell("The server gives no terminal: some programs won't work well.") }
         },
         .ExitStatus { code, .. } => { if r.mode != .Tunnel { r.code = (code & 255).to_u8() } },
-        .ExitSignal { signal, .. } => { if r.mode != .Tunnel { tell("The program ended by the signal $signal.") } },
+        .ExitSignal { signal, .. } => { if r.job is .Some(_) {
+            r.shown.push_str("[ams-term] The command was ended by signal $signal\n")
+            show(NO_CODE)
+        } else if r.mode != .Tunnel { tell("The program ended by the signal $signal.") } },
         .Eof { channel } => {
             r.visitor_finished(channel)
             for a in r.agents { if a.channel == channel { r.route.clients[hop].close(channel)? } }
@@ -425,8 +460,8 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
         .Command => {
             let id: u32 = r.route.clients[last].open_session()?
             r.route.clients[last].exec(id, r.command)?
-            // Nobody writes to it.
-            r.route.clients[last].finish(id)?
+            // Nobody writes to it, unless it is a job.
+            if (r.job ?? 0) == 0 { r.route.clients[last].finish(id)? }
             r.channel = .Some(id)
         },
         .Shell => {

@@ -522,7 +522,7 @@ priv fn bt_send_snippet(mut app: BtApp, win_id: u64, text: str, enter: bool, all
         if shared && !all && app.wins[w].model.panes[pi].skips_typing { continue }
         let mux_id: u64 = app.wins[w].model.panes[pi].mux_id
         bt_send_pane_input(mut app, win_id, pid, ui.terminal.PaneInput.Paste(text.clone()), mux, now_ns)
-        if !enter { continue }
+        if !enter || app.wins[w].model.panes[pi].agent_only { continue }
         let payload: std.bytes.Bytes = std.bytes.Bytes.new()
         payload.push_str("\r")
         bt_send_pty_bytes(mut app, mux_id, move payload, mux)

@@ -24,6 +24,29 @@ async def shell(process):
             return
         # What the server would find: the command itself is tested with a real shell elsewhere.
         (base / "command.txt").write_text(process.command, encoding="utf8")
+        # What the tests of the agents' jobs run: words of this server, not of this computer.
+        if process.command.startswith("job-"):
+            what = process.command.split()
+            if what[0] == "job-cat":
+                process.stdout.write("got " + (await process.stdin.read()))
+            elif what[0] == "job-fail":
+                process.stdout.write("out\n")
+                process.stderr.write("err\n")
+                process.exit(7)
+                return
+            elif what[0] == "job-forever":
+                process.stdout.write("started\n")
+                await asyncio.wait_for(process.wait_closed(), 60)
+                (base / "job-ended.txt").write_text("yes")
+            process.exit(0)
+            return
+        if process.command.startswith("tail -n "):
+            (base / "tail.txt").write_text(process.command, encoding="utf8")
+            for i in range(200):
+                process.stdout.write(f"line {i}\n")
+                await asyncio.sleep(0.3)
+            process.exit(0)
+            return
         if process.command.startswith("find "):
             process.stdout.write("/docs/dentro.txt:1:dentro\n/hola.txt:1:otro\n")
         process.exit(0)

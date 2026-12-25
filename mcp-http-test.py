@@ -133,7 +133,7 @@ def protocol():
     check("initialize", r["protocolVersion"] == "2025-06-18" and r["serverInfo"]["name"] == "ams-term", r)
     check("a notification: 202 and nothing", ask({"jsonrpc": "2.0", "method": "notifications/initialized"})[::2] == (202, b""))
     names = [t["name"] for t in json.loads(ask({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[2])["result"]["tools"]]
-    check("19 tools", len(names) == 19 and len(set(names)) == 19, names)
+    check("33 tools", len(names) == 33 and len(set(names)) == 33, names)
     meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": {"name": "t", "version": "1"}}
     modern = {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "list_sessions"}
     s, _, b = ask({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_sessions", "arguments": {}, "_meta": meta}}, modern)
@@ -196,8 +196,78 @@ def terminals():
         ask({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "stop-me"}})
         r = json.loads(job.result()[2])
         check("a call is cancelled", r.get("error", {}).get("code") == -32800 and time.monotonic() - t0 < 5, r)
+    jobs(sid)
     check("close_session", good("close_session", session_id=sid) == {"closed": True, "session_id": sid})
     check("... and it is gone", all(s["id"] != sid for s in good("list_sessions")))
+
+
+def jobs(sid):
+    """Commands apart from the terminal, on this computer."""
+    many = len(good("list_sessions"))
+    r = good("exec_command", session_id=sid, command='echo "a b" & sort', stdin="z\r\ny\r\n")
+    check("exec_command, with quotes and input", r["status"] == "finished" and r["exit_code"] == 0 and r["output"].replace(" ", "").split() == ['"ab"', "y", "z"] and "job_id" not in r, r)
+    check("... that leaves nothing behind", good("list_jobs") == [])
+    check("... and its terminal is not for agents", len(good("list_sessions")) == many)
+    r = good("exec_command", session_id=sid, command="echo out& echo err 1>&2& exit 5")
+    check("... both outputs and the exit code", r["exit_code"] == 5 and "out" in r["output"] and "err" in r["output"], r)
+    r = good("exec_command", session_id=sid, command="cd", cwd=str(work))
+    check("... in the folder asked", r["output"].strip().lower() == str(work).lower(), r)
+    check("... that has to exist", tool("exec_command", session_id=sid, command="cd", cwd="C:\\nope-nope") == ("The folder 'C:\\nope-nope' does not exist", True))
+    t0 = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        many = [pool.submit(good, "exec_command", session_id=sid, command=f"ping -n 3 127.0.0.1 >nul & echo {i}") for i in range(3)]
+        said = [j.result()["output"].strip() for j in many]
+    check(f"... three at once ({time.monotonic() - t0:.1f} s)", said == ["0", "1", "2"] and time.monotonic() - t0 < 5, said)
+    slow = good("exec_command", session_id=sid, command="echo first & ping -n 60 127.0.0.1 >nul & echo last", timeout_ms=800)
+    check("... one that goes on", slow["status"] == "running" and "first" in slow["output"] and slow["job_id"].startswith("job-") and "read_job" in slow["note"], slow)
+    listed = good("list_jobs", session_id=sid)
+    check("list_jobs", [j["job_id"] for j in listed] == [slow["job_id"]] and listed[0]["kind"] == "command", listed)
+    more = good("read_job", job_id=slow["job_id"], since_seq=slow["next_seq"], wait_ms=300)
+    check("read_job", more["status"] == "running" and more["output"] == "", more)
+    t0 = time.monotonic()
+    ended = good("stop_job", job_id=slow["job_id"])
+    check("stop_job", ended["status"] == "stopped" and time.monotonic() - t0 < 4, ended)
+    back = good("exec_command", session_id=sid, command="echo behind", background=True)
+    check("... in the background", "job_id" in back, back)
+    whole = good("read_job", job_id=back["job_id"], wait_ms=10000, until_done=True)
+    check("... read once it ends", whole["status"] == "finished" and "behind" in whole["output"], whole)
+    check("follow_log is for servers", tool("follow_log", session_id=sid, path="x")[0].startswith("follow_log needs an SSH or WSL session"))
+    check("a job that is not there", tool("read_job", job_id="job-nope")[0] == "Job 'job-nope' not found: it was read to its end or it is too old")
+    ps = good("open_local_session", shell="powershell")
+    r = good("exec_command", session_id=ps["id"], command="Write-Output \"a 'b' \u00f1\"; cmd /c exit 3")
+    check("exec_command, PowerShell", r["exit_code"] == 3 and r["output"].strip() == "a 'b' \u00f1", r)
+    r = good("exec_command", session_id=ps["id"], command="Get-Item C:\\Windows | Select-Object Name, Mode # a table")
+    check("... a table", r["exit_code"] == 0 and "Windows" in r["output"], r)
+    good("close_session", session_id=ps["id"])
+
+
+def far_jobs(sid, root):
+    """The same on a server, and folders made alike."""
+    r = good("exec_command", session_id=sid, command="job-cat", stdin="por la tuber\u00eda")
+    check("exec_command on a server, with input", r["exit_code"] == 0 and r["output"] == "got por la tuber\u00eda", r)
+    r = good("exec_command", session_id=sid, command="job-fail")
+    check("... both outputs and the exit code", r["exit_code"] == 7 and "out" in r["output"] and "err" in r["output"], r)
+    r = good("exec_command", session_id=sid, command="job-forever", timeout_ms=3000)
+    check("... one that goes on", r["status"] == "running" and "started" in r["output"], r)
+    check("... stopped, also there", good("stop_job", job_id=r["job_id"])["status"] == "stopped" and until(lambda: (run / "job-ended.txt").exists(), 5))
+    r = good("follow_log", session_id=sid, path="/var/log/it's.log", filter="a|b")
+    check("follow_log", r["status"] == "running" and "line 0" in r["output"] and (run / "tail.txt").read_text().startswith("tail -n 50 -F -- '/var/log/it'"), r)
+    more = good("read_job", job_id=r["job_id"], since_seq=r["next_seq"], wait_ms=5000)
+    check("... with what comes next", "line " in more["output"] and "line 0\n" not in more["output"], more)
+    good("stop_job", job_id=r["job_id"])
+    src, back = home / "tree", home / "tree-back"
+    (src / "sub").mkdir(parents=True)
+    (src / "a.txt").write_text("hello")
+    (src / "sub/b.txt").write_text("b")
+    (src / "no.log").write_text("no")
+    dry = good("sync_directory", session_id=sid, direction="upload", local_path=str(src), remote_path="/copy", exclude=["*.log"])
+    check("sync_directory only tells at first", "would upload a.txt (5 bytes, new)" in dry["output"] and dry["exit_code"] == 0 and not (root / "copy").exists(), dry)
+    did = good("sync_directory", session_id=sid, direction="upload", local_path=str(src), remote_path="/copy", exclude=["*.log"], dry_run=False)
+    check("... and then does it", did["exit_code"] == 0 and (root / "copy/sub/b.txt").read_text() == "b" and not (root / "copy/no.log").exists(), did)
+    did = good("sync_directory", session_id=sid, direction="download", local_path=str(back), remote_path="/copy", dry_run=False)
+    check("... the other way", (back / "a.txt").read_text() == "hello" and "Done: download 2 file(s)" in did["output"], did)
+    text, bad = tool("sync_directory", session_id=sid, direction="upload", local_path="x", remote_path="/copy")
+    check("... with a reason when it can't", bad and text == "local_path must be an absolute path", text)
 
 
 def slow_clients():
@@ -229,6 +299,7 @@ def remote(ssh_port):
     good("send_input", session_id=t["id"], text="echo por-ssh\r")
     check("... and it is typed into", until(lambda: (run / "typed.txt").exists() and "por-ssh" in (run / "typed.txt").read_text()))
     files(t["id"], root, "saved key")
+    far_jobs(t["id"], root)
     by_key = good("open_ssh_session", host="127.0.0.1", port=ssh_port, username="demo", key_path=str(run / "id"), title="Clave")
     check("open_ssh_session, with a key file", by_key["kind"]["saved_id"] is None and by_key["title"] == "Clave", by_key)
     check("... reaches the files", isinstance(good("sftp_list", session_id=by_key["id"], path="/"), list))
@@ -237,6 +308,8 @@ def remote(ssh_port):
     check("open_ssh_session, with a password", w["matched"], w)
     check("... which is not shown", "prueba123" not in json.dumps(good("read_output_since", session_id=word["id"])))
     check("... reaches the files", isinstance(good("sftp_list", session_id=word["id"], path="/"), list))
+    r = good("exec_command", session_id=word["id"], command="job-cat", stdin="x")
+    check("... and runs commands apart", r["output"] == "got x", r)
     text, bad = tool("open_ssh_session", host="127.0.0.1", port=1, username="demo")
     check("a server that is not there", bad and text.startswith("Failed to open SSH session: "), text)
     check("an unknown saved session", tool("open_ssh_session", saved_id="nope")[0].startswith("Failed to open SSH session: "))
@@ -279,7 +352,8 @@ def last_one():
     for s in good("list_sessions"):
         good("close_session", session_id=s["id"])
     left = good("list_sessions")
-    check("closing the last terminal does not close the app", len(left) == 1, left)
+    # What agents did is still to be read, and that keeps the window without another terminal.
+    check("closing the last terminal does not close the app", len(left) <= 1, left)
 
 
 server = app = None

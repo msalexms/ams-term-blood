@@ -370,7 +370,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                 v.text_box("name", ch_truncate_utf8(label, bt_letters_in(24u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, text_st)
             }
             .Live(i) => {
-                bt_draw_lamp(pal, if m.panes[i].running && !m.panes[i].exited_banner { pal.ok } else { pal.danger }, mut v)
+                bt_draw_lamp(pal, if (m.panes[i].running && !m.panes[i].exited_banner) || bt_is_agent_view(m.panes[i].launch) { pal.ok } else { pal.danger }, mut v)
                 bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[i].program), 15.0, if front { ch_accent(pal, 1.0) } else { ink })
                 v.text_box("name", ch_truncate_utf8(bt_head_title(m, i), bt_letters_in(18u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, text_st)
                 if over { bt_files_button(m, "close", .Close, "Close session", 20.0, true, BtMsg.EndPane(m.panes[i].id), pal, mut v) }

@@ -1,6 +1,6 @@
 namespace amstermssh
 
-priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh exec ID COMMAND\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n       ams-term-ssh trusted [forget HOST:PORT]\n\nID is that of a session saved in ams-term, or user@host:port. For sftp and exec it can also be\nwsl or wsl:DISTRIBUTION, and for sftp folder:PATH. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--load FILE       with shell, keeps there how busy the server is; with tunnel, its\n                  connections and the bytes that it has carried\n--secret-in       the secret to use is the first line of the standard input; with shell,\n                  asked with `password?` once it will not be shown\n"
+priv const USAGE: str = "usage: ams-term-ssh shell|sftp|test ID\n       ams-term-ssh exec ID COMMAND\n       ams-term-ssh tunnel ID [address:]port:host:port\n       ams-term-ssh secret set|has|delete ID\n       ams-term-ssh trusted [forget HOST:PORT]\n\nID is that of a session saved in ams-term, or user@host:port. For sftp and exec it can also be\nwsl or wsl:DISTRIBUTION, and for sftp folder:PATH. The secret of a session is its\npassword or its key's passphrase; `set` reads it from the standard input, a line.\n\n--ask DIR         leaves there the questions about unknown servers, for another program to answer\n--sessions FILE   reads the sessions there\n--load FILE       with shell, keeps there how busy the server is; with tunnel, its\n                  connections and the bytes that it has carried\n--secret-in       the secret to use is the first line of the standard input; with shell,\n                  asked with `password?` once it will not be shown\n--job             with exec and no COMMAND: the standard input brings a line with two lengths,\n                  the command and then its input. What it prints comes together, and why\n                  it could not run, apart. It is ended when the standard input is closed\n"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, console.ConsoleSys, credentials.WinCredSys, std.tasks.PoolTasks, std.os.Libc } {
@@ -23,6 +23,7 @@ pub fn main() -> u8 {
         let file: str = ""
         let load: str = ""
         let secret_in: bool = false
+        let job: bool = false
         let i: u64 = 1
         while std.sys.Env.arg(i) is .Some(word) {
             if word == "--ask" {
@@ -36,6 +37,8 @@ pub fn main() -> u8 {
                 i += 1
             } else if word == "--secret-in" {
                 secret_in = true
+            } else if word == "--job" {
+                job = true
             } else {
                 words.push(word.clone())
             }
@@ -43,10 +46,16 @@ pub fn main() -> u8 {
         }
         // On a terminal, what is typed before `enter` would be shown: say when it can be.
         if secret_in && mode == .Shell { show("password?") }
-        let secret: str = if secret_in { first_line(if mode == .Files { 1u64 } else { 4096u64 }) } else { "" }
+        let secret: str = if secret_in { first_line(if mode == .Files || job { 1u64 } else { 4096u64 }) } else { "" }
         if secret_in && mode == .Shell { show("\r\u{1b}[K") }
         let id: str = if words.len() > 0 { words[0].clone() } else { "" }
-        let code: u8 = try { if is_local(id) { local_work(mode, id, if words.len() > 1 { words[1] } else { "" })? } else { connect(mode, id, if words.len() > 1 { words[1] } else { "" }, ask, file, secret, load, screen)? } } catch { e => {
+        let owed: Option<u64> = .None
+        if job && mode == .Command {
+            let (command, input) = job_header()
+            words.push(command)
+            owed = .Some(input)
+        }
+        let code: u8 = try { if is_local(id) { local_work(mode, id, if words.len() > 1 { words[1] } else { "" })? } else { connect(mode, id, if words.len() > 1 { words[1] } else { "" }, ask, file, secret, load, owed, screen)? } } catch { e => {
             tell("ams-term: ${why_of(e)}")
             // Different from what a program would give, as with ssh.
             255u8
@@ -76,6 +85,19 @@ priv fn first_line(piece: u64) -> str needs { std.sys.Stdio } {
         let more: bool = try { std.sys.Stdio.read_in_max(mut bytes, piece)? > 0 } catch { _ => false }
         if !more { return std.text.from_utf8_lossy(bytes.view_of()).clone() }
     }
+}
+
+/// The command of a job, and how much input it will have. Only what they take is read.
+priv fn job_header() -> (str, u64) needs { std.sys.Stdio } {
+    let sizes = Vec.new<u64>()
+    for part in first_line(1).split(" ") { sizes.push(try { std.num.parse_u64(part)? } catch { _ => 0u64 }) }
+    let wanted: u64 = std.num.min(sizes[0], 16777216)
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < wanted {
+        let more: bool = try { std.sys.Stdio.read_in_max(mut bytes, wanted - bytes.len())? > 0 } catch { _ => false }
+        if !more { break }
+    }
+    (std.text.from_utf8_lossy(bytes.view_of()).clone(), if sizes.len() > 1 { sizes[1] } else { 0 })
 }
 
 /// Saves, looks for or deletes the secret of a session. For `has`, 0 is yes and 1 no.
@@ -142,7 +164,7 @@ fn why_of(e: ssh.SshError) -> str {
     }
 }
 
-priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str, load: str, screen: console.Console) -> u8
+priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str, load: str, job: Option<u64>, screen: console.Console) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys, std.sys.Unix }
     fails { ssh.SshError } {
     let dir = config_dir()
@@ -157,6 +179,7 @@ priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str
     let (cols, rows) = screen.size()
     let run = new_run(mode, dir, plan, forward, screen.input_is_terminal && mode != .Files && mode != .Command && mode != .Test, cols, rows, ask)?
     run.command = spec.clone()
+    run.job = job
     if mode == .Shell || mode == .Tunnel { run.load_file = load.clone() }
     let fd = ssh.dial(first, port, CONNECT_MS)?
     let keys = std.sync.Channel.new<Vec<u8>>(64)

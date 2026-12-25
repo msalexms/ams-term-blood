@@ -17,7 +17,7 @@ priv fn bt_broadcast_input(mut app: BtApp, win_id: u64, from: PaneId, inp: ui.te
     for pid in others {
         if pid == from { continue }
         let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { continue }
-        if app.wins[wi].model.panes[pi].skips_typing || !app.wins[wi].model.panes[pi].running { continue }
+        if app.wins[wi].model.panes[pi].skips_typing || app.wins[wi].model.panes[pi].agent_only || !app.wins[wi].model.panes[pi].running { continue }
         if !(app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.None) { continue }
         if app.wins[wi].model.panes[pi].state.has_pending_snapshot() { app.wins[wi].model.panes[pi].state.flush_snapshot() }
         app.wins[wi].model.panes[pi].watch.input()

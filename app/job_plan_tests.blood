@@ -1,0 +1,53 @@
+namespace amsterm
+
+test "jobs: each shell gets the command as it wants it" {
+    let ps: BtJobPlan = bt_job_local("C:\\p\\powershell.exe", "powershell", [], "dir \"a b\"", .Some("C:\\x"), false)
+    assert ps.args.len() == 5u64 && ps.args[3] == "-Command" && ps.args[4].contains("dir \"a b\"")
+    assert ps.args[4].contains("$$LASTEXITCODE") && ps.args[4].contains("Out-Default") && ps.args[4].ends_with("exit $$__ams_ec")
+    assert ps.options.cwd == "C:\\x" && !ps.options.input && ps.options.join && !ps.far
+    let cmd: BtJobPlan = bt_job_local("C:\\cmd.exe", "cmd", [], "echo \"a b\"", .None, true)
+    assert cmd.args.is_empty() && cmd.options.raw == "/D /S /C \"chcp 65001>nul & echo \"a b\"\"" && cmd.options.input
+    let bash: BtJobPlan = bt_job_local("/bin/bash", "bash", ["-i"], "ls", .Some("/tmp"), false)
+    assert std.text.join(bash.args, "|") == "-l|-c|ls" && bash.options.cwd == "/tmp"
+    let wsl: BtJobPlan = bt_job_local("C:\\wsl.exe", "wsl", ["-d", "Debian"], "ls", .Some("~/it's"), false)
+    assert std.text.join(wsl.args, "|").starts_with("-d|Debian|-e|sh|-c|") && wsl.options.cwd.is_empty()
+    assert wsl.args[5] == agent.posix_command("ls", .Some("~/it's"))
+    assert bt_job_local("C:\\wsl.exe", "wsl", [], "ls", .None, false).args[0] == "-e"
+}
+
+test "jobs: a server gets the command by the input, with its size in bytes" {
+    let plan: BtJobPlan = bt_job_remote("ams-term-ssh", ["shell", "web", "--sessions", "f.toml", "--secret-in"], "pw", "echo \u{f1}", .None, "in\u{f1}")
+    assert std.text.join(plan.args, "|") == "exec|web|--job|--sessions|f.toml|--secret-in"
+    assert plan.header == "pw\n7 4\necho \u{f1}" && plan.far && !plan.options.join
+    let plain: BtJobPlan = bt_job_remote("ams-term-ssh", ["shell", "web"], "", "ls", .Some("/srv"), "")
+    assert std.text.join(plain.args, "|") == "exec|web|--job" && plain.header.ends_with("\nls") && plain.header.contains("/srv")
+    // The password goes by the pipe, never in the arguments that others can see.
+    for word in plan.args { assert word != "pw" }
+}
+
+test "jobs: how one ended" {
+    assert bt_job_end(false, 255i32, "") == (.Some(255i32), .None)
+    assert bt_job_end(true, 0i32, "") == (.Some(0i32), .None)
+    assert bt_job_end(true, 255i32, "") == (.Some(255i32), .None)
+    assert bt_job_end(true, 255i32, "ams-term: the server is off\n") == (.None, .Some("the server is off"))
+    assert bt_job_end(true, 0i32, "no exit code\n") == (.None, .None)
+}
+
+test "jobs: a wait ends with the job, the time or a moment after there is something" {
+    let spoke: u64 = 0u64
+    assert bt_job_ready(false, 0u64, 0u64, true, mut spoke, 1000u64, 5u64)
+    assert bt_job_ready(true, 0u64, 0u64, true, mut spoke, 1000u64, 1000u64)
+    assert !bt_job_ready(true, 0u64, 0u64, true, mut spoke, 1000u64, 5u64)
+    assert !bt_job_ready(true, 9u64, 0u64, false, mut spoke, 1000u64, 5u64) && spoke == 0u64
+    assert !bt_job_ready(true, 9u64, 3u64, true, mut spoke, 1000u64, 50u64) && spoke == 50u64
+    assert !bt_job_ready(true, 9u64, 3u64, true, mut spoke, 1000u64, 149u64)
+    assert bt_job_ready(true, 9u64, 3u64, true, mut spoke, 1000u64, 150u64)
+}
+
+test "jobs: what is told of files, and the time" {
+    let .Some(args) = bt_mcp_json("{\"path\":\"/a\",\"content\":\"secret\",\"local_path\":\"C:/x\",\"remote_path\":\"/y\"}") else { assert false; return }
+    assert bt_file_said("sftp_write", args, "t1") == "sftp wrote 6 bytes to /a on t1"
+    assert bt_file_said("sftp_upload", args, "t1") == "sftp uploaded C:/x to /y on t1"
+    assert bt_file_said("sftp_read", args, "t1").is_empty()
+    assert bt_day_time(9u64, 5u64, 0u64) == "09:05:00"
+}

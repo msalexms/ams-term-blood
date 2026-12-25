@@ -1,0 +1,129 @@
+/// How a command of an agent is run apart from the terminal: with which program and arguments.
+namespace amsterm
+
+priv struct BtJobPlan {
+    program: str,
+    args: Vec<str>,
+    options: childproc.Options,
+    /// What the program reads first, before the input of the command.
+    header: str = "",
+    /// One of our own programs runs it, on a server: it says why it failed in its errors, and ends the
+    /// command when its input ends.
+    far: bool = false,
+}
+
+/// What our programs print instead of an exit code, when there is none.
+priv const BT_JOB_NO_CODE: str = "no exit code"
+/// The exit code of our programs when the failure is theirs.
+priv const BT_JOB_FAILED: i32 = 255i32
+
+/// PowerShell writes UTF-8, and leaves with the exit code of the last program when it failed. The
+/// explicit `Out-Default` ends before `exit`, which would drop a table still being measured.
+priv fn bt_job_powershell(command: str) -> str {
+    let out: str = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $$false; $$ProgressPreference = 'SilentlyContinue'\n"
+    out.push("$$__ams_ec = 1\n. { ")
+    out.push(command)
+    out.push("\n$$__ams_ec = if ($$?) { 0 } elseif ($$LASTEXITCODE) { $$LASTEXITCODE } else { 1 } } | Out-Default\nexit $$__ams_ec")
+    out
+}
+
+/// For a shell of this computer: `program` is its full path, `stem` its name and `args` those of its
+/// terminal. `input` is whether the command gets something to read.
+priv fn bt_job_local(program: str, stem: str, args: [str], command: str, cwd: Option<str>, input: bool) -> BtJobPlan {
+    let options = childproc.Options { cwd: if stem == "wsl" { "" } else { (cwd ?? "").clone() }, input }
+    let words: Vec<str> = []
+    if stem == "wsl" {
+        let id: str = bt_wsl_id(args)
+        if id.starts_with("wsl:") {
+            words.push("-d")
+            words.push(id[4u64..id.len()].clone())
+        }
+        // The script travels as an argument, not through a second shell.
+        for word in ["-e", "sh", "-c", agent.posix_command(command, cwd)] { words.push(word.clone()) }
+    } else if stem == "cmd" {
+        // It has its own quoting: with /S it takes what is between the outer quotes as is.
+        options.raw = "/D /S /C \"chcp 65001>nul & ${command}\""
+    } else if stem == "powershell" || stem == "pwsh" {
+        words = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", bt_job_powershell(command)]
+    } else {
+        words = ["-l", "-c", command.clone()]
+    }
+    BtJobPlan { program: program.clone(), args: move words, options: move options }
+}
+
+/// For a server, with our SSH client: `args` are those of its terminal, and `secret` the password an
+/// agent gave for it.
+priv fn bt_job_remote(program: str, args: [str], secret: str, command: str, cwd: Option<str>, stdin: str) -> BtJobPlan {
+    let words: Vec<str> = ["exec", bt_mcp_word(args, "shell"), "--job"]
+    let file: str = bt_mcp_word(args, "--sessions")
+    if !file.is_empty() {
+        words.push("--sessions")
+        words.push(move file)
+    }
+    let whole: str = agent.posix_command(command, cwd)
+    let header: str = if secret.is_empty() { "" } else { "$secret\n" }
+    if !secret.is_empty() { words.push("--secret-in") }
+    header.push("${whole.len()} ${stdin.len()}\n$whole")
+    BtJobPlan { program: program.clone(), args: move words, options: childproc.Options { join: false }, header: move header, far: true }
+}
+
+/// The word after `flag` in the arguments of an SSH session, or `""`.
+priv fn bt_mcp_word(args: [str], flag: str) -> str {
+    for i in 0u64..args.len() {
+        if args[i] == flag && i + 1u64 < args.len() { return args[i + 1u64].clone() }
+    }
+    ""
+}
+
+/// `wsl:NAME` for the distribution in the words after `wsl.exe`, or `wsl` for the default one.
+priv fn bt_wsl_id(args: [str]) -> str {
+    for i in 0u64..args.len() {
+        // What follows is for the program inside.
+        if args[i] == "-e" || args[i] == "--exec" || args[i] == "--" { break }
+        if (args[i] == "-d" || args[i] == "--distribution") && i + 1u64 < args.len() && bt_is_distro(args[i + 1u64]) { return "wsl:${args[i + 1u64]}" }
+    }
+    "wsl"
+}
+
+/// How a job ended by what its program left: the exit code of the command, and why it failed.
+priv fn bt_job_end(far: bool, code: i32, told: str) -> (Option<i32>, Option<str>) {
+    let why: str = told.trim()
+    if !far { return (.Some(code), .None) }
+    if why.contains(BT_JOB_NO_CODE) { return (.None, .None) }
+    if code == BT_JOB_FAILED && !why.is_empty() { return (.None, .Some(why.replace("ams-term: ", "").trim().clone())) }
+    (.Some(code), .None)
+}
+
+/// Whether the wait of a call for a job is over. `spoke_ms` is when there was something to tell: lines
+/// come in bursts, and the rest of this one gets a moment.
+priv fn bt_job_ready(running: bool, seq: u64, since: u64, any_output: bool, mut spoke_ms: u64, deadline_ms: u64, now_ms: u64) -> bool {
+    if !running || now_ms >= deadline_ms { return true }
+    if any_output && seq > since && spoke_ms == 0u64 { spoke_ms = now_ms }
+    spoke_ms > 0u64 && now_ms - spoke_ms >= 100u64
+}
+
+/// What is told of a file tool that changed something, or `""` for those that only read.
+priv fn bt_file_said(name: str, args: std.json.Value, id: str) -> str {
+    let path: str = bt_mcp_str(args, "path") ?? ""
+    let here: str = bt_mcp_str(args, "local_path") ?? ""
+    let there: str = bt_mcp_str(args, "remote_path") ?? ""
+    match name {
+        "sftp_write" => "sftp wrote ${(bt_mcp_str(args, "content") ?? "").len()} bytes to $path on $id",
+        "sftp_upload" => "sftp uploaded $here to $there on $id",
+        "sftp_download" => "sftp downloaded $there to $here on $id",
+        "sftp_mkdir" => "sftp created directory $path on $id",
+        "sftp_delete" => "sftp deleted $path on $id",
+        _ => "",
+    }
+}
+
+/// The time of day, as in `09:05:00`.
+priv fn bt_day_time(hour: u64, minute: u64, second: u64) -> str {
+    let out: str = ""
+    for part in [hour, minute, second] {
+        if !out.is_empty() { out.push(":") }
+        if part < 10u64 { out.push("0") }
+        out.push("$part")
+    }
+    out
+}

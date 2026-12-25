@@ -1,0 +1,381 @@
+/// The work of agents apart from the terminals: commands, followed logs and folder syncs. Each one is a
+/// process with pipes that never wait, attended in the loop of the app, and what it prints is shown
+/// live in a terminal called "Agent".
+namespace amsterm
+
+/// What is read of a job at most in one turn, in parts of 64 KB.
+priv const BT_JOB_PARTS: u64 = 8u64
+/// How long one of our programs has to end by itself after being asked to.
+priv const BT_JOB_STOP_NS: u64 = 1500000000u64
+/// The same for a sync, which first ends the file it is copying.
+priv const BT_SYNC_STOP_NS: u64 = 60000000000u64
+
+priv struct BtAgentJob {
+    job: agent.Job,
+    /// The terminal it is of.
+    mux_id: u64,
+    output: termstream.OutputRing,
+    /// What to start in the next turn, and the process while it lives.
+    plan: Vec<BtJobPlan>,
+    child: Vec<childproc.Child>,
+    input: std.bytes.Bytes,
+    sent: u64 = 0u64,
+    far: bool,
+    /// When it was told to stop.
+    stop_ns: u64 = 0u64,
+    told: std.bytes.Bytes,
+}
+
+/// The terminal that shows the jobs of another one.
+priv struct BtAgentView {
+    of: u64,
+    mux_id: u64,
+    view_: agent.JobView,
+}
+
+/// What a call waits for in a job: 1 its start, 2 a read and 3 its end.
+priv struct BtJobWait {
+    what: u8 = 0u8,
+    id: str = "",
+    since: u64 = 0u64,
+    any_output: bool = false,
+    until_ms: u64 = 0u64,
+    spoke_ms: u64 = 0u64,
+    max_bytes: u64 = 0u64,
+}
+
+priv fn bt_is_agent_view(launch: Option<winshells.Shell>) -> bool {
+    match launch { .Some(shell) => shell.id.starts_with("agent:"), .None => false }
+}
+
+priv fn bt_ajob_clock() -> str needs { std.sys.Clock } {
+    let at: std.time.DateTime = try { std.time.local(std.sys.Clock.wall())? } catch { _ => std.time.utc(std.sys.Clock.wall()) }
+    bt_day_time(at.time.hour.to_u64(), at.time.minute.to_u64(), at.time.second.to_u64())
+}
+
+priv fn bt_ajob_at(app: BtApp, id: str) -> Option<u64> {
+    for i in 0u64..app.mcp.jobs.len() { if app.mcp.jobs[i].job.id == id { return .Some(i) } }
+    .None
+}
+
+/// The full path of `program`, looked for where the system does.
+priv fn bt_full_program(program: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if program.contains("/") || program.contains("\\") { return program.clone() }
+    let file: str = if bt_windows() && !program.ascii_lower_str().ends_with(".exe") { "$program.exe" } else { program.clone() }
+    let places: Vec<str> = []
+    if bt_windows() {
+        let root: str = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
+        places.push("$root\\System32")
+        places.push("$root\\System32\\WindowsPowerShell\\v1.0")
+    }
+    for one in (std.sys.Env.var("PATH") ?? "").split(if bt_windows() { ";" } else { ":" }) { places.push(one.clone()) }
+    for place in places {
+        if !place.is_empty() && !bt_real_folder(bt_under(place, file)).is_empty() { return bt_under(place, file) }
+    }
+    program.clone()
+}
+
+/// How to run `command` on the machine of terminal `w`, `p`.
+priv fn bt_ajob_plan(app: BtApp, w: u64, p: u64, command: str, asked: Option<str>, stdin: Option<str>) -> BtJobPlan needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { BtMcpWrong } {
+    let stem: str = app.wins[w].model.panes[p].program.clone()
+    let args: Vec<str> = match app.wins[w].model.panes[p].launch { .Some(shell) => shell.args.clone(), .None => [] }
+    if stem == "ssh" {
+        let target: str = bt_mcp_target(app.wins[w].model.panes[p].launch)
+        if target.is_empty() { fail BtMcpWrong { message: "this terminal does not run a shell" } }
+        let secret: str = match bt_mcp_seen(app, app.wins[w].model.panes[p].mux_id) { .Some(i) => app.mcp.seen[i].secret.clone(), .None => "" }
+        return bt_job_remote(bt_ssh_program(), args.view_of(), secret, command, asked, stdin ?? "")
+    }
+    if !bt_agent_can_exec(stem) { fail BtMcpWrong { message: "this terminal does not run a shell" } }
+    let cwd: Option<str> = asked.clone()
+    if cwd is .None {
+        let last: str = if stem == "wsl" { app.wins[w].model.panes[p].far_cwd.clone() } else { bt_real_folder(app.wins[w].model.panes[p].cwd) }
+        if !last.is_empty() { cwd = .Some(move last) }
+    } else if stem != "wsl" && bt_real_folder(cwd ?? "").is_empty() {
+        fail BtMcpWrong { message: "The folder '${cwd ?? ""}' does not exist" }
+    }
+    let program: str = match app.wins[w].model.panes[p].launch { .Some(shell) => shell.program.clone(), .None => dm_pick_local_shell(bt_windows()) }
+    bt_job_local(bt_full_program(program), stem, args.view_of(), command, cwd, stdin is .Some(_))
+}
+
+/// Starts a job of terminal `w`, `p`, and tells it in its Agent terminal. `line` is what is shown as the
+/// command. Returns its id.
+priv fn bt_ajob_start(mut app: BtApp, w: u64, p: u64, kind: agent.JobKind, title: str, line: str, plan: BtJobPlan, stdin: Option<str>, mux: view BtMux, now_ns: u64) -> str needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { BtMcpWrong } {
+    let jobs: Vec<agent.Job> = []
+    for one in app.mcp.jobs { jobs.push(one.job.clone()) }
+    if agent.jobs_refusal(jobs.view_of()) is .Some(why) { fail BtMcpWrong { message: why } }
+    if agent.oldest_finished_job(jobs.view_of()) is .Some(old) { bt_ajob_forget(mut app, old) }
+    let .Some(token) = bt_agent_token() else { fail BtMcpWrong { message: "no random source" } }
+    let id: str = "job-${token[0u64..8u64]}"
+    let input = std.bytes.Bytes.new()
+    input.push_str(plan.header)
+    input.push_str(stdin ?? "")
+    let mux_id: u64 = app.wins[w].model.panes[p].mux_id
+    let job: agent.Job = agent.Job.new(id, "t$mux_id", kind, title, now_ns / 1000000u64)
+    app.mcp.jobs.push(BtAgentJob { job, mux_id, output: termstream.OutputRing.new(agent.JOB_OUTPUT_BYTES), plan: [plan.clone()], child: [], input: move input, far: plan.far, told: std.bytes.Bytes.new() })
+    if bt_agent_view(mut app, w, p, mux, now_ns) is .Some(v) {
+        let clock: str = bt_ajob_clock()
+        let words: std.bytes.Bytes = agent.JobView.command(mut app.mcp.views[v].view_, id, line, stdin, clock)
+        bt_agent_show(mut app, v, move words)
+    }
+    id
+}
+
+/// The Agent terminal of terminal `w`, `p`, opened now if there is none. What the user has in front
+/// stays there.
+priv fn bt_agent_view(mut app: BtApp, w: u64, p: u64, mux: view BtMux, now_ns: u64) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let of: u64 = app.wins[w].model.panes[p].mux_id
+    for i in 0u64..app.mcp.views.len() {
+        if app.mcp.views[i].of == of && bt_find_pane_by_mux(app.wins.view_of(), app.mcp.views[i].mux_id).is_some() { return .Some(i) }
+    }
+    app.mcp.views.retain { one => one.of != of }
+    let win_id: u64 = app.wins[w].model.win_id
+    let front: u64 = app.wins[w].model.ws.active
+    let typing: BtTyping = app.wins[w].model.typing
+    let mux_id: u64 = app.next_mux_id
+    app.shells.push(winshells.Shell { id: "agent:$of", label: "Agent \u{b7} ${bt_agent_title(app, w, p)}", program: "agent", args: [] })
+    let opened: bool = bt_open_tab_in(mut app, win_id, .Some(app.shells.len() - 1u64), "", mux, now_ns)
+    try { let _ = app.shells.pop()? } catch { _ => {} }
+    if !opened { return .None }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .None }
+    app.wins[wi].model.panes[app.wins[wi].model.panes.len() - 1u64].agent_only = true
+    app.wins[wi].model.typing = typing
+    let _ = ly_select_tab(mut app.wins[wi].model.ws, front)
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    app.wins[wi].model.dirty = true
+    app.mcp.views.push(BtAgentView { of, mux_id, view_: agent.JobView.new() })
+    .Some(app.mcp.views.len() - 1u64)
+}
+
+/// Has `bytes` shown in Agent terminal `v`, in the next turn.
+priv fn bt_agent_show(mut app: BtApp, v: u64, move bytes: std.bytes.Bytes) {
+    let mux_id: u64 = app.mcp.views[v].mux_id
+    app.mcp.shown.push(BtMuxEvent.Output { mux_id, bytes: move bytes })
+}
+
+/// Tells in the Agent terminal of `w`, `p` something done that is not a command, such as a file sent.
+priv fn bt_agent_tells(mut app: BtApp, w: u64, p: u64, text: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if bt_agent_view(mut app, w, p, mux, now_ns) is .Some(v) {
+        let clock: str = bt_ajob_clock()
+        let words: std.bytes.Bytes = agent.JobView.note(mut app.mcp.views[v].view_, text, clock)
+        bt_agent_show(mut app, v, move words)
+    }
+}
+
+/// The Agent terminal where job `i` is told, if it is still open.
+priv fn bt_ajob_view(app: BtApp, i: u64) -> Option<u64> {
+    for v in 0u64..app.mcp.views.len() { if app.mcp.views[v].of == app.mcp.jobs[i].mux_id { return .Some(v) } }
+    .None
+}
+
+/// Takes what a job printed.
+priv fn bt_ajob_prints(mut app: BtApp, i: u64, bytes: [u8]) {
+    let _ = app.mcp.jobs[i].output.push(bytes)
+    if bt_ajob_view(app, i) is .Some(v) {
+        let job: agent.Job = app.mcp.jobs[i].job.clone()
+        let words: std.bytes.Bytes = agent.JobView.output(mut app.mcp.views[v].view_, job.id, job.title, bytes)
+        bt_agent_show(mut app, v, move words)
+    }
+}
+
+/// Ends what is left of the process of job `i`.
+priv fn bt_ajob_close(mut app: BtApp, i: u64) needs { childproc.ChildSys } {
+    app.mcp.jobs[i].plan = []
+    while !app.mcp.jobs[i].child.is_empty() {
+        let last: Option<childproc.Child> = try { Option.Some(app.mcp.jobs[i].child.pop()?) } catch { _ => Option.None }
+        if move last is .Some(child) { child.close() }
+    }
+}
+
+/// Leaves one that has ended.
+priv fn bt_ajob_forget(mut app: BtApp, i: u64) {
+    let _ = app.mcp.jobs.try_remove(i)
+}
+
+/// Asks job `i` to end. It does in the next turns.
+priv fn bt_ajob_stop(mut app: BtApp, i: u64) { if agent.Job.is_running(app.mcp.jobs[i].job) { app.mcp.jobs[i].job.stopping = true } }
+
+/// Stops everything at once: the app ends, or agents have no access any more.
+priv fn bt_jobs_end(mut app: BtApp) needs { childproc.ChildSys } {
+    for i in 0u64..app.mcp.jobs.len() { bt_ajob_close(mut app, i) }
+    app.mcp.jobs = []
+}
+
+/// Moves on the job at `i`: what it gets to read, what it prints and its end.
+priv fn bt_ajob_turn(mut app: BtApp, i: u64, now_ns: u64) needs { childproc.ChildSys } {
+    let now_ms: u64 = now_ns / 1000000u64
+    if !app.mcp.jobs[i].plan.is_empty() {
+        let plan: BtJobPlan = app.mcp.jobs[i].plan[0u64].clone()
+        app.mcp.jobs[i].plan = []
+        let why: str = try {
+            app.mcp.jobs[i].child.push(childproc.Child.spawn(plan.program, plan.args.view_of(), plan.options)?)
+            ""
+        } catch { childproc.ChildError { message } => message }
+        if !why.is_empty() {
+            bt_ajob_ended(mut app, i, .None, .Some(why), now_ms)
+            return
+        }
+    }
+    if agent.Job.is_forgotten(app.mcp.jobs[i].job, now_ms) && !app.mcp.jobs[i].job.stopping {
+        bt_ajob_prints(mut app, i, std.bytes.of_str("[ams-term] Stopped following: nobody read this log for 10 minutes\n").view_of())
+        bt_ajob_stop(mut app, i)
+    }
+    let out = std.bytes.Bytes.new()
+    let ended: bool = false
+    let code: Option<i32> = .None
+    let far: bool = app.mcp.jobs[i].far
+    if app.mcp.jobs[i].job.stopping && app.mcp.jobs[i].stop_ns == 0u64 {
+        app.mcp.jobs[i].stop_ns = now_ns
+        if far { app.mcp.jobs[i].child[0u64].end_input() } else { app.mcp.jobs[i].child[0u64].kill() }
+    } else if app.mcp.jobs[i].stop_ns > 0u64 && now_ns - app.mcp.jobs[i].stop_ns > (if app.mcp.jobs[i].job.kind is .Sync { BT_SYNC_STOP_NS } else { BT_JOB_STOP_NS }) {
+        app.mcp.jobs[i].child[0u64].kill()
+    } else if app.mcp.jobs[i].sent < app.mcp.jobs[i].input.len() {
+        let all: u64 = app.mcp.jobs[i].input.len()
+        let took: u64 = try { app.mcp.jobs[i].child[0u64].write(app.mcp.jobs[i].input.view_range(app.mcp.jobs[i].sent, all))? } catch {
+            // It reads no more, which is its business.
+            _ => all - app.mcp.jobs[i].sent,
+        }
+        app.mcp.jobs[i].sent += took
+        if app.mcp.jobs[i].sent == all && !far { app.mcp.jobs[i].child[0u64].end_input() }
+    }
+    code = app.mcp.jobs[i].child[0u64].exit_code()
+    for _ in 0u64..BT_JOB_PARTS {
+        match app.mcp.jobs[i].child[0u64].read(mut out) {
+            .Got(_) => {},
+            .Nothing => break,
+            .End => {
+                ended = true
+                break
+            },
+        }
+    }
+    if far && app.mcp.jobs[i].told.len() < 4096u64 { let _ = app.mcp.jobs[i].child[0u64].read_errors(mut app.mcp.jobs[i].told) }
+    if out.len() > 0u64 { bt_ajob_prints(mut app, i, out.view_of()) }
+    let .Some(number) = code else { return }
+    if !ended { return }
+    let (result, error) = bt_job_end(far, number, std.text.from_utf8_lossy(app.mcp.jobs[i].told.view_of()))
+    bt_ajob_close(mut app, i)
+    bt_ajob_ended(mut app, i, result, error, now_ms)
+}
+
+/// Notes how job `i` ended, and says it.
+priv fn bt_ajob_ended(mut app: BtApp, i: u64, code: Option<i32>, error: Option<str>, now_ms: u64) {
+    agent.Job.finish(mut app.mcp.jobs[i].job, code, error, now_ms)
+    if bt_ajob_view(app, i) is .Some(v) {
+        let job: agent.Job = app.mcp.jobs[i].job.clone()
+        let words: std.bytes.Bytes = agent.JobView.end(mut app.mcp.views[v].view_, job, now_ms)
+        bt_agent_show(mut app, v, move words)
+    }
+}
+
+/// Attends the jobs this turn of the loop. Those of a terminal that is gone end with it.
+priv fn bt_jobs_turn(mut app: BtApp, now_ns: u64) needs { childproc.ChildSys } {
+    if app.mcp_servers.is_empty() {
+        bt_jobs_end(mut app)
+        return
+    }
+    for i in 0u64..app.mcp.jobs.len() {
+        if !agent.Job.is_running(app.mcp.jobs[i].job) { continue }
+        if bt_find_pane_by_mux(app.wins.view_of(), app.mcp.jobs[i].mux_id).is_none() { bt_ajob_stop(mut app, i) }
+        bt_ajob_turn(mut app, i, now_ns)
+    }
+}
+
+priv fn bt_jobs_running(app: BtApp) -> bool {
+    for one in app.mcp.jobs { if agent.Job.is_running(one.job) { return true } }
+    false
+}
+
+/// Whether the call that waits for a job can be answered, and with what.
+priv fn bt_ajob_answer(mut app: BtApp, mut wait: BtJobWait, now_ns: u64) -> Option<BtMcpResult> {
+    let now_ms: u64 = now_ns / 1000000u64
+    let .Some(i) = bt_ajob_at(app, wait.id) else { return .Some(bt_mcp_failed("Job '${wait.id}' not found: it was read to its end or it is too old")) }
+    let running: bool = agent.Job.is_running(app.mcp.jobs[i].job)
+    if !bt_job_ready(running, app.mcp.jobs[i].output.current_seq(), wait.since, wait.any_output, mut wait.spoke_ms, wait.until_ms, now_ms) { return .None }
+    agent.Job.touch(mut app.mcp.jobs[i].job, now_ms)
+    if wait.what == 3u8 { return .Some(bt_mcp_ok(agent.job_json(app.mcp.jobs[i].job, app.mcp.jobs[i].output.current_seq(), now_ms))) }
+    let slice: termstream.OutputSlice = app.mcp.jobs[i].output.read_since(wait.since, wait.max_bytes, true)
+    let output = agent.Output { from_seq: slice.from_seq, next_seq: slice.next_seq, dropped: slice.dropped, truncated: slice.truncated, text: slice.text.clone(), raw_len: slice.raw_len }
+    let whole: bool = wait.what == 1u8 && !agent.job_has_more(app.mcp.jobs[i].job, output)
+    let result: BtMcpResult = bt_mcp_ok(agent.job_output_json(app.mcp.jobs[i].job, output, whole, now_ms))
+    if wait.what == 1u8 && app.mcp.jobs[i].job.status is .Failed && app.mcp.jobs[i].output.current_seq() == 0u64 {
+        result = bt_mcp_failed(app.mcp.jobs[i].job.error ?? "The job failed")
+        whole = true
+    }
+    // One that ended and was read whole leaves nothing behind.
+    if whole { bt_ajob_forget(mut app, i) }
+    .Some(move result)
+}
+
+priv fn bt_ajob_ms(args: std.json.Value, key: str, fallback: u64, now_ns: u64) -> u64 {
+    now_ns / 1000000u64 + std.num.min(bt_mcp_num(args, key) ?? fallback, agent.MAX_JOB_WAIT_MS)
+}
+
+/// The tools of the jobs; nothing for the others.
+priv fn bt_jobs_run(mut app: BtApp, name: str, args: std.json.Value, mux: view BtMux, now_ns: u64) -> Option<BtMcpStart> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { BtMcpWrong } {
+    if name == "list_jobs" {
+        let only: Option<str> = bt_mcp_str(args, "session_id")
+        let out: str = "["
+        for one in app.mcp.jobs {
+            if only is .Some(id) && id != one.job.session_id { continue }
+            if out.len() > 1u64 { out.push(",") }
+            out.push(agent.job_json(one.job, one.output.current_seq(), now_ns / 1000000u64))
+        }
+        out.push("]")
+        return .Some(.Done { result: bt_mcp_ok(out) })
+    }
+    if name == "read_job" || name == "stop_job" {
+        let id: str = bt_mcp_need_str(args, "job_id")?
+        let .Some(i) = bt_ajob_at(app, id) else { fail BtMcpWrong { message: "Job '$id' not found: it was read to its end or it is too old" } }
+        if name == "stop_job" {
+            bt_ajob_stop(mut app, i)
+            return .Some(.Wait { job: BtMcpJob { on: BtJobWait { what: 3u8, id, until_ms: now_ns / 1000000u64 + 5000u64 } } })
+        }
+        let since: u64 = bt_mcp_num(args, "since_seq") ?? 0u64
+        return .Some(.Wait { job: BtMcpJob { on: BtJobWait { what: 2u8, id, since, any_output: !bt_mcp_flag(args, "until_done", false), until_ms: bt_ajob_ms(args, "wait_ms", 0u64, now_ns), max_bytes: bt_mcp_bytes(args) } } })
+    }
+    if name != "exec_command" && name != "follow_log" && name != "sync_directory" { return .None }
+    let session: str = bt_mcp_need_str(args, "session_id")?
+    let .Some((w, p)) = bt_agent_find(app, session) else { fail BtMcpWrong { message: "Session '$session' not found" } }
+    if bt_mcp_seen(app, app.wins[w].model.panes[p].mux_id) is .Some(i) { app.mcp.seen[i].used_ns = now_ns }
+    let on = BtJobWait { what: 1u8, max_bytes: bt_mcp_bytes(args) }
+    if name == "exec_command" {
+        let command: str = bt_mcp_need_str(args, "command")?
+        if command.trim().is_empty() { fail BtMcpWrong { message: "'command' is empty" } }
+        if !app.wins[w].model.panes[p].running { fail BtMcpWrong { message: "the session has ended" } }
+        let cwd: Option<str> = bt_mcp_str(args, "cwd")
+        if (cwd ?? "").trim().is_empty() { cwd = .None }
+        let stdin: Option<str> = bt_mcp_str(args, "stdin")
+        let plan: BtJobPlan = bt_ajob_plan(app, w, p, command, cwd, stdin)?
+        on.id = bt_ajob_start(mut app, w, p, .Command, bt_mcp_short(command, 80u64), command, plan, stdin, mux, now_ns)?
+        on.until_ms = if bt_mcp_flag(args, "background", false) { 0u64 } else { bt_ajob_ms(args, "timeout_ms", agent.DEFAULT_COMMAND_TIMEOUT_MS, now_ns) }
+        return .Some(.Wait { job: BtMcpJob { on } })
+    }
+    if name == "sync_directory" {
+        let way: str = bt_mcp_need_str(args, "direction")?
+        if way != "upload" && way != "download" { fail BtMcpWrong { message: "'direction' must be upload or download" } }
+        let from: str = bt_mcp_need_str(args, "local_path")?
+        let to: str = bt_mcp_need_str(args, "remote_path")?
+        if args.get_view("exclude").is_some() { let _ = bt_mcp_need_list(args, "exclude")? }
+        if !app.wins[w].model.panes[p].running || bt_mcp_files_of(app.wins[w].model.panes[p].launch).is_empty() {
+            fail BtMcpWrong { message: "Session '$session' does not have SFTP available" }
+        }
+        let title: str = "${if bt_mcp_flag(args, "dry_run", true) { "Compare" } else { "Sync" }} ${if way == "upload" { "$from \u{2192} $to" } else { "$to \u{2192} $from" }}"
+        let .Some(program) = bt_companion("ams-term-mcp") else { fail BtMcpWrong { message: "${bt_program_file("ams-term-mcp")} was not found next to ams-term" } }
+        let body: str = bt_mcp_file_request(app, w, p, name, args)
+        let plan = BtJobPlan { program: move program, args: ["sync-job"], options: childproc.Options { join: false }, header: "${body.len()}\n$body", far: true }
+        on.id = bt_ajob_start(mut app, w, p, .Sync, title, title, plan, .None, mux, now_ns)?
+        on.until_ms = bt_ajob_ms(args, "timeout_ms", 60000u64, now_ns)
+        return .Some(.Wait { job: BtMcpJob { on } })
+    }
+    // Read only access allows this one, so it reaches the files that `sftp_read` does and no more.
+    if !app.wins[w].model.panes[p].running || bt_mcp_files_of(app.wins[w].model.panes[p].launch).is_empty() {
+        fail BtMcpWrong { message: "follow_log needs an SSH or WSL session. In a local Windows shell use exec_command with background and Get-Content -Wait" }
+    }
+    let path: str = bt_mcp_need_str(args, "path")?
+    let command: str = agent.follow_command(path, bt_mcp_num(args, "lines") ?? 50u64, bt_mcp_str(args, "filter"))
+    let plan: BtJobPlan = bt_ajob_plan(app, w, p, command, .None, .None)?
+    on.id = bt_ajob_start(mut app, w, p, .FollowLog, "Following $path", command, plan, .None, mux, now_ns)?
+    on.any_output = true
+    on.until_ms = now_ns / 1000000u64 + 2000u64
+    .Some(.Wait { job: BtMcpJob { on } })
+}

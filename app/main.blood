@@ -3152,7 +3152,11 @@ priv fn bt_spawn_pane(
                 })
             }
         }
-        .Static => {}
+        .Static => if mode is .Shown {
+            // It has a number like the others, for what is written there.
+            mux_id = app.next_mux_id
+            app.next_mux_id += 1u64
+        }
         .Remote { ws, auth_header, .. } => {
             dm_zeroize_auth(move auth_header)
             ws.close()
@@ -4378,6 +4382,7 @@ priv fn bt_send_pane_input(mut app: BtApp, win_id: u64, pid: PaneId, inp: ui.ter
     if inp is .Paste(_) { let _ = bt_suggest_key(mut app, wi, pi, inp, now_ns) }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
+    bt_agent_keeps(mut app.wins[wi], pi, mut actions, now_ns)
     if actions.len() > 0u64 {
         bt_dispatch_pane_actions(mut app, win_id, pid, mut actions, mux, now_ns, true, true)
     }
@@ -4805,6 +4810,7 @@ priv fn bt_exec_action(
                 if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                     if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                         if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
+                            if app.wins[wi].model.panes[pi].agent_only { return }
                             let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
                             let payload: std.bytes.Bytes = std.bytes.Bytes.new()
                             payload.push_str(app.keymap.send_texts[idx])
@@ -4856,6 +4862,7 @@ priv fn bt_handle_msg(
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, bt_exchange_menu())
         },
         .EndedEdit(pane) => bt_edit_ended(mut app, win_id, pane, now_ns),
+        .TakeControl(pane) => bt_take_control(mut app, win_id, pane, mux, now_ns),
         .GoPane(pane) => bt_go_pane(mut app, win_id, pane, mux, now_ns),
         .EndPane(pane) => {
             bt_go_pane(mut app, win_id, pane, mux, now_ns)
@@ -5571,6 +5578,7 @@ priv fn bt_forward_ev_to_pane(
         }
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
         app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
+        bt_agent_keeps(mut app.wins[wi], pi, mut actions, now_ns)
         if actions.len() > 0u64 {
             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, true, true)
         }
@@ -6076,9 +6084,9 @@ priv fn bt_handle_host_event(
                 return true
             }
             let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
-            let ended: bool = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(e) { app.wins[wi].model.panes[e].exited_banner } else { false }
+            let ended: bool = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(e) { app.wins[wi].model.panes[e].exited_banner || app.wins[wi].model.panes[e].agent_only } else { false }
             let under: Option<BtMsg> = if head || ended { bt_msg_under(mut app.wins[wi], px, py) } else { .None }
-            if under is .Some(.PaneDo(_, _) | .File(_, _) | .EndedEdit(_)) {
+            if under is .Some(.PaneDo(_, _) | .File(_, _) | .EndedEdit(_) | .TakeControl(_)) {
                 if under is .Some(.File(one, .Show)) { app.wins[wi].doc_from = .Some((one, px)) }
                 app.wins[wi].bar_press_active = true
                 app.wins[wi].last_ptr_in_bar = true
@@ -6663,6 +6671,7 @@ priv fn bt_tick_windows(
             app.wins[wi].toast_until_ns = 0u64
             app.wins[wi].model.dirty = true
         }
+        bt_refused_turn(mut app.wins[wi], now_ns)
         let pi: u64 = 0u64
         while pi < app.wins[wi].model.panes.len() {
             let pid: PaneId = app.wins[wi].model.panes[pi].id
@@ -7149,7 +7158,7 @@ priv fn bt_run_app_inner(
     mut app: BtApp,
     parsed: DmArgs,
     mux: view BtMux,
-) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let now0: u64 = std.sys.Clock.now()
     app.last_cfg_poll_ns = now0
     if app.is_demo {
@@ -7201,6 +7210,11 @@ priv fn bt_run_app_inner(
         }
         bt_agent_turn(mut app, mux)
         bt_mcp_turn(mut app, mux)
+        bt_jobs_turn(mut app, std.sys.Clock.now())
+        if !app.mcp.shown.is_empty() {
+            let shown: Vec<BtMuxEvent> = std.mem.replace<Vec<BtMuxEvent>>(mut app.mcp.shown, [])
+            bt_apply_mux_events(mut app, move shown, mux, std.sys.Clock.now())
+        }
         bt_dial_turn(mut app)
         if app.files_failed {
             app.files_failed = false
@@ -7364,7 +7378,7 @@ priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, sftp.
 }
 
 priv fn bt_run_app(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     let is_demo: bool = parsed.mode is DmMode.Demo
     let is_headless: bool = parsed.screenshot is .Some(_)
@@ -7405,7 +7419,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     let initial_cmd: str = match parsed.mode {
         .Local { command } => command.clone(),
         .Shell { .. } => "",
-        .Demo | .Remote { .. } => "",
+        .Demo | .Shown | .Remote { .. } => "",
     }
     let initial_cwd: str = match parsed.cwd {
         .Some(d) => d.clone(),
@@ -7492,6 +7506,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
             if !ran_inline {
                 bt_close_files(mut app)
                 bt_agent_stop(mut app)
+                bt_jobs_end(mut app)
                 bt_consume_app(move app)
                 return rc
             }
@@ -7502,12 +7517,13 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     bt_mux_release(move none_mux)
     bt_close_files(mut app)
     bt_agent_stop(mut app)
+    bt_jobs_end(mut app)
     bt_consume_app(move app)
     rc
 }
 
 priv fn dm_run(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, tunnel.WinTcpSys, BtIconSys, filedrop.DropSys, frost.FrostSys, frameless.FrameSys, clicks.ClickSys, childproc.ChildSys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     if parsed.error is .Some(msg) {
         dm_write_stderr(std.text.concat("ams-term: ", std.text.concat(msg, "\n")))
@@ -7548,6 +7564,7 @@ pub fn main() -> u8 {
         tunnel.WinTcpSys,
         BtIconSys,
         clicks.ClickSys,
+        childproc.ChildSys,
         filedrop.DropSys,
         frost.FrostSys,
         frameless.FrameSys,
@@ -7616,6 +7633,7 @@ priv fn bt_shell_titles(shells: [winshells.Shell]) -> Vec<str> {
 priv fn bt_local_mode(shells: [winshells.Shell], shell: Option<u64>, command: str) -> DmMode {
     if shell is .Some(i) {
         if i < shells.len() {
+            if shells[i].id.starts_with("agent:") { return DmMode.Shown }
             return DmMode.Shell { program: shells[i].program.clone(), args: shells[i].args.clone() }
         }
     }

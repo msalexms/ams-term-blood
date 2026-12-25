@@ -56,6 +56,10 @@ priv struct BtMcpJob {
     waits: Vec<agent.Wait> = [],
     patterns: Vec<regex.Matcher> = [],
     files: Vec<BtMcpFile> = [],
+    /// A job that goes on by itself.
+    on: BtJobWait = BtJobWait {},
+    /// What the Agent terminal says once the file is changed.
+    tells: str = "",
 }
 
 /// A request that is not answered yet.
@@ -82,6 +86,10 @@ priv struct BtMcpState {
     now_ns: u64 = 0u64,
     calls: Vec<BtMcpCall> = [],
     seen: Vec<BtMcpSeen> = [],
+    jobs: Vec<BtAgentJob> = [],
+    views: Vec<BtAgentView> = [],
+    /// What the Agent terminals have to show.
+    shown: Vec<BtMuxEvent> = [],
 }
 
 /// What came of starting an action.
@@ -191,14 +199,6 @@ priv fn bt_mcp_history(app: BtApp, mux_id: u64) -> (str, bool) {
         .Some(i) => (app.mcp.seen[i].since.clone(), app.mcp.seen[i].used_ns > 0u64 && app.mcp.now_ns - app.mcp.seen[i].used_ns < BT_MCP_RECENT_NS),
         .None => ("1970-01-01T00:00:00Z", false),
     }
-}
-
-/// The word after `flag` in the arguments of an SSH session, or `""`.
-priv fn bt_mcp_word(args: [str], flag: str) -> str {
-    for i in 0u64..args.len() {
-        if args[i] == flag && i + 1u64 < args.len() { return args[i + 1u64].clone() }
-    }
-    ""
 }
 
 /// What `launch` connects to, if it is an SSH terminal: a saved session's id or an address.
@@ -357,13 +357,18 @@ priv fn bt_mcp_dial(mut app: BtApp, args: std.json.Value, mux: view BtMux, now_n
     .Wait { job: BtMcpJob { mux_id, opening: true, secret: route.secret.clone(), began_ms: now_ns / 1000000u64 } }
 }
 
-/// Starts the process that does file tool `name` on the server of terminal `w`, `p`.
-priv fn bt_mcp_file(app: BtApp, w: u64, p: u64, name: str, args: std.json.Value) -> BtMcpFile needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BtMcpWrong } {
-    let .Some(program) = bt_companion("ams-term-mcp") else { fail BtMcpWrong { message: "${bt_program_file("ams-term-mcp")} was not found next to ams-term" } }
+/// What `ams-term-mcp` is told to do file tool `name` on the server of terminal `w`, `p`.
+priv fn bt_mcp_file_request(app: BtApp, w: u64, p: u64, name: str, args: std.json.Value) -> str {
     let launch: Option<winshells.Shell> = app.wins[w].model.panes[p].launch.clone()
     let from: str = match launch { .Some(shell) => bt_mcp_word(shell.args.view_of(), "--sessions"), .None => "" }
     let secret: str = match bt_mcp_seen(app, app.wins[w].model.panes[p].mux_id) { .Some(i) => app.mcp.seen[i].secret.clone(), .None => "" }
-    let body: str = "{\"tool\":\"$name\",\"target\":${std.json.encode(bt_mcp_files_of(launch))},\"sessions\":${std.json.encode(from)},\"secret\":${std.json.encode(secret)},\"arguments\":${args.encode()}}"
+    "{\"tool\":\"$name\",\"target\":${std.json.encode(bt_mcp_files_of(launch))},\"sessions\":${std.json.encode(from)},\"secret\":${std.json.encode(secret)},\"arguments\":${args.encode()}}"
+}
+
+/// Starts the process that does file tool `name` on the server of terminal `w`, `p`.
+priv fn bt_mcp_file(app: BtApp, w: u64, p: u64, name: str, args: std.json.Value) -> BtMcpFile needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BtMcpWrong } {
+    let .Some(program) = bt_companion("ams-term-mcp") else { fail BtMcpWrong { message: "${bt_program_file("ams-term-mcp")} was not found next to ams-term" } }
+    let body: str = bt_mcp_file_request(app, w, p, name, args)
     let request = std.bytes.Bytes.new()
     request.push_str(body)
     try {
@@ -469,9 +474,9 @@ priv fn bt_mcp_note(name: str, args: std.json.Value) -> BtAgentSaid {
     let id: str = bt_mcp_short(bt_mcp_str(args, "session_id") ?? "", 24u64)
     let more: str = if name == "send_input" {
         "${(bt_mcp_str(args, "text") ?? "").len()} bytes"
-    } else if name == "run_command" {
+    } else if name == "run_command" || name == "exec_command" {
         "${bt_mcp_short(bt_mcp_str(args, "command") ?? "", 80u64)}"
-    } else if name.starts_with("sftp_") {
+    } else if name.starts_with("sftp_") || name == "follow_log" {
         "${bt_mcp_short(bt_mcp_str(args, "path") ?? (bt_mcp_str(args, "remote_path") ?? ""), 80u64)}"
     } else {
         ""
@@ -487,6 +492,7 @@ priv fn bt_mcp_run(mut app: BtApp, name: str, args: std.json.Value, calls: [BtMc
     }
     if name == "list_saved_sessions" { return .Done { result: bt_mcp_saved_now() } }
     if bt_mcp_saved_run(mut app, name, args, mux, now_ns)? is .Some(said) { return .Done { result: bt_mcp_ok(said) } }
+    if bt_jobs_run(mut app, name, args, mux, now_ns)? is .Some(started) { return started }
     if name == "open_ssh_session" { return bt_mcp_dial(mut app, args, mux, now_ns) }
     if name == "open_local_session" {
         let mux_id: u64 = app.next_mux_id
@@ -522,7 +528,7 @@ priv fn bt_mcp_run(mut app: BtApp, name: str, args: std.json.Value, calls: [BtMc
             fail BtMcpWrong { message: "Session '$id' does not have SFTP available" }
         }
         if bt_mcp_files(calls) >= BT_MCP_FILES { return .Later }
-        return .Wait { job: BtMcpJob { mux_id, files: [bt_mcp_file(app, w, p, name, args)?] } }
+        return .Wait { job: BtMcpJob { mux_id, files: [bt_mcp_file(app, w, p, name, args)?], tells: bt_file_said(name, args, id) } }
     }
     if name == "close_session" {
         bt_mcp_shut(mut app, w, p, mux, now_ns)
@@ -597,7 +603,14 @@ priv fn bt_mcp_found(mut watch: agent.Wait, matcher: regex.Matcher) -> Option<ag
 /// Looks at what an action waits for: its result, once there is one.
 priv fn bt_mcp_job_turn(mut app: BtApp, mut job: BtMcpJob, mux: view BtMux, now_ns: u64) -> Option<BtMcpResult> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let now_ms: u64 = now_ns / 1000000u64
-    if !job.files.is_empty() { return bt_mcp_file_turn(mut job.files[0u64]) }
+    if !job.files.is_empty() {
+        let done: Option<BtMcpResult> = bt_mcp_file_turn(mut job.files[0u64])
+        if done is .Some(result) && result.ok && !job.tells.is_empty() {
+            if bt_agent_find(app, "t${job.mux_id}") is .Some((w, p)) { bt_agent_tells(mut app, w, p, job.tells, mux, now_ns) }
+        }
+        return done
+    }
+    if job.on.what != 0u8 { return bt_ajob_answer(mut app, mut job.on, now_ns) }
     let place: Option<(u64, u64)> = bt_agent_find(app, "t${job.mux_id}")
     let running: bool = match place { .Some((w, p)) => app.wins[w].model.panes[p].running, .None => false }
     let fresh = std.bytes.Bytes.new()
@@ -644,8 +657,10 @@ priv fn bt_mcp_job_turn(mut app: BtApp, mut job: BtMcpJob, mux: view BtMux, now_
     .None
 }
 
-priv fn bt_mcp_drop_job(mut job: BtMcpJob) needs { sftp.WinPipeSys } {
+/// Leaves what a call waited for. The work it had started ends with it.
+priv fn bt_mcp_drop_job(mut app: BtApp, mut job: BtMcpJob) needs { sftp.WinPipeSys } {
     for file in job.files { file.proc.abort() }
+    if job.on.what == 1u8 && bt_ajob_at(app, job.on.id) is .Some(i) { bt_ajob_stop(mut app, i) }
     job = BtMcpJob {}
 }
 
@@ -676,7 +691,7 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
     // Out of the app while they are worked on, since the work changes the app.
     let calls: Vec<BtMcpCall> = std.mem.replace<Vec<BtMcpCall>>(mut app.mcp.calls, [])
     if app.mcp_servers.is_empty() {
-        for i in 0u64..calls.len() { bt_mcp_drop_job(mut calls[i].job) }
+        for i in 0u64..calls.len() { bt_mcp_drop_job(mut app, mut calls[i].job) }
         return
     }
     let now_ns: u64 = std.sys.Clock.now()
@@ -686,7 +701,7 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
         let who: BtMcpWho = bt_mcp_who(ask.request)
         if !who.cancels.is_empty() {
             if bt_mcp_cancel(calls.view_of(), who) is .Some(i) {
-                bt_mcp_drop_job(mut calls[i].job)
+                bt_mcp_drop_job(mut app, mut calls[i].job)
                 bt_mcp_reply(mut app.mcp_servers[0u64], calls[i].conn, bt_mcp_cancelled(calls[i].who.id))
                 calls[i].done = true
                 bt_agent_log(mut app, bt_agent_says("cancelled", "", "its client gave up", true), now_ns)
@@ -708,7 +723,7 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
         if calls[i].left_ns > 0u64 && (calls[i].who.modern || !calls[i].busy || calls[i].job.files.is_empty() || now_ns - calls[i].left_ns > BT_MCP_ORPHAN_NS) {
             // Hanging up cancels in the newest revision. In the others it does not, so a file that
             // is moving goes on; what only waited has nobody to tell.
-            bt_mcp_drop_job(mut calls[i].job)
+            bt_mcp_drop_job(mut app, mut calls[i].job)
             calls[i].done = true
             continue
         }
@@ -744,6 +759,6 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
 /// The longest the loop may sleep for these clients.
 priv fn bt_mcp_wait_ms(app: BtApp, wait_ms: u64) -> u64 {
     if app.mcp_servers.is_empty() { return wait_ms }
-    let most: u64 = if !app.mcp.calls.is_empty() || bt_mcp_busy(app.mcp_servers[0u64]) { BT_MCP_WAIT_MS } else { BT_AGENT_WAIT_MS }
+    let most: u64 = if !app.mcp.calls.is_empty() || bt_jobs_running(app) || bt_mcp_busy(app.mcp_servers[0u64]) { BT_MCP_WAIT_MS } else { BT_AGENT_WAIT_MS }
     std.num.min(wait_ms, most)
 }

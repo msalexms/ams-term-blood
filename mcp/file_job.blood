@@ -14,8 +14,8 @@ priv fn job_send(text: str) -> bool needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { _ => false }
 }
 
-/// The request, or `.None` if it never came whole.
-priv fn job_request() -> Option<str> needs { std.sys.Stdio } {
+/// The request, or `.None` if it never came whole. `tell` is whether the dots go back.
+priv fn job_request(tell: bool) -> Option<str> needs { std.sys.Stdio } {
     let got = std.bytes.Bytes.new()
     let start: u64 = 0
     let size: u64 = 0
@@ -37,11 +37,11 @@ priv fn job_request() -> Option<str> needs { std.sys.Stdio } {
         if start > 0 {
             let have: u64 = std.num.min(got.len() - start, size)
             while (told + 1) * JOB_PIECE <= have {
-                if !job_send(".") { return .None }
+                if tell && !job_send(".") { return .None }
                 told += 1
             }
             if have == size {
-                if size % JOB_PIECE != 0 && !job_send(".") { return .None }
+                if tell && size % JOB_PIECE != 0 && !job_send(".") { return .None }
                 return .Some(std.text.from_utf8_lossy(got.view_range(start, start + size)))
             }
         }
@@ -186,22 +186,28 @@ priv fn job_action(tool: str, arguments: std.json.Value) -> str needs { sftp.Str
     "{\"ok\":true,$named,\"is_dir\":$is_dir}"
 }
 
-/// Connects as the request says and does it. The text for the assistant, or why not.
-priv fn job_do(request: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, sftp.WinPipeSys } fails { mcp.ToolError } {
-    let tool: str = text_of(request, "tool")?
+/// The arguments of our SSH client for the server of `request`, and the secret it has to be told.
+priv fn job_words(request: std.json.Value) -> (Vec<str>, str) fails { mcp.ToolError } {
     let target: str = text_of(request, "target")?
     let sessions_file: str = try { text_of(request, "sessions")? } catch { _ => "" }
     let secret: str = try { text_of(request, "secret")? } catch { _ => "" }
-    let nothing: std.json.Value = std.json.object().finish()
-    let arguments: std.json.Value = match request.get_view("arguments") { .Some(value) => value.to_owned(), .None => nothing }
-    let verb: str = job_verb(tool, flag_of(arguments, "is_dir"))
-    if target.starts_with("-") { fail mcp.ToolError { message: "$verb failed: bad session" } }
+    if target.starts_with("-") { fail mcp.ToolError { message: "bad session" } }
     let words: Vec<str> = ["sftp", target]
     if !sessions_file.is_empty() {
         words.push("--sessions")
         words.push(sessions_file)
     }
     if !secret.is_empty() { words.push("--secret-in") }
+    (move words, move secret)
+}
+
+/// Connects as the request says and does it. The text for the assistant, or why not.
+priv fn job_do(request: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, sftp.WinPipeSys } fails { mcp.ToolError } {
+    let tool: str = text_of(request, "tool")?
+    let nothing: std.json.Value = std.json.object().finish()
+    let arguments: std.json.Value = match request.get_view("arguments") { .Some(value) => value.to_owned(), .None => nothing }
+    let verb: str = job_verb(tool, flag_of(arguments, "is_dir"))
+    let (words, secret) = try { job_words(request)? } catch { mcp.ToolError { message } => fail mcp.ToolError { message: "$verb failed: $message" } }
     try {
         let server: sftp.Process = sftp.Process.spawn(ssh_program(), words.view_of())?
         defer server.close()
@@ -227,7 +233,7 @@ priv fn job_do(request: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock
 }
 
 priv fn job_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process, sftp.WinPipeSys } {
-    let .Some(text) = job_request() else { return 1 }
+    let .Some(text) = job_request(true) else { return 1 }
     let parsed: Option<std.json.Value> = try { .Some(std.json.Value.parse(text)?) } catch { _ => .None }
     let .Some(request) = move parsed else { return 1 }
     let answer: str = try { "{\"ok\":true,\"text\":${std.json.encode(job_do(request)?)}}" } catch {

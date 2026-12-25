@@ -576,6 +576,10 @@ priv fn dm_open_transport_in(
             pane.feed(sample, now_ns, mut actions)
             .Some(DmTransport.Static)
         }
+        .Shown => {
+            dm_zeroize_auth(move auth_header)
+            .Some(DmTransport.Static)
+        }
         .Local { command } => {
             dm_zeroize_auth(move auth_header)
             let is_win: bool = std.os.target() is .Windows

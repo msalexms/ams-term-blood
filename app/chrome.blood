@@ -112,6 +112,8 @@ priv enum BtMsg {
     Side(BtSideDo),
     /// Edits the session of a terminal that could not connect, to try again in it.
     EndedEdit(PaneId),
+    /// Types in a terminal that was only for an agent.
+    TakeControl(PaneId),
     /// Takes the window to a terminal, or closes it.
     GoPane(PaneId),
     EndPane(PaneId),
@@ -258,6 +260,9 @@ priv struct BtPaneEntry {
     ghost_room: u64 = 0u64,
     ghost_whole: Option<str> = .None,
     ghost_seen: u64 = 0u64,
+    /// Only an agent types in it, and when the user last tried.
+    agent_only: bool = false,
+    refused_ns: u64 = 0u64,
 }
 
 priv struct BtWinModel {
@@ -718,7 +723,7 @@ priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32
     v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v =>
         v.stack("over", ui.Box.fill()) { mut v =>
             bt_draw_screen(m, pal, pi, w, h, mut v)
-            if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, w, h, mut v) }
+            if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, w, h, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, w, mut v) }
         }
     }
 }

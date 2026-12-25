@@ -1,0 +1,99 @@
+/// The terminals where only an agent types: those it opened, and the ones that show its jobs. They say
+/// so, with a button for the user to type there too.
+namespace amsterm
+
+priv const BT_REFUSED_NS: u64 = 800000000u64
+
+/// Leaves out of `actions` what the user would write in pane `pi`, if it is the agent's. Copying and
+/// moving through its text still work.
+priv fn bt_agent_keeps(mut win: BtWin, pi: u64, mut actions: Vec<ui.terminal.PaneAction>, now_ns: u64) {
+    if !win.model.panes[pi].agent_only || win.model.panes[pi].exited_banner { return }
+    let before: u64 = actions.len()
+    actions.retain { one => !(one is .SendBytes(_)) }
+    if actions.len() < before {
+        win.model.panes[pi].refused_ns = now_ns
+        win.model.dirty = true
+    }
+}
+
+/// Puts out the light of the bars that somebody typed at.
+priv fn bt_refused_turn(mut win: BtWin, now_ns: u64) {
+    for i in 0u64..win.model.panes.len() {
+        if win.model.panes[i].refused_ns > 0u64 && now_ns - win.model.panes[i].refused_ns >= BT_REFUSED_NS {
+            win.model.panes[i].refused_ns = 0u64
+            win.model.dirty = true
+        }
+    }
+}
+
+/// The bar, at the top right of terminal `pi`, which is `w` wide.
+priv fn bt_draw_agent_only(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.View<BtMsg>) {
+    let lit: bool = m.panes[pi].refused_ns > 0u64
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0, right: 10.0, bottom: 0.0 } })
+    v.col("agent_at", ui.Box { style: place, w: .Fill, h: .Fill, align: .End, justify: .Start }) { mut v =>
+        let edge: ui.Color = if lit { ch_accent(pal, 1.0) } else { ui.terminal.srgb_to_ui(pal.line, 1.0) }
+        let card: ui.StyleId = ch_card_style(mut v, pal, pal.bg, edge, 1.0, ui.Insets { left: 11.0, top: 4.0, right: 4.0, bottom: 4.0 })
+        v.row("agent_bar", ui.Box { style: card, w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.describe(0u8, "Only the AI types here")
+            // The button is what matters in a narrow pane.
+            if w > 340.0 {
+                bt_draw_icon(m, mut v, "icon", .Robot, 14.0, ch_accent(pal, 1.0))
+                let said: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if lit { 0.96 } else { 0.62 })), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+                v.text_box("said", "Only the AI types here", .Hug, .Hug, said)
+            }
+            let main: ui.StyleId = bt_form_button(pal, true, mut v)
+            v.button_box("take", "Take control", .Hug, .Fixed { pt: 24.0 }, main, BtMsg.TakeControl(m.panes[pi].id))
+        }
+    }
+}
+
+/// Lets the user type in a terminal of the agent, which keeps its access. One that only showed its jobs
+/// becomes a shell of its own, like that of the terminal they were for, with the text it had.
+priv fn bt_take_control(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
+    app.wins[wi].model.dirty = true
+    if !bt_is_agent_view(app.wins[wi].model.panes[pi].launch) {
+        app.wins[wi].model.panes[pi].agent_only = false
+        return
+    }
+    let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+    let of: Option<u64> = .None
+    for one in app.mcp.views { if one.mux_id == mux_id { of = .Some(one.of) } }
+    let from: Option<(u64, PaneId)> = bt_find_pane_by_mux(app.wins.view_of(), of ?? 0u64)
+    let .Some((from_win, from_pane)) = from else {
+        bt_set_toast(mut app, win_id, "The terminal whose commands this one showed is closed", now_ns)
+        return
+    }
+    let .Some(fw) = bt_find_win_idx(app.wins.view_of(), from_win) else { return }
+    let .Some(fp) = bt_find_pane_idx(app.wins[fw].model.panes.view_of(), from_pane) else { return }
+    let shell: Option<u64> = .None
+    if app.wins[fw].model.panes[fp].launch is .Some(launch) {
+        app.shells.push(bt_copy_shell(launch))
+        shell = .Some(app.shells.len() - 1u64)
+    }
+    let cwd: str = bt_real_folder(app.wins[fw].model.panes[fp].cwd)
+    let rows: u64 = app.wins[wi].model.panes[pi].state.term.rows()
+    let size = vt.GridSize { rows, cols: app.wins[wi].model.panes[pi].state.term.cols() }
+    let entry: Option<BtPaneEntry> = app.wins[wi].model.panes.try_remove(pi)
+    let started: bool = bt_spawn_pane(mut app, win_id, pane, size, cwd, "", true, shell, mux, now_ns)
+    if shell is .Some(_) { try { let _ = app.shells.pop()? } catch { _ => {} } }
+    let .Some(old) = move entry else { return }
+    if !started {
+        app.wins[wi].model.panes.push(move old)
+        bt_set_toast(mut app, win_id, "Failed to start shell", now_ns)
+        return
+    }
+    app.mcp.views.retain { one => one.mux_id != mux_id }
+    // The text it had goes up, out of the way of what the shell draws.
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    let BtPaneEntry { state, .. } = move old
+    state.feed("\r\n\u{1b}[0m\u{1b}[36mTaken over by the user. What the agent runs next opens another tab\u{1b}[0m", now_ns, mut actions)
+    for _ in 0u64..rows { state.feed("\r\n", now_ns, mut actions) }
+    let last: u64 = app.wins[wi].model.panes.len() - 1u64
+    let unused: ui.terminal.PaneState = std.mem.replace(mut app.wins[wi].model.panes[last].state, move state)
+    unused.release_gpu_media(mut app.wins[wi].sh)
+    app.wins[wi].model.panes[last].state.dirty = true
+    if ly_find_pane(app.wins[wi].model.ws, pane) is .Some(at) { app.wins[wi].model.ws.tabs[at.tab_idx].title = .None }
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+}

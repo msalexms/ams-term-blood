@@ -1,0 +1,91 @@
+/// `ams-term-mcp sync-job`: a folder made like another, on this computer or on a server, for the
+/// `sync_directory` tool of the app's own MCP server.
+///
+/// The standard input brings the length of the request in a line and then the request, and stays open:
+/// closing it stops the work, once the file being copied is whole. Each change is a line of the
+/// standard output, and why it could not be done goes to the errors, with the exit code 255.
+namespace amstermmcp
+
+/// What `sftp.sync` tells and asks: `open` closes when the app wants no more.
+priv layer sftp.SyncWatch.App(open: std.sync.Channel<bool>): sftp.SyncWatch needs { std.sys.Stdio } {
+    fn line(text: str) { let _ = job_send("$text\n") }
+    fn stopped() -> bool {
+        match open.try_recv() { .Ok(_) => false, .Err(why) => why is .Closed }
+    }
+}
+
+priv fn sync_until_closed(open: std.sync.Channel<bool>) needs { std.sys.Stdio } {
+    let rest = std.bytes.Bytes.new()
+    loop {
+        rest.clear()
+        let more: bool = try { std.sys.Stdio.read_in(mut rest)? > 0 } catch { _ => false }
+        if !more { break }
+    }
+    open.close()
+}
+
+priv fn sync_options(arguments: std.json.Value) -> sftp.SyncOptions fails { mcp.ToolError } {
+    let direction: str = text_of(arguments, "direction")?
+    if direction != "upload" && direction != "download" { fail mcp.ToolError { message: "'direction' must be upload or download" } }
+    let exclude: Vec<str> = []
+    if arguments.get_view("exclude") is .Some(list) {
+        for i in 0u64..list.len() { if list.at_view(i) is .Some(one) { exclude.push(one.as_str() ?? "") } }
+    }
+    sftp.SyncOptions {
+        upload: direction == "upload",
+        local: text_of(arguments, "local_path")?,
+        remote: text_of(arguments, "remote_path")?,
+        // Without a word on it, nothing is changed.
+        dry_run: if arguments.get_view("dry_run").is_some() { flag_of(arguments, "dry_run") } else { true },
+        delete: flag_of(arguments, "delete"),
+        compare_content: flag_of(arguments, "compare_content"),
+        exclude,
+    }
+}
+
+/// Connects as the request says and does it. How many files had problems, or why it could not be done.
+priv fn sync_do(text: str) -> (u64, str) needs { std.sys.Fs, std.sys.Process, sftp.WinPipeSys, sftp.SyncWatch } {
+    try {
+        let request = std.json.Value.parse(text)?
+        let nothing: std.json.Value = std.json.object().finish()
+        let options = sync_options(match request.get_view("arguments") { .Some(value) => value.to_owned(), .None => nothing })?
+        let (words, secret) = job_words(request)?
+        let server: sftp.Process = sftp.Process.spawn(ssh_program(), words.view_of())?
+        defer server.close()
+        try {
+            let bad: u64 = provide { sftp.Stream.Process(server) } {
+                if !secret.is_empty() { sftp.Stream.write_all(std.bytes.of_str("$secret\n"))? }
+                let c: sftp.Client = sftp.Client.connect()?
+                sftp.sync(mut c, options)?.problems
+            }
+            (bad, "")
+        } catch {
+            sftp.SftpError.Transport { message } => {
+                // The client says why it could not connect.
+                let why: str = server.diagnostics()
+                (0u64, if why.is_empty() { message.clone() } else { why })
+            },
+            sftp.SftpError.Status { message, .. } => (0u64, message.clone()),
+            e => (0u64, sftp_message(e)),
+        }
+    } catch {
+        mcp.ToolError { message } => (0u64, message.clone()),
+        sftp.SftpError.Transport { message } => (0u64, message.clone()),
+        _ => (0u64, "the request is not right"),
+    }
+}
+
+priv fn sync_main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, sftp.WinPipeSys, std.tasks.Tasks, std.os.Libc } {
+    let .Some(text) = job_request(false) else { return 1 }
+    let open = std.sync.Channel.new<bool>(1)
+    scope {
+        let waiting = fork { sync_until_closed(open) }
+        let (bad, why) = provide { sftp.SyncWatch.App(open) } { sync_do(text) }
+        if !why.is_empty() { std.sys.Stdio.eprintln(why) }
+        // It doesn't wait for the task, which may be in the middle of a read.
+        std.os.exit(if !why.is_empty() { 255u8 } else if bad > 0 { 1u8 } else { 0u8 })
+        waiting.join()
+    }
+    std.sync.Channel.release<bool>(move open)
+    0
+}

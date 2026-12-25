@@ -156,6 +156,12 @@ if command -v xdpyinfo >/dev/null && command -v xauth >/dev/null; then
   check 'the server gets a display of its own' grep -q '^localhost:1' "$root/where.txt"
   check 'a program of the server draws here' grep -q 'dimensions: *1280x800' "$root/x11.txt"
   shot x11
+  if ! grep -q 'dimensions: *1280x800' "$root/x11.txt"; then
+    # What our client does, for whoever reads this.
+    command -v strace >/dev/null || sudo -n apt-get install -y strace >/dev/null 2>&1
+    { sleep 4; echo "timeout 5 xdpyinfo | head -3"; sleep 7; echo exit; } | timeout 20 strace -f -s 60 -e trace=network,read,write,epoll_ctl,close,fcntl -o "$shots/x11.strace" \
+      script -qc "$(dirname "$exe")/ams-term-ssh shell r3" /dev/null > "$shots/x11.out" 2>&1
+  fi
 fi
 palette 'Files: Real'; sleep 2; shot files
 # The first line of the menu of the button New. The folder is made where the server starts: the real home of this user.
