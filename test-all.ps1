@@ -85,6 +85,10 @@ if (-not $NoGui) {
     Add-Result 'clicked paths and settings by name' ($links -contains 'gui-links: all passed') "$(@($links -match '^ok ').Count) checks"
     $menus = Run "$PSScriptRoot\gui-menus.ps1" @()
     Add-Result 'right and middle buttons, and icons' ($menus -contains 'gui-menus: all passed') "$(@($menus -match '^ok ').Count) checks"
+    $side = Run "$PSScriptRoot\gui-side.ps1" @()
+    Add-Result 'snippets, tunnels and AI Hub' ($side -contains 'gui-side: all passed') "$(@($side -match '^ok ').Count) checks"
+    $window = Run "$PSScriptRoot\gui-window.ps1" @()
+    Add-Result 'the window without its title bar' ($window -contains 'gui-window: all passed') "$(@($window -match '^ok ').Count) checks"
     $editor = Run "$PSScriptRoot\gui-editor.ps1" @()
     Add-Result 'logs together and editor settings' ($editor -contains 'gui-editor: all passed') "$(@($editor -match '^ok ').Count) checks"
     & $Python -c 'import asyncssh' 2>$null

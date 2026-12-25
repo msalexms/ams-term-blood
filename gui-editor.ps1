@@ -43,12 +43,37 @@ try {
 
     foreach ($name in 'a.log', 'b.log') { Set-Clipboard "$root\home\$name"; Palette 'Edit Beside'; Start-Sleep -Seconds 1 }
     Check 'two editors are open' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 2 }
-    Keys '{F6}'; Keys '^g'; Keys '6{ENTER}'
+    # They share a place: each has its tab over it, and the count lists them.
+    $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
+    function Head([int]$x) { Click ([int]($x * $s)) ([int](57 * $s)) }
+    function Typed([string]$go) { Keys '^g'; Keys "$go{ENTER}" }
+    function More([int]$x, [int]$row, [string]$name) { Head $x; if ($Shots) { Shot $name }; Keys "{DOWN $row}{ENTER}" }
+    if ($Shots) { Shot 'files' }
+    Typed '4'; Head 755; Typed '7'
+    Check 'the tab of a file brings it to the front' { (Place 'b.log') -eq 4 -and (Place 'a.log') -eq 7 }
+    Head 948; if ($Shots) { Shot 'files-list' }; Keys '{DOWN 2}{ENTER}'; Typed '9'
+    Check 'and so does the list of files' { (Place 'b.log') -eq 9 -and (Place 'a.log') -eq 7 }
+    Keys '{F9}'
+    if ($Shots) { Shot 'files-side' }
+    More 1037 8 'more'
+    Typed '6'
     if ($Shots) { Start-Sleep 1; Shot 'sync' }
     Check 'moving in one log moves the other to the same time' { (Place 'b.log') -eq 6 -and (Place 'a.log') -eq 16 }
-    Keys '{F6}'; Keys '^g'; Keys '11{ENTER}'
-    Check 'F6 again leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
-    Keys '^q'
+    More 1037 8 'more-ticked'; Typed '11'
+    Check 'asked again, it leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
+    Keys '{F9}'; Keys '{F6}'; Keys 'echo here> there.txt{ENTER}'
+    if ($Shots) { Shot 'only-terminal' }
+    Check 'F6 leaves only the terminal' { (Text "$root\home\there.txt") -match 'here' }
+    Keys '{F6}'; Typed '12'
+    Check 'and F6 brings the editor back' { (Place 'b.log') -eq 12 }
+    Keys 'x'; Start-Sleep -Milliseconds 400
+    if ($Shots) { Shot 'unsaved' }
+    Head 795; if ($Shots) { Shot 'unsaved-asks' }; Keys '{ESC}'
+    Check 'a file with changes is not closed without asking' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 2 }
+    Head 795; Keys '{ENTER}'
+    Check 'and closes when it is accepted' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 1 -and (Text "$root\home\b.log") -notmatch 'x' }
+    Head 795
+    Check 'the cross of a tab closes its file' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 0 }
 
     # What the editor copies goes to the clipboard of the system, and what is there is pasted.
     [IO.File]::WriteAllText("$root\home\copy.txt", "first`nsecond`n"); Set-Clipboard "$root\home\copy.txt"; Palette 'Edit Beside'; Start-Sleep -Seconds 1
@@ -65,16 +90,16 @@ try {
     # A picture is shown, not edited, and its keys make it larger and put it back.
     function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count }
     Copy-Item "$PSScriptRoot\..\assets\icon-256.png" "$root\home\photo.png"
+    Set-Clipboard "$root\home\a.log"; Palette 'Edit Beside'; Start-Sleep -Seconds 1
     Set-Clipboard "$root\home\photo.png"; Palette 'Edit Beside'; Start-Sleep -Seconds 1
     if ($Shots) { Shot 'picture' }
     Keys '{+}'; Keys '{+}'; if ($Shots) { Shot 'picture-large' }
     Keys '0'; if ($Shots) { Shot 'picture-back' }
     # The menu of its tab, the second one, with the keyboard.
-    $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    function Tab-Do([int]$row, [string]$name) { Click ([int](290 * $s)) ([int](50 * $s)) 'right'; if ($Shots) { Shot $name }; Keys "{DOWN $($row + 1)}{ENTER}" }
+    function Tab-Do([int]$row, [string]$name) { Click ([int](282 * $s)) ([int](19 * $s)) 'right'; if ($Shots) { Shot $name }; Keys "{DOWN $($row + 1)}{ENTER}" }
     Set-Clipboard 'none'; Tab-Do 3 'menu-picture'
     Check 'the menu of the tab copies the path of the picture' { (Get-Clipboard) -eq "$root\home\photo.png" }
-    Click ([int](780 * $s)) ([int](300 * $s)); $before = Editors
+    Head 755; $before = Editors
     Tab-Do 3 'menu-file'
     Check 'and shows a file twice' { (Editors) -eq $before + 1 }
     if ($Shots) { Shot 'twice' }
@@ -88,13 +113,13 @@ try {
     Palette 'Focus Left'; Keys '^z'
     # The letters of a file are not those of the terminals.
     function Blood-Config { Read-Config 'config.toml' }
-    Wheel ([int](830 * $s)) ([int](300 * $s)) 2 -Ctrl
+    Wheel ([int](822 * $s)) ([int](269 * $s)) 2 -Ctrl
     Check 'Ctrl and the wheel over a file change only its letters' { (Blood-Config) -match 'editor_font_size = 15' -and (Blood-Config) -match '(?m)^font_size = 13' }
     if ($Shots) { Shot 'letters' }
     Keys '^0'
     Check 'and Ctrl+0 brings them back' { (Blood-Config) -match 'editor_font_size = 13' }
 
-    Keys '^q'; Keys '^q'
+    Keys '^q'; Start-Sleep -Milliseconds 600; if ((Editors) -ge $before) { Keys '^q' }
     Check 'both close together' { (Editors) -eq $before - 1 -and -not (Shared) }
 
     # The desktop shows through blurred, until the settings say otherwise.

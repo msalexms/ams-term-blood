@@ -668,3 +668,35 @@ test "a dragged pane lands beside the other one or takes its place" {
         assert ly_tab_panes(ws.tabs[0u64]) == want
     }
 }
+
+test "files share a place: one shows, and closing it shows another" {
+    let (ws, shell) = ly_workspace_new()
+    let a: PaneId = ly_split(mut ws, .Horizontal) ?? shell
+    let b: PaneId = ly_alloc_pane(mut ws)
+    let c: PaneId = ly_alloc_pane(mut ws)
+    assert ly_pile(mut ws, a, b) && ly_pile(mut ws, a, c)
+    assert ly_pile_of(ws, a) == [a, c, b] && ly_tab_panes(ws.tabs[0u64]) == [shell, c]
+    assert ly_active_pane(ws) == .Some(c) && ly_shown(ws, a) == c
+    assert ly_focus_pane(mut ws, b) && ly_tab_panes(ws.tabs[0u64]) == [shell, b]
+    assert ly_sort_pile(mut ws, b, a) && ly_pile_of(ws, a) == [b, a, c]
+    assert ly_sort_pile(mut ws, b, c) && ly_pile_of(ws, a) == [a, c, b]
+    // One behind, and then the one in front.
+    assert ly_close_pane(mut ws, a) && ly_tab_panes(ws.tabs[0u64]) == [shell, b]
+    assert ly_close_pane(mut ws, b) && ly_tab_panes(ws.tabs[0u64]) == [shell, c]
+    assert ws.piles.is_empty() && ly_active_pane(ws) == .Some(c)
+    assert ly_close_pane(mut ws, c) && ly_tab_panes(ws.tabs[0u64]) == [shell]
+}
+
+test "a file goes to a place beside, to another one and to a tab with those it is with" {
+    let (ws, a) = ly_workspace_new()
+    let b: PaneId = ly_alloc_pane(mut ws)
+    assert !ly_to_side(mut ws, a, .None)
+    assert ly_pile(mut ws, a, b) && ly_to_side(mut ws, b, .None)
+    assert ly_tab_panes(ws.tabs[0u64]) == [a, b] && ws.piles.is_empty()
+    assert ly_to_side(mut ws, b, .Some(a))
+    assert ly_tab_panes(ws.tabs[0u64]) == [b] && ly_pile_of(ws, a) == [a, b]
+    let shell: PaneId = ly_split(mut ws, .Horizontal) ?? a
+    assert ly_move_pane(mut ws, b, shell, .Right) && ly_tab_panes(ws.tabs[0u64]) == [shell, b]
+    assert ly_pane_to_tab(mut ws) && ws.tabs.len() == 2u64 && ly_pile_of(ws, b) == [a, b]
+    assert ly_close_tab(mut ws, 1u64) == [a, b] && ws.piles.is_empty()
+}

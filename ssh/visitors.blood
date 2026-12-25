@@ -58,6 +58,7 @@ fn Run.read_visitor(mut r: Run, id: u32, mut input: std.bytes.Bytes) needs { std
     let _ = std.os.into_raw(move fd)
     let .Some(n) = got else { return }
     if n > 0 {
+        r.carried += n
         r.route.clients[last].send(id, input.view_of())?
     } else {
         r.visitors[i].ended = true
@@ -65,7 +66,10 @@ fn Run.read_visitor(mut r: Run, id: u32, mut input: std.bytes.Bytes) needs { std
     }
 }
 
-fn Run.to_visitor(mut r: Run, id: u32, bytes: [u8]) { if r.visitor(id) is .Some(i) { r.visitors[i].outbox.push_bytes(bytes) } }
+fn Run.to_visitor(mut r: Run, id: u32, bytes: [u8]) { if r.visitor(id) is .Some(i) {
+    r.carried += bytes.len()
+    r.visitors[i].outbox.push_bytes(bytes)
+} }
 
 fn Run.visitor_opened(mut r: Run, id: u32) { if r.visitor(id) is .Some(i) { r.visitors[i].open = true } }
 
@@ -138,4 +142,18 @@ fn Run.serve_visitors(mut r: Run, mut poller: std.sys.Poller) needs { std.sys.Ne
         }
         i += 1
     }
+}
+
+/// Leaves the connections and the bytes carried in the file of `--load`, at most once a second.
+fn Run.tell_visits(mut r: Run, now: u64) needs { std.sys.Fs } {
+    if r.load_file.is_empty() || now - r.told_ns < 1000000000 { return }
+    let says: str = "${r.visitors.len()} ${r.carried}\n"
+    if says == r.told { return }
+    r.told_ns = now
+    r.told = says.clone()
+    let _ = try {
+        std.sys.Fs.write("${r.load_file}.tmp", std.bytes.of_str(says))?
+        std.sys.Fs.rename("${r.load_file}.tmp", r.load_file)?
+        true
+    } catch { _ => false }
 }

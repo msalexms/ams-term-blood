@@ -61,6 +61,8 @@ priv const CH_SETTINGS_TABS: [BtSettingsTab; 6] = [
 @derive(Copy, Eq, Show)
 priv enum BtConfirmKind {
     ClosePane(u64),
+    /// A file with changes that are not saved.
+    CloseFile(u64),
     CloseTab(u64),
     CloseWindow,
     QuitApp,
@@ -80,8 +82,13 @@ priv enum BtOverlay {
 }
 
 @derive(Copy, Eq, Show)
+priv enum BtWindowDo { Minimize, Maximize, Close }
+
+@derive(Copy, Eq, Show)
 priv enum BtMsg {
     Noop,
+    /// The buttons of a window without a title bar.
+    Window(BtWindowDo),
     SelectTab(u64),
     CloseTab(u64),
     NewTab,
@@ -96,6 +103,8 @@ priv enum BtMsg {
     SideNew,
     SideExchange,
     SideHome,
+    /// A button of the panels of the sidebar other than the sessions.
+    Side(BtSideDo),
     /// Takes the window to a terminal, or closes it.
     GoPane(PaneId),
     EndPane(PaneId),
@@ -178,6 +187,8 @@ priv enum BtMsg {
     TabNoName(u64),
     /// A button in the header of a pane: it gets the focus first.
     PaneDo(PaneId, BtAction),
+    /// Something done with a file of an editor.
+    File(PaneId, BtFileDo),
     /// The menus of two buttons of the top bar.
     NewTabMenu,
     LayoutMenu,
@@ -222,6 +233,9 @@ priv struct BtPaneEntry {
     far_cwd: str = "",
     /// Doesn't get what is typed for all the panes.
     skips_typing: bool = false,
+    /// Of a tunnel: its open connections and the bytes it has carried.
+    visits: u64 = 0u64,
+    carried: u64 = 0u64,
     caret: BtCaret = BtCaret {},
 }
 
@@ -239,6 +253,15 @@ priv struct BtWinModel {
     setting_mark: u64 = 0u64,
     win_id: u64,
     sidebar_open: bool,
+    /// The panel in it, and what the others say.
+    side_tab: BtSideTab = .Sessions,
+    snips: Vec<BtSnip> = [],
+    /// The only group of snippets shown, and the folded ones.
+    snip_group: str = "",
+    snip_folded: Vec<str> = [],
+    hub: BtHub = BtHub {},
+    /// The assistant whose settings are shown.
+    hub_client: u64 = 0u64,
     /// What is typed goes to every pane of the tab.
     broadcast: bool = false,
     side_titles: Vec<str>,
@@ -277,6 +300,10 @@ priv struct BtWinModel {
     side_scroll: u64,
     is_quick: bool,
     is_focused: bool,
+    /// Without the title bar of the system: the bar at the top does its part.
+    bare: bool = false,
+    maximized: bool = false,
+    window_do: Option<BtWindowDo> = .None,
     win_w: f32,
     win_h: f32,
     top_inset: f32,
@@ -2091,6 +2118,7 @@ priv fn bt_draw_confirm(
 ) {
     let heading: str = match kind {
         .ClosePane(_) => "Close pane?",
+        .CloseFile(_) => "Close without saving?",
         .CloseTab(_) => "Close tab?",
         .CloseWindow => "Close window?",
         .QuitApp => "Quit Blood Terminal?",
@@ -2101,11 +2129,12 @@ priv fn bt_draw_confirm(
         .QuitApp => "Quit",
         .ImportGhostty => "Replace",
         .ClipboardWrite => "Allow",
-        .ClosePane(_) | .CloseTab(_) | .CloseWindow => "Close",
+        .ClosePane(_) | .CloseFile(_) | .CloseTab(_) | .CloseWindow => "Close",
     }
     let detail: str = match kind {
         .ImportGhostty => "Importing from Ghostty will back up your current config.toml to config.toml.bak and replace it.",
         .ClipboardWrite => std.text.concat("A terminal program asked to copy text to your clipboard: ", ch_truncate_utf8(title, 96u64)),
+        .CloseFile(_) => "The changes in ${ch_truncate_utf8(title, 60u64)} are not saved, and will be lost.",
         .ClosePane(_) | .CloseTab(_) | .CloseWindow | .QuitApp => ch_confirm_detail(running_count, title),
     }
     let scrim_st: ui.StyleId = v.style(ui.Style {

@@ -171,7 +171,7 @@ test "km_default has unique chords and km_build applies overrides, unbinds, and 
     kmt_assert_unique_chords(def_mac.bindings.view_of())
 
     let def_other: BtKeymap = km_default(other)
-    assert def_other.bindings.len() == 61u64
+    assert def_other.bindings.len() == 63u64
     kmt_assert_unique_chords(def_other.bindings.view_of())
 
     let overrides: Vec<BtKeybind> = [
@@ -276,8 +276,8 @@ test "km_to_macos_hotkey converts Carbon virtual key codes and requires a non-sh
 test "km_palette_entries includes all 36 themes and km_filter_palette matches multi-token queries" {
     let mac_entries: Vec<BtPaletteEntry> = km_palette_entries(ui.terminal.HostPlatform.MacOs)
     let other_entries: Vec<BtPaletteEntry> = km_palette_entries(ui.terminal.HostPlatform.Other)
-    assert mac_entries.len() == 105u64
-    assert other_entries.len() == 105u64
+    assert mac_entries.len() == 109u64
+    assert other_entries.len() == 109u64
     assert mac_entries[0u64].shortcut == "⌘T"
     assert other_entries[0u64].shortcut == "Ctrl+T"
 
@@ -411,7 +411,7 @@ test "km_palette_entries_for puts shells under New Tab and snippets before the t
     km.shell_titles = ["New Tab: A", "SSH: B"]
     km.snippet_titles = ["Disk Usage"]
     let entries: Vec<BtPaletteEntry> = km_palette_entries_for(platform, km)
-    assert entries.len() == 157u64
+    assert entries.len() == 161u64
     assert entries[0u64].title == "New Tab"
     assert entries[1u64].title == "New Tab: A"
     assert entries[2u64].title == "SSH: B"

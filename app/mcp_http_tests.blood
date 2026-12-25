@@ -15,7 +15,7 @@ priv fn bt_t_say(step: BtMcpStep) -> str {
 priv fn bt_t_feed(text: str) -> str {
     let intake: BtMcpIntake = bt_mcp_intake()
     intake.input.push_str(text)
-    bt_t_say(bt_mcp_step(mut intake, "secret"))
+    bt_t_say(bt_mcp_step(mut intake, .Some("secret")))
 }
 
 /// The same one byte at a time, as the slowest client would send it.
@@ -24,7 +24,7 @@ priv fn bt_t_drip(text: str) -> str {
     let bytes: Vec<u8> = std.bytes.of_str(text)
     for b in bytes {
         intake.input.push_byte(b)
-        let said: str = bt_t_say(bt_mcp_step(mut intake, "secret"))
+        let said: str = bt_t_say(bt_mcp_step(mut intake, .Some("secret")))
         if said != "more" { return said }
     }
     "more"
@@ -55,10 +55,10 @@ test "mcp: the token is needed, whole, and never goes on to the app" {
     // Nobody gets in while there is no token.
     let intake: BtMcpIntake = bt_mcp_intake()
     intake.input.push_str("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \r\n$type_\r\n")
-    assert bt_t_say(bt_mcp_step(mut intake, "")) == "401"
+    assert bt_t_say(bt_mcp_step(mut intake, .Some(""))) == "401"
     let good: BtMcpIntake = bt_mcp_intake()
     good.input.push_str("${BT_T_GOOD}Content-Length: 0\r\n\r\n")
-    let BtMcpStep.Ask { request } = bt_mcp_step(mut good, "secret") else { assert false; return }
+    let BtMcpStep.Ask { request } = bt_mcp_step(mut good, .Some("secret")) else { assert false; return }
     for one in request.headers {
         assert one.name != "authorization"
     }
@@ -118,7 +118,7 @@ test "mcp: broken requests are refused" {
     intake.input.push_str("${BT_T_GOOD}Content-Length: 2\r\n\r\n")
     intake.input.push_byte(255u8)
     intake.input.push_byte(254u8)
-    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "400"
+    assert bt_t_say(bt_mcp_step(mut intake, .Some("secret"))) == "400"
 }
 
 test "mcp: heads and bodies have a limit" {
@@ -158,11 +158,11 @@ test "mcp: chunked bodies" {
 test "mcp: the client is told once to send the body" {
     let intake: BtMcpIntake = bt_mcp_intake()
     intake.input.push_str("${BT_T_GOOD}Expect: 100-continue\r\nContent-Length: 2\r\n\r\n")
-    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "continue"
+    assert bt_t_say(bt_mcp_step(mut intake, .Some("secret"))) == "continue"
     intake.input.push_str("h")
-    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "more"
+    assert bt_t_say(bt_mcp_step(mut intake, .Some("secret"))) == "more"
     intake.input.push_str("i")
-    assert bt_t_say(bt_mcp_step(mut intake, "secret")) == "ask:hi"
+    assert bt_t_say(bt_mcp_step(mut intake, .Some("secret"))) == "ask:hi"
     // Not to one that is refused.
     assert bt_t_feed("POST /mcp HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n") == "401"
 }
@@ -191,7 +191,7 @@ priv fn bt_t_dial(port: u16, text: str) -> std.os.Fd from {} needs { std.sys.Net
 priv fn bt_t_serve(mut server: BtMcpServer, client: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
     let data = std.bytes.Bytes.new()
     for _ in 0u64..2000u64 {
-        for one in bt_mcp_poll(mut server, "secret") {
+        for one in bt_mcp_poll(mut server, .Some("secret")) {
             bt_mcp_reply(mut server, one.conn, BtMcpReply { status: 200u64, headers: [], body: "got ${one.request.body}" })
             // A second answer is ignored.
             bt_mcp_reply(mut server, one.conn, BtMcpReply { status: 500u64, headers: [], body: "" })
@@ -211,7 +211,7 @@ priv fn bt_t_sockets(mut server: BtMcpServer) -> Vec<str> needs { std.sys.Net, s
     for _ in 0u64..BT_MCP_SLOTS + 6u64 {
         let fd = bt_t_dial(server.port, "POST /mcp HT")?
         slow.push_linear(move fd)
-        let _ = bt_mcp_poll(mut server, "secret")
+        let _ = bt_mcp_poll(mut server, .Some("secret"))
     }
     let good = bt_t_dial(server.port, "${BT_T_GOOD}Content-Length: 5\r\n\r\nhello")?
     defer std.sys.Net.close_quiet(move good)

@@ -16,6 +16,8 @@ public static class Win {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
 }
@@ -60,6 +62,9 @@ function Click([int]$x, [int]$y, [string]$button = 'left', [switch]$Shift) {
     Start-Sleep -Milliseconds 500
 }
 # Turns the wheel over a place, a step upwards or downwards.
+# In points of the window, whatever the scale of the screen.
+function Press([int]$x, [int]$y) { $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; Click ([int]($x * $k)) ([int]($y * $k)) }
+
 function Wheel([int]$x, [int]$y, [int]$steps, [switch]$Ctrl) {
     Focus
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)

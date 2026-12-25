@@ -102,14 +102,17 @@ priv fn bt_rust_command(id: str) -> str {
         "dock.cycle" => "cycle_dock",
         "palette" => "toggle_command_palette",
         "sidebar.toggle" => "toggle_sidebar",
+        "panel.sessions" => "sessions_panel",
         "panel.snippets" => "manage_snippets",
-        "panel.tunnels" => "open_tunnel",
+        "panel.tunnels" => "tunnels_panel",
         "panel.ai" => "ai_hub",
         "sftp.toggle" => "toggle_files",
         "find.terminal" => "start_search",
         "settings" => "open_settings",
         "file.open" => "edit_file",
         "editor.split" => "edit_beside",
+        "editor.toggle" => "editor_switch",
+        "editor.side" => "editor_side",
         _ => "",
     }
 }

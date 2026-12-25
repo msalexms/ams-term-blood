@@ -12,8 +12,8 @@ Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (
 
 La lógica portada vive en librerías independientes, cada una en su propio repositorio, por
 defecto en `..\..\blood-libs` (o `BLOOD_LIBS`): `blood-sftp`, `blood-termstream`,
-`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons`, `blood-filedrop` y `blood-clicks`. La app usa
-`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons`, `blood-update`, `blood-filedrop` y `blood-clicks`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
+`blood-snippets`, `blood-logtime`, `blood-winshells`, `blood-sessions`, `blood-mcp`, `blood-settings`, `blood-editor`, `blood-update`, `blood-backup`, `blood-edit`, `blood-highlight`, `blood-agent`, `blood-tunnel`, `blood-sessionwatch`, `blood-filesearch`, `blood-backdrop`, `blood-ssh`, `blood-credentials`, `blood-console`, `blood-icons`, `blood-filedrop`, `blood-clicks`, `blood-frost` y `blood-frameless`. La app usa
+`blood-winshells`, `blood-sessions`, `blood-snippets`, `blood-sftp`, `blood-settings`, `blood-agent`, `blood-termstream`, `blood-tunnel`, `blood-backup`, `blood-sessionwatch`, `blood-backdrop`, `blood-icons`, `blood-update`, `blood-filedrop`, `blood-clicks`, `blood-frost` y `blood-frameless`; el editor usa `blood-editor`, `blood-highlight`, `blood-logtime` y `blood-filesearch`.
 
 A la izquierda hay una barra con las shells y las sesiones SSH (cada una con un botón para sus
 archivos); Ctrl+B la muestra u oculta. En la paleta de comandos están las shells instaladas y las sesiones SSH guardadas por la versión
@@ -29,7 +29,7 @@ Los atajos de fábrica también son los suyos: Ctrl+K comandos, Ctrl+T y Ctrl+W 
  También están los snippets (`snippets.toml`, o los diez de fábrica).
 
 "Edit File (path on the clipboard)" abre ese archivo en una pestaña con `ams-term-edit.exe` (Ctrl+S
-guarda, Ctrl+Q o Ctrl+W sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). F4 enseña un CSV como tabla, F5 ordena un JSON, Ctrl+/ comenta y Alt+↑/↓ mueve líneas. Los archivos de más de 10 MB se editan por partes. F6 mueve juntos por hora los logs abiertos. Sus reglas para cada tipo de archivo están en Ajustes, «Editor». «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
+guarda, Ctrl+Q o Ctrl+W sale, Ctrl+F busca, Ctrl+G va a una línea o, en un log, a una hora como `06:55`; Ctrl+L deja solo las líneas con un texto; Ctrl+T sigue el archivo mientras crece). F4 enseña un CSV como tabla, F5 ordena un JSON, Ctrl+/ comenta y Alt+↑/↓ mueve líneas. Los archivos de más de 10 MB se editan por partes. Los archivos comparten sitio, con una pestaña para cada uno; F9 lleva el de delante a un segundo editor al lado y F6 pasa del terminal al editor y vuelve. El menú de los tres puntos mueve juntos por hora los logs abiertos y ajusta las líneas largas. Sus reglas para cada tipo de archivo están en Ajustes, «Editor». «Edit Beside the Terminal...» lo abre en la mitad del terminal actual.
 
 "Files: <sesión>" explora el servidor desde la paleta. Enter en una carpeta la abre; en un archivo
 ofrece editarlo, descargarlo (a Descargas), renombrarlo o borrarlo; en la primera fila, subir un archivo,
@@ -58,7 +58,7 @@ Hace falta un controlador de Vulkan; sin tarjeta gráfica sirve el de `mesa-vulk
 `ams-term-blood`, así que puede convivir con la versión Rust. `linux/gui-test.sh` maneja la ventana en una pantalla
 virtual, con un perfil y un `sshd` de usar y tirar; GitHub Actions la pasa con cada cambio.
 
-Soltar archivos desde el explorador solo funciona en Windows: el toolkit de Blood no lo ofrece en Linux.
+Soltar archivos desde el explorador, la ventana sin la barra de título del sistema y el cristal esmerilado solo funcionan en Windows: el toolkit de Blood no los ofrece en Linux.
 
 ## Compilar en Windows
 
@@ -79,7 +79,7 @@ powershell -ExecutionPolicy Bypass -File test-all.ps1          # todo
 powershell -ExecutionPolicy Bypass -File test-all.ps1 -NoGui   # sin ocupar el teclado
 ```
 
-`gui-test.ps1` abre la app con un perfil temporal, la maneja con el teclado y comprueba los archivos en disco. No toques el teclado mientras corre. `gui-links.ps1` pulsa rutas del terminal para abrirlas en el editor y busca ajustes por su nombre. `gui-keys.ps1` comprueba los atajos y lo que se trae de la versión Rust. `gui-panes.ps1` hace lo mismo con escribir en todos los paneles, grabar un terminal y recuperar las pestañas.
+`gui-test.ps1` abre la app con un perfil temporal, la maneja con el teclado y comprueba los archivos en disco. No toques el teclado mientras corre. `gui-links.ps1` pulsa rutas del terminal para abrirlas en el editor y busca ajustes por su nombre. `gui-keys.ps1` comprueba los atajos y lo que se trae de la versión Rust. `gui-window.ps1` mueve, estira y maximiza la ventana por su barra. `gui-panes.ps1` hace lo mismo con escribir en todos los paneles, grabar un terminal y recuperar las pestañas.
 
 `ssh-test/ssh-test.ps1` prueba la app contra un servidor SSH de verdad que arranca en este mismo equipo (solo loopback, claves de usar y tirar): terminal, panel de archivos con el ratón, edición remota, túnel, MCP y reconexión. Necesita Python con `asyncssh`; indícalo con `-Python`. No toca tu `~/.ssh`. `test-all.ps1` lo incluye si encuentra `asyncssh`.
 

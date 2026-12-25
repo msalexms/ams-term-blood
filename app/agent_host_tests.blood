@@ -42,12 +42,7 @@ test "agents pick local shells by name or id, never a saved SSH session" {
     assert !bt_agent_can_exec("ams-term-edit")
 }
 
-test "the AI Hub marks the current access and never shows typed text" {
-    let rows = bt_hub_rows(1u8, 47821u16)
-    assert rows.len() == 10u64
-    assert rows[0u64] == "Agents: read-only, 127.0.0.1:47821"
-    assert rows[2u64].starts_with("\u{2713}")
-    assert !rows[3u64].starts_with("\u{2713}")
-    assert bt_agent_note(agent.Action.SendInput { id: "t1", input: "secret" }) == "type 6 bytes in t1"
+test "the AI Hub never shows typed text" {
+    assert bt_agent_note(agent.Action.SendInput { id: "t1", input: "secret" }, true) == bt_agent_says("send_input", "t1", "6 bytes", true)
     assert bt_agent_ago(0u64, 61000000000u64) == "1m"
 }

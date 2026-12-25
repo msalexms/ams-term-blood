@@ -91,11 +91,11 @@ priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
 priv fn bt_cards(m: BtWinModel) -> LyLayoutResult { ly_compute_rects(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }
 
 /// Whether the terminal's card has a header. A terminal alone has none, since its tab already says
-/// all of it, unless it is being recorded.
+/// all of it, unless it is being recorded or is an editor.
 priv fn bt_has_head(m: BtWinModel, pane: PaneId, card_h: f32) -> bool {
     if m.is_quick || card_h <= BT_HEAD_MIN_CARD_PT || m.ws.active >= m.ws.tabs.len() { return false }
     if ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 { return true }
-    match bt_find_pane_idx(m.panes.view_of(), pane) { .Some(i) => m.panes[i].recording, .None => false }
+    match bt_find_pane_idx(m.panes.view_of(), pane) { .Some(i) => m.panes[i].recording || bt_runs_editor(m.panes[i]), .None => false }
 }
 
 /// Where the terminal is in its card.
@@ -181,7 +181,7 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
     let pad: ui.Insets = ui.Insets { left: 0.0, top: if head { 0.0 } else { BT_CARD_PAD_PT }, right: 0.0, bottom: BT_CARD_PAD_PT }
     let card: ui.StyleId = ch_card_style(mut v, pal, pal.screen, edge, if typing { 2.0 } else { 1.0 }, pad)
     v.col("card", ui.Box { style: card, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
-        if head { bt_draw_head(m, pal, pi, w, front, several, mut v) }
+        if head && bt_runs_editor(m.panes[pi]) { bt_draw_editor_head(m, pal, pi, w, front, several, mut v) } else if head { bt_draw_head(m, pal, pi, w, front, several, mut v) }
         let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(BT_CARD_PAD_PT, 0.0), clip_children: true })
         v.col("screen", ui.Box { style: side, w: .Fill, h: .Fill }) { mut v => bt_draw_screen(m, pal, pi, w - BT_CARD_PAD_PT * 2.0, h - pad.top - pad.bottom - if head { BT_HEAD_PT } else { 0.0 }, mut v) }
     }

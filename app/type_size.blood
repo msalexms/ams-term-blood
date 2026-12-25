@@ -9,9 +9,6 @@ priv fn bt_type_size(cfg: BtConfig, editor: bool) -> f32 {
     if editor { ch_clamp_f32(cfg.editor_font_size, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX) } else { ch_clamp_f32(cfg.font_size, 6.0, 72.0) }
 }
 
-/// Whether what a pane runs is the editor.
-priv fn bt_runs_editor(p: BtPaneEntry) -> bool { p.launch is .Some(shell) && shell.id == "edit" }
-
 /// The same of a shell that is going to start.
 priv fn bt_starts_editor(shells: [winshells.Shell], shell: Option<u64>) -> bool {
     shell is .Some(i) && i < shells.len() && shells[i].id == "edit"

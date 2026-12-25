@@ -1,0 +1,46 @@
+namespace amsterm
+
+priv fn ept_doc(id: u64, name: str) -> BtDoc { BtDoc { pane: PaneId { raw: id }, name: name.clone(), path: "/srv/$name" } }
+
+priv fn ept_has(rows: [BtMenuRow], text: str) -> bool {
+    for r in rows { if r.text == text { return true } }
+    false
+}
+
+test "the files of one place are kept with the one in front" {
+    assert bt_pile_text(["/a b"], 0u64) == "/a b"
+    let one: (Vec<str>, u64) = bt_pile_files("/a b")
+    assert one.0 == ["/a b"] && one.1 == 0u64
+    let three: (Vec<str>, u64) = bt_pile_files(bt_pile_text(["/a", "C:\\b|c", "/d"], 1u64))
+    assert three.0 == ["/a", "C:\\b|c", "/d"] && three.1 == 1u64
+    assert bt_pile_files("/a\u{1f}/b\u{1f}9").1 == 1u64
+}
+
+test "the tab in front is always drawn" {
+    let docs: Vec<BtDoc> = [ept_doc(1u64, "one.txt"), ept_doc(2u64, "two.txt"), ept_doc(3u64, "three.txt")]
+    let all: f32 = bt_doc_width(docs[0u64]) + bt_doc_width(docs[1u64]) + bt_doc_width(docs[2u64]) + 12.0
+    assert bt_first_doc(docs.view_of(), 2u64, all + 1.0) == 0u64
+    assert bt_first_doc(docs.view_of(), 2u64, all - 1.0) == 1u64
+    assert bt_first_doc(docs.view_of(), 2u64, 10.0) == 2u64
+    assert bt_first_doc(docs.view_of(), 0u64, 10.0) == 0u64
+}
+
+test "the menus of a file have what can be done with it" {
+    let alone: BtDocPlace = BtDocPlace { files: 1u64, last: true, other: false, beside: false, server: false }
+    let tab: Vec<BtMenuRow> = bt_doc_menu(ept_doc(1u64, "a.json"), alone)
+    assert !ept_has(tab.view_of(), "Close others") && !ept_has(tab.view_of(), "Open to the side") && ept_has(tab.view_of(), "Copy path")
+    let more: Vec<BtMenuRow> = bt_more_menu(ept_doc(1u64, "a.json"), alone)
+    assert ept_has(more.view_of(), "Format JSON") && !ept_has(more.view_of(), "Table view") && !ept_has(more.view_of(), "Save")
+    let place: BtDocPlace = BtDocPlace { files: 2u64, last: false, other: true, beside: true, server: true }
+    let doc: BtDoc = BtDoc { dirty: true, ..ept_doc(1u64, "a.csv") }
+    let both: Vec<BtMenuRow> = bt_doc_menu(doc, place)
+    assert ept_has(both.view_of(), "Close others") && ept_has(both.view_of(), "Close to the right") && ept_has(both.view_of(), "Move to the other editor") && ept_has(both.view_of(), "Go to its terminal")
+    assert ept_has(bt_more_menu(doc, place).view_of(), "Save") && ept_has(bt_more_menu(doc, place).view_of(), "Table view")
+    // A picture has nothing to write or to look for.
+    let picture: Vec<BtMenuRow> = bt_more_menu(ept_doc(1u64, "a.png"), place)
+    assert !ept_has(picture.view_of(), "Wrap long lines") && ept_has(picture.view_of(), "Full width")
+}
+
+test "the colour of a session is read back" {
+    assert bt_hex_ink("E54b4B") == .Some(0xE54B4Bu32) && bt_hex_ink("12345").is_none() && bt_hex_ink("12345g").is_none()
+}

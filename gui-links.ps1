@@ -30,7 +30,7 @@ try {
     Keys '{ESC}'; Keys '{ESC}'
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     # Clicks the first line of the terminal with Ctrl held.
-    function Follow { Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (330 * $s) (91 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }; Start-Sleep -Seconds 1 }
+    function Follow { Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (322 * $s) (60 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }; Start-Sleep -Seconds 1 }
     function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'") }
 
     Palette 'New Tab: Command'; Start-Sleep -Seconds 1
@@ -41,7 +41,7 @@ try {
     Keys 'x'; Keys '^s'
     if ($Shots) { Shot 'link-editor' }
     Check 'and typing goes to that line' { (Text "$root\home\notes.txt") -eq "one`ntwo`nxthree`nfour`n" }
-    Click (736 * $s) (120 * $s); Keys 'y'; Keys '^s'
+    Click (728 * $s) (89 * $s); Keys 'y'; Keys '^s'
     Check 'the mouse places the cursor in the editor' { (Text "$root\home\notes.txt") -eq "yone`ntwo`nxthree`nfour`n" }
     Keys '^q'
     Check 'closing it goes back to the terminal' { @(Editors).Count -eq 0 }
@@ -55,7 +55,7 @@ try {
     if ($Shots) { Shot 'link-missing' }
     Check 'a path that is not there opens nothing' { @(Editors).Count -eq 0 }
 
-    Focus; Drop-File "$root\home\notes.txt" (500 * $s) (300 * $s)
+    Focus; Drop-File "$root\home\notes.txt" (492 * $s) (269 * $s)
     if ($Shots) { Shot 'dropped-here' }
     Check 'a dropped file opens in the editor' { @(Editors).Count -eq 1 -and @(Editors)[0].CommandLine -match 'notes\.txt' }
     Focus; Keys '^q'

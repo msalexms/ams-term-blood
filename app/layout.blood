@@ -93,6 +93,8 @@ priv struct LyWorkspace {
     next_tab: u64,
     next_split: u64,
     next_seq: u64,
+    /// Panes that share one place, in order: one of them is in it and the others wait. Only of two or more.
+    piles: Vec<Vec<PaneId>> = [],
 }
 
 @derive(Copy)
@@ -595,18 +597,24 @@ priv fn ly_set_unread(mut ws: LyWorkspace, pane: PaneId, unread: bool) -> bool {
 }
 
 priv fn ly_split(mut ws: LyWorkspace, dir: SplitDir) -> Option<PaneId> {
+    if ws.active >= ws.tabs.len() || ly_pane_count(ws.tabs[ws.active]) >= LY_MAX_PANES_PER_TAB { return .None }
+    let pane: PaneId = ly_alloc_pane(mut ws)
+    if ly_split_for(mut ws, dir, pane) { .Some(pane) } else { .None }
+}
+
+/// The same, with a pane that is nowhere.
+priv fn ly_split_for(mut ws: LyWorkspace, dir: SplitDir, new_pane: PaneId) -> bool {
     if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
-        return .None
+        return false
     }
     let active: u64 = ws.active
     if ly_pane_count(ws.tabs[active]) >= LY_MAX_PANES_PER_TAB {
-        return .None
+        return false
     }
     let old_pane: PaneId = ws.tabs[active].focused
     let .Some(loc) = ly_find_pane_in_tab(ws.tabs[active], old_pane) else {
-        return .None
+        return false
     }
-    let new_pane: PaneId = ly_alloc_pane(mut ws)
     let split_id: SplitId = ly_alloc_split(mut ws)
     let first_idx: u64 = ws.tabs[active].nodes.len()
     ws.tabs[active].nodes.push(LyNode.Leaf { pane: old_pane })
@@ -621,10 +629,101 @@ priv fn ly_split(mut ws: LyWorkspace, dir: SplitDir) -> Option<PaneId> {
     }
     ws.tabs[active].focused = new_pane
     ws.tabs[active].zoomed = .None
-    .Some(new_pane)
+    true
 }
 
 priv fn ly_close_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
+    let .Some(at) = ly_pile_at(ws, pane) else { return ly_take_pane(mut ws, pane) }
+    let order: Vec<PaneId> = ly_pile_of(ws, pane)
+    let left: Vec<PaneId> = []
+    let place: u64 = 0u64
+    for i in 0u64..order.len() { if order[i] == pane { place = i } else { left.push(order[i]) } }
+    if ly_find_pane(ws, pane).is_some() { ly_put_in_place(mut ws, pane, left[std.num.min(place, left.len() - 1u64)]) }
+    if left.len() > 1u64 { ws.piles[at] = move left } else { let _ = ws.piles.try_remove(at) }
+    true
+}
+
+/// Which pile `pane` is in.
+priv fn ly_pile_at(ws: LyWorkspace, pane: PaneId) -> Option<u64> {
+    for i in 0u64..ws.piles.len() { if ws.piles[i].contains(pane) { return .Some(i) } }
+    .None
+}
+
+/// The panes that share its place with `pane`, itself among them.
+priv fn ly_pile_of(ws: LyWorkspace, pane: PaneId) -> Vec<PaneId> {
+    match ly_pile_at(ws, pane) { .Some(i) => ws.piles[i].clone(), .None => [pane] }
+}
+
+/// The one of them that shows.
+priv fn ly_shown(ws: LyWorkspace, pane: PaneId) -> PaneId {
+    for one in ly_pile_of(ws, pane) { if ly_find_pane(ws, one).is_some() { return one } }
+    pane
+}
+
+priv fn ly_put_in_place(mut ws: LyWorkspace, old: PaneId, new: PaneId) {
+    let .Some(found) = ly_find_pane(ws, old) else { return }
+    let t: u64 = found.tab_idx
+    ws.tabs[t].nodes[found.loc.node_idx] = LyNode.Leaf { pane: new }
+    if ws.tabs[t].focused == old { ws.tabs[t].focused = new }
+    if ws.tabs[t].zoomed == .Some(old) { ws.tabs[t].zoomed = .Some(new) }
+}
+
+/// Puts `pane` in front of those it shares its place with.
+priv fn ly_show(mut ws: LyWorkspace, pane: PaneId) {
+    let old: PaneId = ly_shown(ws, pane)
+    if old != pane { ly_put_in_place(mut ws, old, pane) }
+}
+
+/// Puts `pane`, that is nowhere, in the place of `onto`, right after it.
+priv fn ly_pile(mut ws: LyWorkspace, onto: PaneId, pane: PaneId) -> bool {
+    if ly_shown(ws, onto) == onto && ly_find_pane(ws, onto).is_none() { return false }
+    let order: Vec<PaneId> = []
+    for one in ly_pile_of(ws, onto) {
+        order.push(one)
+        if one == onto { order.push(pane) }
+    }
+    match ly_pile_at(ws, onto) { .Some(i) => { ws.piles[i] = move order }, .None => ws.piles.push(move order) }
+    ly_show(mut ws, pane)
+    ly_focus_pane(mut ws, pane)
+}
+
+/// Takes `pane` from its place to the one of `onto` or, without it, to a new one beside.
+priv fn ly_to_side(mut ws: LyWorkspace, pane: PaneId, onto: Option<PaneId>) -> bool {
+    let mates: Vec<PaneId> = ly_pile_of(ws, pane)
+    if onto is .Some(to) && mates.contains(to) || onto.is_none() && mates.len() < 2u64 { return false }
+    if !ly_focus_pane(mut ws, pane) { return false }
+    let active: u64 = ws.active
+    if onto is .Some(to) && ly_find_pane_in_tab(ws.tabs[active], ly_shown(ws, to)).is_none() { return false }
+    if onto.is_none() && ly_pane_count(ws.tabs[active]) >= LY_MAX_PANES_PER_TAB { return false }
+    if !ly_close_pane(mut ws, pane) { return false }
+    match onto { .Some(to) => ly_pile(mut ws, to, pane), .None => ly_split_for(mut ws, .Horizontal, pane) }
+}
+
+/// Puts `pane` before or after `other` in the pile they share.
+priv fn ly_sort_pile(mut ws: LyWorkspace, pane: PaneId, other: PaneId) -> bool {
+    let .Some(at) = ly_pile_at(ws, pane) else { return false }
+    let from: Option<u64> = .None
+    let to: Option<u64> = .None
+    for i in 0u64..ws.piles[at].len() {
+        if ws.piles[at][i] == pane { from = .Some(i) }
+        if ws.piles[at][i] == other { to = .Some(i) }
+    }
+    let .Some(a) = from else { return false }
+    let .Some(b) = to else { return false }
+    if a == b { return false }
+    let out: Vec<PaneId> = []
+    for i in 0u64..ws.piles[at].len() {
+        if i == a { continue }
+        if i == b && b < a { out.push(pane) }
+        out.push(ws.piles[at][i])
+        if i == b && b > a { out.push(pane) }
+    }
+    ws.piles[at] = move out
+    true
+}
+
+/// Takes the place of `pane` out of the layout.
+priv fn ly_take_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
     let .Some(found) = ly_find_pane(ws, pane) else {
         return false
     }
@@ -671,7 +770,14 @@ priv fn ly_close_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
 priv fn ly_close_tab(mut ws: LyWorkspace, idx: u64) -> Vec<PaneId> {
     let removed: Option<LyTab> = ly_remove_tab_and_select_mru(mut ws, idx)
     match removed {
-        .Some(tab) => ly_tab_panes(tab),
+        .Some(tab) => {
+            let out: Vec<PaneId> = []
+            for pane in ly_tab_panes(tab) {
+                for one in ly_pile_of(ws, pane) { out.push(one) }
+                if ly_pile_at(ws, pane) is .Some(i) { let _ = ws.piles.try_remove(i) }
+            }
+            out
+        }
         .None => Vec.new<PaneId>(),
     }
 }
@@ -757,7 +863,7 @@ priv fn ly_move_pane(mut ws: LyWorkspace, pane: PaneId, target: PaneId, zone: Ly
         return ly_focus_pane(mut ws, pane)
     }
     // The target stays, so this takes a leaf out and never the tab.
-    if !ly_close_pane(mut ws, pane) {
+    if !ly_take_pane(mut ws, pane) {
         return false
     }
     let .Some(loc) = ly_find_pane_in_tab(ws.tabs[active], target) else { return false }
@@ -791,7 +897,7 @@ priv fn ly_swap_leaves(mut tab: LyTab, a: PaneId, b: PaneId) {
 /// Takes the focused pane out of its split into a tab of its own.
 priv fn ly_pane_to_tab(mut ws: LyWorkspace) -> bool {
     let .Some(pane) = ly_active_pane(ws) else { return false }
-    if ws.tabs.len() >= LY_MAX_TABS || ly_pane_count(ws.tabs[ws.active]) <= 1u64 || !ly_close_pane(mut ws, pane) {
+    if ws.tabs.len() >= LY_MAX_TABS || ly_pane_count(ws.tabs[ws.active]) <= 1u64 || !ly_take_pane(mut ws, pane) {
         return false
     }
     let tab_id: TabId = ly_alloc_tab(mut ws)
@@ -833,6 +939,7 @@ priv fn ly_join_tabs(mut ws: LyWorkspace, from: u64, into: u64) -> bool {
 }
 
 priv fn ly_focus_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
+    ly_show(mut ws, pane)
     let .Some(found) = ly_find_pane(ws, pane) else {
         return false
     }

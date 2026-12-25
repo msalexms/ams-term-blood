@@ -82,7 +82,7 @@ try {
     if ($Shots) { Shot 'menus-renamed' }
     $before = Cmds
     Tab-Menu 2; Keys '{ESC}'
-    Click ([int](440 * $s)) ([int](50 * $s)) 'middle'
+    Click ([int](432 * $s)) ([int](19 * $s)) 'middle'
     Check 'the middle button closes a tab' { (Cmds) -eq $before - 1 -and (Count-Tabs) -eq 3 }
     $before = Count-Tabs
     Tab-Menu 2; Pick 0 0
@@ -90,11 +90,11 @@ try {
 
     # The mouse over the tabs. The first one is at 54, and the third in the middle of the bar.
     $before = Tabs
-    Drag ([int](440 * $s)) ([int](50 * $s)) ([int](60 * $s)) ([int](50 * $s))
+    Drag ([int](432 * $s)) ([int](19 * $s)) ([int](52 * $s)) ([int](19 * $s))
     if ($Shots) { Shot 'tabs-sorted' }
     Check 'a tab is dragged to the start' { (Tabs) -ne $before -and (Count-Tabs) -eq ([regex]::Matches($before, '(?m)^[01]\t')).Count }
     $before = Count-Tabs
-    Drag ([int](100 * $s)) ([int](50 * $s)) ([int](290 * $s)) ([int](50 * $s))
+    Drag ([int](92 * $s)) ([int](19 * $s)) ([int](282 * $s)) ([int](19 * $s))
     if ($Shots) { Shot 'tabs-joined' }
     Check 'and into another one they are joined' { (Count-Tabs) -eq $before - 1 }
 
@@ -112,24 +112,24 @@ try {
 
     # The sidebar is made wider by its edge, and goes to the other side.
     function State-Config { [IO.File]::ReadAllText("$state\config.toml") }
-    Drag ([int]((8 + 274) * $s)) ([int](300 * $s)) ([int]((8 + 334) * $s)) ([int](300 * $s))
+    Drag ([int](274 * $s)) ([int](300 * $s)) ([int](334 * $s)) ([int](300 * $s))
     Check 'the edge of the sidebar is dragged' { (State-Config) -match 'sidebar_width = 270' }
     if ($Shots) { Shot 'panels-wide' }
     # By its top it goes to the other side, and comes back.
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $far = $r.R - $r.L
-    Drag ([int](180 * $s)) ([int](74 * $s)) ($far - [int](80 * $s)) ([int](90 * $s))
+    Drag ([int](172 * $s)) ([int](43 * $s)) ($far - [int](72 * $s)) ([int](59 * $s))
     Check 'the sidebar is taken to the other side' { (State-Config) -match 'sidebar_right = true' }
     if ($Shots) { Shot 'panels-taken' }
-    Drag ($far - [int](180 * $s)) ([int](74 * $s)) ([int](120 * $s)) ([int](90 * $s))
+    Drag ($far - [int](172 * $s)) ([int](43 * $s)) ([int](112 * $s)) ([int](59 * $s))
     Check 'and brought back' { (State-Config) -match 'sidebar_right = false' }
     Palette 'Sidebar on the Right'
     if ($Shots) { Shot 'panels-settings' }
     Keys '{ESC}'
     Palette 'Movement'
     if ($Shots) { Shot 'glows' }
-    Drag ([int](515 * $s)) ([int](202 * $s)) ([int](636 * $s)) ([int](264 * $s))
+    Drag ([int](515 * $s)) ([int](191 * $s)) ([int](636 * $s)) ([int](253 * $s))
     Check 'a glow of the backdrop is dragged' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #[0-9a-f]{6}@(49|50|51),(49|50|51),' }
-    Click ([int](437 * $s)) ([int](444 * $s))
+    Click ([int](438 * $s)) ([int](430 * $s))
     Check 'and its colour is picked' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #f[0-9a-f]{5}@' }
     if ($Shots) { Shot 'glows-changed' }
     Keys '{ESC}'

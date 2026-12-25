@@ -1,0 +1,308 @@
+/// The top of an editor, as in the Rust ams-term: a tab for each file that shares the place, how many
+/// they are, and what can be done with the one in front.
+namespace amsterm
+
+priv const BT_DOC_H_PT: f32 = 26.0
+priv const BT_DOC_NAME_MAX: u64 = 30u64
+priv const BT_DOC_LETTER_PT: f32 = 6.7
+priv const BT_DOC_EXTRA_PT: f32 = 58.0
+
+/// The options of ams-term-edit for a file in two editors: the first leaves its text where the
+/// second, that only shows it, asks for it.
+priv const BT_MIRROR: str = "--mirror="
+priv const BT_VIEW: str = "--view="
+
+/// What can be done with a file of an editor.
+@derive(Copy, Eq, Show)
+priv enum BtFileDo {
+    Show,
+    Close,
+    CloseRest,
+    CloseAfter,
+    /// The list of files, and the menu of the one in front and of a tab.
+    List,
+    More,
+    Save,
+    Live,
+    Find,
+    Json,
+    Table,
+    Wrap,
+    Start,
+    End,
+    Sync,
+    /// To the other editor, or to one beside.
+    Side,
+    Twin,
+    Path,
+    Server,
+    /// Only the terminal, and only the editor.
+    Hide,
+    Whole,
+}
+
+/// A file open in an editor, as its tab says it.
+priv struct BtDoc {
+    pane: PaneId,
+    name: str,
+    path: str,
+    /// Changes that are not saved, and whether what is added to it shows by itself.
+    dirty: bool = false,
+    live: bool = false,
+    /// It shows what another editor has.
+    view: bool = false,
+    /// The colour of its session, when it is of a server that has one.
+    ink: Option<u32> = .None,
+}
+
+/// Whether what a pane runs is the editor.
+priv fn bt_runs_editor(p: BtPaneEntry) -> bool { p.launch is .Some(shell) && shell.id == "edit" }
+
+/// The value of the option of `shell` that starts with `name`.
+priv fn bt_shell_option(shell: winshells.Shell, name: str) -> Option<str> {
+    if shell.id != "edit" { return .None }
+    for i in 0u64..shell.args.len() {
+        // The last one is the file.
+        if i + 1u64 < shell.args.len() && shell.args[i].starts_with(name) { return .Some(shell.args[i][name.len()..shell.args[i].len()].clone()) }
+    }
+    .None
+}
+
+priv fn bt_hex_ink(text: str) -> Option<u32> {
+    if text.len() != 6u64 { return .None }
+    let n: u32 = 0u32
+    for i in 0u64..6u64 {
+        let b: u8 = text.byte(i)
+        let d: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10u8 } else if b >= 'A' && b <= 'F' { b - 'A' + 10u8 } else { return .None }
+        n = n * 16u32 + d.to_u32()
+    }
+    .Some(n)
+}
+
+/// The file in the editor that `p` runs.
+priv fn bt_doc(p: BtPaneEntry) -> Option<BtDoc> {
+    let .Some(shell) = p.launch else { return .None }
+    if shell.id != "edit" || shell.args.is_empty() { return .None }
+    let path: str = shell.args[shell.args.len() - 1u64].clone()
+    let at: u64 = 0u64
+    for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1u64 } }
+    let view: bool = bt_shell_option(shell, BT_VIEW).is_some()
+    let name: str = path[at..path.len()].clone()
+    .Some(BtDoc {
+        pane: p.id,
+        name: if view { "$name \u{b7} view" } else { name },
+        path,
+        // The editor says it in its title.
+        dirty: p.running && p.title.starts_with("\u{25cf} "),
+        live: p.running && p.title.starts_with("\u{25b6} "),
+        view,
+        ink: match bt_shell_option(shell, "--origin-color=") { .Some(c) => bt_hex_ink(c), .None => .None },
+    })
+}
+
+/// The files that share the place of `pane`, in order.
+priv fn bt_docs(m: BtWinModel, pane: PaneId) -> Vec<BtDoc> {
+    let out: Vec<BtDoc> = []
+    for one in ly_pile_of(m.ws, pane) {
+        if bt_find_pane_idx(m.panes.view_of(), one) is .Some(i) { if bt_doc(m.panes[i]) is .Some(d) { out.push(d.clone()) } }
+    }
+    out
+}
+
+/// The editors in sight in tab `i`, but not the one in the place of `pane`.
+priv fn bt_other_editor(m: BtWinModel, i: u64, pane: Option<PaneId>) -> Option<PaneId> {
+    if i >= m.ws.tabs.len() { return .None }
+    let here: Option<PaneId> = match pane { .Some(p) => .Some(ly_shown(m.ws, p)), .None => .None }
+    let out: Option<PaneId> = .None
+    for one in ly_tab_panes(m.ws.tabs[i]) {
+        if here == .Some(one) { continue }
+        if bt_find_pane_idx(m.panes.view_of(), one) is .Some(n) { if bt_runs_editor(m.panes[n]) && !m.panes[n].exited_banner { out = .Some(one) } }
+    }
+    out
+}
+
+/// How many files are open in the window.
+priv fn bt_docs_open(m: BtWinModel) -> u64 {
+    let n: u64 = 0u64
+    for p in m.panes { if bt_runs_editor(p) { n += 1u64 } }
+    n
+}
+
+/// Whether an editor is in sight.
+priv fn bt_editor_shows(m: BtWinModel) -> bool {
+    if m.ws.active >= m.ws.tabs.len() || (m.overlay is .Home { .. }) { return false }
+    let .Some(one) = bt_other_editor(m, m.ws.active, .None) else { return false }
+    match m.ws.tabs[m.ws.active].zoomed { .Some(z) => bt_find_pane_idx(m.panes.view_of(), z) is .Some(i) && bt_runs_editor(m.panes[i]), .None => ly_find_pane(m.ws, one).is_some() }
+}
+
+priv fn bt_doc_width(d: BtDoc) -> f32 { std.num.min(bt_letters(d.name), BT_DOC_NAME_MAX).to_f32() * BT_DOC_LETTER_PT + BT_DOC_EXTRA_PT }
+
+/// The first tab to draw so that the one `at` fits in `room`.
+priv fn bt_first_doc(docs: [BtDoc], at: u64, room: f32) -> u64 {
+    let used: f32 = 0.0
+    let first: u64 = at
+    while first < docs.len() {
+        used += bt_doc_width(docs[first]) + 4.0
+        if used > room { return if first < at { first + 1u64 } else { at } }
+        if first == 0u64 { return 0u64 }
+        first -= 1u64
+    }
+    0u64
+}
+
+/// The rows of the list of files.
+priv fn bt_docs_menu(docs: [BtDoc], front: PaneId) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [bt_menu_title("${docs.len()} open files")]
+    for d in docs { out.push(BtMenuRow { ticked: d.pane == front, keys: if d.dirty { "\u{25cf}" } else { "" }, ..bt_menu_row(ch_truncate_utf8(d.name, 34u64), .File(d.pane, .Show)) }) }
+    out
+}
+
+/// What the menus of a file need to know. `other` is whether there is another editor in the tab.
+@derive(Copy)
+priv struct BtDocPlace { files: u64, last: bool, other: bool, beside: bool, server: bool }
+
+/// The menu of a tab.
+priv fn bt_doc_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
+    let one: PaneId = d.pane
+    let out: Vec<BtMenuRow> = [BtMenuRow { keys: "Ctrl+W", ..bt_menu_row("Close", .File(one, .Close)) }]
+    if at.files > 1u64 { out.push(bt_menu_row("Close others", .File(one, .CloseRest))) }
+    if !at.last { out.push(bt_menu_row("Close to the right", .File(one, .CloseAfter))) }
+    let apart: bool = true
+    if at.other || at.files > 1u64 {
+        out.push(BtMenuRow { apart, keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) })
+        apart = false
+    }
+    if !d.view && !bt_is_picture(d.path) { out.push(BtMenuRow { apart, ..bt_menu_row("Show in the other editor too", .File(one, .Twin)) }) }
+    out.push(BtMenuRow { apart: true, ..bt_menu_row("Copy path", .File(one, .Path)) })
+    if at.server { out.push(bt_menu_row("Go to its terminal", .File(one, .Server))) }
+    out
+}
+
+/// The menu of the three dots.
+priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
+    let one: PaneId = d.pane
+    let low: str = d.path.ascii_lower_str()
+    let out: Vec<BtMenuRow> = []
+    if !bt_is_picture(d.path) {
+        if d.dirty { out.push(BtMenuRow { keys: "Ctrl+S", ..bt_menu_row("Save", .File(one, .Save)) }) }
+        if !d.view { out.push(BtMenuRow { keys: "Ctrl+T", ticked: d.live, ..bt_menu_row("Follow live changes", .File(one, .Live)) }) }
+        if low.ends_with(".json") && !d.view { out.push(BtMenuRow { keys: "F5", ..bt_menu_row("Format JSON", .File(one, .Json)) }) }
+        if low.ends_with(".csv") || low.ends_with(".tsv") { out.push(BtMenuRow { keys: "F4", ..bt_menu_row("Table view", .File(one, .Table)) }) }
+        out.push(bt_menu_row("Wrap long lines", .File(one, .Wrap)))
+        out.push(BtMenuRow { apart: true, keys: "Ctrl+Home", ..bt_menu_row("Jump to start of file", .File(one, .Start)) })
+        out.push(BtMenuRow { keys: "Ctrl+End", ..bt_menu_row("Jump to end of file", .File(one, .End)) })
+    }
+    if at.beside { out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("Full width", .File(one, .Whole)) }) }
+    if at.other || at.files > 1u64 { out.push(BtMenuRow { keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) }) }
+    if !d.view && !bt_is_picture(d.path) { out.push(bt_menu_row("Show in both editors", .File(one, .Twin))) }
+    if !bt_is_picture(d.path) { out.push(bt_menu_row("Sync editors by time", .File(one, .Sync))) }
+    out
+}
+
+/// What a file and its place are like, for the menus.
+priv fn bt_doc_place(m: BtWinModel, pane: PaneId, server: bool) -> BtDocPlace {
+    let files: Vec<PaneId> = ly_pile_of(m.ws, pane)
+    let split: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
+    BtDocPlace { files: files.len(), last: files[files.len() - 1u64] == pane, other: bt_other_editor(m, m.ws.active, .Some(pane)).is_some(), beside: split, server }
+}
+
+priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool, several: bool, mut v: ui.View<BtMsg>) {
+    let pane: PaneId = m.panes[pi].id
+    let docs: Vec<BtDoc> = bt_docs(m, pane)
+    let .Some(here) = bt_doc(m.panes[pi]) else { return }
+    let at: u64 = 0u64
+    for i in 0u64..docs.len() { if docs[i].pane == pane { at = i } }
+    let text: bool = !bt_is_picture(here.path)
+    let step: f32 = BT_DOC_H_PT + 2.0
+    let room: f32 = w - 24.0 - step * (if text { 3.0 } else { 2.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 })
+    let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: BT_HEAD_SIDE_PT, bottom: 0.0 }, clip_children: true })
+    v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_HEAD_PT } }) { mut v =>
+        v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+            if several { bt_draw_dots_grip(pal, mut v) }
+            let tabs_st: ui.StyleId = v.style(ui.Style { clip_children: true })
+            v.row("docs", ui.Box { style: tabs_st, w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                for i in bt_first_doc(docs.view_of(), at, room)..docs.len() { bt_draw_doc(m, pal, docs[i], i == at, front, mut v) }
+            }
+            if docs.len() > 1u64 { bt_draw_head_pill("count", "${docs.len()} \u{2304}", "All the open files", pal.fg, 36.0, .File(pane, .List), pal, mut v) }
+            if here.dirty { bt_draw_head_pill("save", "Save", "Save \u{b7} Ctrl+S", pal.accent, 48.0, .File(pane, .Save), pal, mut v) }
+            if here.live { bt_draw_head_pill("live", "\u{25cf} Live", "Stop following \u{b7} Ctrl+T", pal.ok, 54.0, .File(pane, .Live), pal, mut v) }
+            if text { bt_draw_head_icon(m, pal, "find", .Search, "Find \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
+            let more_st: ui.StyleId = bt_head_icon_style(pal, mut v)
+            v.row("more", ui.Box { style: more_st, w: .Fixed { pt: BT_DOC_H_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.File(pane, .More))
+                v.describe(0u8, "Editor options")
+                bt_draw_dots(pal, front, mut v)
+            }
+            if docs.len() > 1u64 { bt_draw_head_icon(m, pal, "side", .SplitRight, "Open this file to the side \u{b7} F9", .File(pane, .Side), mut v) }
+            bt_draw_head_icon(m, pal, "back", .Console, "Back to the terminal \u{b7} F6", .File(pane, .Hide), mut v)
+        }
+        ch_hairline_h(mut v, "under", pal, 0.08)
+    }
+}
+
+/// Six dots: from there the editor is taken to another place.
+priv fn bt_draw_dots_grip(pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.row("grip", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 20.0 }, gap: 3.0, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.25)), radius: 1.4 })
+        for x in 0u64..2u64 {
+            v.col_ix(x, ui.Box { w: .Hug, h: .Hug, gap: 3.2 }) { mut v =>
+                for y in 0u64..3u64 { v.row_ix(y, ui.Box { style: dot, w: .Fixed { pt: 2.8 }, h: .Fixed { pt: 2.8 } }) { mut v => } }
+            }
+        }
+    }
+}
+
+priv fn bt_draw_doc(m: BtWinModel, pal: ChPalette, d: BtDoc, on: bool, front: bool, mut v: ui.View<BtMsg>) {
+    let w: f32 = bt_doc_width(d)
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_fg(pal, if on { 0.09 } else { 0.0 })), hover_bg: .Some(ch_fg(pal, if on { 0.11 } else { 0.05 })), pressed_bg: .Some(ch_fg(pal, 0.14)),
+        radius: 8.0, pad: ui.Insets { left: 9.0, top: 0.0, right: 5.0, bottom: 0.0 }, clip_children: true,
+    })
+    let own: ui.Color = match d.ink { .Some(c) => bt_rgb(c), .None => bt_ink(pal, if on { 0.6 } else { 0.35 }) }
+    v.stack_ix(ly_pane_raw(d.pane), ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: BT_DOC_H_PT } }) { mut v =>
+        v.on_click(BtMsg.File(d.pane, .Show))
+        v.describe(0u8, d.path)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, BT_DOC_H_PT - 2.5, w - 18.0, 2.0), fill: ui.Color.with_alpha(own, if on { 0.95 } else { 0.4 }), radius: 1.0 })
+        v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            bt_draw_icon(m, mut v, "icon", .FileCode, 13.0, if d.ink.is_some() { own } else { bt_ink(pal, if on { 0.9 } else { 0.55 }) })
+            let name_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if on && front { 0.96 } else if on { 0.8 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+            v.text_box("name", ch_truncate_utf8(d.name, BT_DOC_NAME_MAX), .Fill, .Hug, name_st)
+            let end_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), radius: 5.0 })
+            v.row("end", ui.Box { style: end_st, w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.File(d.pane, .Close))
+                v.describe(0u8, if d.dirty { "Close, with changes to save" } else { "Close" })
+                if d.dirty {
+                    let dot_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.warn, 1.0)), radius: 3.5 })
+                    v.rect("dot", ui.Box { style: dot_st, w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 } })
+                } else {
+                    bt_draw_icon(m, mut v, "x", .Close, 10.0, bt_ink(pal, if on { 0.55 } else { 0.3 }))
+                }
+            }
+        }
+    }
+}
+
+priv fn bt_head_icon_style(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.10)), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 7.0 })
+}
+
+priv fn bt_draw_head_icon(m: BtWinModel, pal: ChPalette, key: str, icon: icons.Icon, label: str, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = bt_head_icon_style(pal, mut v)
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: BT_DOC_H_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        bt_draw_icon(m, mut v, "icon", icon, 14.0, bt_ink(pal, 0.7))
+    }
+}
+
+priv fn bt_draw_head_pill(key: str, text: str, label: str, ink: ui.terminal.Srgb, w: f32, move msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let quiet: bool = ink == pal.fg
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.05 } else { 0.18 })), hover_bg: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.11 } else { 0.30 })), radius: 7.0 })
+    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.7 } else { 1.0 })), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), text_trim: .Cap })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        v.text("text", text, text_st)
+    }
+}

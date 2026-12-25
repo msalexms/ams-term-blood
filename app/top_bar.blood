@@ -19,7 +19,21 @@ priv const BT_WIDE_BAR_PT: f32 = 860.0
 @derive(Copy, Eq, Show)
 priv enum BtTabDrop { Before(u64), Into(u64) }
 
-priv fn bt_wide_bar(m: BtWinModel) -> bool { !m.is_quick && m.win_w >= BT_WIDE_BAR_PT }
+/// The buttons of a window without a title bar.
+priv const BT_WINDOW_BTN_PT: f32 = 46.0
+
+priv fn bt_wide_bar(m: BtWinModel) -> bool { !m.is_quick && m.win_w >= BT_WIDE_BAR_PT + if m.bare { 60.0 } else { 0.0 } }
+
+/// What is at the right end of the bar: those buttons, that reach the edge, or a margin.
+priv fn bt_bar_end(m: BtWinModel) -> f32 { if m.bare { BT_WINDOW_BTN_PT * 3.0 + BT_BAR_GAP_PT } else { CH_BAR_PAD_PT } }
+
+/// The part of the bar with nothing in it, that moves a window without a title bar.
+priv fn bt_bar_free(m: BtWinModel) -> (f32, f32) {
+    let spans: Vec<(f32, f32)> = bt_tab_spans(m)
+    let tabs: f32 = if spans.is_empty() { bt_tabs_left(m) } else { spans[spans.len() - 1u64].0 + spans[spans.len() - 1u64].1 }
+    let left: f32 = tabs + BT_BAR_GAP_PT * 2.0 + BT_BAR_BTN_PT
+    (left, std.f32.max(left, m.win_w - bt_bar_right(m) - BT_BAR_GAP_PT))
+}
 
 /// Whether the load of the server is shown in the bar; the strip at the foot or the sidebar have it otherwise.
 priv fn bt_load_in_bar(m: BtWinModel) -> bool { bt_wide_bar(m) && bt_dock_height(m) == 0.0 && !m.load_text.is_empty() }
@@ -39,7 +53,7 @@ priv fn bt_tabs_left(m: BtWinModel) -> f32 {
 /// What the right side of the bar takes, with its margin.
 priv fn bt_bar_right(m: BtWinModel) -> f32 {
     if m.is_quick { return CH_BAR_PAD_PT }
-    let wide: f32 = CH_BAR_PAD_PT + (if bt_wide_bar(m) { BT_SEARCH_PT } else { BT_BAR_BTN_PT }) + (BT_BAR_GAP_PT + BT_BAR_BTN_PT)
+    let wide: f32 = bt_bar_end(m) + (if bt_wide_bar(m) { BT_SEARCH_PT } else { BT_BAR_BTN_PT }) + (BT_BAR_GAP_PT + BT_BAR_BTN_PT)
     if bt_load_in_bar(m) { wide += BT_BAR_GAP_PT + bt_load_width(m) }
     if m.cfg.dock == .Hidden { wide += BT_BAR_GAP_PT + BT_BAR_BTN_PT }
     if bt_dock_bar_width(m) > 0.0 { wide += BT_BAR_GAP_PT + bt_dock_bar_width(m) }
@@ -109,7 +123,7 @@ priv fn bt_session_ink(m: BtWinModel, i: u64) -> ui.Color {
 
 priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
     let bar_st: ui.StyleId = v.style(ui.Style {
-        pad: ui.Insets { left: if m.is_quick { bt_tabs_left(m) } else { bt_bar_left(m) }, top: 0.0, right: CH_BAR_PAD_PT, bottom: 0.0 },
+        pad: ui.Insets { left: if m.is_quick { bt_tabs_left(m) } else { bt_bar_left(m) }, top: 0.0, right: if m.bare { 0.0 } else { CH_BAR_PAD_PT }, bottom: 0.0 },
         clip_children: true,
     })
     v.row("bt_bar", ui.Box { style: bar_st, w: .Fill, h: .Fixed { pt: bar_h }, gap: BT_BAR_GAP_PT, align: .Center }) { mut v =>
@@ -129,6 +143,7 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
             // Otherwise it is with the buttons of the panels.
             if m.cfg.dock == .Hidden { bt_bar_button(m, pal, "settings", .Settings, "Settings", false, BtMsg.OpenSettings, mut v) }
             if bt_wide_bar(m) { bt_draw_search(m, pal, mut v) } else { bt_bar_button(m, pal, "search", .Search, "Search or run a command", false, BtMsg.OpenPalette, mut v) }
+            if m.bare { bt_draw_window_buttons(m, pal, bar_h, mut v) }
         }
     }
 }
@@ -142,6 +157,40 @@ priv fn bt_bar_button(m: BtWinModel, pal: ChPalette, key: str, icon: icons.Icon,
         v.describe(0u8, label)
         bt_draw_icon(m, mut v, "icon", icon, 16.0, bt_ink(pal, if on { 0.95 } else { 0.66 }))
     }
+}
+
+priv fn bt_draw_window_buttons(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
+    v.row("window", ui.Box { w: .Fixed { pt: BT_WINDOW_BTN_PT * 3.0 }, h: .Fixed { pt: bar_h } }) { mut v =>
+        for what in [BtWindowDo.Minimize, .Maximize, .Close] {
+            let close: bool = what == .Close
+            let red: ui.Color = ui.terminal.srgb_to_ui(ui.terminal.Srgb { r: 0xC4u8, g: 0x2Bu8, b: 0x1Cu8 }, 1.0)
+            let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if close { red } else { ch_fg(pal, 0.09) }), pressed_bg: .Some(if close { red } else { ch_fg(pal, 0.16) }) })
+            let label: str = match what { .Minimize => "Minimize", .Maximize => if m.maximized { "Restore" } else { "Maximize" }, .Close => "Close" }
+            v.row(label, ui.Box { style: st, w: .Fixed { pt: BT_WINDOW_BTN_PT }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.Window(what))
+                v.describe(0u8, label)
+                bt_draw_window_mark(what, m.maximized, bt_ink(pal, 0.95), mut v)
+            }
+        }
+    }
+}
+
+/// The mark of one of them, in a square of 12 points.
+priv fn bt_draw_window_mark(what: BtWindowDo, maximized: bool, ink: ui.Color, mut v: ui.View<BtMsg>) {
+    let lines: Vec<(f32, f32, f32, f32)> = match what {
+        .Minimize => [(1.0, 6.0, 11.0, 6.0)],
+        .Close => [(1.0, 1.0, 11.0, 11.0), (1.0, 11.0, 11.0, 1.0)],
+        .Maximize => if maximized {
+            [(1.0, 3.0, 9.0, 3.0), (9.0, 3.0, 9.0, 11.0), (9.0, 11.0, 1.0, 11.0), (1.0, 11.0, 1.0, 3.0), (3.0, 1.0, 11.0, 1.0), (11.0, 1.0, 11.0, 9.0)]
+        } else {
+            [(1.0, 1.0, 11.0, 1.0), (11.0, 1.0, 11.0, 11.0), (11.0, 11.0, 1.0, 11.0), (1.0, 11.0, 1.0, 1.0)]
+        },
+    }
+    v.canvas_static("mark", ui.Size { w: 12.0, h: 12.0 }, { (mut c: ui.canvas.Ctx) -> () =>
+        let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.0, ink, caps: ui.CAP_ROUND }
+        for l in lines { c.line(ui.canvas.Pt.new(l.0, l.1), ui.canvas.Pt.new(l.2, l.3), pen) }
+    })
+    v.decorative()
 }
 
 priv fn bt_draw_load(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {

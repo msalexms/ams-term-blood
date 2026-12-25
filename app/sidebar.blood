@@ -51,6 +51,8 @@ priv enum BtSideRow {
     /// A saved session: its shell index and its number.
     Session(u64, u64),
     Note(str),
+    /// Of the other panels.
+    Panel(BtPanelRow),
 }
 
 /// The rows for the launch targets `titles` (`New Tab: X` or `SSH: X`, these in the same order as
@@ -125,13 +127,20 @@ priv fn bt_rgb(n: u32) -> ui.Color {
 
 /// The colour that a session is marked with, the same ones as in the Rust ams-term.
 priv fn bt_session_color(n: i64) -> Option<ui.Color> {
+    match bt_session_rgb(n) {
+        .Some(c) => .Some(bt_rgb(c)),
+        .None => .None,
+    }
+}
+
+priv fn bt_session_rgb(n: i64) -> Option<u32> {
     match n {
-        1i64 => .Some(bt_rgb(0xE54B4Bu32)),
-        2i64 => .Some(bt_rgb(0xF08A24u32)),
-        3i64 => .Some(bt_rgb(0xE8C53Au32)),
-        4i64 => .Some(bt_rgb(0x4CB85Cu32)),
-        5i64 => .Some(bt_rgb(0x4A90E2u32)),
-        6i64 => .Some(bt_rgb(0x9B6BDFu32)),
+        1i64 => .Some(0xE54B4Bu32),
+        2i64 => .Some(0xF08A24u32),
+        3i64 => .Some(0xE8C53Au32),
+        4i64 => .Some(0x4CB85Cu32),
+        5i64 => .Some(0x4A90E2u32),
+        6i64 => .Some(0x9B6BDFu32),
         _ => .None,
     }
 }
@@ -144,12 +153,17 @@ priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
 priv fn bt_sidebar_width(m: BtWinModel) -> f32 { bt_rail_width(m) + bt_side_panel_width(m) }
 
 priv fn bt_window_side_rows(m: BtWinModel) -> Vec<BtSideRow> {
+    if m.side_tab != BtSideTab.Sessions {
+        let out: Vec<BtSideRow> = []
+        for row in bt_panel_rows(m) { out.push(.Panel(row.clone())) }
+        return out
+    }
     let live: u64 = if m.side_filter.trim().is_empty() { m.panes.len() } else { 0u64 }
     bt_side_rows(m.side_titles.view_of(), m.saved.view_of(), live, m.side_filter)
 }
 
 priv fn bt_side_row_height(row: BtSideRow) -> f32 {
-    match row { .Heading(_, _) => 26.0, .Session(_, _) => 32.0, .Note(_) => 18.0, _ => 28.0 }
+    match row { .Heading(_, _) => 26.0, .Session(_, _) => 32.0, .Note(_) => 18.0, .Panel(row) => bt_panel_row_height(row), _ => 28.0 }
 }
 
 /// Whether the load of the server is at its foot.
@@ -159,7 +173,7 @@ priv fn bt_side_foot(m: BtWinModel) -> bool { !m.load_text.is_empty() && !bt_loa
 priv fn bt_side_seen(m: BtWinModel, rows: [BtSideRow], height: f32) -> Vec<(u64, f32)> {
     let out: Vec<(u64, f32)> = []
     let end: f32 = height - 8.0 - if bt_side_foot(m) { BT_SIDE_ROW_PT + 1.0 } else { 0.0 }
-    let y: f32 = BT_SIDE_TOP_PT
+    let y: f32 = bt_side_top(m.side_tab)
     for n in m.side_scroll..rows.len() {
         let tall: f32 = bt_side_row_height(rows[n])
         if y + tall > end { break }
@@ -206,33 +220,10 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
     let panel_st: ui.StyleId = bt_panel_style(mut v, pal)
     let rows: Vec<BtSideRow> = bt_window_side_rows(m)
     v.col("bt_sidebar", ui.Box { style: panel_st, w: .Fixed { pt: width }, h: .Fill, gap: 1.0 }) { mut v =>
-        v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, align: .Center }) { mut v =>
-            let typing: bool = m.typing == BtTyping.Side
-            let field: ui.StyleId = v.style(ui.Style {
-                bg: .Some(ch_fg(pal, 0.045)),
-                border: .Some(if typing { ch_accent(pal, 0.75) } else { ch_fg(pal, 0.09) }),
-                border_w: 1.0,
-                radius: 9.0,
-                pad: ui.Insets.xy(8.0, 0.0),
-                clip_children: true,
-            })
-            v.row("field", ui.Box { style: field, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.on_click(BtMsg.SideFind)
-                v.describe(0u8, "Search the sessions, or write user@host to connect")
-                bt_draw_icon(m, mut v, "icon", .Search, 13.0, bt_ink(pal, 0.5))
-                let empty: bool = m.side_filter.is_empty()
-                let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if empty { 0.42 } else { 0.95 })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
-                v.text("text", if !empty { m.side_filter.clone() } else if typing { "" } else if width >= 260.0 { "Search or user@host\u{2026}" } else { "Search\u{2026}" }, st)
-                if typing {
-                    let caret: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.9)) })
-                    v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 } })
-                    v.decorative()
-                }
-            }
-            bt_files_button(m, "new", .Plus, "New session", 24.0, true, BtMsg.SideNew, pal, mut v)
-            bt_files_button(m, "exchange", .Download, "Import / export sessions", 24.0, true, BtMsg.SideExchange, pal, mut v)
-        }
-        v.spacer("under", .Fill, .Fixed { pt: 6.0 })
+        let sessions: bool = m.side_tab == BtSideTab.Sessions
+        if !sessions { bt_draw_side_title(m, pal, mut v) }
+        if sessions || m.side_tab == BtSideTab.Snippets { bt_draw_side_field(m, pal, width, sessions, mut v) }
+        v.spacer("under", .Fill, .Fixed { pt: if sessions { 6.0 } else { 3.0 } })
         for one in bt_side_seen(m, rows.view_of(), height) { bt_draw_side_row(m, pal, rows[one.0], one.0, width, mut v) }
         if bt_side_foot(m) {
             let foot_st: ui.StyleId = v.style(ui.Style {
@@ -247,11 +238,45 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
     }
 }
 
+/// The field over the rows, and the buttons beside it.
+priv fn bt_draw_side_field(m: BtWinModel, pal: ChPalette, width: f32, sessions: bool, mut v: ui.View<BtMsg>) {
+    v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, align: .Center }) { mut v =>
+        let typing: bool = m.typing == BtTyping.Side
+        let field: ui.StyleId = v.style(ui.Style {
+            bg: .Some(ch_fg(pal, 0.045)),
+            border: .Some(if typing { ch_accent(pal, 0.75) } else { ch_fg(pal, 0.09) }),
+            border_w: 1.0,
+            radius: 9.0,
+            pad: ui.Insets.xy(8.0, 0.0),
+            clip_children: true,
+        })
+        v.row("field", ui.Box { style: field, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            v.on_click(BtMsg.SideFind)
+            v.describe(0u8, if sessions { "Search the sessions, or write user@host to connect" } else { "Filter snippets" })
+            bt_draw_icon(m, mut v, "icon", .Search, 13.0, bt_ink(pal, 0.5))
+            let empty: bool = m.side_filter.is_empty()
+            let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if empty { 0.42 } else { 0.95 })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
+            v.text("text", if !empty { m.side_filter.clone() } else if typing { "" } else if !sessions { "Filter snippets\u{2026}" } else if width >= 260.0 { "Search or user@host\u{2026}" } else { "Search\u{2026}" }, st)
+            if typing {
+                let caret: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.9)) })
+                v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 } })
+                v.decorative()
+            }
+        }
+        bt_files_button(m, "new", .Plus, if sessions { "New session" } else { "New Snippet / Macro" }, 24.0, true, if sessions { BtMsg.SideNew } else { BtMsg.Side(.New) }, pal, mut v)
+        if sessions { bt_files_button(m, "exchange", .Download, "Import / export sessions", 24.0, true, BtMsg.SideExchange, pal, mut v) }
+    }
+}
+
 priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, width: f32, mut v: ui.View<BtMsg>) {
+    if row is .Panel(inner) {
+        bt_draw_panel_row(m, pal, inner, n, width, mut v)
+        return
+    }
     let over: bool = m.side_over == .Some(n) && m.menu.is_none()
     let front: bool = match row { .Live(i) => ly_active_pane(m.ws) == .Some(m.panes[i].id), _ => false }
     let msg: BtMsg = match row {
-        .Heading(_, _) | .Note(_) => .Noop,
+        .Heading(_, _) | .Note(_) | .Panel(_) => .Noop,
         .Connect(_) => .SideConnect,
         .Live(i) => .GoPane(m.panes[i].id),
         .Shell(shell, _) => .SideShell(shell),
@@ -282,6 +307,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                     if count > 0u64 { v.text("count", "$count", dim) }
                 }
             }
+            .Panel(_) => {}
             .Note(text) => v.text("note", text, quiet_st),
             .Connect(address) => {
                 bt_draw_icon(m, mut v, "icon", .Bolt, 15.0, ch_accent(pal, 1.0))

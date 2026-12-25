@@ -96,8 +96,9 @@ priv fn bt_mcp_bearer(value: str) -> str {
 }
 
 /// Why this request is not served, judged by its headers alone. The host and the origin go first:
-/// a web page must learn nothing, not even whether its token is good.
-priv fn bt_mcp_refusal(head: agent.Head, token: str) -> Option<BtMcpReply> {
+/// a web page must learn nothing, not even whether its token is good. Without `token`, any program
+/// of this computer may ask.
+priv fn bt_mcp_refusal(head: agent.Head, token: Option<str>) -> Option<BtMcpReply> {
     let hosts: Vec<str> = agent.header_values(head, "host")
     if hosts.len() != 1u64 || !agent.host_is_loopback(hosts[0u64]) {
         return .Some(bt_mcp_error(403u64, "Forbidden: invalid Host header", "forbidden_host"))
@@ -109,13 +110,15 @@ priv fn bt_mcp_refusal(head: agent.Head, token: str) -> Option<BtMcpReply> {
     if given.len() > 1u64 {
         return .Some(bt_mcp_error(400u64, "Repeated Authorization header", "invalid_request"))
     }
-    if given.is_empty() {
-        return .Some(bt_mcp_unauthorized(false))
-    }
-    let secret: str = bt_mcp_bearer(given[0u64])
-    // An empty token would let anybody in.
-    if token.is_empty() || !agent.constant_time_eq(secret, token) {
-        return .Some(bt_mcp_unauthorized(!secret.is_empty()))
+    if token is .Some(expected) {
+        if given.is_empty() {
+            return .Some(bt_mcp_unauthorized(false))
+        }
+        let secret: str = bt_mcp_bearer(given[0u64])
+        // An empty token would let anybody in.
+        if expected.is_empty() || !agent.constant_time_eq(secret, expected) {
+            return .Some(bt_mcp_unauthorized(!secret.is_empty()))
+        }
     }
     if head.path != "/mcp" {
         return .Some(bt_mcp_error(404u64, "Not found: the MCP endpoint is /mcp", "not_found"))
@@ -231,7 +234,7 @@ priv fn bt_mcp_unchunk(mut from: BtMcpIntake) -> Option<BtMcpStep> {
 }
 
 /// Judges what has been received. Call it each time `input` grows.
-priv fn bt_mcp_step(mut from: BtMcpIntake, token: str) -> BtMcpStep {
+priv fn bt_mcp_step(mut from: BtMcpIntake, token: Option<str>) -> BtMcpStep {
     if from.head.is_none() {
         match agent.parse_head(from.input.view_of(), agent.Limits {}) {
             .Incomplete => return .More,
@@ -471,7 +474,7 @@ priv fn bt_mcp_flush(mut server: BtMcpServer, i: u64, now: u64) -> bool needs { 
 }
 
 /// Receives and judges what is ready in place `i`: the request once it is whole.
-priv fn bt_mcp_read(mut server: BtMcpServer, i: u64, token: str, now: u64) -> Option<mcp.HttpRequest> needs { std.sys.Net, std.sys.Clock } {
+priv fn bt_mcp_read(mut server: BtMcpServer, i: u64, token: Option<str>, now: u64) -> Option<mcp.HttpRequest> needs { std.sys.Net, std.sys.Clock } {
     for _ in 0u64..BT_MCP_PARTS {
         let .Some(got) = bt_mcp_receive(mut server, i) else {
             bt_mcp_drop(mut server, i)
@@ -515,7 +518,7 @@ priv fn bt_mcp_read(mut server: BtMcpServer, i: u64, token: str, now: u64) -> Op
 
 /// Accepts, reads and writes what is ready, and returns the requests for the app. The refused
 /// are answered here.
-priv fn bt_mcp_poll(mut server: BtMcpServer, token: str) -> Vec<BtMcpAsk> needs { std.sys.Net, std.sys.Clock } {
+priv fn bt_mcp_poll(mut server: BtMcpServer, token: Option<str>) -> Vec<BtMcpAsk> needs { std.sys.Net, std.sys.Clock } {
     let now: u64 = std.sys.Clock.now()
     bt_mcp_accept(mut server, now)
     let out: Vec<BtMcpAsk> = []

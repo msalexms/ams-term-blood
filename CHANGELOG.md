@@ -1,5 +1,18 @@
 # Changes
 
+## 0.6.0
+
+- On Windows, the window has no title bar of the system: the bar at the top moves it, maximizes it with two clicks and has its buttons.
+- On Windows 11, what is behind the window shows through the backdrop, blurred. "Frosted Glass" and "Background Opacity" in Settings change it.
+- The files of the editor share a place, with a tab for each over it: their colour is the one of their session, and a dot says which has changes to save. The list of all of them, find, the menu with the rest and the way back to the terminal are beside the tabs. F6 goes from the terminal to the editor and back, and F9 takes the file to a second editor beside, or back.
+- The foot of the editor is one quiet row: the place, the bookmarks, where the file is from, the indentation, the wrap and the language. What F6 and F9 did in it (move together by time, and wrap the lines) is in its menu.
+- Opening a file that is already open goes to it. A file with changes is not closed without asking.
+- The sidebar has four panels: sessions (Ctrl+Shift+B), snippets (Ctrl+Shift+S), tunnels (Ctrl+Shift+U) and the AI Hub (Ctrl+Shift+A). Snippets have groups, and run in one terminal or in all of them. Tunnels say their connections and how much they have carried. The AI Hub says what the agents have asked for and how to connect each program.
+- The token that agents have to give can be made optional in the AI Hub.
+- "Show it twice, side by side", in the menu of a file's tab, shows in the second editor what you type in the first one, also before you save it. They close together.
+- The file panel shows the files of a WSL distribution. Not tried with a real one yet.
+- `ams-term-mcp.exe` has the icon of the program, and Windows tells what each program is in its properties.
+
 ## 0.5.0
 
 - The end of a file of a server of more than 4 MB can be edited. The rest stays as it is, and so does what is added to it meanwhile, as in a log.

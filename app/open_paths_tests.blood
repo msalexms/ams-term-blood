@@ -52,6 +52,12 @@ test "a file is edited by the rules of its kind" {
     assert std.text.join(bt_editor_rule_args(own, "102030", "a", 0u64), "|") == "--spaces=3|--no-indent|--trim|--no-numbers|--no-map|a"
 }
 
+test "the editor says whose a file is" {
+    assert bt_origin_label("Web", "ana@web.lan") == "Web \u{b7} ana@web.lan"
+    assert bt_origin_label("ana@web.lan: ~", "ana@web.lan") == "ana@web.lan"
+    assert bt_origin_label("", "web.lan") == "web.lan"
+}
+
 test "a second editor shows what the first one has" {
     let one: winshells.Shell = winshells.Shell { id: "edit", label: "a", program: "e", args: ["--mirror=C:\\m 1", "--positions=p", "+7", "--wrap", "--mirror=x"] }
     assert bt_shell_option(one, BT_MIRROR) == .Some("C:\\m 1") && bt_shell_option(one, BT_VIEW).is_none()

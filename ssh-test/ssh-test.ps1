@@ -31,7 +31,7 @@ function Panel([double]$right, [double]$y, [string]$button = 'left') {
     Focus
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    Click ($r.R - $r.L - ($right + 20) * $s) (($y + 69) * $s) $button; Start-Sleep -Milliseconds 400
+    Click ($r.R - $r.L - ($right + 12) * $s) (($y + 38) * $s) $button; Start-Sleep -Milliseconds 400
 }
 # A row, counted after what is over the list; `-Menu` presses it with the right button.
 function Row([int]$n, [switch]$Menu) { Panel 200 (130 + 28 * $n) $(if ($Menu) { 'right' } else { 'left' }) }
@@ -59,7 +59,7 @@ function Test-Link {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     [IO.File]::WriteAllText("$remote\docs\enlace.txt", "uno`ndos`n", $utf8)
     Keys '/docs/enlace.txt:2{ENTER}'; Shot 'link'
-    Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (330 * $s) (141 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
+    Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (322 * $s) (110 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Seconds 3; Keys 'x'; Keys '^s'; Shot 'link-editor'
     Check 'a clicked path of the server is edited there' { [IO.File]::ReadAllText("$remote\docs\enlace.txt") -eq "uno`nxdos`n" }
     Keys '^q'
@@ -70,11 +70,11 @@ function Test-Link {
     Check 'a file dropped on the panel is uploaded' { @(Get-ChildItem $remote -Recurse -Filter 'soltado*').Count -eq 1 }
     function script:Servers { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-ssh.exe'" | Where-Object CommandLine -match 'shell"? "?r1').Count }
     $before = Servers
-    Click (400 * $s) (300 * $s); Keys '^+d'; Start-Sleep -Seconds 1; Shot 'split-there'
+    Click (392 * $s) (269 * $s); Keys '^+d'; Start-Sleep -Seconds 1; Shot 'split-there'
     Check 'half of a terminal of the server is on the server too' { $before -ge 1 -and (Servers) -eq $before + 1 }
     # The field of the sidebar with one session left goes to the terminal that it has open.
     $before = Servers
-    Palette 'New Tab: Command'; Click (140 * $s) (91 * $s); Keys 'real'; Shot 'side-find'; Keys '{ENTER}'
+    Palette 'New Tab: Command'; Click (132 * $s) (60 * $s); Keys 'real'; Shot 'side-find'; Keys '{ENTER}'
     Check 'the sidebar goes to the terminal that is open' { (Title) -like 'Real*' -and (Servers) -eq $before }
 }
 
@@ -218,6 +218,7 @@ try {
     $held = [Net.Sockets.TcpClient]::new('127.0.0.1', $free)
     Check 'the tab counts the open connections' { (Title) -like '(1) Tunnel*' }
     $held.Close()
+    Palette 'SSH Tunnels Panel'; Start-Sleep 2; Shot 'tunnel-panel'; Palette 'Sessions Panel'
     Check 'and forgets the closed ones' { (Title) -like 'Tunnel*' }
 
     # The terminal.
@@ -229,8 +230,8 @@ try {
     Start-Sleep -Seconds 3; Shot 'load'
     # The second button of the rail closes the panel of files and opens it again.
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    Click (31 * $s) (129 * $s); Start-Sleep -Seconds 1; Shot 'files-closed'
-    Click (31 * $s) (129 * $s); Start-Sleep -Seconds 3; Shot 'files-open'
+    Click (23 * $s) (98 * $s); Start-Sleep -Seconds 1; Shot 'files-closed'
+    Click (23 * $s) (98 * $s); Start-Sleep -Seconds 3; Shot 'files-open'
     Test-Link
     # Only a connection that lasted is opened again by itself.
     Start-Sleep -Seconds 31

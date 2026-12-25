@@ -3,7 +3,7 @@
 ///
 /// One tab in each line, with its fields separated by tabs: `1` for the tab in front, the place of
 /// the pane with the focus, the name of the tab, and then the splits before what they contain, as
-/// `h:500` or `v:500` (thousandths for the first half) and `p:shell|folder`, with the path of the file for `edit`.
+/// `h:500` or `v:500` (thousandths for the first half) and `p:shell|folder`, with the path of the file for `edit`, or of several and which is in front, separated by U+001F.
 namespace amsterm
 
 @derive(std.Eq)
@@ -49,10 +49,7 @@ priv fn bt_saved_nodes(m: BtWinModel, tab: LyTab, idx: u64, depth: u64) -> Vec<B
     if depth > LY_MAX_PANES_PER_TAB || idx >= tab.nodes.len() { return [] }
     match tab.nodes[idx] {
         LyNode.Leaf { pane } => {
-            if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) {
-                if bt_saved_pane(m.panes[pi]) is .Some(node) { return [node.clone()] }
-            }
-            []
+            if bt_saved_place(m, pane) is .Some(node) { [node.clone()] } else { [] }
         }
         LyNode.Split { dir, ratio, first, second, .. } => {
             let a: Vec<BtSavedNode> = bt_saved_nodes(m, tab, first, depth + 1u64)
@@ -124,11 +121,9 @@ priv fn bt_workspace_text(app: BtApp) -> str {
             let focus: u64 = 0u64
             let seen: u64 = 0u64
             for pid in ly_tab_panes(w.model.ws.tabs[t]) {
-                if bt_find_pane_idx(w.model.panes.view_of(), pid) is .Some(pi) {
-                    if bt_saved_pane(w.model.panes[pi]) is .None { continue }
-                    if pid == w.model.ws.tabs[t].focused { focus = seen }
-                    seen += 1u64
-                }
+                if bt_saved_place(w.model, pid).is_none() { continue }
+                if pid == w.model.ws.tabs[t].focused { focus = seen }
+                seen += 1u64
             }
             let name: str = if w.model.ws.tabs[t].title is .Some(own) { own.clone() } else { "" }
             let line: str = bt_saved_line(BtSavedTab { front: t == w.model.ws.active, focus, title: name, nodes })
@@ -165,9 +160,17 @@ priv fn bt_shell_by_id(shells: [winshells.Shell], id: str) -> Option<u64> {
 /// at the end of the list, that `bt_restored` takes away.
 priv fn bt_saved_shell(mut app: BtApp, win_id: u64, shell: str, cwd: str) -> Option<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if shell == "edit" {
-        let .Some(one) = bt_editor_shell(app, win_id, cwd, 0u64) else { return .None }
-        if bt_real_folder(cwd).is_empty() { return .None }
+        let (files, front) = bt_pile_files(cwd)
+        let first: str = ""
+        let rest: Vec<str> = []
+        for one in files {
+            if bt_real_folder(one).is_empty() { continue }
+            if first.is_empty() { first = one.clone() } else { rest.push(one.clone()) }
+        }
+        if first.is_empty() { return .None }
+        let .Some(one) = bt_editor_shell(app, win_id, first, 0u64) else { return .None }
         app.shells.push(one.clone())
+        if !rest.is_empty() { app.piles.push((first.clone(), move rest, files[front].clone())) }
         return .Some(app.shells.len() - 1u64)
     }
     // The list of distributions comes later.
@@ -176,12 +179,14 @@ priv fn bt_saved_shell(mut app: BtApp, win_id: u64, shell: str, cwd: str) -> Opt
 }
 
 /// Everything is open again: the pictures are shown, and the entries for the files go.
-priv fn bt_restored(mut app: BtApp, win_id: u64) needs { ui.WindowHost, std.sys.Fs } {
+priv fn bt_restored(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let i: u64 = app.shells.len()
     while i > 0u64 {
         i -= 1u64
         if app.shells[i].id == "edit" { let _ = app.shells.try_remove(i) }
     }
+    let piles: Vec<(str, Vec<str>, str)> = std.mem.replace(mut app.piles, [])
+    for one in piles { bt_pile_again(mut app, win_id, one.0, one.1.view_of(), one.2, mux, now_ns) }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     for n in 0u64..app.wins[wi].model.panes.len() {
         let pane: PaneId = app.wins[wi].model.panes[n].id

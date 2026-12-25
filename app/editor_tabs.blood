@@ -48,11 +48,6 @@ priv fn bt_file_menu_of(app: BtApp, wi: u64, i: u64) -> Option<Vec<BtMenuRow>> {
     }))
 }
 
-/// The options of ams-term-edit for a file in two editors: the first leaves its text where the
-/// second, that only shows it, asks for it.
-priv const BT_MIRROR: str = "--mirror="
-priv const BT_VIEW: str = "--view="
-
 /// A file that is in two editors.
 priv struct BtMirror {
     /// Where one leaves the text for the other.
@@ -61,17 +56,7 @@ priv struct BtMirror {
     viewed: bool,
 }
 
-/// The value of the option of `shell` that starts with `name`.
-priv fn bt_shell_option(shell: winshells.Shell, name: str) -> Option<str> {
-    if shell.id != "edit" { return .None }
-    for i in 0u64..shell.args.len() {
-        // The last one is the file.
-        if i + 1u64 < shell.args.len() && shell.args[i].starts_with(name) { return .Some(shell.args[i][name.len()..shell.args[i].len()].clone()) }
-    }
-    .None
-}
-
-/// The same, for the pane with the focus in tab `i`.
+/// The value of the option that starts with `name`, for the pane with the focus in tab `i`.
 priv fn bt_tab_option(m: BtWinModel, i: u64, name: str) -> Option<str> {
     if i >= m.ws.tabs.len() { return .None }
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), m.ws.tabs[i].focused) else { return .None }
@@ -114,7 +99,16 @@ priv fn bt_tab_twin(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns
     let one: winshells.Shell = winshells.Shell { id: "edit", label: "${bt_short_path(path, 22u64)} \u{b7} view", program: shell.program.clone(), args: bt_view_args(shell.args.view_of(), file) }
     bt_leave_home(mut app, win_id)
     if ly_select_tab(mut app.wins[wi].model.ws, i) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
-    bt_run_editor(mut app, win_id, one, true, mux, now_ns)
+    // In the other editor, when there is one.
+    let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    match bt_other_editor(app.wins[w].model, app.wins[w].model.ws.active, ly_active_pane(app.wins[w].model.ws)) {
+        .Some(other) => {
+            app.shells.push(one.clone())
+            let _ = bt_pile_with(mut app, win_id, other, app.shells.len() - 1u64, mux, now_ns)
+            try { let _ = app.shells.pop()? } catch { _ => {} }
+        }
+        .None => bt_run_editor(mut app, win_id, one, true, mux, now_ns),
+    }
     let known: bool = false
     for n in 0u64..app.mirrors.len() {
         if app.mirrors[n].file == file {

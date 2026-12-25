@@ -147,6 +147,7 @@ priv fn bt_agent_start(mut app: BtApp) -> str needs { std.sys.Net, std.sys.Fs, s
 /// Applies the chosen mode and remembers it.
 priv fn bt_agent_set(mut app: BtApp, mode: u8) needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
     app.agent_mode = mode
+    app.side_stale = true
     if mode == 0u8 {
         bt_agent_stop(mut app)
     } else if app.agent_servers.is_empty() {
@@ -404,7 +405,7 @@ priv fn bt_agent_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui
     let now_ns: u64 = std.sys.Clock.now()
     let now_ms: u64 = now_ns / 1000000u64
     for request in waiting {
-        bt_agent_log(mut app, bt_agent_note(request.action), now_ns)
+        bt_agent_log(mut app, bt_agent_note(request.action, true), now_ns)
         // Answered in a later turn, by `bt_agent_progress`.
         match request.action {
             .Exec { id, command, timeout_ms, max_bytes } => {
@@ -482,29 +483,28 @@ priv fn bt_agent_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui
 /// Calls kept for the AI Hub.
 priv const BT_AGENT_LOG: u64 = 50u64
 
-priv struct BtAgentCall {
-    at_ns: u64,
-    what: str,
-}
+priv struct BtAgentCall { at_ns: u64, said: BtAgentSaid }
+
+priv fn bt_agent_says(tool: str, session: str, text: str, ok: bool) -> BtAgentSaid { BtAgentSaid { tool: tool.clone(), session: session.clone(), text: text.clone(), ok } }
 
 /// What an agent asked for. Typed text is not kept: it could be a password.
-priv fn bt_agent_note(action: agent.Action) -> str {
+priv fn bt_agent_note(action: agent.Action, ok: bool) -> BtAgentSaid {
     match action {
-        .Health => "health",
-        .ListSessions => "list terminals",
-        .ReadScreen { id, .. } => "read screen ${id}",
-        .ReadOutput { id, .. } => "read output ${id}",
-        .SendInput { id, input } => "type ${input.len()} bytes in ${id}",
-        .Exec { id, command, .. } => "run in ${id}: ${command.replace("\n", " ")}",
-        .Wait { id, .. } => "wait for ${id}",
-        .OpenLocal { .. } => "open a terminal",
-        .OpenSaved { saved_id, .. } => "open saved session ${saved_id}",
-        .CloseSession { id } => "close ${id}",
+        .Health => bt_agent_says("health", "", "", ok),
+        .ListSessions => bt_agent_says("list_sessions", "", "", ok),
+        .ReadScreen { id, .. } => bt_agent_says("read_screen", id, "", ok),
+        .ReadOutput { id, .. } => bt_agent_says("read_output", id, "", ok),
+        .SendInput { id, input } => bt_agent_says("send_input", id, "${input.len()} bytes", ok),
+        .Exec { id, command, .. } => bt_agent_says("run_command", id, command.replace("\n", " "), ok),
+        .Wait { id, .. } => bt_agent_says("wait_for", id, "", ok),
+        .OpenLocal { .. } => bt_agent_says("open_local_session", "", "", ok),
+        .OpenSaved { saved_id, .. } => bt_agent_says("open_ssh_session", "", saved_id, ok),
+        .CloseSession { id } => bt_agent_says("close_session", id, "", ok),
     }
 }
 
-priv fn bt_agent_log(mut app: BtApp, what: str, now_ns: u64) {
-    app.agent_calls.push(BtAgentCall { at_ns: now_ns, what: what.clone() })
+priv fn bt_agent_log(mut app: BtApp, move said: BtAgentSaid, now_ns: u64) {
+    app.agent_calls.push(BtAgentCall { at_ns: now_ns, said })
     if app.agent_calls.len() > BT_AGENT_LOG {
         try { let _ = app.agent_calls.remove(0u64)? } catch { _ => {} }
     }
@@ -513,76 +513,4 @@ priv fn bt_agent_log(mut app: BtApp, what: str, now_ns: u64) {
 priv fn bt_agent_ago(then_ns: u64, now_ns: u64) -> str {
     let s: u64 = if now_ns > then_ns { (now_ns - then_ns) / 1000000000u64 } else { 0u64 }
     if s < 60u64 { "${s}s" } else if s < 3600u64 { "${s / 60u64}m" } else { "${s / 3600u64}h" }
-}
-
-/// The AI Hub in the palette: what agents may do, the settings each assistant needs, and what
-/// they did. Row 0 is the header.
-priv fn bt_hub_rows(mode: u8, port: u16) -> Vec<str> {
-    let status: str = if mode == 0u8 { "Agents: off" } else { "Agents: ${bt_agent_name(mode)}, 127.0.0.1:${port}" }
-    let out: Vec<str> = [move status]
-    let names: [str; 3] = ["No access", "Let agents read terminals", "Let agents read, type and run"]
-    for i in 0u64..3u64 {
-        out.push(if mode.to_u64() == i { "\u{2713} ${names[i]}" } else { "${names[i]}" })
-    }
-    out.push("Copy setup for Claude Code")
-    out.push("Copy setup for OpenCode")
-    out.push("Copy setup for Cursor")
-    out.push("Copy the access token")
-    out.push("Recent activity")
-    out.push("Copy setup over HTTP (Claude Code, Cursor)")
-    out
-}
-
-priv fn bt_hub_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
-    let port: u16 = if app.agent_servers.is_empty() { 0u16 } else { agent.Server.port(app.agent_servers[0u64]) }
-    bt_drop_browser(mut app)
-    bt_manage_show(mut app, win_id, 8u8, bt_hub_rows(app.agent_mode, port))
-}
-
-priv fn bt_hub_copy(mut app: BtApp, win_id: u64, text: str, done: str) needs { ui.WindowHost } {
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        let _ = app.wins[wi].sh.clipboard_write(text)
-    }
-    bt_show_notice(mut app, win_id, done)
-}
-
-priv fn bt_hub_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process } {
-    app.delete_step = 0u8
-    if row >= 1u64 && row <= 3u64 {
-        bt_agent_set(mut app, (row - 1u64).to_u8())
-        bt_hub_show(mut app, win_id)
-    } else if row >= 4u64 && row <= 6u64 {
-        let .Some(program) = bt_companion("ams-term-mcp") else {
-            bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-mcp")} was not found next to ams-term")
-            return
-        }
-        let client: mcp.Client = if row == 4u64 { .ClaudeCode } else if row == 5u64 { .OpenCode } else { .Cursor }
-        let note: str = if app.agent_mode == 0u8 { " Agents are off now: they will only see saved sessions." } else { "" }
-        bt_hub_copy(mut app, win_id, mcp.client_config(client, "ams-term", program), "Copied. Paste it in the assistant's MCP settings.${note}")
-    } else if row == 7u64 {
-        if app.agent_token.is_empty() {
-            bt_show_notice(mut app, win_id, "There is no token while agents are off")
-        } else {
-            let token: str = app.agent_token.clone()
-            bt_hub_copy(mut app, win_id, token, "Copied the token. It changes each time access starts.")
-        }
-    } else if row == 9u64 {
-        if app.mcp_servers.is_empty() {
-            bt_show_notice(mut app, win_id, if app.agent_mode == 0u8 { "The MCP server is off while agents are off" } else { "The MCP server could not start" })
-        } else {
-            let port: u16 = app.mcp_servers[0u64].port
-            bt_hub_copy(mut app, win_id, bt_mcp_setup(port, app.mcp.token), "Copied, with its token: paste it in the assistant's MCP settings. It is at 127.0.0.1:${port}")
-        }
-    } else if row == 8u64 {
-        let rows: Vec<str> = [if app.agent_calls.is_empty() { "No agent has called yet" } else { "Recent agent calls" }]
-        let now_ns: u64 = std.sys.Clock.now()
-        for i in 0u64..app.agent_calls.len() {
-            let n: u64 = app.agent_calls.len() - 1u64 - i
-            rows.push("${bt_agent_ago(app.agent_calls[n].at_ns, now_ns)}  ${app.agent_calls[n].what}")
-        }
-        app.keymap.browser_titles = move rows
-        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-            bt_open_palette(mut app.wins[wi], app.keymap)
-        }
-    }
 }

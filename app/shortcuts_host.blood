@@ -88,6 +88,7 @@ priv fn bt_key_change(mut app: BtApp, win_id: u64, row: u64, change: BtKeyChange
     app.keymap = km_build(app.platform, app.cfg.keys.view_of())
     app.keymap.shell_titles = bt_shell_titles(app.shells.view_of())
     bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
+    app.side_stale = true
     app.keymap.file_titles = bt_file_titles(app.sessions.view_of())
     bt_refresh_palette_entries_all(mut app)
     for w in 0u64..app.wins.len() { app.wins[w].model.cfg.keys = bt_copy_keys(app.cfg.keys.view_of()) }

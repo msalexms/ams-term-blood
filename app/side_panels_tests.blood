@@ -1,0 +1,40 @@
+namespace amsterm
+
+priv fn some_snips() -> Vec<BtSnip> {
+    [
+        BtSnip { name: "Uptime", category: "System", command: "uptime" },
+        BtSnip { name: "Pods", category: "docker", command: "docker ps", about: "containers" },
+        BtSnip { name: "Disk", category: "system", command: "df -h" },
+        BtSnip { name: "Loose", category: " ", command: "ls" },
+    ]
+}
+
+test "the snippets go by group, whatever the capitals, and can be filtered, chosen and folded" {
+    let snips: Vec<BtSnip> = some_snips()
+    assert bt_snip_groups(snips.view_of()) == ["docker", "General", "System"]
+    let all: Vec<BtPanelRow> = bt_snip_rows(snips.view_of(), "", [], "", 500.0)
+    assert all == [.Pills([0u64, 1u64, 2u64, 3u64]), .Group("docker", 1u64, true), .Snip(1u64), .Group("General", 1u64, true), .Snip(3u64), .Group("System", 2u64, true), .Snip(0u64), .Snip(2u64)]
+    let one: Vec<BtPanelRow> = bt_snip_rows(snips.view_of(), "System", ["System"], "", 500.0)
+    assert one.len() == 2u64 && one[1u64] == .Group("System", 2u64, false)
+    let found: Vec<BtPanelRow> = bt_snip_rows(snips.view_of(), "", [], "CONTAIN", 500.0)
+    assert found.len() == 3u64 && found[2u64] == .Snip(1u64)
+    assert bt_snip_rows(snips.view_of(), "", [], "nothing", 500.0)[1u64] is .Note(_)
+}
+
+test "the buttons of the groups take the lines they need" {
+    let groups: Vec<str> = ["docker", "General", "System"]
+    let lines: Vec<Vec<u64>> = bt_pill_lines(groups.view_of(), 110.0)
+    assert lines.len() == 2u64 && lines[0u64] == [0u64, 1u64] && lines[1u64] == [2u64, 3u64] || lines.len() == 3u64
+    // One that doesn't fit still has a line.
+    assert bt_pill_lines(groups.view_of(), 1.0).len() == 4u64
+}
+
+test "a tunnel says what it has carried" {
+    assert bt_carried(0u64) == "0 B" && bt_carried(1536u64) == "1.5 KB" && bt_carried(5242880u64) == "5.0 MB" && bt_carried(3221225472u64) == "3.0 GB"
+    assert bt_visits_read("2 1536\n") == (2u64, 1536u64)
+    assert bt_visits_read("") == (0u64, 0u64) && bt_visits_read("a b") == (0u64, 0u64)
+}
+
+test "only the start of the token is ever in the window" {
+    assert bt_token_hint("0123456789abcdef") == "01234567" && bt_token_hint("ab") == "ab"
+}

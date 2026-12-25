@@ -1,0 +1,373 @@
+/// The other panels of the sidebar, as in the Rust ams-term: the snippets, the tunnels, and the AI
+/// Hub, with what agents may do, the settings that each assistant needs and what they did.
+namespace amsterm
+
+@derive(Eq, Copy, Show)
+priv enum BtSideTab { Sessions, Snippets, Tunnels, Agents }
+
+/// A snippet, in the order of the file.
+@derive(Eq)
+priv struct BtSnip { name: str, category: str, command: str, about: str = "" }
+
+/// Something that an agent did, or was not let do.
+@derive(Eq)
+priv struct BtHubCall { said: BtAgentSaid, ago: str }
+
+/// `ok` is false for what was not allowed.
+@derive(Eq, Show)
+priv struct BtAgentSaid { tool: str, session: str, text: str, ok: bool }
+
+/// What the AI Hub says.
+priv struct BtHub {
+    /// Of the MCP server; 0 while there is none.
+    port: u16 = 0u16,
+    needs_token: bool = true,
+    /// The start of the token, never all of it.
+    token: str = "",
+    /// What to paste in each assistant, in the order of `BT_CLIENTS`, with the token cut.
+    setups: Vec<str> = [],
+    /// The last one first.
+    calls: Vec<BtHubCall> = [],
+}
+
+priv const BT_CLIENTS: [str; 4] = ["OpenCode", "Claude", "Cursor", "HTTP"]
+
+/// What the buttons of these panels do.
+@derive(Eq, Copy, Show)
+priv enum BtSideDo {
+    Hide,
+    /// Only this group of snippets, or all with 0; and folds one.
+    Group(u64),
+    Fold(u64),
+    New,
+    Run(u64),
+    RunAll(u64),
+    Edit(u64),
+    Delete(u64),
+    Tunnel,
+    Access(u8),
+    NeedToken,
+    CopyToken,
+    Client(u64),
+    CopySetup,
+}
+
+@derive(Eq, Show)
+priv enum BtPanelRow {
+    Heading(str),
+    Note(str),
+    /// Groups of snippets, by their number.
+    Pills(Vec<u64>),
+    Group(str, u64, bool),
+    Snip(u64),
+    NewTunnel,
+    /// The terminal it runs in.
+    Tunnel(u64),
+    Status,
+    Guard,
+    Token,
+    TokenCopy,
+    Clients,
+    Setup,
+    Call(u64),
+}
+
+priv fn bt_panel_row_height(row: BtPanelRow) -> f32 {
+    match row {
+        .Heading(_) => 24.0,
+        .Note(_) => 64.0,
+        .Pills(_) | .Group(_, _, _) | .Token => 26.0,
+        .Snip(_) | .Tunnel(_) => 50.0,
+        .NewTunnel | .TokenCopy | .Guard | .Clients => 30.0,
+        .Status => 56.0,
+        .Setup => 150.0,
+        .Call(_) => 44.0,
+    }
+}
+
+/// Where the rows start in each one: under the title and, for the snippets, the field.
+priv fn bt_side_top(tab: BtSideTab) -> f32 {
+    match tab { .Sessions => BT_SIDE_TOP_PT, .Snippets => BT_SIDE_TOP_PT + 30.0, _ => BT_SIDE_TOP_PT - 4.0 }
+}
+
+/// Whether that panel is the one to be seen.
+priv fn bt_side_shows(m: BtWinModel, tab: BtSideTab) -> bool { m.sidebar_open && m.side_tab == tab }
+
+priv fn bt_snip_group(s: BtSnip) -> str { if s.category.trim().is_empty() { "General" } else { s.category.trim().clone() } }
+
+/// The groups that there are, in alphabetical order. Two that differ only in capitals are one.
+priv fn bt_snip_groups(snips: [BtSnip]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in snips {
+        let name: str = bt_snip_group(s)
+        if !(out.any { have => have.ascii_lower_str() == name.ascii_lower_str() }) { out.push(name) }
+    }
+    out.sort_by_key({ name => name.ascii_lower_str() })
+    out
+}
+
+/// The buttons of the groups in lines of `room` points. 0 is the one for all.
+priv fn bt_pill_lines(groups: [str], room: f32) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let line: Vec<u64> = []
+    let used: f32 = 0.0
+    for i in 0u64..groups.len() + 1u64 {
+        let wide: f32 = bt_pill_width(if i == 0u64 { "All" } else { groups[i - 1u64] })
+        if !line.is_empty() && used + wide > room {
+            out.push(line.clone())
+            line = []
+            used = 0.0
+        }
+        line.push(i)
+        used += wide + 4.0
+    }
+    if !line.is_empty() { out.push(line.clone()) }
+    out
+}
+
+priv fn bt_pill_width(name: str) -> f32 { std.num.min(name.char_count(), 18u64).to_f32() * 6.2 + 18.0 }
+
+priv fn bt_snip_rows(snips: [BtSnip], group: str, folded: [str], filter: str, room: f32) -> Vec<BtPanelRow> {
+    let out: Vec<BtPanelRow> = []
+    let groups: Vec<str> = bt_snip_groups(snips)
+    for line in bt_pill_lines(groups.view_of(), room) { out.push(.Pills(line.clone())) }
+    let any: bool = false
+    for name in groups {
+        if !group.is_empty() && name != group { continue }
+        let rows: Vec<u64> = []
+        for n in 0u64..snips.len() {
+            if bt_snip_group(snips[n]).ascii_lower_str() != name.ascii_lower_str() { continue }
+            if bt_home_matches("${snips[n].name} ${snips[n].category} ${snips[n].command} ${snips[n].about}", filter.trim()) { rows.push(n) }
+        }
+        if rows.is_empty() { continue }
+        any = true
+        let open: bool = !(folded.any { one => one == name })
+        out.push(.Group(name.clone(), rows.len(), open))
+        if open { for n in rows { out.push(.Snip(n)) } }
+    }
+    if !any { out.push(.Note(if snips.is_empty() { "No snippets yet. Make one with +" } else { "No snippets match the active filter." })) }
+    out
+}
+
+priv fn bt_is_tunnel(p: BtPaneEntry) -> bool { match p.launch { .Some(shell) => shell.id == "tunnel" && !p.exited_banner, .None => false } }
+
+priv fn bt_panel_rows(m: BtWinModel) -> Vec<BtPanelRow> {
+    match m.side_tab {
+        .Sessions => [],
+        .Snippets => bt_snip_rows(m.snips.view_of(), m.snip_group, m.snip_folded.view_of(), m.side_filter, bt_side_panel_width(m) - 18.0),
+        .Tunnels => {
+            let out: Vec<BtPanelRow> = [.NewTunnel, .Heading("ACTIVE TUNNELS")]
+            for i in 0u64..m.panes.len() { if bt_is_tunnel(m.panes[i]) { out.push(.Tunnel(i)) } }
+            if out.len() == 2u64 { out.push(.Note("No active tunnels. One takes a port of this computer to a machine that the server sees.")) }
+            out
+        }
+        .Agents => {
+            let out: Vec<BtPanelRow> = [.Status, .Heading("PERMISSION GUARD"), .Guard, .Token]
+            if m.hub.needs_token && !m.hub.token.is_empty() { out.push(.TokenCopy) }
+            out.push(.Heading("CLIENT MCP CONFIG"))
+            out.push(.Clients)
+            out.push(.Setup)
+            out.push(.Heading("RECENT AGENT ACTIVITY"))
+            for i in 0u64..m.hub.calls.len() { out.push(.Call(i)) }
+            if m.hub.calls.is_empty() { out.push(.Note("No agent calls yet. Copy a client config above to connect OpenCode, Claude Code or Cursor.")) }
+            out
+        }
+    }
+}
+
+/// Bytes as in the file panel of the Rust ams-term: `1.5 KB`.
+priv fn bt_carried(n: u64) -> str {
+    let k: u64 = 1024u64
+    if n < k { return "$n B" }
+    let (unit, name) = if n < k * k { (k, "KB") } else if n < k * k * k { (k * k, "MB") } else { (k * k * k, "GB") }
+    "${n / unit}.${n % unit * 10u64 / unit} $name"
+}
+
+priv fn bt_side_title(tab: BtSideTab) -> (icons.Icon, str) {
+    match tab { .Sessions => (.Server, "Sessions"), .Snippets => (.Snippets, "Snippets"), .Tunnels => (.Tunnel, "Tunnels"), .Agents => (.Robot, "AI Hub") }
+}
+
+/// The title of the panel, with the button that hides it.
+priv fn bt_draw_side_title(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let (icon, title) = bt_side_title(m.side_tab)
+    v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        bt_draw_icon(m, mut v, "icon", icon, 16.0, ch_accent(pal, 1.0))
+        let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.95)), font: ui.Font.aligned(13.5, ui.FACE_SEMIBOLD, .Left), text_align: .Some(.Left), text_trim: .Cap })
+        v.text_box("name", title, .Fill, .Hug, st)
+        bt_files_button(m, "hide", .Sidebar, "Hide the panel", 24.0, true, BtMsg.Side(.Hide), pal, mut v)
+    }
+}
+
+priv fn bt_panel_text(pal: ChPalette, size: f32, face: u8, strong: f32, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ch_fg(pal, strong)), font: ui.Font.aligned(size, face, .Left), text_align: .Some(.Left), text_trim: .Cap })
+}
+
+/// The frame of a card in a panel.
+priv fn bt_panel_card(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ch_fg(pal, 0.045)), border: .Some(ch_fg(pal, 0.09)), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(8.0, 5.0), clip_children: true })
+}
+
+/// A small button with text; `on` has the colour `tone`.
+priv fn bt_panel_button(key: str, text: str, label: str, on: bool, tone: ui.terminal.Srgb, w: ui.Sizing, pal: ChPalette, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_fg(pal, if on { 0.10 } else { 0.03 })),
+        hover_bg: .Some(ch_fg(pal, 0.12)),
+        pressed_bg: .Some(ch_fg(pal, 0.18)),
+        border: .Some(if on { ui.terminal.srgb_to_ui(tone, 0.85) } else { ch_fg(pal, 0.10) }),
+        border_w: 1.0,
+        radius: 7.0,
+        color: .Some(if on { ui.terminal.srgb_to_ui(tone, 1.0) } else { ch_fg(pal, 0.62) }),
+        font: ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Center),
+        text_align: .Some(.Center),
+        text_trim: .Cap,
+        pad: ui.Insets.xy(2.0, 0.0),
+    })
+    v.button_box(key, text, w, .Fixed { pt: 22.0 }, st, msg)
+    v.describe(0u8, label)
+}
+
+priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64, width: f32, mut v: ui.View<BtMsg>) {
+    let quiet: ui.StyleId = bt_panel_text(pal, 10.0, ui.FACE_REGULAR, 0.5, mut v)
+    let mono: ui.StyleId = bt_panel_text(pal, 10.0, ui.FACE_MONO, 0.55, mut v)
+    let strong: ui.StyleId = bt_panel_text(pal, 12.0, ui.FACE_SEMIBOLD, 0.94, mut v)
+    let inside: ui.Insets = ui.Insets { left: 4.0, top: 0.0, right: 2.0, bottom: 0.0 }
+    v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: bt_panel_row_height(row) }, gap: 4.0, align: .Center }) { mut v =>
+        match row {
+            .Heading(title) => {
+                let st: ui.StyleId = bt_panel_text(pal, 10.0, ui.FACE_SEMIBOLD, 0.45, mut v)
+                v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: inside }) { mut v => v.text("head", title, st) }
+            }
+            .Note(text) => {
+                v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Start, pad: ui.Insets { left: 4.0, top: 6.0, right: 4.0, bottom: 0.0 } }) { mut v => 
+                    // Without a trim it takes the lines that it needs.
+                    let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.aligned(10.5, ui.FACE_REGULAR, .Left) })
+                    v.text_box("note", text, .Fill, .Hug, st)
+                }
+            }
+            .Pills(line) => {
+                let groups: Vec<str> = bt_snip_groups(m.snips.view_of())
+                for i in line {
+                    let name: str = if i == 0u64 { "All" } else if i <= groups.len() { groups[i - 1u64].clone() } else { continue }
+                    let on: bool = if i == 0u64 { m.snip_group.is_empty() } else { m.snip_group == name }
+                    bt_panel_button("pill$i", ch_truncate_utf8(name, 18u64), name, on, pal.accent, .Fixed { pt: bt_pill_width(name) }, pal, BtMsg.Side(.Group(i)), mut v)
+                }
+            }
+            .Group(name, count, open) => {
+                let at: u64 = 0u64
+                let groups: Vec<str> = bt_snip_groups(m.snips.view_of())
+                for i in 0u64..groups.len() { if groups[i] == name { at = i + 1u64 } }
+                let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.07)), pressed_bg: .Some(ch_fg(pal, 0.12)), radius: 7.0, pad: inside })
+                v.row("in", ui.Box { style: st, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    v.on_click(BtMsg.Side(.Fold(at)))
+                    v.describe(0u8, if open { "Hide $name" } else { "Show $name" })
+                    v.text("sign", if open { "\u{2304}" } else { "\u{203A}" }, quiet)
+                    v.text_box("name", "${ch_truncate_utf8(name, bt_letters_in(20u64, BT_SIDEBAR_W_PT, width))} ($count)", .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_SEMIBOLD, 0.8, mut v))
+                }
+            }
+            .Snip(i) => {
+                let card: ui.StyleId = bt_panel_card(pal, mut v)
+                v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 47.0 }, gap: 4.0, justify: .Center }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 1.0, align: .Center }) { mut v =>
+                        v.text_box("name", ch_truncate_utf8(m.snips[i].name, bt_letters_in(14u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, strong)
+                        bt_files_button(m, "run", .Play, "Run in the terminal in front", 20.0, true, BtMsg.Side(.Run(i)), pal, mut v)
+                        bt_files_button(m, "all", .Broadcast, "Run in all the visible panes", 20.0, true, BtMsg.Side(.RunAll(i)), pal, mut v)
+                        bt_files_button(m, "edit", .Edit, "Edit snippet", 20.0, true, BtMsg.Side(.Edit(i)), pal, mut v)
+                        bt_files_button(m, "kill", .Trash, "Delete snippet", 20.0, true, BtMsg.Side(.Delete(i)), pal, mut v)
+                    }
+                    v.text("command", ch_truncate_utf8(m.snips[i].command.replace("\n", " "), bt_letters_in(28u64, BT_SIDEBAR_W_PT, width)), mono)
+                }
+            }
+            .NewTunnel => bt_panel_button("new", "New local forward (-L)\u{2026}", "Opens a tunnel through a saved session", true, pal.accent, .Fill, pal, BtMsg.Side(.Tunnel), mut v),
+            .Tunnel(i) => {
+                let card: ui.StyleId = bt_panel_card(pal, mut v)
+                let label: str = match m.panes[i].launch { .Some(shell) => shell.label.replace("Tunnel ", "").replace(" > ", " \u{2192} "), .None => "" }
+                v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 47.0 }, gap: 4.0, justify: .Center }) { mut v =>
+                    v.on_click(BtMsg.GoPane(m.panes[i].id))
+                    v.describe(0u8, "Go to the tunnel $label")
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
+                        bt_draw_icon(m, mut v, "icon", .Tunnel, 14.0, bt_ink(pal, 0.7))
+                        v.text_box("name", ch_truncate_utf8(label, bt_letters_in(20u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_MONO, 0.94, mut v))
+                        bt_files_button(m, "stop", .Close, "Stop tunnel", 20.0, true, BtMsg.EndPane(m.panes[i].id), pal, mut v)
+                    }
+                    v.text("use", "${m.panes[i].visits} active conn  \u{2022}  ${bt_carried(m.panes[i].carried)} transferred", quiet)
+                }
+            }
+            .Status => {
+                let card: ui.StyleId = bt_panel_card(pal, mut v)
+                let (tone, says) = if m.agent_mode == 0u8 { (pal.warn, "MCP paused") } else if m.hub.port > 0u16 { (pal.ok, "MCP server ready \u{00B7} :${m.hub.port}") } else { (pal.danger, "MCP offline") }
+                v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 52.0 }, gap: 6.0, justify: .Center }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, gap: 7.0, align: .Center }) { mut v =>
+                        bt_draw_icon(m, mut v, "icon", .Robot, 16.0, ch_accent(pal, 1.0))
+                        bt_draw_lamp(pal, tone, mut v)
+                        v.text("says", says, bt_panel_text(pal, 12.0, ui.FACE_REGULAR, 0.94, mut v))
+                    }
+                    if m.agent_mode > 0u8 && m.hub.port > 0u16 { v.text("url", "http://127.0.0.1:${m.hub.port}/mcp", mono) } else { v.text("url", if m.agent_mode == 0u8 { "Agents can't do anything" } else { "Its port is taken" }, quiet) }
+                }
+            }
+            .Guard => {
+                bt_panel_button("full", "Full", "Agents read, type and run", m.agent_mode == 2u8, pal.ok, .Fill, pal, BtMsg.Side(.Access(2u8)), mut v)
+                bt_panel_button("read", "Read", "Agents only read", m.agent_mode == 1u8, pal.warn, .Fill, pal, BtMsg.Side(.Access(1u8)), mut v)
+                bt_panel_button("paused", "Paused", "Agents can't do anything", m.agent_mode == 0u8, pal.danger, .Fill, pal, BtMsg.Side(.Access(0u8)), mut v)
+            }
+            .Token => {
+                let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.07)), radius: 7.0, pad: inside })
+                v.row("in", ui.Box { style: st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                    v.on_click(BtMsg.Side(.NeedToken))
+                    v.describe(0u8, if m.hub.needs_token { "Require Bearer token, on" } else { "Require Bearer token, off" })
+                    let square: ui.StyleId = v.style(ui.Style { bg: .Some(if m.hub.needs_token { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.05) }), border: .Some(ch_fg(pal, 0.3)), border_w: 1.0, radius: 3.0 })
+                    v.row("box", ui.Box { style: square, w: .Fixed { pt: 13.0 }, h: .Fixed { pt: 13.0 }, align: .Center, justify: .Center }) { mut v =>
+                        v.decorative()
+                        let tick: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.on_accent, 1.0)), font: ui.Font.sized(9.5, ui.FACE_BOLD), text_trim: .Cap })
+                        if m.hub.needs_token { v.text("tick", "\u{2713}", tick) }
+                    }
+                    v.text("says", "Require Bearer token", bt_panel_text(pal, 11.5, ui.FACE_REGULAR, 0.9, mut v))
+                }
+            }
+            .TokenCopy => {
+                v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: inside }) { mut v =>
+                    v.text("token", "${m.hub.token}\u{2026}", mono)
+                    bt_panel_button("copy", "Copy Token", "Copy the token", true, pal.fg, .Fixed { pt: 78.0 }, pal, BtMsg.Side(.CopyToken), mut v)
+                }
+            }
+            .Clients => {
+                for i in 0u64..BT_CLIENTS.len() { bt_panel_button("client$i", BT_CLIENTS[i], BT_CLIENTS[i], m.hub_client == i, pal.accent, .Fixed { pt: BT_CLIENTS[i].len().to_f32() * 5.6 + 12.0 }, pal, BtMsg.Side(.Client(i)), mut v) }
+            }
+            .Setup => {
+                let card: ui.StyleId = bt_panel_card(pal, mut v)
+                let i: u64 = std.num.min(m.hub_client, BT_CLIENTS.len() - 1u64)
+                v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 146.0 }, gap: 4.0 }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+                        v.text_box("name", BT_CLIENTS[i], .Fill, .Hug, quiet)
+                        bt_panel_button("copy", "Copy", "Copy the configuration", true, pal.fg, .Fixed { pt: 48.0 }, pal, BtMsg.Side(.CopySetup), mut v)
+                    }
+                    let code: ui.StyleId = bt_panel_text(pal, 9.5, ui.FACE_MONO, 0.85, mut v)
+                    if i < m.hub.setups.len() {
+                        let n: u64 = 0u64
+                        for line in m.hub.setups[i].trim().split("\n") {
+                            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, align: .Center }) { mut v => v.text("line", ch_truncate_utf8(line, bt_letters_in(32u64, BT_SIDEBAR_W_PT, width)), code) }
+                            n += 1u64
+                        }
+                    }
+                }
+            }
+            .Call(i) => {
+                let c: BtAgentSaid = m.hub.calls[i].said.clone()
+                let card: ui.StyleId = bt_panel_card(pal, mut v)
+                v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 41.0 }, gap: 4.0, justify: .Center }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, gap: 5.0, align: .Center }) { mut v =>
+                        let tone: ui.terminal.Srgb = if c.ok { pal.ok } else { pal.danger }
+                        let badge: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(tone, 0.18)), radius: 4.0, pad: ui.Insets.xy(4.0, 0.0) })
+                        let word: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(tone, 1.0)), font: ui.Font.sized(9.0, ui.FACE_SEMIBOLD), text_trim: .Cap })
+                        v.row("badge", ui.Box { style: badge, w: .Hug, h: .Fixed { pt: 14.0 }, align: .Center }) { mut v => v.text("ok", if c.ok { "OK" } else { "BLOCK" }, word) }
+                        let room: u64 = bt_letters_in(20u64, BT_SIDEBAR_W_PT, width)
+                        v.text("tool", ch_truncate_utf8(c.tool, room), bt_panel_text(pal, 10.5, ui.FACE_SEMIBOLD, 0.94, mut v))
+                        if !c.session.is_empty() && c.tool.len() + c.session.len() <= room { v.text("session", c.session, mono) }
+                        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+                        v.text("ago", m.hub.calls[i].ago, quiet)
+                    }
+                    v.text("text", ch_truncate_utf8(c.text, bt_letters_in(32u64, BT_SIDEBAR_W_PT, width)), quiet)
+                }
+            }
+        }
+    }
+}

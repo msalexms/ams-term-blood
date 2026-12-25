@@ -82,8 +82,13 @@ priv enum BtAction {
     ExportSessions,
     EditFile,
     EditBeside,
+    /// From the terminal to the editor and back, and the file in front to the other editor.
+    EditorSwitch,
+    EditorSide,
     OpenTunnel,
     AiHub,
+    SessionsPanel,
+    TunnelsPanel,
     RestoreBackup,
     Welcome,
     WhatsNew,
@@ -484,11 +489,14 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Ctrl+Shift+B", platform, .ToggleSidebar)
             km_set_default(mut bindings, "Ctrl+Shift+J", platform, .CycleDock)
             km_set_default(mut bindings, "Ctrl+Shift+S", platform, .ManageSnippets)
-            km_set_default(mut bindings, "Ctrl+Shift+U", platform, .OpenTunnel)
+            km_set_default(mut bindings, "Ctrl+Shift+U", platform, .TunnelsPanel)
+            km_set_default(mut bindings, "Ctrl+Shift+B", platform, .SessionsPanel)
             km_set_default(mut bindings, "Ctrl+Shift+A", platform, .AiHub)
             km_set_default(mut bindings, "F8", platform, .FilesHere)
             km_set_default(mut bindings, "Ctrl+O", platform, .EditFile)
             km_set_default(mut bindings, "F7", platform, .EditBeside)
+            km_set_default(mut bindings, "F6", platform, .EditorSwitch)
+            km_set_default(mut bindings, "F9", platform, .EditorSide)
             km_set_default(mut bindings, "Ctrl+Alt+N", platform, .NewWindow)
             km_set_default(mut bindings, "Ctrl+,", platform, .OpenSettings)
             km_set_default(mut bindings, "Ctrl+K", platform, .OpenPalette)
@@ -640,8 +648,12 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ExportSessions
         | .EditFile
         | .EditBeside
+        | .EditorSwitch
+        | .EditorSide
         | .OpenTunnel
         | .AiHub
+        | .SessionsPanel
+        | .TunnelsPanel
         | .RestoreBackup
         | .Welcome
         | .WhatsNew
@@ -876,12 +888,14 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "New Session (SSH, local or WSL)...", "Config", .SaveSession, "", "")
     km_push_palette_cmd(mut out, is_mac, "New Snippet...", "Config", .SaveSnippet, "", "")
     km_push_palette_cmd(mut out, is_mac, "Manage Saved Sessions...", "Config", .DeleteSession, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Manage Snippets...", "Config", .ManageSnippets, "", "Ctrl+Shift+S")
+    km_push_palette_cmd(mut out, is_mac, "Snippets Panel", "Config", .ManageSnippets, "", "Ctrl+Shift+S")
     km_push_palette_cmd(mut out, is_mac, "Trusted Servers...", "Config", .TrustedServers, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Hosts from ~/.ssh/config", "Config", .ImportSshConfig, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Sessions File...", "Config", .ImportSessions, "", "")
     km_push_palette_cmd(mut out, is_mac, "Export Sessions to Downloads", "Config", .ExportSessions, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "Ctrl+Shift+U")
+    km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "")
+    km_push_palette_cmd(mut out, is_mac, "SSH Tunnels Panel", "Config", .TunnelsPanel, "", "Ctrl+Shift+U")
+    km_push_palette_cmd(mut out, is_mac, "Sessions Panel", "Config", .SessionsPanel, "", "Ctrl+Shift+B")
     km_push_palette_cmd(mut out, is_mac, "Welcome and Shortcuts", "Config", .Welcome, "", "")
     km_push_palette_cmd(mut out, is_mac, "What's New", "Config", .WhatsNew, "", "")
     km_push_palette_cmd(mut out, is_mac, "Check for Updates", "Config", .CheckUpdates, "", "")
@@ -889,9 +903,11 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Show the Folder of Settings", "Config", .SettingsFolder, "", "")
     km_push_palette_cmd(mut out, is_mac, "Show the Folder of Backups", "Config", .BackupsFolder, "", "")
     km_push_palette_cmd(mut out, is_mac, "Restore a Backup...", "Config", .RestoreBackup, "", "")
-    km_push_palette_cmd(mut out, is_mac, "AI Hub: agent access and setup...", "Config", .AiHub, "", "Ctrl+Shift+A")
+    km_push_palette_cmd(mut out, is_mac, "AI Hub: agent access and setup", "Config", .AiHub, "", "Ctrl+Shift+A")
     km_push_palette_cmd(mut out, is_mac, "Edit File...", "Edit", .EditFile, "", "Ctrl+O")
     km_push_palette_cmd(mut out, is_mac, "Edit Beside the Terminal...", "Edit", .EditBeside, "", "F7")
+    km_push_palette_cmd(mut out, is_mac, "Switch between Editor and Terminal", "Edit", .EditorSwitch, "", "F6")
+    km_push_palette_cmd(mut out, is_mac, "File to the Other Editor", "Edit", .EditorSide, "", "F9")
 
     km_push_palette_cmd(mut out, is_mac, "New Window", "Window", .NewWindow, "⌘N", "Ctrl+Alt+N")
     km_push_palette_cmd(mut out, is_mac, "Close Window", "Window", .CloseWindow, "⌘⇧W", "")

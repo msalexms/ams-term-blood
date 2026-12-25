@@ -1,5 +1,5 @@
 {
- "updated": "25/12/2026 11:08",
+ "updated": "25/12/2026 13:53",
  "components": [
   {
    "name": "ams-core",
@@ -104,8 +104,8 @@
     {
      "name": "wsl_files",
      "lines": 276,
-     "state": "pend",
-     "note": "Falta: el panel de archivos no abre todavía los de una distribución de WSL."
+     "state": "hecho",
+     "note": "El panel de archivos abre los de una distribución de WSL. Sin probar con un WSL real."
     }
    ]
   },
@@ -164,8 +164,8 @@
     {
      "name": "build",
      "lines": 15,
-     "state": "pend",
-     "note": "Falta ponerle el icono a ams-term-mcp.exe."
+     "state": "hecho",
+     "note": "El icono y la descripción los pone set-resources.ps1 al compilar."
     },
     {
      "name": "http_client",
@@ -219,7 +219,7 @@
      "name": "build",
      "lines": 15,
      "state": "hecho",
-     "note": "El icono lo pone set-icon.ps1 al compilar."
+     "note": "El icono lo pone set-resources.ps1 al compilar."
     },
     {
      "name": "actions",
@@ -254,8 +254,8 @@
     {
      "name": "editor",
      "lines": 4925,
-     "state": "curso",
-     "note": "Editor de terminal (blood-editor + blood-edit) en una pestaña. Con resaltado de sintaxis. Edita archivos del servidor y los sube al guardar. Se abre junto al terminal o en una pestaña. Muestra imágenes. Con su propio tamaño de letra. Falta ver al momento los cambios del mismo archivo en dos editores."
+     "state": "hecho",
+     "note": "Editor de terminal (blood-editor + blood-edit) en una pestaña. Con resaltado de sintaxis. Edita archivos del servidor y los sube al guardar. Se abre junto al terminal o en una pestaña. Muestra imágenes. Con su propio tamaño de letra. Varios archivos como pestañas en el mismo sitio, y un segundo editor al lado."
     },
     {
      "name": "filesearch",
@@ -374,8 +374,8 @@
     {
      "name": "winfx",
      "lines": 158,
-     "state": "pend",
-     "note": "Falta: la ventana translúcida. El toolkit de Blood todavía no la admite en Windows y el ajuste no hace efecto allí."
+     "state": "hecho",
+     "note": "Librerías blood-frost (cristal esmerilado de Windows 11) y blood-frameless (ventana sin barra de título)."
     }
    ]
   }
@@ -448,7 +448,7 @@
    ]
   },
   {
-   "title": "Librerías independientes (24 repos públicos)",
+   "title": "Librerías independientes (26 repos públicos)",
    "items": [
     {
      "text": "blood-ssh: SSH 2 completo, sin programas externos",
@@ -547,6 +547,14 @@
      "done": true
     },
     {
+     "text": "blood-frost: cristal esmerilado de Windows 11",
+     "done": true
+    },
+    {
+     "text": "blood-frameless: ventana sin barra de título",
+     "done": true
+    },
+    {
      "text": "Publicadas en github.com/msalexms",
      "done": true
     },
@@ -609,7 +617,7 @@
    "title": "Linux",
    "items": [
     {
-     "text": "24 librerías pasan sus tests en Linux, con cada cambio",
+     "text": "26 librerías pasan sus tests en Linux, con cada cambio",
      "done": true
     },
     {
@@ -670,11 +678,11 @@
      "done": true
     },
     {
-     "text": "Tests de la app: 217 de 217",
+     "text": "Tests de la app: 232 de 232",
      "done": true
     },
     {
-     "text": "Prueba de la ventana real: 61 comprobaciones",
+     "text": "Prueba de la ventana real: más de 140 comprobaciones",
      "done": true
     },
     {
@@ -978,15 +986,51 @@
      "done": true
     },
     {
-     "text": "Panel de archivos para las distribuciones de WSL",
-     "done": false
+     "text": "Panel de archivos para las distribuciones de WSL (sin probar con un WSL real)",
+     "done": true
     },
     {
-     "text": "Ventana translúcida en Windows (el toolkit aún no la admite)",
-     "done": false
+     "text": "Ventana translúcida en Windows 11",
+     "done": true
     },
     {
      "text": "Ver al momento el mismo archivo en dos editores",
+     "done": true
+    },
+    {
+     "text": "Ventana sin la barra de título de Windows",
+     "done": true
+    },
+    {
+     "text": "Paneles de snippets, túneles y AI Hub en la barra lateral",
+     "done": true
+    },
+    {
+     "text": "Token de los agentes opcional",
+     "done": true
+    },
+    {
+     "text": "Archivos del editor como pestañas, con su cabecera y su menú",
+     "done": true
+    },
+    {
+     "text": "Pie discreto del editor: posición, origen, sangría y lenguaje",
+     "done": true
+    },
+    {
+     "text": "Todas las librerías con cabecera y README completos",
+     "done": false
+    },
+    {
+     "text": "Versión 0.6.0 publicada para Windows y Linux",
+     "done": false
+    },
+    {
+     "text": "Filtro de líneas en una pestaña propia",
+     "done": false
+    },
+    {
+     "text": "Ventana sin la barra de título en Linux",
      "done": false
     },
     {
@@ -1005,6 +1049,7 @@
   }
  ],
  "log": [
+  "El editor se parece al de Rust: los archivos comparten sitio como pestañas, con aviso de cambios sin guardar, y F6 y F9 pasan al terminal y al segundo editor. La barra lateral tiene paneles de snippets, túneles y AI Hub. Publicada blood-edit 0.16.0. Cuatro subagentes dejan los repositorios de las librerías con cabecera y README completos. 232 tests de la app.",
   "Corregido este panel: muchos módulos terminados seguían como pendientes y el porcentaje salía muy bajo. La revisión sacó dos cosas sin apuntar: los archivos de WSL y la ventana translúcida.",
   "Publicada la versión 0.5.0 para Windows y Linux. Los archivos enormes del servidor se abren enteros y al guardar solo va lo que cambia; los que cambian allí se vuelven a leer. El editor y los programas copian al portapapeles del sistema. El fondo se hace arrastrando los focos. Publicadas blood-edit 0.14.0 y blood-termstream 0.5.0. 217 tests de la app, también en Linux.",
   "Publicada la versión 0.4.0 para Windows y Linux. El editor tiene su propio tamaño de letra, los paneles se cambian de lado arrastrándolos y el final de un archivo enorme del servidor se puede editar sin tocar el resto. 214 tests de la app, también en Linux.",

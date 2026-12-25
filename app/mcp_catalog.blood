@@ -405,7 +405,16 @@ priv fn bt_mcp_with_token(text: str, token: str) -> Option<str> {
     if bt_mcp_settings(made).1 == token { .Some(move made) } else { .None }
 }
 
+/// Whether the token has to be shown, as the Rust program keeps it.
+priv fn bt_mcp_needs(text: str) -> bool { try { toml.parse(text)?.get_bool("agent_require_token") ?? true } catch { _ => true } }
+
+priv fn bt_mcp_with_need(text: str, on: bool) -> Option<str> {
+    let made: str = try { toml.set_value_with(text, "agent_require_token", if on { "true" } else { "false" }, .V1_0)? } catch { _ => return .None }
+    if bt_mcp_needs(made) == on { .Some(move made) } else { .None }
+}
+
 /// What to paste in an assistant that speaks HTTP, such as Claude Code or Cursor.
 priv fn bt_mcp_setup(port: u16, token: str) -> str {
-    "{\n  \"mcpServers\": {\n    \"ams-term\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:$port/mcp\",\n      \"headers\": { \"Authorization\": ${std.json.encode("Bearer $token")} }\n    }\n  }\n}\n"
+    let shown: str = if token.is_empty() { "" } else { ",\n      \"headers\": { \"Authorization\": ${std.json.encode("Bearer $token")} }" }
+    "{\n  \"mcpServers\": {\n    \"ams-term\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:$port/mcp\"$shown\n    }\n  }\n}\n"
 }

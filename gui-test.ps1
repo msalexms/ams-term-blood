@@ -140,15 +140,6 @@ try {
     Palette 'New Snippet'; Keys '{ENTER}'
     Check 'save a snippet, keeping the built-in ones' { $t = Read-Config 'snippets.toml'; $t -match 'Get-ChildItem -Force' -and ([regex]::Matches($t, '\[\[snippets\]\]')).Count -gt 1 }
 
-    # Manage snippets: the one just saved is the last of eleven.
-    $last = '{DOWN 11}{ENTER}'
-    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{ENTER}'; Fill 'Listar todo'; Keys '{ENTER}'
-    Check 'rename a snippet' { (Read-Config 'snippets.toml') -match 'name = "Listar todo"' }
-    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN}{ENTER}'; Keys '{TAB}'; Fill 'Get-Date'; Keys '{ENTER}'
-    Check 'change the command of a snippet' { $t = Read-Config 'snippets.toml'; $t -match 'command = "Get-Date"' -and $t -notmatch 'Get-ChildItem -Force' }
-    Palette 'Manage Snippets'; Keys $last; Keys '{DOWN 3}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
-    Check 'delete a snippet' { $t = Read-Config 'snippets.toml'; $t -notmatch 'Listar todo' -and ([regex]::Matches($t, '\[\[snippets\]\]')).Count -eq 10 }
-
     # Sessions in and out.
     Palette 'Import Hosts'; Keys '{ESC}'
     Check 'import the hosts of ~/.ssh/config' { $t = Read-Config 'sessions.toml'; $t -match 'name = "bastion"' -and $t -match 'port = 2022' -and $t -match 'folder = "SSH Config"' -and $t -match 'id_test' }
@@ -173,7 +164,7 @@ try {
     Check 'restoring brings the sessions back and keeps the current file' { (Read-Config 'sessions.toml') -match 'Demo db' -and (Test-Path "$config\sessions.toml.before-restore") }
 
     # AI Hub, then an assistant driving a terminal through the MCP server.
-    Palette 'AI Hub'; Keys '{DOWN 4}{ENTER}'; Keys '{ESC}'
+    Palette 'AI Hub'; Press 147 290; Press 228 325; if ($Shots) { Shot 'hub' }
     Check 'the AI Hub copies the Claude Code setup' { (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'.command -eq "$(Split-Path $Exe)\ams-term-mcp.exe" }
     function Mcp([string]$tool, $arguments) {
         $call = @{ jsonrpc = '2.0'; id = 1; method = 'tools/call'; params = @{ name = $tool; arguments = $arguments } } | ConvertTo-Json -Compress -Depth 6
@@ -190,11 +181,11 @@ try {
     Check 'MCP refuses a session that is not saved' { (Mcp 'open_ssh_session' @{ saved_id = 'nope' }).isError }
     $r = Mcp 'open_ssh_session' @{ saved_id = 'a1'; title = 'Saved by MCP' }
     Check 'MCP opens a saved SSH session' { -not $r.isError -and (Title) -eq 'Saved by MCP' }
-    Palette 'AI Hub'; Keys '{DOWN 2}{ENTER}'; Keys '{ESC}'
+    Press 163 176
     $r = Mcp 'send_input' @{ session_id = $mcpId; text = 'echo no' }
     Check 'read only access refuses changing remote files' { $x = Mcp 'sftp_delete' @{ saved_id = 'a1'; path = '/x' }; $x.isError -and $x.content[0].text -match 'not allowed' }
     Check 'read only access refuses typing' { $r.isError -and -not (Mcp 'read_screen' @{ session_id = $mcpId }).isError }
-    Palette 'AI Hub'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
+    Press 229 176
     Check 'turning access off closes the API' { -not (Test-Path $runtimeFile) -and (Mcp 'list_sessions' @{}).isError }
 
     Palette 'Random Backdrop'

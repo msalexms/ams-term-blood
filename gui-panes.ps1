@@ -47,12 +47,12 @@ try {
     Palette 'Keyboard Shortcuts'
     Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
     if ($Shots) { Shot 'shortcuts' }
-    Click 826 256; Keys '^%b'
+    Click 826 245; Keys '^%b'
     Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
     if ($Shots) { Shot 'shortcuts-set' }
     Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'
     Check 'and they work at once' { (Read-Config 'config.toml') -match 'backdrop = "#' }
-    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Click 753 256
+    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Click 753 245
     Check 'the original keys come back' { (Read-Config 'config.toml') -notmatch 'random_backdrop' }
     Keys '{ESC}'; Keys '{ESC}'
 
@@ -70,7 +70,7 @@ try {
         Drag ($middle - 119 * $k) $low ($middle - 160 * $k) ($low - 250 * $k)
         if ($Shots) { Shot 'dock-dragged' }
         $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
-        Wheel ([int](($r.R - $r.L) - 88 * $k)) ([int](($r.B - $r.T) - 24 * $k)) 1
+        Wheel ([int](($r.R - $r.L) - 80 * $k)) ([int](($r.B - $r.T) - 16 * $k)) 1
         Check 'the wheel over the size at the foot changes that of the terminals' { (Read-Config 'config.toml') -match '(?m)^font_size = 14' }
         if ($Shots) { Shot 'letters-foot' }
         Check 'the floating bar is dragged and its place kept' { $t = Read-Config 'config.toml'; $t -match '(?m)^dock_y = 0\.[456]' -and $t -match '(?m)^dock_x = 0\.4' -and $t -notmatch '(?m)^sidebar = false' }
@@ -107,14 +107,14 @@ try {
 
     # The header of a pane, by its right end: pointing at the dots shows the buttons.
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    $right = $r.R - $r.L - 8 - 12 * $s; $low = $r.B - $r.T - 8 - 12 * $s; $head = 31 + 55 * $s
+    $right = $r.R - $r.L - 12 * $s; $low = $r.B - $r.T - 12 * $s; $head = 55 * $s
     $n = Shells 'cmd.exe'
     [void][Win]::SetCursorPos($r.L + $right - 18 * $s, $r.T + $head); Start-Sleep -Milliseconds 500
     if ($Shots) { Shot 'header-open' }
     Click ($right - 40 * $s) $head
     Check 'a button of its header splits a pane' { (Shells 'cmd.exe') -eq $n + 1 }
     $before = Tabs
-    Drag (380 * $s) $head ($right - 100 * $s) ($low - 20 * $s)
+    Drag (372 * $s) $head ($right - 100 * $s) ($low - 20 * $s)
     if ($Shots) { Shot 'header-dragged' }
     Check 'by its header a pane goes to another place' { (Tabs) -ne $before }
 

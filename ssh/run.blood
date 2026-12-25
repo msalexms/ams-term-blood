@@ -47,6 +47,10 @@ struct Run {
     load_file: str
     load_channel: Option<u32>
     load: std.bytes.Bytes
+    /// Bytes that a tunnel has carried, and what was last said of it, and when.
+    carried: u64
+    told: str
+    told_ns: u64
     /// Where questions are left for ams-term's window, or nothing.
     ask_dir: str
     cols: u32
@@ -121,6 +125,9 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
         load_file: ""
         load_channel: .None
         load: std.bytes.Bytes.new()
+        carried: 0
+        told: ""
+        told_ns: 0
         ask_dir: ask_dir.clone()
         cols: cols.to_u32()
         rows: rows.to_u32()
@@ -163,6 +170,7 @@ fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.
             r.shown.clear()
         }
         r.serve_visitors(mut poller)?
+        if r.mode == .Tunnel { r.tell_visits(std.sys.Clock.now()) }
         r.out.push_bytes(r.route.take_output()?.view_of())
         send_some(fd, mut r.out)?
         if r.done && (r.out.is_empty() || r.code != 0) { return r.code }
@@ -424,7 +432,7 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
             let command = r.plan.session.startup_command.trim()
             if !command.is_empty() { r.route.clients[last].send(id, std.bytes.of_str("$command\n"))? }
             r.channel = .Some(id)
-            r.watch_load()?
+            if r.mode == .Shell { r.watch_load()? }
         },
     }
 }
