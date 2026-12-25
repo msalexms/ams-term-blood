@@ -1,0 +1,100 @@
+# Measures the installed Rust and Blood ams-term in the same way, one after the other, on a computer
+# to throw away: it writes in the PowerShell profile, so don't run it on yours.
+#   powershell -ExecutionPolicy Bypass -File bench.ps1 -Rust rust.exe -Blood blood.exe -Out DIR
+param([string]$Rust, [string]$Blood, [string]$Out, [int]$Starts = 10, [int]$Loads = 4)
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'only on a computer to throw away' }
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path; $files = "$Out\files"; New-Item -ItemType Directory -Force $files | Out-Null
+
+# What is written to the terminal.
+$line = 'The quick brown fox jumps over the lazy dog 0123456789 and runs away through the long grass again.'
+$e = [char]27
+$colours = -join (0..11 | ForEach-Object { "$e[3$($_ % 8)mword$($_)$e[1;4$(($_ + 3) % 8)m$_$e[0m " })
+$other = -join ('El niño comió piñas en Mérida ', [char]0x2500, [char]0x2502, [char]0x2514, ' ', [char]0x65E5, [char]0x672C, [char]0x8A9E, ' ', [char]0x0416, [char]0x0423, [char]0x041A)
+$utf8 = New-Object Text.UTF8Encoding($false)
+foreach ($one in @(('plain', $line, 20), ('colours', $colours, 10), ('unicode', $other, 5))) {
+    $size = $utf8.GetByteCount($one[1]) + 2; $n = [int]($one[2] * 1MB / $size)
+    $w = New-Object IO.StreamWriter("$files\$($one[0]).txt", $false, $utf8); for ($i = 0; $i -lt $n; $i++) { $w.WriteLine($one[1]) }; $w.Close()
+}
+
+# The shell of both runs this by itself when it is ready.
+$profileFile = (& powershell.exe -NoProfile -Command '$PROFILE').Trim()
+New-Item -ItemType Directory -Force (Split-Path $profileFile) | Out-Null
+@'
+if ($env:BENCH_RUN) {
+    [IO.File]::WriteAllText("$env:BENCH_RUN.ready", "$([DateTime]::UtcNow.Ticks) $([Console]::WindowWidth)x$([Console]::WindowHeight)")
+    if ($env:BENCH_LOAD) {
+        while (-not (Test-Path "$env:BENCH_RUN.go")) { Start-Sleep -Milliseconds 50 }
+        [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+        $all = foreach ($f in 'plain', 'colours', 'unicode') {
+            $s = [Diagnostics.Stopwatch]::StartNew(); cmd /c type "$env:BENCH_LOAD\$f.txt"; "$f $($s.ElapsedMilliseconds)" | Set-Variable last; [IO.File]::AppendAllText("$env:BENCH_RUN.times", "$last`n")
+        }
+        [IO.File]::WriteAllText("$env:BENCH_RUN.done", '')
+    }
+}
+'@ | Set-Content -Encoding utf8 $profileFile
+# Both with Windows PowerShell.
+$env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notmatch 'PowerShell\\7' }) -join ';'
+$n = 0
+function Wait-File([string]$file, [int]$seconds) { $s = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path $file)) { if ($s.Elapsed.TotalSeconds -gt $seconds) { return $false }; Start-Sleep -Milliseconds 10 }; $true }
+function Shot([string]$name) {
+    $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m)
+    $g.CopyFromScreen(0, 0, 0, 0, $m.Size); $m.Save("$Out\$name.png"); $g.Dispose(); $m.Dispose()
+}
+function Open-App([string]$exe, [string]$load) {
+    $script:n++; $env:BENCH_RUN = "$Out\run$n"; $env:BENCH_LOAD = $load
+    $t = [DateTime]::UtcNow.Ticks
+    $p = Start-Process $exe -PassThru -WorkingDirectory $env:USERPROFILE
+    while ($true) { $p.Refresh(); if ($p.HasExited) { throw "$exe ended with $($p.ExitCode)" }; if ($p.MainWindowHandle -ne 0) { break }; if (([DateTime]::UtcNow.Ticks - $t) -gt 600000000) { throw "$exe has no window" }; Start-Sleep -Milliseconds 5 }
+    $window = ([DateTime]::UtcNow.Ticks - $t) / 10000
+    if (-not (Wait-File "$env:BENCH_RUN.ready" 60)) { Shot "failed$n"; throw "$exe has no shell" }
+    Start-Sleep -Milliseconds 30
+    $said = [IO.File]::ReadAllText("$env:BENCH_RUN.ready") -split ' '
+    @{ p = $p; run = $env:BENCH_RUN; window = $window; shell = ([long]$said[0] - $t) / 10000; size = $said[1] }
+}
+function Close-App($a) {
+    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($a.p.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Stop-Process -Id $a.p.Id -Force -ErrorAction SilentlyContinue; $a.p.WaitForExit(); Start-Sleep -Milliseconds 700
+}
+$rows = @(); $apps = [ordered]@{ Rust = $Rust; Blood = $Blood }
+function Row($app, $what, $value) { $script:rows += [pscustomobject]@{ app = $app; what = $what; value = [math]::Round($value, 1) } }
+
+# The first start of each one, that makes its files, doesn't count.
+foreach ($k in $apps.Keys) { $a = Open-App $apps[$k]; Start-Sleep 6; Shot "first-$k"; Row $k 'first window ms' $a.window; Close-App $a }
+for ($i = 0; $i -lt $Starts; $i++) {
+    foreach ($k in $(if ($i % 2) { 'Blood', 'Rust' } else { 'Rust', 'Blood' })) { $a = Open-App $apps[$k]; Row $k 'window ms' $a.window; Row $k 'shell ms' $a.shell; Close-App $a }
+}
+for ($i = 0; $i -lt 3; $i++) {
+    foreach ($k in $apps.Keys) {
+        $a = Open-App $apps[$k]; Start-Sleep 8; $p = $a.p; $p.Refresh(); $cpu = $p.TotalProcessorTime.TotalMilliseconds
+        Start-Sleep 10; $p.Refresh()
+        Row $k 'idle cpu ms per s' (($p.TotalProcessorTime.TotalMilliseconds - $cpu) / 10)
+        Row $k 'idle working set MB' ($p.WorkingSet64 / 1MB); Row $k 'idle private MB' ($p.PrivateMemorySize64 / 1MB)
+        if ($i -eq 0) { Shot "idle-$k"; "$k $($a.size)" | Add-Content "$Out\sizes.txt" }
+        Close-App $a
+    }
+}
+for ($i = 0; $i -lt $Loads; $i++) {
+    foreach ($k in $(if ($i % 2) { 'Blood', 'Rust' } else { 'Rust', 'Blood' })) {
+        $a = Open-App $apps[$k] $files; Start-Sleep 5; $a.p.Refresh(); $cpu = $a.p.TotalProcessorTime.TotalMilliseconds
+        [IO.File]::WriteAllText("$($a.run).go", '')
+        if (-not (Wait-File "$($a.run).done" 240)) { Shot "slow-$k$i"; Row $k 'load not finished' 1; Close-App $a; continue }
+        Start-Sleep 1; $a.p.Refresh()
+        foreach ($t in [IO.File]::ReadAllLines("$($a.run).times")) { $w = $t -split ' '; Row $k "$($w[0]) ms" ([double]$w[1]) }
+        Row $k 'load cpu ms' ($a.p.TotalProcessorTime.TotalMilliseconds - $cpu); Row $k 'after load private MB' ($a.p.PrivateMemorySize64 / 1MB)
+        if ($i -eq 0) { Shot "loaded-$k" }
+        Close-App $a
+    }
+}
+$rows | Export-Csv -NoTypeInformation "$Out\rows.csv"
+Get-Content "$Out\sizes.txt"
+foreach ($g in ($rows | Group-Object what)) {
+    foreach ($k in $apps.Keys) {
+        $v = @($g.Group | Where-Object app -eq $k | ForEach-Object value | Sort-Object); if (-not $v) { continue }
+        $m = if ($v.Count % 2) { $v[($v.Count - 1) / 2] } else { ($v[$v.Count / 2 - 1] + $v[$v.Count / 2]) / 2 }
+        'RESULT {0,-24} {1,-6} median {2,9:n1}  min {3,9:n1}  max {4,9:n1}  n {5}' -f $g.Name, $k, $m, $v[0], $v[-1], $v.Count
+    }
+}
+Remove-Item -Recurse $files
