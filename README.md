@@ -58,7 +58,7 @@ Hace falta un controlador de Vulkan; sin tarjeta gráfica sirve el de `mesa-vulk
 `ams-term-blood`, así que puede convivir con la versión Rust. `linux/gui-test.sh` maneja la ventana en una pantalla
 virtual, con un perfil y un `sshd` de usar y tirar; GitHub Actions la pasa con cada cambio.
 
-Soltar archivos desde el explorador, la ventana sin la barra de título del sistema y el cristal esmerilado solo funcionan en Windows: el toolkit de Blood no los ofrece en Linux.
+Soltar archivos desde el explorador y el cristal esmerilado solo funcionan en Windows: el toolkit de Blood no los ofrece en Linux. La ventana sin la barra de título del sistema funciona con X11; con Wayland se queda la del sistema.
 
 ## Compilar en Windows
 

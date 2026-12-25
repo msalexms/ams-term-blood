@@ -1,5 +1,9 @@
 # Changes
 
+## 0.6.1
+
+- On Linux with X11, the window has no title bar of the system either: the bar at the top moves it, maximizes it with two clicks and has its buttons, and the edges resize it. With Wayland the bar of the system stays.
+
 ## 0.6.0
 
 - On Windows, the window has no title bar of the system: the bar at the top moves it, maximizes it with two clicks and has its buttons.

@@ -68,6 +68,10 @@ check() { # NAME COMMAND... : up to ten seconds
 shot() { import -window root "$shots/$1.png" || true; }
 keys() { xdotool key --clearmodifiers --delay 60 "$@"; sleep .4; }
 typed() { xdotool type --delay 25 -- "$1"; sleep .3; }
+over() { # X Y ACTION... : in the window, wherever it is
+  local x=$1 y=$2; shift 2; xdotool mousemove --window "$(xdotool search --onlyvisible --pid $app | tail -1)" "$x" "$y" "$@"
+}
+place() { xdotool getwindowgeometry --shell "$(xdotool search --onlyvisible --pid $app | tail -1)" | grep -E '^(X|Y|WIDTH|HEIGHT)=' | cut -d= -f2 | tr '\n' ' '; }
 palette() { keys ctrl+k; typed "$1"; keys Return; }
 start() {
   (cd "$HOME" && exec "$exe") >"$shots/app.log" 2>&1 & app=$!
@@ -89,12 +93,21 @@ shot split
 keys ctrl+k; shot palette; keys Escape
 keys ctrl+comma; sleep 1; shot settings; keys Escape; sleep 2
 
+# The bar at the top is the title bar: it moves the window, and has its buttons.
+read -r x y w h <<< "$(place)"
+over 550 19 sleep .1 mousedown 1 sleep .1; for _ in 1 2 3 4 5; do xdotool mousemove_relative --sync -- -8 6 sleep .05; done; xdotool mouseup 1; sleep .5
+check 'the bar moves the window' test "$(place)" = "$((x - 40)) $((y + 30)) $w $h "
+over $((w - 69)) 19 click 1; sleep 1; shot maximized
+check 'its button maximizes it' test "$(place)" = "0 0 1280 800 "
+over 550 19 click --repeat 2 --delay 80 1; sleep 1
+check 'and two clicks put it back' test "$(place)" = "$((x - 40)) $((y + 30)) $w $h "
+
 # The right button: over the terminal it pastes, and with Shift, and over a tab, it opens a menu.
 printf 'echo right > ~/right.txt' | xclip -selection clipboard
-xdotool mousemove 900 560 click 3; sleep 2; shot pasted; keys Return
+over 812 476 click 3; sleep 2; shot pasted; keys Return
 check 'the right button pastes' grep -q right "$HOME/right.txt"
 before=$(pgrep -c -P $app)
-xdotool mousemove 900 400 keydown shift click 3 keyup shift; sleep 1; shot menu
+over 812 316 keydown shift click 3 keyup shift; sleep 1; shot menu
 keys Down Down Down Down Down Return; sleep 1
 check 'its menu splits the terminal' sh -c "[ \$(pgrep -c -P $app) -gt $before ]"
 
@@ -107,8 +120,8 @@ keys ctrl+w; sleep 1
 if [ -n "$locked" ]; then
   # The password is written in the form of the session, and then nothing asks for it.
   # The field of the sidebar leaves only that session.
-  xdotool mousemove 230 145 click 1; sleep .5; typed locked; sleep .5
-  xdotool mousemove 230 210 click 3; sleep 1; shot session-menu
+  over 142 61 click 1; sleep .5; typed locked; sleep .5
+  over 142 126 click 3; sleep 1; shot session-menu
   keys Down Down Down Down Down Down Return; sleep 1
   keys Tab Tab Tab Tab Tab Tab Tab; typed "$secret"; shot session-form; keys Return; sleep 2
   keys ctrl+Return; sleep 2; shot locked
@@ -128,7 +141,7 @@ shot ssh
 palette 'Files: Real'; sleep 2; shot files
 # The first line of the menu of the button New. The folder is made where the server starts: the real home of this user.
 made=$(getent passwd "$(id -u)" | cut -d: -f6)/ams-term-gui-$$
-xdotool mousemove 1015 201 click 1; sleep .6; keys Down Return; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
+over 927 117 click 1; sleep .6; keys Down Return; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
 check 'the file panel makes a folder on the server' test -d "$made"
 rmdir "$made" 2>/dev/null
 check 'it is still running' kill -0 $app

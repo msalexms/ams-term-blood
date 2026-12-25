@@ -2,36 +2,62 @@
 /// with the tabs, moves them and has their buttons.
 namespace amsterm
 
+/// The edges that resize a window, in points.
+priv const BT_FRAME_EDGE_PT: f32 = 5.0
+
 /// Takes the title bar away, tells the system which part of ours moves the window, and does what
-/// its buttons asked for.
+/// its buttons asked for. Where the system refuses, as with Wayland, its bar stays.
 priv fn bt_bare_turn(mut app: BtApp) needs { frameless.FrameSys, ui.WindowHost } {
-    if !bt_windows() || app.is_headless { return }
+    if app.is_headless { return }
+    bt_frames_sweep(mut app, false)
     for wi in 0u64..app.wins.len() {
         let window: u64 = app.wins[wi].native
         if window == 0u64 || app.wins[wi].model.is_quick { continue }
+        let win_id: u64 = app.wins[wi].model.win_id
         if !app.wins[wi].bare_asked {
             app.wins[wi].bare_asked = true
-            app.wins[wi].model.bare = frameless.take(window)
+            if move frameless.Frame.take(window) is .Some(frame) {
+                app.frames.push(BtFrame { win_id, frame: move frame })
+                app.wins[wi].model.bare = true
+            }
             app.wins[wi].model.dirty = true
         }
         if !app.wins[wi].model.bare { continue }
-        match app.wins[wi].model.window_do {
-            .Some(.Minimize) => frameless.minimize(window),
-            .Some(.Maximize) => frameless.toggle_maximized(window),
-            _ => {}
-        }
-        app.wins[wi].model.window_do = .None
-        let maximized: bool = frameless.is_maximized(window)
-        if maximized != app.wins[wi].model.maximized {
-            app.wins[wi].model.maximized = maximized
-            app.wins[wi].model.dirty = true
-        }
         let scale: f32 = dm_window_scale(app.wins[wi].sh, false)
         let free: (f32, f32) = bt_bar_free(app.wins[wi].model)
         let told: (i32, i32, i32) = ((bt_chrome_bar_height(app.wins[wi].model) * scale).to_i32(), (free.0 * scale).to_i32(), (free.1 * scale).to_i32())
-        if app.wins[wi].bare_told != .Some(told) {
-            app.wins[wi].bare_told = .Some(told)
-            frameless.caption(window, told.0, [(told.1, told.2)])
+        for i in 0u64..app.frames.len() {
+            if app.frames[i].win_id != win_id { continue }
+            app.frames[i].frame.turn()
+            match app.wins[wi].model.window_do {
+                .Some(.Minimize) => app.frames[i].frame.minimize(),
+                .Some(.Maximize) => app.frames[i].frame.toggle_maximized(),
+                _ => {}
+            }
+            app.wins[wi].model.window_do = .None
+            let maximized: bool = app.frames[i].frame.is_maximized()
+            if maximized != app.wins[wi].model.maximized {
+                app.wins[wi].model.maximized = maximized
+                app.wins[wi].model.dirty = true
+            }
+            if app.wins[wi].bare_told != .Some(told) {
+                app.wins[wi].bare_told = .Some(told)
+                app.frames[i].frame.edges((BT_FRAME_EDGE_PT * scale).to_i32())
+                app.frames[i].frame.caption(told.0, [(told.1, told.2)])
+            }
+        }
+    }
+}
+
+/// Lets go of the windows that were closed, or of all.
+priv fn bt_frames_sweep(mut app: BtApp, all: bool) needs { frameless.FrameSys } {
+    let i: u64 = app.frames.len()
+    while i > 0u64 {
+        i -= 1u64
+        if !all && bt_find_win_idx(app.wins.view_of(), app.frames[i].win_id).is_some() { continue }
+        if move app.frames.try_remove(i) is .Some(one) {
+            let BtFrame { win_id: _, frame } = move one
+            frame.give_back()
         }
     }
 }

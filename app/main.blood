@@ -1780,12 +1780,17 @@ priv struct BtWin {
     last_present_ns: u64 = 0u64,
 }
 
+/// A window whose title bar is ours.
+priv struct BtFrame { win_id: u64, frame: frameless.Frame }
+
 priv struct BtApp {
     is_demo: bool,
     /// The session last opened from the sidebar, and when.
     last_dial: Option<(u64, u64)> = .None,
     /// The files that are shown in a second editor.
     mirrors: Vec<BtMirror> = [],
+    /// The windows whose title bar is ours.
+    frames: Vec<BtFrame> = [],
     /// The folders where the open editors leave lists of lines.
     lists: Vec<str> = [],
     /// While the tabs of the last time open: a file that is open, those that go with it and the one in front.
@@ -7269,6 +7274,7 @@ priv fn bt_run_app_inner(
     }
     bt_sweep_recordings(mut app, true)
     for i in 0u64..app.mice.len() { app.mice[i].close() }
+    bt_frames_sweep(mut app, true)
     bt_close_all(mut app, mux)
     bt_mirrors_turn(mut app)
     for folder in app.lists { try { std.sys.Fs.remove_tree(folder)? } catch { _ => {} } }
