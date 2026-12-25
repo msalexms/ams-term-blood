@@ -14,11 +14,16 @@ public static class Look {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr h, int x, int y, int w, int d, bool paint);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  static IntPtr last;
+  // The same place and size for both, and the keyboard.
+  public static void Front() { MoveWindow(last, 100, 60, 1400, 900, true); SetForegroundWindow(last); }
   // The window of the program that a person would see: programs have others, tiny or see-through.
   public static Rectangle Window(int pid) {
     Rectangle got = Rectangle.Empty;
     EnumWindows((h, l) => { int p; GetWindowThreadProcessId(h, out p); R r;
-      if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.r - r.l > 500 && r.b - r.t > 300) { got = Rectangle.FromLTRB(r.l, r.t, r.r, r.b); return false; }
+      if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.r - r.l > 500 && r.b - r.t > 300) { last = h; got = Rectangle.FromLTRB(r.l, r.t, r.r, r.b); return false; }
       return true; }, IntPtr.Zero);
     return got;
   }
@@ -55,9 +60,10 @@ if ($env:BENCH_RUN) {
     [IO.File]::WriteAllText("$env:BENCH_RUN.ready", "$([DateTime]::UtcNow.Ticks) $([Console]::WindowWidth)x$([Console]::WindowHeight)")
     if ($env:BENCH_LOAD) {
         while (-not (Test-Path "$env:BENCH_RUN.go")) { Start-Sleep -Milliseconds 50 }
+        [IO.File]::WriteAllText("$env:BENCH_RUN.grid", "$([Console]::WindowWidth)x$([Console]::WindowHeight)")
         [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
-        $all = foreach ($f in 'plain', 'colours', 'unicode') {
-            $s = [Diagnostics.Stopwatch]::StartNew(); cmd /c type "$env:BENCH_LOAD\$f.txt"; "$f $($s.ElapsedMilliseconds)" | Set-Variable last; [IO.File]::AppendAllText("$env:BENCH_RUN.times", "$last`n")
+        foreach ($f in 'plain', 'colours', 'unicode') {
+            $s = [Diagnostics.Stopwatch]::StartNew(); cmd /c type "$env:BENCH_LOAD\$f.txt"; [IO.File]::AppendAllText("$env:BENCH_RUN.times", "$f $($s.ElapsedMilliseconds)`n")
         }
         [IO.File]::WriteAllText("$env:BENCH_RUN.done", '')
     }
@@ -99,6 +105,8 @@ function Open-App([string]$exe, [string]$load) {
     $said = [IO.File]::ReadAllText("$env:BENCH_RUN.ready") -split ' '
     @{ p = $p; run = $env:BENCH_RUN; window = $window; painted = $painted; shell = ([long]$said[0] - $t) / 10000; size = $said[1] }
 }
+# The terminal in view, as Blood opens on its home screen: Esc goes to the terminal, and does nothing in a shell.
+function Show-Terminal { [Look]::Front(); Start-Sleep -Milliseconds 700; [Windows.Forms.SendKeys]::SendWait('{ESC}') }
 function Close-App($a) {
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$($a.p.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Stop-Process -Id $a.p.Id -Force -ErrorAction SilentlyContinue; $a.p.WaitForExit(); Start-Sleep -Milliseconds 700
@@ -115,7 +123,7 @@ for ($i = 0; $i -lt $Starts; $i++) {
 }
 for ($i = 0; $i -lt 3; $i++) {
     foreach ($k in $apps.Keys) {
-        $a = Open-App $apps[$k]; Start-Sleep 8; $p = $a.p; $p.Refresh(); $cpu = $p.TotalProcessorTime.TotalMilliseconds
+        $a = Open-App $apps[$k]; Show-Terminal; Start-Sleep 8; $p = $a.p; $p.Refresh(); $cpu = $p.TotalProcessorTime.TotalMilliseconds
         Start-Sleep 10; $p.Refresh()
         Row $k 'idle cpu ms per s' (($p.TotalProcessorTime.TotalMilliseconds - $cpu) / 10)
         Row $k 'idle working set MB' ($p.WorkingSet64 / 1MB); Row $k 'idle private MB' ($p.PrivateMemorySize64 / 1MB)
@@ -125,10 +133,12 @@ for ($i = 0; $i -lt 3; $i++) {
 }
 for ($i = 0; $i -lt $Loads; $i++) {
     foreach ($k in $(if ($i % 2) { 'Blood', 'Rust' } else { 'Rust', 'Blood' })) {
-        $a = Open-App $apps[$k] $files; Start-Sleep 5; $a.p.Refresh(); $cpu = $a.p.TotalProcessorTime.TotalMilliseconds
+        $a = Open-App $apps[$k] $files; Show-Terminal; Start-Sleep 5; $a.p.Refresh(); $cpu = $a.p.TotalProcessorTime.TotalMilliseconds
         [IO.File]::WriteAllText("$($a.run).go", '')
+        if ($i -eq 0) { Start-Sleep -Milliseconds 700; Shot "loading-$k" }
         if (-not (Wait-File "$($a.run).done" 240)) { Shot "slow-$k$i"; Row $k 'load not finished' 1; Close-App $a; continue }
         Start-Sleep 1; $a.p.Refresh()
+        if ($i -eq 0) { "$k loads at $([IO.File]::ReadAllText("$($a.run).grid"))" | Add-Content "$Out\sizes.txt" }
         foreach ($t in [IO.File]::ReadAllLines("$($a.run).times")) { $w = $t -split ' '; Row $k "$($w[0]) ms" ([double]$w[1]) }
         Row $k 'load cpu ms' ($a.p.TotalProcessorTime.TotalMilliseconds - $cpu); Row $k 'after load private MB' ($a.p.PrivateMemorySize64 / 1MB)
         if ($i -eq 0) { Shot "loaded-$k" }
