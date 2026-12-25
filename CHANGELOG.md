@@ -5,6 +5,8 @@
 - Every terminal and panel is a card of its own over the backdrop, as in the Rust ams-term. The space between them is in Settings.
 - With several terminals, each has a header: its state, its name and buttons to split, close or show only that one. Drag it to take the terminal to another place.
 - The bar at the top has Home, a menu of shells for the new tab, the layout of the panes, how busy the server is and the search. Tabs have the colour of their session and how many panes there are in them; drag them to sort them, or over another one to join both, and press one twice to give it a name.
+- The file panel has the path by folders, a filter, columns that sort, the size and date of each file and buttons to download or delete it. A click on a file edits it, its menu is in the right button, and it is moved by dragging it onto a folder. The arrows, Enter, F2 and Del work in it, and Ctrl or Shift with a click mark several.
+- The sidebar has the open terminals, the pinned sessions, the last ones used and a field that searches or connects to `user@host`. A click on a session that is open goes to it. Home shows the last ones first.
 - The whole window takes the colours of the theme, not only the terminal.
 - The editor shows CSV files as tables (F4), lays out JSON (F5), comments (Ctrl+/) and moves lines (Alt+Up and Alt+Down), and changes files of more than 10 MB by parts. The line of the cursor stands out.
 

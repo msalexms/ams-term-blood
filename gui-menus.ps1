@@ -26,12 +26,17 @@ function Menu([double]$x, [double]$y, [string]$name) {
     Click $script:mx $script:my 'right'
     if ($Shots -and $name) { Shot $name }
 }
-# The menu of tab `$n` when there are four, and that of the first session in the sidebar.
+# The menu of tab `$n` when there are four, and that of Demo db in the sidebar.
 # With the keyboard, for a menu that opens upwards.
 function Choose([int]$row) { Keys "{DOWN $($row + 1)}{ENTER}" }
 # The tabs are as wide as their names: these places are in the second and the third one.
 function Tab-Menu([int]$n) { Menu (240, 440)[$n - 1] 19 }
-function Side-Menu { Menu (8 + 100) 395 }
+# The field of the sidebar leaves only that session, always in the same place.
+function Side-Menu {
+    Click ([int](130 * $s)) ([int](60 * $s) + $top); Keys '{ESC}'
+    Click ([int](130 * $s)) ([int](60 * $s) + $top); Keys 'demo db'
+    Menu 120 125
+}
 function Tabs { if (Test-Path "$state\tabs.txt") { [IO.File]::ReadAllText("$state\tabs.txt") } else { '' } }
 function Count-Tabs { ([regex]::Matches((Tabs), "(?m)^[01]\t")).Count }
 function Cmds { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='cmd.exe'").Count }

@@ -60,10 +60,10 @@ priv fn bt_saved_index(shells: u64, saved: u64, shell: u64) -> Option<u64> {
 priv fn bt_msg_session(app: BtApp, wi: u64, msg: BtMsg) -> Option<u64> {
     match msg {
         .SideShell(shell) => bt_saved_index(app.shells.len(), app.sessions.len(), shell),
-        .SideFiles(n) => if n < app.sessions.len() { .Some(n) } else { .None },
+        .Saved(n, _) => if n < app.sessions.len() { .Some(n) } else { .None },
         .HomePick(row) => {
             let query: str = match app.wins[wi].model.overlay { .Home { query, .. } => query.clone(), _ => return .None }
-            let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.home_meta.view_of(), query)
+            let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.saved.view_of(), query)
             if row >= rows.len() { return .None }
             match rows[row].hit { .Shell(shell) => bt_saved_index(app.shells.len(), app.sessions.len(), shell), .Address(_) => .None }
         }
@@ -270,11 +270,14 @@ priv fn bt_saved_do(mut app: BtApp, win_id: u64, i: u64, what: BtSavedDo, mux: v
     if i >= app.sessions.len() || app.shells.len() < app.sessions.len() { return }
     let shell: u64 = app.shells.len() - app.sessions.len() + i
     match what {
-        .Open => bt_handle_msg(mut app, win_id, BtMsg.SideShell(shell), mux, now_ns),
+        .Open => {
+            bt_leave_home(mut app, win_id)
+            bt_exec_new_tab(mut app, win_id, .Some(shell), mux, now_ns)
+        }
         .SplitRight | .SplitDown => {
             bt_leave_home(mut app, win_id)
             let dir: SplitDir = if what == BtSavedDo.SplitRight { .Horizontal } else { .Vertical }
-            let _ = bt_split_with(mut app, win_id, dir, .Some(shell), "", mux, now_ns)
+            if bt_split_with(mut app, win_id, dir, .Some(shell), "", mux, now_ns) { bt_note_used(mut app, shell) }
         }
         .Files => {
             bt_leave_home(mut app, win_id)

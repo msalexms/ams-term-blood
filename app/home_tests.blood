@@ -4,8 +4,8 @@ priv fn home_titles() -> Vec<str> {
     ["New Tab: PowerShell", "New Tab: WSL", "SSH: Web server", "SSH: Database"]
 }
 
-priv fn home_meta() -> Vec<str> {
-    ["ana@web.example.com", "db.example.com:2200"]
+priv fn home_saved() -> Vec<BtSaved> {
+    [BtSaved { name: "Web server", meta: "ana@web.example.com" }, BtSaved { name: "Database", meta: "db.example.com:2200" }]
 }
 
 test "home tells an address from a search" {
@@ -25,30 +25,20 @@ test "home tells an address from a search" {
 }
 
 test "home lists hosts then shells, and searches both" {
-    let all = bt_home_rows(home_titles().view_of(), home_meta().view_of(), "")
+    let all = bt_home_rows(home_titles().view_of(), home_saved().view_of(), "")
     assert all.len() == 4u64
-    assert all[0u64].name == "Web server" && all[0u64].remote
-    assert all[1u64].meta == "db.example.com:2200"
+    // By their name, as none was ever opened.
+    assert all[0u64].name == "Database" && all[0u64].remote
+    assert all[1u64].meta == "ana@web.example.com"
     assert all[2u64].name == "PowerShell" && !all[2u64].remote
 
     // The address of a host is searched too, ignoring case.
-    let found = bt_home_rows(home_titles().view_of(), home_meta().view_of(), "DB 2200")
+    let found = bt_home_rows(home_titles().view_of(), home_saved().view_of(), "DB 2200")
     assert found.len() == 1u64
     assert found[0u64].hit is .Shell(3u64)
 
-    let typed = bt_home_rows(home_titles().view_of(), home_meta().view_of(), "me@new.example.com")
+    let typed = bt_home_rows(home_titles().view_of(), home_saved().view_of(), "me@new.example.com")
     assert typed.len() == 1u64
     assert typed[0u64].hit is .Address(_)
 }
 
-test "the sidebar groups sessions by folder and keeps each one's file index" {
-    let titles = ["SSH: web", "SSH: lab one", "SSH: db", "SSH: lab two"]
-    let rows = bt_side_rows(titles, ["", "Lab", "", "Lab"])
-    // Six tools rows, then SESSIONS, the two loose ones, the folder and its two.
-    assert rows.len() == 12u64
-    assert rows[7u64] is .Session(0u64, 0u64, _)
-    assert rows[8u64] is .Session(2u64, 2u64, _)
-    assert rows[9u64] is .Heading(_)
-    assert rows[10u64] is .Session(1u64, 1u64, _)
-    assert rows[11u64] is .Session(3u64, 3u64, _)
-}

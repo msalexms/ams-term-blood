@@ -1,0 +1,145 @@
+/// What the sidebar needs from the window: its field, going to a terminal, and noting that a session
+/// was used.
+namespace amsterm
+
+/// A second click so soon is of the same double click.
+priv const BT_DIAL_AGAIN_NS: u64 = 700_000_000u64
+
+priv fn bt_saved_of(list: [sessions.Session]) -> Vec<BtSaved> {
+    let out: Vec<BtSaved> = []
+    for s in list {
+        out.push(BtSaved {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            meta: if s.host.is_empty() { s.shell.clone() } else if s.username.is_empty() { "${s.host}:${s.port}" } else { "${s.username}@${s.host}" },
+            folder: s.folder.clone(),
+            color: s.color,
+            starred: s.favorite,
+            used: s.last_used.clone(),
+            count: s.use_count,
+        })
+    }
+    out
+}
+
+/// Notes in the sessions file that launch target `shell` was opened, if it is a saved session.
+priv fn bt_note_used(mut app: BtApp, shell: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if app.is_headless || app.is_demo { return }
+    let .Some(n) = bt_saved_index(app.shells.len(), app.sessions.len(), shell) else { return }
+    // An address that was not saved is put after them.
+    if app.shells[shell].id != "ssh:${app.sessions[n].id}" { return }
+    let when: str = std.time.format_rfc3339(std.sys.Clock.wall())
+    let why: str = bt_change_session(bt_config_file("sessions.toml"), app.sessions[n].id, .Used(when.clone()))
+    if !why.is_empty() { return }
+    app.sessions[n].last_used = when
+    app.sessions[n].use_count += 1i64
+    for i in 0u64..app.wins.len() { app.wins[i].model.saved = bt_saved_of(app.sessions.view_of()) }
+}
+
+/// Takes window `wi` to terminal `pane`, in whatever tab it is.
+priv fn bt_go_pane(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    bt_leave_home(mut app, win_id)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    for i in 0u64..app.wins[wi].model.ws.tabs.len() {
+        if !ly_tab_panes(app.wins[wi].model.ws.tabs[i]).contains(pane) { continue }
+        let _ = ly_select_tab(mut app.wins[wi].model.ws, i)
+        let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        return
+    }
+}
+
+/// A session of the sidebar: goes to its terminal when it is open, unless that is the one in front;
+/// then, or with Ctrl, it is opened again.
+priv fn bt_side_open(mut app: BtApp, win_id: u64, shell: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if shell >= app.shells.len() { return }
+    let again: bool = app.wins[wi].model.press_ctrl
+    app.wins[wi].model.press_ctrl = false
+    if app.last_dial is .Some(last) && last.0 == shell && now_ns.saturating_sub(last.1) < BT_DIAL_AGAIN_NS { return }
+    app.last_dial = .None
+    let id: str = app.shells[shell].id.clone()
+    let home: bool = app.wins[wi].model.overlay is .Home { .. }
+    if id.starts_with("ssh:") && !again {
+        let open: Option<PaneId> = .None
+        let here: bool = false
+        for p in app.wins[wi].model.panes {
+            if p.exited_banner || !p.running { continue }
+            let .Some(launch) = p.launch else { continue }
+            if launch.id != id { continue }
+            if open.is_none() { open = .Some(p.id) }
+            if !home && ly_active_pane(app.wins[wi].model.ws) == .Some(p.id) { here = true }
+        }
+        if open is .Some(pane) && !here {
+            bt_go_pane(mut app, win_id, pane, mux, now_ns)
+            return
+        }
+    }
+    bt_leave_home(mut app, win_id)
+    bt_exec_action(mut app, win_id, BtAction.NewShell(shell), mux, now_ns)
+    if id.starts_with("ssh:") { app.last_dial = .Some((shell, now_ns)) }
+}
+
+/// Opens a tab on an address that is not saved.
+priv fn bt_dial_address(mut app: BtApp, win_id: u64, address: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(session) = sessions.from_address(address, "home") else { return }
+    // It isn't saved, so the address itself says where.
+    let shell = winshells.Shell {
+        id: "ssh:home",
+        label: session.name.clone(),
+        program: bt_ssh_program(),
+        args: ["shell", "${if session.username.is_empty() { "root" } else { session.username.clone() }}@${session.host}:${session.port}", "--ask", bt_ask_dir()],
+    }
+    // A one-off launch target.
+    app.shells.push(move shell)
+    bt_exec_new_tab(mut app, win_id, .Some(app.shells.len() - 1u64), mux, now_ns)
+    try { let _ = app.shells.pop()? } catch { _ => {} }
+}
+
+/// Enter in the field of the sidebar: connects to the address in it, or to the only session that it
+/// lets through.
+priv fn bt_side_enter(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let hits: Vec<u64> = []
+    let address: str = ""
+    for row in bt_window_side_rows(app.wins[wi].model) {
+        match row {
+            .Connect(to) => address = to.clone(),
+            .Session(shell, _) => hits.push(shell),
+            _ => {}
+        }
+    }
+    if address.is_empty() && hits.len() != 1u64 { return }
+    app.wins[wi].model.side_filter = ""
+    app.wins[wi].model.side_scroll = 0u64
+    app.wins[wi].model.typing = .Nowhere
+    if !address.is_empty() {
+        bt_leave_home(mut app, win_id)
+        bt_dial_address(mut app, win_id, address, mux, now_ns)
+    } else {
+        bt_side_open(mut app, win_id, hits[0u64], mux, now_ns)
+    }
+}
+
+/// Whether the key or the text of `ev` was for the field of the sidebar.
+priv fn bt_side_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, ime_text: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.wins[wi].model.typing != BtTyping.Side { return false }
+    if bt_side_panel_width(app.wins[wi].model) <= 0.0 {
+        app.wins[wi].model.typing = .Nowhere
+        return false
+    }
+    match bt_field_typed(mut app.wins[wi], app.wins[wi].model.side_filter.clone(), ev, ime_text, app.platform) {
+        .NotHere => return false,
+        .Same => {}
+        .Leave => {
+            app.wins[wi].model.side_filter = ""
+            app.wins[wi].model.typing = .Nowhere
+        }
+        .Enter => bt_side_enter(mut app, win_id, wi, mux, now_ns),
+        .Now(text) => {
+            app.wins[wi].model.side_filter = text.clone()
+            app.wins[wi].model.side_scroll = 0u64
+        }
+    }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(now) { app.wins[now].model.dirty = true }
+    true
+}

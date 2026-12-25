@@ -1771,6 +1771,8 @@ priv struct BtWin {
 
 priv struct BtApp {
     is_demo: bool,
+    /// The session last opened from the sidebar, and when.
+    last_dial: Option<(u64, u64)> = .None,
     is_headless: bool,
     default_cols: u64,
     default_rows: u64,
@@ -3195,13 +3197,10 @@ priv fn bt_open_window(
     let model: BtWinModel = BtWinModel {
         win_id,
         sidebar_open,
-        home_meta: bt_home_meta(app.sessions.view_of()),
-        side_colors: bt_session_colors(app.sessions.view_of()),
-        side_ids: bt_session_ids(app.sessions.view_of()),
+        saved: bt_saved_of(app.sessions.view_of()),
         panel_title: "",
         panel_rows: [],
         panel_scroll: 0u64,
-        side_folders: bt_session_folders(app.sessions.view_of()),
         agent_mode: app.agent_mode,
         side_titles: bt_copy_titles(app.keymap.shell_titles.view_of()),
         side_icons: bt_launch_icons(app.shells.view_of()),
@@ -4157,7 +4156,7 @@ priv fn bt_exec_new_tab(
     mux: view BtMux,
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let _ = bt_open_tab_in(mut app, win_id, shell, bt_focused_cwd(app, win_id), mux, now_ns)
+    if bt_open_tab_in(mut app, win_id, shell, bt_focused_cwd(app, win_id), mux, now_ns) && shell is .Some(n) { bt_note_used(mut app, n) }
 }
 
 /// Opens a tab running `shell` in folder `cwd`; whether it started.
@@ -4806,9 +4805,20 @@ priv fn bt_handle_msg(
         }
         .OpenSettings => bt_exec_action(mut app, win_id, BtAction.OpenSettings, mux, now_ns),
         .OpenPalette => bt_exec_action(mut app, win_id, BtAction.OpenPalette, mux, now_ns),
-        .SideShell(idx) => {
-            bt_leave_home(mut app, win_id)
-            bt_exec_action(mut app, win_id, BtAction.NewShell(idx), mux, now_ns)
+        .SideShell(idx) => bt_side_open(mut app, win_id, idx, mux, now_ns),
+        .SideFind => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            app.wins[wi].model.typing = .Side
+            app.wins[wi].model.dirty = true
+        },
+        .SideConnect => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_side_enter(mut app, win_id, wi, mux, now_ns) },
+        .SideNew => bt_edit_session(mut app, win_id, .None),
+        .SideExchange => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, bt_exchange_menu())
+        },
+        .GoPane(pane) => bt_go_pane(mut app, win_id, pane, mux, now_ns),
+        .EndPane(pane) => {
+            bt_go_pane(mut app, win_id, pane, mux, now_ns)
+            bt_exec_action(mut app, win_id, BtAction.ClosePane, mux, now_ns)
         }
         .SideHome => bt_exec_action(mut app, win_id, .Home, mux, now_ns),
         .HomePick(row) => bt_home_pick(mut app, win_id, row, mux, now_ns),
@@ -4882,16 +4892,12 @@ priv fn bt_handle_msg(
         },
         .Saved(i, what) => bt_saved_do(mut app, win_id, i, what, mux, now_ns),
         .Files(act) => bt_files_act(mut app, win_id, act, mux, now_ns),
-        .SideAgent => bt_hub_show(mut app, win_id),
         .Act(action) => bt_exec_action(mut app, win_id, action, mux, now_ns),
         .CycleIcons => {
             app.cfg.icons = app.cfg.icons.next()
             bt_persist_field(mut app, win_id, "icons", app.cfg.icons.name(), true, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
-        .SideFiles(idx) => bt_exec_action(mut app, win_id, BtAction.Files(idx), mux, now_ns),
-        .SideEdit => bt_exec_action(mut app, win_id, BtAction.EditFile, mux, now_ns),
-        .SideManage => bt_exec_action(mut app, win_id, BtAction.DeleteSession, mux, now_ns),
         .CloseOverlay => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
@@ -5869,6 +5875,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
+    if bt_side_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     if bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
@@ -6953,8 +6960,11 @@ priv fn bt_run_headless_demo(
                 app.wins[wi].model.sidebar_open = true
                 app.wins[wi].model.side_titles = ["New Tab: PowerShell", "SSH: Web server", "SSH: Lab one", "SSH: Lab two"]
                 app.wins[wi].model.side_icons = [.PowerShell, .Server, .Server, .Server]
-                app.wins[wi].model.side_folders = ["", "Lab", "Lab"]
-                app.wins[wi].model.side_colors = [5i64, 0i64, 4i64]
+                app.wins[wi].model.saved = [
+                    BtSaved { name: "Web server", meta: "demo@web.example.com", color: 5i64, starred: true },
+                    BtSaved { name: "Lab one", meta: "demo@10.0.0.1", folder: "Lab" },
+                    BtSaved { name: "Lab two", meta: "demo@10.0.0.2", folder: "Lab", color: 4i64 },
+                ]
                 app.wins[wi].model.load_text = "Load 0.42 · RAM 37% · Disk 71%"
                 app.wins[wi].model.panel_title = "Web server"
                 app.wins[wi].model.panel_head = BtFilesHead { path: "/home/demo", back: true, starred: true }
@@ -7516,18 +7526,6 @@ priv fn bt_load_snippets() -> Vec<snippets.Snippet> needs { std.sys.Env, std.sys
     move list
 }
 
-priv fn bt_home_meta(list: [sessions.Session]) -> Vec<str> {
-    let out = Vec.new<str>()
-    for session in list {
-        out.push(if session.username.is_empty() {
-            "${session.host}:${session.port}"
-        } else {
-            "${session.username}@${session.host}"
-        })
-    }
-    out
-}
-
 priv fn bt_leave_home(mut app: BtApp, win_id: u64) {
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         if app.wins[wi].model.overlay is .Home { .. } {
@@ -7542,18 +7540,6 @@ priv fn bt_session_folders(list: [sessions.Session]) -> Vec<str> {
     for session in list {
         out.push(session.folder.clone())
     }
-    out
-}
-
-priv fn bt_session_ids(list: [sessions.Session]) -> Vec<str> {
-    let out: Vec<str> = []
-    for session in list { out.push(session.id.clone()) }
-    out
-}
-
-priv fn bt_session_colors(list: [sessions.Session]) -> Vec<i64> {
-    let out = Vec.new<i64>()
-    for session in list { out.push(session.color) }
     out
 }
 
@@ -7586,7 +7572,7 @@ priv fn bt_home_move(mut win: BtWin, down: bool) {
     let prev: BtOverlay = std.mem.replace(mut win.model.overlay, BtOverlay.None)
     match move prev {
         .Home { query, selected } => {
-            let count: u64 = bt_home_rows(win.model.side_titles.view_of(), win.model.home_meta.view_of(), query).len()
+            let count: u64 = bt_home_rows(win.model.side_titles.view_of(), win.model.saved.view_of(), query).len()
             let next: u64 = if count == 0u64 {
                 0u64
             } else if down {
@@ -7612,7 +7598,7 @@ priv fn bt_home_pick(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now
         .Home { query, .. } => query.clone(),
         _ => return,
     }
-    let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.home_meta.view_of(), query)
+    let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.saved.view_of(), query)
     if row >= rows.len() {
         return
     }
@@ -7620,20 +7606,7 @@ priv fn bt_home_pick(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now
     app.wins[wi].model.dirty = true
     match rows[row].hit {
         .Shell(idx) => bt_exec_new_tab(mut app, win_id, .Some(idx), mux, now_ns),
-        .Address(address) => {
-            let .Some(session) = sessions.from_address(address, "home") else { return }
-            // It isn't saved, so the address itself says where.
-            let shell = winshells.Shell {
-                id: "ssh:home",
-                label: session.name.clone(),
-                program: bt_ssh_program(),
-                args: ["shell", "${if session.username.is_empty() { "root" } else { session.username.clone() }}@${session.host}:${session.port}", "--ask", bt_ask_dir()],
-            }
-            // A one-off launch target: it is not saved.
-            app.shells.push(move shell)
-            bt_exec_new_tab(mut app, win_id, .Some(app.shells.len() - 1u64), mux, now_ns)
-            try { let _ = app.shells.pop()? } catch { _ => {} }
-        }
+        .Address(address) => bt_dial_address(mut app, win_id, address, mux, now_ns),
     }
 }
 
@@ -7913,10 +7886,7 @@ priv fn bt_refresh_targets(mut app: BtApp) {
     for i in 0u64..app.wins.len() {
         app.wins[i].model.side_titles = bt_copy_titles(app.keymap.shell_titles.view_of())
         app.wins[i].model.side_icons = bt_launch_icons(app.shells.view_of())
-        app.wins[i].model.home_meta = bt_home_meta(app.sessions.view_of())
-        app.wins[i].model.side_folders = bt_session_folders(app.sessions.view_of())
-        app.wins[i].model.side_colors = bt_session_colors(app.sessions.view_of())
-        app.wins[i].model.side_ids = bt_session_ids(app.sessions.view_of())
+        app.wins[i].model.saved = bt_saved_of(app.sessions.view_of())
         app.wins[i].model.dirty = true
     }
 }

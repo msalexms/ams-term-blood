@@ -1,0 +1,51 @@
+namespace amsterm
+
+priv fn side_titles() -> Vec<str> { ["New Tab: PowerShell", "New Tab: WSL", "SSH: web", "SSH: lab one", "SSH: db", "SSH: lab two"] }
+
+priv fn side_saved() -> Vec<BtSaved> {
+    [
+        BtSaved { name: "web", meta: "ana@web.example.com", used: "2026-12-24T10:00:00Z", count: 1i64 },
+        BtSaved { name: "lab one", meta: "root@10.0.0.1", folder: "Lab", used: "2026-12-25T10:00:00Z", count: 9i64 },
+        BtSaved { name: "db", meta: "ana@db.example.com", starred: true },
+        BtSaved { name: "lab two", meta: "root@10.0.0.2", folder: "Lab" },
+    ]
+}
+
+test "the sidebar has what is open, the pinned ones, the shells and the folders" {
+    let rows: Vec<BtSideRow> = bt_side_rows(side_titles().view_of(), side_saved().view_of(), 2u64, "")
+    let want: Vec<BtSideRow> = [
+        .Heading("ACTIVE", 2u64), .Live(0u64), .Live(1u64),
+        .Heading("PINNED", 1u64), .Session(4u64, 2u64),
+        .Heading("LOCAL SHELLS", 0u64), .Shell(0u64, "PowerShell"), .Shell(1u64, "WSL"),
+        .Heading("LAB", 2u64), .Session(3u64, 1u64), .Session(5u64, 3u64),
+        .Heading("SAVED SESSIONS", 1u64), .Session(2u64, 0u64),
+    ]
+    assert rows == want
+}
+
+test "its field filters by name, address and folder, and takes an address" {
+    let lab: Vec<BtSideRow> = bt_side_rows(side_titles().view_of(), side_saved().view_of(), 0u64, "LAB")
+    assert lab == [BtSideRow.Heading("LAB", 2u64), BtSideRow.Session(3u64, 1u64), BtSideRow.Session(5u64, 3u64)]
+    let to: Vec<BtSideRow> = bt_side_rows(side_titles().view_of(), side_saved().view_of(), 0u64, "eva@new.example.com")
+    assert to == [BtSideRow.Connect("eva@new.example.com")]
+    let none: Vec<BtSaved> = []
+    let empty: Vec<str> = []
+    assert bt_side_rows(empty.view_of(), none.view_of(), 0u64, "").len() == 3u64
+}
+
+test "with many sessions the last three opened are at hand" {
+    let titles: Vec<str> = []
+    let saved: Vec<BtSaved> = []
+    for i in 0u64..8u64 {
+        titles.push("SSH: s$i")
+        saved.push(BtSaved { name: "s$i", used: if i % 2u64 == 0u64 { "2026-12-0${i + 1u64}T00:00:00Z" } else { "" } })
+    }
+    let rows: Vec<BtSideRow> = bt_side_rows(titles.view_of(), saved.view_of(), 0u64, "")
+    assert rows[0u64] == BtSideRow.Heading("RECENT", 0u64) && rows[1u64] == BtSideRow.Session(6u64, 6u64) && rows[3u64] == BtSideRow.Session(2u64, 2u64)
+    assert rows[4u64] == BtSideRow.Heading("SAVED SESSIONS", 8u64)
+}
+
+test "home has the last ones opened first, and the most used first in a search" {
+    assert bt_home_hosts(side_saved().view_of(), "") == [1u64, 0u64]
+    assert bt_home_hosts(side_saved().view_of(), "e") == [2u64, 1u64, 0u64]
+}

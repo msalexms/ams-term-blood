@@ -141,9 +141,9 @@ priv struct BtFilesBar {
     warn: bool = false,
 }
 
-/// What of the panel has the keyboard.
+/// What of the panels has the keyboard.
 @derive(Copy, Eq, Show)
-priv enum BtTyping { Nowhere, FileFilter, FileList }
+priv enum BtTyping { Nowhere, FileFilter, FileList, Side }
 
 /// How wide it can be: `width`, or less when the terminals would have no room.
 priv fn bt_files_fit(wanted: bool, win_w: f32, side_w: f32, width: f32) -> f32 {

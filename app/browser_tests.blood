@@ -296,18 +296,6 @@ test "browser lists a real sftp-server, opens folders and downloads without over
     }
 }
 
-test "sidebar rows group shells and sessions and keep the session order" {
-    let rows = bt_side_rows(["New Tab: PowerShell", "New Tab: WSL", "SSH: web", "SSH: db"], ["", ""])
-    assert rows.len() == 12u64
-    let last_ok: bool = match rows[11u64] {
-        .Session(shell, files, label) => shell == 3u64 && files == 1u64 && label == "db",
-        _ => false,
-    }
-    assert last_ok
-    let empty: Vec<str> = []
-    assert bt_side_rows(empty.view_of(), empty.view_of()).len() == 6u64
-}
-
 test "saving a session adds to sessions.toml, keeps a backup and leaves a broken file alone" {
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
         let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"

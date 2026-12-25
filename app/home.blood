@@ -68,27 +68,44 @@ priv fn bt_home_matches(text: str, query: str) -> bool {
     true
 }
 
-/// The rows in keyboard order: the typed address, the matching hosts, the matching shells.
-/// `titles` are the palette's launch targets and `meta` the address of each `SSH: ` one, in order.
-priv fn bt_home_rows(titles: [str], meta: [str], query: str) -> Vec<BtHomeRow> {
+/// The sessions that Home offers, in order: the last ones opened, or by their name when none was; and
+/// for a search, those that match, the pinned and the most used first.
+priv fn bt_home_hosts(saved: [BtSaved], query: str) -> Vec<u64> {
+    let out: Vec<u64> = if query.trim().is_empty() { bt_recent_saved(saved) } else { [] }
+    if !out.is_empty() { return out }
+    for n in 0u64..saved.len() { if bt_side_match(saved[n], query) { out.push(n) } }
+    let plain: bool = query.trim().is_empty()
+    out.sort_by({ (x: u64, y: u64) -> std.Ordering =>
+        let star: std.Ordering = bt_star_rank(saved[x]).cmp(bt_star_rank(saved[y]))
+        if plain { star.then(saved[x].name.ascii_lower_str().cmp(saved[y].name.ascii_lower_str())) } else {
+            star.then(saved[y].count.cmp(saved[x].count)).then(saved[y].used.cmp(saved[x].used))
+        }
+    })
+    out
+}
+
+priv fn bt_star_rank(s: BtSaved) -> u8 { if s.starred { 0u8 } else { 1u8 } }
+
+/// What Home calls them.
+priv fn bt_home_hosts_title(saved: [BtSaved], query: str) -> str {
+    if !query.trim().is_empty() { "MATCHES" } else if bt_recent_saved(saved).is_empty() { "SAVED HOSTS" } else { "RECENT" }
+}
+
+/// The rows in keyboard order: the typed address, the hosts, the matching shells. `titles` are the
+/// palette's launch targets, with an `SSH: ` one for each of `saved`, in order.
+priv fn bt_home_rows(titles: [str], saved: [BtSaved], query: str) -> Vec<BtHomeRow> {
     let out = Vec.new<BtHomeRow>()
     if bt_home_address(query) is .Some(address) {
         let label: str = "Connect to ${address}"
         out.push(BtHomeRow { hit: .Address(move address), name: label, meta: "not saved", remote: true })
     }
+    let place: Vec<u64> = []
+    for i in 0u64..titles.len() { if titles[i].starts_with("SSH: ") { place.push(i) } }
     let hosts: u64 = 0u64
-    let seen: u64 = 0u64
-    for i in 0u64..titles.len() {
-        if !titles[i].starts_with("SSH: ") {
-            continue
-        }
-        let name: str = titles[i][5u64..titles[i].len()].clone()
-        let detail: str = if seen < meta.len() { meta[seen].clone() } else { "" }
-        seen += 1u64
-        if hosts < BT_HOME_HOSTS && bt_home_matches("${name} ${detail}", query) {
-            out.push(BtHomeRow { hit: .Shell(i), name, meta: detail, remote: true })
-            hosts += 1u64
-        }
+    for n in bt_home_hosts(saved, query) {
+        if hosts >= BT_HOME_HOSTS || n >= place.len() { continue }
+        out.push(BtHomeRow { hit: .Shell(place[n]), name: saved[n].name.clone(), meta: saved[n].meta.clone(), remote: true })
+        hosts += 1u64
     }
     for i in 0u64..titles.len() {
         if !titles[i].starts_with("New Tab: ") {
@@ -165,7 +182,7 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
     let sel_text_st: ui.StyleId = v.style(ui.Style {
         color: .Some(ch_fg(pal, 0.98)), font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Left), text_align: .Some(.Left), text_trim: .Cap,
     })
-    let rows: Vec<BtHomeRow> = bt_home_rows(m.side_titles.view_of(), m.home_meta.view_of(), query)
+    let rows: Vec<BtHomeRow> = bt_home_rows(m.side_titles.view_of(), m.saved.view_of(), query)
     let width: f32 = std.f32.max(240.0, std.f32.min(700.0, m.win_w - bt_sidebar_width(m) - 48.0))
     let column: f32 = (width - 24.0) / 2.0
     v.col("bt_home", ui.Box { style: page_st, w: .Fill, h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(24.0, 24.0) }) { mut v =>
@@ -179,7 +196,7 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
             for side in 0u64..2u64 {
                 let remote: bool = side == 0u64
                 v.col_ix(side, ui.Box { w: .Fixed { pt: column }, h: .Fill, gap: 4.0 }) { mut v =>
-                    v.text("head", if remote { "SAVED HOSTS" } else { "LOCAL SHELLS" }, head_st)
+                    v.text("head", if remote { bt_home_hosts_title(m.saved.view_of(), query) } else { "LOCAL SHELLS" }, head_st)
                     let any: bool = false
                     for i in 0u64..rows.len() {
                         if rows[i].remote != remote {

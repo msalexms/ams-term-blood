@@ -72,6 +72,10 @@ function Test-Link {
     $before = Servers
     Click (400 * $s) (300 * $s); Keys '^+d'; Start-Sleep -Seconds 1; Shot 'split-there'
     Check 'half of a terminal of the server is on the server too' { $before -ge 1 -and (Servers) -eq $before + 1 }
+    # The field of the sidebar with one session left goes to the terminal that it has open.
+    $before = Servers
+    Palette 'New Tab: Command'; Click (140 * $s) (91 * $s); Keys 'real'; Shot 'side-find'; Keys '{ENTER}'
+    Check 'the sidebar goes to the terminal that is open' { (Title) -like 'Real*' -and (Servers) -eq $before }
 }
 
 $savedText = if ([Windows.Forms.Clipboard]::ContainsText()) { [Windows.Forms.Clipboard]::GetText() }
@@ -192,6 +196,7 @@ try {
     # The terminal.
     Palette 'SSH: Real'
     Keys 'echo desde la app{ENTER}'
+    Check 'the session remembers when it was used' { $all = [IO.File]::ReadAllText("$config\sessions.toml"); $all -match 'last_used = "20\d\d-[^"]+Z"' -and $all -match 'use_count = 1' }
     Check 'typing reaches the server' { (Typed) -match 'echo desde la app' }
     Check 'the connection of the terminal also brings how busy the server is' { $f = "$root\local\ams-term-blood\ask\load-r1.txt"; (Test-Path $f) -and [IO.File]::ReadAllText($f) -match 'L 1.25' }
     Start-Sleep -Seconds 3; Shot 'load'

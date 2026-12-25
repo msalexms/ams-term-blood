@@ -38,6 +38,8 @@ priv enum BtSessionChange {
     /// A new `user@host:port`.
     Address(str),
     Favorite(bool),
+    /// Opened at this moment.
+    Used(str),
     Delete,
 }
 
@@ -53,6 +55,11 @@ priv fn bt_change_session(path: str, id: str, change: BtSessionChange) -> str ne
                     return "Copy an address first: user@host or user@host:port"
                 }
                 sessions.move_to(old, id, to)?
+            }
+            .Used(when) => {
+                // It happens all the time: the last copy that somebody may want back stays.
+                std.sys.write_text(path, sessions.mark_used(old, id, when)?)?
+                return ""
             }
             .Favorite(on) => sessions.set_favorite(old, id, on)?,
             .Delete => sessions.remove(old, id)?,

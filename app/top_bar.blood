@@ -95,14 +95,14 @@ priv fn bt_tab_drop(spans: [(f32, f32)], from: u64, x: f32) -> Option<BtTabDrop>
 priv fn bt_tab_session(m: BtWinModel, tab: LyTab) -> Option<u64> {
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), tab.focused) else { return .None }
     let .Some(shell) = m.panes[pi].launch else { return .None }
-    for i in 0u64..m.side_ids.len() { if shell.id == "ssh:${m.side_ids[i]}" { return .Some(i) } }
+    for i in 0u64..m.saved.len() { if shell.id == "ssh:${m.saved[i].id}" { return .Some(i) } }
     .None
 }
 
 /// Each server has a colour of the theme for its icon, always the same.
 priv fn bt_session_ink(m: BtWinModel, i: u64) -> ui.Color {
     let sum: u64 = 7u64
-    let id: str = m.side_ids[i]
+    let id: str = m.saved[i].id
     for n in 0u64..id.len() { sum = (sum * 31u64 + id.byte(n).to_u64()) % 1000003u64 }
     ui.terminal.srgb_to_ui(m.theme.ansi[1u64 + sum % 6u64 + if m.is_dark { 8u64 } else { 0u64 }], 1.0)
 }
@@ -196,7 +196,7 @@ priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, mut v: ui.
     let into: bool = m.tab_drop == .Some(.Into(i))
     let before: bool = m.tab_drop == .Some(.Before(i)) || (i + 1u64 == m.ws.tabs.len() && m.tab_drop == .Some(.Before(i + 1u64)))
     let session: Option<u64> = bt_tab_session(m, m.ws.tabs[i])
-    let mark: Option<ui.Color> = match session { .Some(n) => if n < m.side_colors.len() { bt_session_color(m.side_colors[n]) } else { .None }, .None => .None }
+    let mark: Option<ui.Color> = match session { .Some(n) => if n < m.saved.len() { bt_session_color(m.saved[n].color) } else { .None }, .None => .None }
     let label: str = bt_tab_label(m, m.ws.tabs[i], i)
     let panes: u64 = ly_pane_count(m.ws.tabs[i])
     let tab_st: ui.StyleId = v.style(ui.Style {

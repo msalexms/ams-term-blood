@@ -106,7 +106,9 @@ keys ctrl+w; sleep 1
 
 if [ -n "$locked" ]; then
   # The password is written in the form of the session, and then nothing asks for it.
-  xdotool mousemove 230 521 click 3; sleep 1; shot session-menu
+  # The field of the sidebar leaves only that session.
+  xdotool mousemove 230 145 click 1; sleep .5; typed locked; sleep .5
+  xdotool mousemove 230 210 click 3; sleep 1; shot session-menu
   keys Down Down Down Down Down Down Return; sleep 1
   keys Tab Tab Tab Tab Tab Tab Tab; typed "$secret"; shot session-form; keys Return; sleep 2
   keys ctrl+Return; sleep 2; shot locked
@@ -124,9 +126,9 @@ typed "env > $root/ssh.txt"; keys Return
 check 'a terminal of the server' grep -qs "^SSH_CONNECTION=127.0.0.1 .* $port" "$root/ssh.txt"
 shot ssh
 palette 'Files: Real'; sleep 2; shot files
-# The menu of the panel, its first row. The folder is made where the server starts: the real home of this user.
+# The first line of the menu of the button New. The folder is made where the server starts: the real home of this user.
 made=$(getent passwd "$(id -u)" | cut -d: -f6)/ams-term-gui-$$
-xdotool mousemove 1157 184 click 1; sleep .6; xdotool mousemove 930 269 click 1; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
+xdotool mousemove 1015 201 click 1; sleep .6; keys Down Return; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
 check 'the file panel makes a folder on the server' test -d "$made"
 rmdir "$made" 2>/dev/null
 check 'it is still running' kill -0 $app

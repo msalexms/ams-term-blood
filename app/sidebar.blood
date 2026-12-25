@@ -1,10 +1,32 @@
-/// The left sidebar: the installed shells and the saved SSH sessions, one click each. A session
-/// also has a button that browses its files.
+/// The sidebar, with what that of the Rust ams-term has: a field that searches or connects, the open
+/// terminals, the pinned and recent sessions, the local shells, and the other sessions by folder.
 namespace amsterm
 
 /// How wide it is until its edge is dragged. A window has to be twice as wide to have panels.
 priv const BT_SIDEBAR_W_PT: f32 = 210.0
+/// Of the lines of the panels.
 priv const BT_SIDE_ROW_PT: f32 = 26.0
+/// Where its rows start, from the top of the panel.
+priv const BT_SIDE_TOP_PT: f32 = 44.0
+/// How many sessions there have to be for the recent ones to have a place of their own.
+priv const BT_SIDE_MANY: u64 = 6u64
+
+/// A saved session, as the window needs it.
+@derive(Eq, Show)
+priv struct BtSaved {
+    /// What the sessions file calls it.
+    id: str = "",
+    name: str,
+    /// Its address.
+    meta: str = "",
+    folder: str = "",
+    /// 0 for none.
+    color: i64 = 0i64,
+    starred: bool = false,
+    /// When it was last opened, and how many times.
+    used: str = "",
+    count: i64 = 0i64,
+}
 
 priv fn bt_agent_label(mode: u8) -> str {
     if mode == 2u8 {
@@ -16,79 +38,85 @@ priv fn bt_agent_label(mode: u8) -> str {
     }
 }
 
+@derive(Eq, Show)
 priv enum BtSideRow {
-    Heading(str),
-    /// A command of the app.
-    Tool(str, BtMsg),
+    /// The title of a group and, sometimes, how many it has.
+    Heading(str, u64),
+    /// An address typed in the field.
+    Connect(str),
+    /// An open terminal: its place among those of the window.
+    Live(u64),
     /// A launch target: its index in the shell list.
     Shell(u64, str),
-    /// An SSH session: its shell index and its index for browsing files.
-    Session(u64, u64, str),
+    /// A saved session: its shell index and its number.
+    Session(u64, u64),
+    Note(str),
 }
 
-/// Rows for the palette titles of the launch targets (`New Tab: X` or `SSH: X`). The SSH ones
-/// come in the same order as the sessions whose files can be browsed. `folders` has the folder of
-/// each SSH one: those without come first, then each folder under its name.
-priv fn bt_side_rows(titles: [str], folders: [str]) -> Vec<BtSideRow> {
+/// The rows for the launch targets `titles` (`New Tab: X` or `SSH: X`, these in the same order as
+/// `saved`) and `live` open terminals, with what `filter` lets through.
+priv fn bt_side_rows(titles: [str], saved: [BtSaved], live: u64, filter: str) -> Vec<BtSideRow> {
     let out = Vec.new<BtSideRow>()
-    // First, so the features that otherwise live only in the palette can be seen.
-    out.push(.Heading("TOOLS"))
-    out.push(.Tool("Home", BtMsg.SideHome))
-    out.push(.Tool("Edit a file...", BtMsg.SideEdit))
-    out.push(.Tool("Manage sessions", BtMsg.SideManage))
-    out.push(.Tool("All commands  (Ctrl+K)", BtMsg.OpenPalette))
-    out.push(.Tool("Agent access", BtMsg.SideAgent))
-    let local_header: bool = false
-    for i in 0u64..titles.len() {
-        if titles[i].starts_with("New Tab: ") {
-            if !local_header {
-                out.push(.Heading("LOCAL"))
-                local_header = true
-            }
-            out.push(.Shell(i, titles[i][9u64..titles[i].len()].clone()))
-        }
+    if bt_home_address(filter) is .Some(address) { out.push(.Connect(address.clone())) }
+    if live > 0u64 {
+        out.push(.Heading("ACTIVE", live))
+        for i in 0u64..live { out.push(.Live(i)) }
     }
-    // Loose sessions under SESSIONS, then one group per folder in order of first appearance.
-    let groups: Vec<str> = [""]
-    for folder in folders {
-        let known: bool = false
-        for group in groups {
-            if group == folder {
-                known = true
-            }
-        }
-        if !known {
-            groups.push(folder.clone())
-        }
+    // The place of each session among the launch targets.
+    let place: Vec<u64> = []
+    for i in 0u64..titles.len() { if titles[i].starts_with("SSH: ") { place.push(i) } }
+    let count: u64 = std.num.min(saved.len(), place.len())
+    let seen: Vec<u64> = []
+    for n in 0u64..count { if bt_side_match(saved[n], filter) { seen.push(n) } }
+    let pinned: Vec<u64> = []
+    for n in seen { if saved[n].starred { pinned.push(n) } }
+    if !pinned.is_empty() { out.push(.Heading("PINNED", pinned.len())) }
+    for n in pinned { out.push(.Session(place[n], n)) }
+    if filter.trim().is_empty() && count > BT_SIDE_MANY {
+        let recent: Vec<u64> = bt_recent_saved(saved)
+        recent.retain({ (n: u64) -> bool => n < count && !saved[n].starred })
+        if !recent.is_empty() { out.push(.Heading("RECENT", 0u64)) }
+        for k in 0u64..std.num.min(recent.len(), 3u64) { out.push(.Session(place[recent[k]], recent[k])) }
     }
     let titled: bool = false
+    for i in 0u64..titles.len() {
+        if !titles[i].starts_with("New Tab: ") { continue }
+        let name: str = titles[i][9u64..titles[i].len()].clone()
+        if !bt_home_matches(name, filter.trim()) { continue }
+        if !titled { out.push(.Heading("LOCAL SHELLS", 0u64)) }
+        titled = true
+        out.push(.Shell(i, name))
+    }
+    if saved.is_empty() {
+        out.push(.Heading("SAVED SESSIONS", 0u64))
+        out.push(.Note("None yet. Make one with +"))
+        out.push(.Note("or import ~/.ssh/config."))
+        return out
+    }
+    let groups: Vec<str> = []
+    for n in seen { if !saved[n].starred && !groups.contains(bt_side_group(saved[n])) { groups.push(bt_side_group(saved[n])) } }
+    groups.sort_by_key({ name => name.ascii_lower_str() })
     for group in groups {
-        let named: bool = false
-        let seen: u64 = 0u64
-        for i in 0u64..titles.len() {
-            if !titles[i].starts_with("SSH: ") {
-                continue
-            }
-            let folder: str = if seen < folders.len() { folders[seen].clone() } else { "" }
-            if folder == group {
-                if !titled {
-                    out.push(.Heading("SESSIONS"))
-                    titled = true
-                }
-                if !named && !group.is_empty() {
-                    out.push(.Heading("\u{25B8} ${group}"))
-                    named = true
-                }
-                out.push(.Session(i, seen, titles[i][5u64..titles[i].len()].clone()))
-            }
-            seen += 1u64
-        }
+        let rows: Vec<BtSideRow> = []
+        for n in seen { if !saved[n].starred && bt_side_group(saved[n]) == group { rows.push(.Session(place[n], n)) } }
+        out.push(.Heading(std.text.ascii_upper_str(group), rows.len()))
+        for row in rows { out.push(row.clone()) }
     }
     out
 }
 
-priv fn bt_tool_icon(msg: BtMsg) -> icons.Icon {
-    match msg { .SideHome => .Home, .SideEdit => .Edit, .SideManage => .Server, .SideAgent => .Robot, _ => .CommandPalette }
+priv fn bt_side_group(s: BtSaved) -> str { if s.folder.trim().is_empty() { "Saved sessions" } else { s.folder.trim().clone() } }
+
+priv fn bt_side_match(s: BtSaved, filter: str) -> bool { bt_home_matches("${s.name} ${s.meta} ${s.folder}", filter.trim()) }
+
+/// The sessions that were ever opened, the last one first.
+priv fn bt_recent_saved(saved: [BtSaved]) -> Vec<u64> {
+    let out: Vec<(str, u64)> = []
+    for n in 0u64..saved.len() { if !saved[n].used.is_empty() { out.push((saved[n].used.clone(), n)) } }
+    out.sort_by({ (a: (str, u64), b: (str, u64)) -> std.Ordering => b.0.cmp(a.0) })
+    let ids: Vec<u64> = []
+    for one in out { ids.push(one.1) }
+    ids
 }
 
 priv fn bt_rgb(n: u32) -> ui.Color {
@@ -115,74 +143,98 @@ priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
 /// What the rail and the sidebar take.
 priv fn bt_sidebar_width(m: BtWinModel) -> f32 { bt_rail_width(m) + bt_side_panel_width(m) }
 
+priv fn bt_window_side_rows(m: BtWinModel) -> Vec<BtSideRow> {
+    let live: u64 = if m.side_filter.trim().is_empty() { m.panes.len() } else { 0u64 }
+    bt_side_rows(m.side_titles.view_of(), m.saved.view_of(), live, m.side_filter)
+}
+
+priv fn bt_side_row_height(row: BtSideRow) -> f32 {
+    match row { .Heading(_, _) => 26.0, .Session(_, _) => 32.0, .Note(_) => 18.0, _ => 28.0 }
+}
+
+/// Whether the load of the server is at its foot.
+priv fn bt_side_foot(m: BtWinModel) -> bool { !m.load_text.is_empty() && !bt_load_in_bar(m) }
+
+/// The rows that are seen in a panel `height` tall, and where each starts from its top.
+priv fn bt_side_seen(m: BtWinModel, rows: [BtSideRow], height: f32) -> Vec<(u64, f32)> {
+    let out: Vec<(u64, f32)> = []
+    let end: f32 = height - 8.0 - if bt_side_foot(m) { BT_SIDE_ROW_PT + 1.0 } else { 0.0 }
+    let y: f32 = BT_SIDE_TOP_PT
+    for n in m.side_scroll..rows.len() {
+        let tall: f32 = bt_side_row_height(rows[n])
+        if y + tall > end { break }
+        out.push((n, y))
+        y += tall + 1.0
+    }
+    out
+}
+
+/// The row at a point of the window.
+priv fn bt_side_row_at(m: BtWinModel, x: f32, y: f32) -> Option<u64> {
+    if !bt_over_sessions(bt_columns(m), x) { return .None }
+    let room: LyRect = bt_ws_bounds(m)
+    let rows: Vec<BtSideRow> = bt_window_side_rows(m)
+    for one in bt_side_seen(m, rows.view_of(), room.h) {
+        if y >= room.y + one.1 && y < room.y + one.1 + bt_side_row_height(rows[one.0]) { return .Some(one.0) }
+    }
+    .None
+}
+
 /// Scrolls the sidebar by one row, staying within the list.
 priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
-    let rows: u64 = bt_side_rows(m.side_titles.view_of(), m.side_folders.view_of()).len()
-    if down {
-        if m.side_scroll + 1u64 < rows {
-            m.side_scroll += 1u64
-        }
-    } else if m.side_scroll > 0u64 {
-        m.side_scroll -= 1u64
+    let rows: Vec<BtSideRow> = bt_window_side_rows(m)
+    if !down {
+        m.side_scroll = m.side_scroll.saturating_sub(1u64)
+    } else if m.side_scroll + bt_side_seen(m, rows.view_of(), bt_ws_bounds(m).h).len() < rows.len() {
+        m.side_scroll += 1u64
     }
     m.dirty = true
+}
+
+/// The menu to bring sessions in and take them out.
+priv fn bt_exchange_menu() -> Vec<BtMenuRow> {
+    [
+        bt_menu_row("Import sessions from file\u{2026}", .Act(.ImportSessions)),
+        bt_menu_row("Import from ~/.ssh/config", .Act(.ImportSshConfig)),
+        BtMenuRow { apart: true, ..bt_menu_row("Export all sessions", .Act(.ExportSessions)) },
+        bt_menu_title("Passwords are not in the file"),
+    ]
 }
 
 priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
     let width: f32 = bt_side_panel_width(m)
     let panel_st: ui.StyleId = bt_panel_style(mut v, pal)
-    let head_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.45)),
-        font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),
-        pad: ui.Insets.xy(6.0, 0.0),
-        text_trim: .Cap,
-    })
-    let row_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(ch_fg(pal, 0.09)),
-        pressed_bg: .Some(ch_fg(pal, 0.14)),
-        radius: 6.0,
-        pad: ui.Insets.xy(6.0, 0.0),
-        clip_children: true,
-    })
-    let text_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.86)),
-        font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left),
-        text_align: .Some(.Left),
-        text_trim: .Cap,
-    })
-    let ink: ui.Color = bt_ink(pal, 0.66)
-    let icon_st: ui.StyleId = ch_icon_btn_style(mut v, pal, 12.0)
-    let rows: Vec<BtSideRow> = bt_side_rows(m.side_titles.view_of(), m.side_folders.view_of())
-    let fits: u64 = (std.f32.max(0.0, height - 16.0 - if m.load_text.is_empty() || bt_load_in_bar(m) { 0.0 } else { BT_SIDE_ROW_PT + 2.0 }) / (BT_SIDE_ROW_PT + 2.0)).to_u32().to_u64()
-    v.col("bt_sidebar", ui.Box { style: panel_st, w: .Fixed { pt: width }, h: .Fill, gap: 2.0 }) { mut v =>
-        for n in m.side_scroll..rows.len() {
-            if n - m.side_scroll >= fits {
-                break
-            }
-            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, gap: 2.0, align: .Center }) { mut v =>
-                match rows[n] {
-                    .Heading(title) => v.text("head", title, head_st),
-                    .Tool(label, message) => {
-                        let text: str = if message == BtMsg.SideAgent { bt_agent_label(m.agent_mode) } else { label.clone() }
-                        bt_icon_button(m, mut v, "tool", bt_tool_icon(message), ink, text, row_st, text_st, message)
-                    }
-                    .Shell(shell, label) => {
-                        bt_icon_button(m, mut v, "open", bt_launch_icon(m, shell), ink, ch_truncate_utf8(label, bt_letters_in(24u64, BT_SIDEBAR_W_PT, width)), row_st, text_st, BtMsg.SideShell(shell))
-                    }
-                    .Session(shell, files, label) => {
-                        if files < m.side_colors.len() { if bt_session_color(m.side_colors[files]) is .Some(color) {
-                            let dot: ui.StyleId = v.style(ui.Style { bg: .Some(color), radius: 3.0 })
-                            v.row("dot", ui.Box { style: dot, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } }) { mut v => }
-                        } }
-                        bt_icon_button(m, mut v, "open", .Server, ink, ch_truncate_utf8(label, bt_letters_in(19u64, BT_SIDEBAR_W_PT, width)), row_st, text_st, BtMsg.SideShell(shell))
-                        v.button_box("files", "\u{2261}", .Fixed { pt: 24.0 }, .Fill, icon_st, BtMsg.SideFiles(files))
-                        v.describe(0u8, "Browse files")
-                    }
+    let rows: Vec<BtSideRow> = bt_window_side_rows(m)
+    v.col("bt_sidebar", ui.Box { style: panel_st, w: .Fixed { pt: width }, h: .Fill, gap: 1.0 }) { mut v =>
+        v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, align: .Center }) { mut v =>
+            let typing: bool = m.typing == BtTyping.Side
+            let field: ui.StyleId = v.style(ui.Style {
+                bg: .Some(ch_fg(pal, 0.045)),
+                border: .Some(if typing { ch_accent(pal, 0.75) } else { ch_fg(pal, 0.09) }),
+                border_w: 1.0,
+                radius: 9.0,
+                pad: ui.Insets.xy(8.0, 0.0),
+                clip_children: true,
+            })
+            v.row("field", ui.Box { style: field, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                v.on_click(BtMsg.SideFind)
+                v.describe(0u8, "Search the sessions, or write user@host to connect")
+                bt_draw_icon(m, mut v, "icon", .Search, 13.0, bt_ink(pal, 0.5))
+                let empty: bool = m.side_filter.is_empty()
+                let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if empty { 0.42 } else { 0.95 })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
+                v.text("text", if !empty { m.side_filter.clone() } else if typing { "" } else if width >= 260.0 { "Search or user@host\u{2026}" } else { "Search\u{2026}" }, st)
+                if typing {
+                    let caret: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.9)) })
+                    v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 } })
+                    v.decorative()
                 }
             }
+            bt_files_button(m, "new", .Plus, "New session", 24.0, true, BtMsg.SideNew, pal, mut v)
+            bt_files_button(m, "exchange", .Download, "Import / export sessions", 24.0, true, BtMsg.SideExchange, pal, mut v)
         }
-        if !m.load_text.is_empty() && !bt_load_in_bar(m) {
+        v.spacer("under", .Fill, .Fixed { pt: 6.0 })
+        for one in bt_side_seen(m, rows.view_of(), height) { bt_draw_side_row(m, pal, rows[one.0], one.0, width, mut v) }
+        if bt_side_foot(m) {
             let foot_st: ui.StyleId = v.style(ui.Style {
                 color: .Some(if m.load_warn { ui.terminal.srgb_to_ui(pal.warn, 1.0) } else { ch_fg(pal, 0.55) }),
                 font: ui.Font.sized(10.0, ui.FACE_REGULAR),
@@ -191,6 +243,86 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
             })
             v.spacer("foot_gap", .Fill, .Fill)
             v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v => v.text("load", m.load_text, foot_st) }
+        }
+    }
+}
+
+priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, width: f32, mut v: ui.View<BtMsg>) {
+    let over: bool = m.side_over == .Some(n) && m.menu.is_none()
+    let front: bool = match row { .Live(i) => ly_active_pane(m.ws) == .Some(m.panes[i].id), _ => false }
+    let msg: BtMsg = match row {
+        .Heading(_, _) | .Note(_) => .Noop,
+        .Connect(_) => .SideConnect,
+        .Live(i) => .GoPane(m.panes[i].id),
+        .Shell(shell, _) => .SideShell(shell),
+        .Session(shell, _) => .SideShell(shell),
+    }
+    let still: bool = msg == BtMsg.Noop
+    let row_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if front { ch_accent(pal, 0.13) } else { ui.Color.clear() }),
+        hover_bg: .Some(if still { ui.Color.clear() } else if front { ch_accent(pal, 0.18) } else { ch_fg(pal, 0.08) }),
+        pressed_bg: .Some(if still { ui.Color.clear() } else { ch_fg(pal, 0.14) }),
+        border: .Some(if front { ch_accent(pal, 0.3) } else { ui.Color.clear() }),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets { left: 7.0, top: 0.0, right: 1.0, bottom: 0.0 },
+        clip_children: true,
+    })
+    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.92)), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+    let quiet_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+    let ink: ui.Color = bt_ink(pal, 0.66)
+    v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: bt_side_row_height(row) }, gap: 8.0, align: if row is .Heading(_, _) { .End } else { .Center } }) { mut v =>
+        if !still { v.on_click(msg) }
+        match row {
+            .Heading(title, count) => {
+                v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, gap: 6.0, align: .Center }) { mut v =>
+                    let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.45)), font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD), text_trim: .Cap })
+                    v.text("head", ch_truncate_utf8(title, bt_letters_in(24u64, BT_SIDEBAR_W_PT, width)), st)
+                    let dim: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.3)), font: ui.Font.sized(10.0, ui.FACE_REGULAR), text_trim: .Cap })
+                    if count > 0u64 { v.text("count", "$count", dim) }
+                }
+            }
+            .Note(text) => v.text("note", text, quiet_st),
+            .Connect(address) => {
+                bt_draw_icon(m, mut v, "icon", .Bolt, 15.0, ch_accent(pal, 1.0))
+                v.text_box("name", "Connect to ${ch_truncate_utf8(address, bt_letters_in(16u64, BT_SIDEBAR_W_PT, width))}", .Fill, .Hug, text_st)
+            }
+            .Shell(shell, label) => {
+                v.describe(0u8, label)
+                bt_draw_icon(m, mut v, "icon", bt_launch_icon(m, shell), 15.0, ink)
+                v.text_box("name", ch_truncate_utf8(label, bt_letters_in(24u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, text_st)
+            }
+            .Live(i) => {
+                bt_draw_lamp(pal, if m.panes[i].running && !m.panes[i].exited_banner { pal.ok } else { pal.danger }, mut v)
+                bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[i].program), 15.0, if front { ch_accent(pal, 1.0) } else { ink })
+                v.text_box("name", ch_truncate_utf8(bt_head_title(m, i), bt_letters_in(18u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, text_st)
+                if over { bt_files_button(m, "close", .Close, "Close session", 20.0, true, BtMsg.EndPane(m.panes[i].id), pal, mut v) }
+            }
+            .Session(shell, k) => {
+                let s: BtSaved = m.saved[k].clone()
+                v.describe(0u8, "${s.name}, ${s.meta}")
+                if bt_session_color(s.color) is .Some(color) {
+                    let mark: ui.StyleId = v.style(ui.Style { bg: .Some(color), radius: 1.5 })
+                    v.rect("mark", ui.Box { style: mark, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 20.0 } })
+                    v.decorative()
+                }
+                bt_draw_icon(m, mut v, "icon", bt_launch_icon(m, shell), 16.0, ink)
+                let ends: bool = over || s.starred
+                let letters: u64 = bt_letters_in(if over { 14u64 } else if ends { 21u64 } else { 25u64 }, BT_SIDEBAR_W_PT, width)
+                v.col("both", ui.Box { w: .Fill, h: .Fill, gap: 3.0, justify: .Center }) { mut v =>
+                    v.text("name", ch_truncate_utf8(s.name, letters), text_st)
+                    if !s.meta.is_empty() { v.text("meta", ch_truncate_utf8(s.meta, letters + letters / 5u64), quiet_st) }
+                }
+                if ends {
+                    v.row("ends", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+                        bt_files_button(m, "star", if s.starred { .StarFilled } else { .Star }, if s.starred { "Unpin" } else { "Pin to the top" }, 20.0, true, BtMsg.Saved(k, .Star), pal, mut v)
+                        if over {
+                            bt_files_button(m, "edit", .Edit, "Edit session", 20.0, true, BtMsg.Saved(k, .Edit), pal, mut v)
+                            bt_files_button(m, "kill", .Trash, "Delete", 20.0, true, BtMsg.Saved(k, .Delete), pal, mut v)
+                        }
+                    }
+                }
+            }
         }
     }
 }

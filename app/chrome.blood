@@ -90,14 +90,18 @@ priv enum BtMsg {
     FindSetting,
     OpenPalette,
     SideShell(u64),
-    SideEdit,
-    SideManage,
+    /// The field of the sidebar, its address, a new session, and the menu of files with sessions.
+    SideFind,
+    SideConnect,
+    SideNew,
+    SideExchange,
     SideHome,
-    SideAgent,
+    /// Takes the window to a terminal, or closes it.
+    GoPane(PaneId),
+    EndPane(PaneId),
     HomePick(u64),
     Files(BtFileAct),
     FilesClose,
-    SideFiles(u64),
     CloseOverlay,
     SettingsTab(BtSettingsTab),
     /// The previous or next kind of file of the editor page, and a change in its rule.
@@ -230,8 +234,6 @@ priv struct BtWinModel {
     /// The pictures of the icons, when they are made of pixels, and the set that they are of.
     art: Vec<ui.ImageId> = [],
     art_of: BtIcons = .Signal,
-    /// The address of each saved session, for Home.
-    home_meta: Vec<str>,
     /// The docked file panel: the session shown and the browser rows; empty when closed.
     panel_title: str,
     panel_rows: Vec<BtFileRow>,
@@ -249,12 +251,11 @@ priv struct BtWinModel {
     /// The row under the mouse, and the folder that what is dragged would go to.
     file_over: Option<u64> = .None,
     file_drop: Option<u64> = .None,
-    /// The folder of each saved session.
-    side_folders: Vec<str>,
-    /// The colour of each session, 0 for none.
-    side_colors: Vec<i64> = [],
-    /// What the sessions file calls each of them.
-    side_ids: Vec<str> = [],
+    /// The saved sessions, in the order of their launch targets.
+    saved: Vec<BtSaved> = [],
+    /// What is written in the field of the sidebar, and the row under the mouse.
+    side_filter: str = "",
+    side_over: Option<u64> = .None,
     /// How busy the server of the terminal in front is; empty when it isn't known.
     load_text: str = "",
     load_warn: bool = false,
@@ -410,27 +411,27 @@ priv fn ch_clamp_dim(win_dim: f32, desired: f32) -> f32 {
     if avail < desired { avail } else { desired }
 }
 
-/// Up to here `ch_fg` is not for text.
-priv const BT_FAINT: f32 = 0.2
+/// Up to here a colour is not for text.
+priv const BT_FAINT: f32 = 0.3
 
 priv fn ch_bg(pal: ChPalette, a: f32) -> ui.Color {
     ui.terminal.srgb_to_ui(pal.bg, a)
 }
 
-/// The colour of the text, let through as much as `a`. A faint one is a fill or a line, and there it
-/// looks as it would mixed by eye: the toolkit mixes light, which makes them glare on a dark panel.
-priv fn ch_fg(pal: ChPalette, a: f32) -> ui.Color {
-    if a <= 0.0 || a > BT_FAINT { return ui.terminal.srgb_to_ui(pal.fg, a) }
+/// `color` let through as much as `a`. A faint one is a fill or a line, and there it looks as it would
+/// mixed by eye: the toolkit mixes light, which makes them glare on a dark panel.
+priv fn ch_tint(pal: ChPalette, color: ui.terminal.Srgb, a: f32) -> ui.Color {
+    if a <= 0.0 || a > BT_FAINT { return ui.terminal.srgb_to_ui(color, a) }
     let from: ui.Color = ui.terminal.srgb_to_ui(pal.bg, 1.0)
-    let to: ui.Color = ui.terminal.srgb_to_ui(pal.fg, 1.0)
+    let to: ui.Color = ui.terminal.srgb_to_ui(color, 1.0)
     let far: f32 = to.g - from.g
-    if std.f32.abs(far) < 0.01 { return ui.terminal.srgb_to_ui(pal.fg, a) }
-    ui.terminal.srgb_to_ui(pal.fg, ch_clamp_f32((ui.Color.over_srgb(from, to, a).g - from.g) / far, 0.0, 1.0))
+    if std.f32.abs(far) < 0.01 { return ui.terminal.srgb_to_ui(color, a) }
+    ui.terminal.srgb_to_ui(color, ch_clamp_f32((ui.Color.over_srgb(from, to, a).g - from.g) / far, 0.0, 1.0))
 }
 
-priv fn ch_accent(pal: ChPalette, a: f32) -> ui.Color {
-    ui.terminal.srgb_to_ui(pal.accent, a)
-}
+priv fn ch_fg(pal: ChPalette, a: f32) -> ui.Color { ch_tint(pal, pal.fg, a) }
+
+priv fn ch_accent(pal: ChPalette, a: f32) -> ui.Color { ch_tint(pal, pal.accent, a) }
 
 /// For what went wrong or can't be undone.
 priv fn ch_danger(pal: ChPalette, a: f32) -> ui.Color {
