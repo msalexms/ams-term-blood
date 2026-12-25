@@ -41,6 +41,8 @@ priv const BT_FILES_W_MIN: f32 = 220.0
 priv const BT_FILES_W_MAX: f32 = 640.0
 priv const BT_FILES_FONT_MIN: f32 = 10.5
 priv const BT_FILES_FONT_MAX: f32 = 16.0
+priv const BT_EDITOR_FONT_MIN: f32 = 9.0
+priv const BT_EDITOR_FONT_MAX: f32 = 28.0
 
 @derive(Eq, Show)
 priv struct BtConfig {
@@ -89,6 +91,8 @@ priv struct BtConfig {
     files_roomy: bool = false,
     files_mono: bool = false,
     files_font_size: f32 = 12.0,
+    /// The letters of the files in the editor.
+    editor_font_size: f32 = 13.0,
     /// The sidebar and the file panel: whether the first one is open, how wide they are, and at
     /// which side. `files_outer` says which one is at the edge when both are at the same side.
     sidebar: bool = true,
@@ -400,6 +404,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         },
         "files_font_size" => if cfg_parse_toml_f32(val, key, BT_FILES_FONT_MIN.to_f64(), BT_FILES_FONT_MAX.to_f64(), mut warnings) is .Some(v) {
             cfg.files_font_size = v
+        },
+        "editor_font_size" => if cfg_parse_toml_f32(val, key, BT_EDITOR_FONT_MIN.to_f64(), BT_EDITOR_FONT_MAX.to_f64(), mut warnings) is .Some(v) {
+            cfg.editor_font_size = v
         },
         "sidebar" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
             cfg.sidebar = v
@@ -1002,6 +1009,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "files_roomy", cfg.files_roomy)
     cfg_push_kv_bool(mut out, "files_mono", cfg.files_mono)
     cfg_push_kv_f32(mut out, "files_font_size", cfg.files_font_size)
+    cfg_push_kv_f32(mut out, "editor_font_size", cfg.editor_font_size)
     cfg_push_kv_bool(mut out, "sidebar", cfg.sidebar)
     cfg_push_kv_f32(mut out, "sidebar_width", cfg.sidebar_width)
     cfg_push_kv_bool(mut out, "sidebar_right", cfg.sidebar_right)

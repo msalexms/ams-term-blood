@@ -15,6 +15,9 @@
 - Pictures open in the window, from this computer or from a server, with buttons, keys and the wheel to make them larger and move them.
 - The tab of a file has a menu of its own: copy its path, show it twice side by side, close the others, or go to the terminal of its server.
 - Files of a server of up to 4 MB are edited, and those of more than 1 MB come in the background. Of a larger one you see the end.
+- The files in the editor have a letter size of their own. Ctrl and the wheel, or Ctrl+Plus and Ctrl+Minus, change the size of what you are on, a terminal or a file. The wheel over the size at the foot of the window works too.
+- The sidebar and the file panel are taken to the other side by dragging them from the top.
+- The text about the server says for how long it has been on.
 
 ## 0.3.0
 

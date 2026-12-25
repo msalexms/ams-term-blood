@@ -1,0 +1,29 @@
+/// Taking the sidebar or the file panel to the other side of the window by its top.
+namespace amsterm
+
+/// Whether `ev` was for the panel that is being taken.
+priv fn bt_panel_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
+    let .Some(grab) = app.wins[wi].panel_grab else { return false }
+    if ev.kind != ui.engine.EV_MOVE && ev.kind != ui.engine.EV_UP { return false }
+    if ev.kind == ui.engine.EV_UP {
+        app.wins[wi].panel_grab = .None
+        if grab.moving {
+            bt_persist_field(mut app, win_id, "sidebar_right", "${app.cfg.sidebar_right}", false, now_ns)
+            bt_persist_field(mut app, win_id, "files_left", "${app.cfg.files_left}", false, now_ns)
+            bt_persist_field(mut app, win_id, "files_outer", "${app.cfg.files_outer}", false, now_ns)
+        }
+        return true
+    }
+    let x: f32 = ev.a.to_f32() / 16.0
+    let y: f32 = ev.b.to_f32() / 16.0
+    app.wins[wi].pointer_x = x
+    app.wins[wi].pointer_y = y
+    if !grab.moving && std.f32.abs(x - grab.x) + std.f32.abs(y - grab.y) < BT_TAB_DRAG_PT { return true }
+    app.wins[wi].panel_grab = .Some(BtPanelGrab { moving: true, ..grab })
+    let next: BtConfig = bt_panel_to(app.cfg, bt_columns(app.wins[wi].model), grab.panel, x)
+    if next.sidebar_right != app.cfg.sidebar_right || next.files_left != app.cfg.files_left || next.files_outer != app.cfg.files_outer {
+        app.cfg = move next
+        bt_apply_config_all(mut app, mux, now_ns, false)
+    }
+    true
+}

@@ -135,6 +135,7 @@ test "cfg_clone deep-copies all fields independently" {
         files_roomy: true,
         files_mono: true,
         files_font_size: 14.0,
+        editor_font_size: 16.0,
         sidebar: false,
         sidebar_width: 250.0,
         sidebar_right: true,

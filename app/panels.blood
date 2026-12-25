@@ -79,3 +79,49 @@ priv fn bt_edge_to(cfg: BtConfig, c: BtColumns, panel: BtPanel, x: f32, gap: f32
 priv fn bt_letters_in(usual: u64, was: f32, now: f32) -> u64 {
     std.f32.max(6.0, usual.to_f32() + (now - was) / 6.6).to_u32().to_u64()
 }
+
+/// The part of a panel by which it is taken, in points from its top.
+priv const BT_GRIP_PT: f32 = 8.0
+
+/// A panel being taken, and where it was pressed.
+@derive(Copy)
+priv struct BtPanelGrab { panel: BtPanel, x: f32, y: f32, moving: bool = false }
+
+/// The panel whose top is at `x`, `y`. That of the files is also taken by its title.
+priv fn bt_grip_at(m: BtWinModel, x: f32, y: f32) -> Option<BtPanel> {
+    let c: BtColumns = bt_columns(m)
+    let down: f32 = y - bt_ws_bounds(m).y
+    if down < 0.0 { return .None }
+    if bt_over_sessions(c, x) && down < BT_GRIP_PT { return .Some(.Sessions) }
+    if bt_over_files(c, x) && down < (if x < c.files_x + c.files_w - 40.0 { BT_GRIP_PT + BT_SIDE_ROW_PT } else { BT_GRIP_PT }) { return .Some(.Files) }
+    .None
+}
+
+/// The sides with `panel` taken to `x`: past the middle of the terminals it changes side, and past
+/// the middle of the other panel their order.
+priv fn bt_panel_to(cfg: BtConfig, c: BtColumns, panel: BtPanel, x: f32) -> BtConfig {
+    let out: BtConfig = cfg_clone(cfg)
+    let right: bool = x >= c.work_x + c.work_w / 2.0
+    if panel == BtPanel.Files { out.files_left = !right } else { out.sidebar_right = right }
+    if c.files_w > 0.0 && c.sessions_w > 0.0 && out.files_left != out.sidebar_right {
+        let other: f32 = if panel == BtPanel.Files { c.sessions_x + c.sessions_w / 2.0 } else { c.files_x + c.files_w / 2.0 }
+        // The other one may be still at the other side.
+        let there: bool = if panel == BtPanel.Files { cfg.sidebar_right == right } else { cfg.files_left != right }
+        if there {
+            let outer: bool = if right { x > other } else { x < other }
+            out.files_outer = outer == (panel == BtPanel.Files)
+        }
+    }
+    out
+}
+
+/// The small bar at the top of a panel `w` wide, over it.
+priv fn bt_draw_grip(pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) {
+    let top: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 0.0 } })
+    v.col("grip_at", ui.Box { style: top, w: .Fixed { pt: w }, h: .Fixed { pt: BT_GRIP_PT }, align: .Center, justify: .Start }) { mut v =>
+        v.decorative()
+        let bar: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.14)), radius: 2.0 })
+        v.rect("grip", ui.Box { style: bar, w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 3.0 } })
+        v.decorative()
+    }
+}

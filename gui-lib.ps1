@@ -58,6 +58,16 @@ function Click([int]$x, [int]$y, [string]$button = 'left', [switch]$Shift) {
     if ($Shift) { Start-Sleep -Milliseconds 60; [Win]::keybd_event(0x10, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 500
 }
+# Turns the wheel over a place, a step upwards or downwards.
+function Wheel([int]$x, [int]$y, [int]$steps, [switch]$Ctrl) {
+    Focus
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+    [void][Win]::SetCursorPos($r.L + $x, $r.T + $y); Start-Sleep -Milliseconds 200
+    if ($Ctrl) { [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero) }
+    for ($i = 0; $i -lt [math]::Abs($steps); $i++) { [Win]::mouse_event(0x800, 0, 0, [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]([math]::Sign($steps) * 120)), 0), [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }
+    if ($Ctrl) { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
+    Start-Sleep -Milliseconds 400
+}
 # Goes from a place to another with the left button down.
 function Drag([int]$x, [int]$y, [int]$toX, [int]$toY) {
     Focus

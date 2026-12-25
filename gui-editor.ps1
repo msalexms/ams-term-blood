@@ -61,6 +61,13 @@ try {
     Tab-Do 3 'menu-file'
     Check 'and shows a file twice' { (Editors) -eq $before + 1 }
     if ($Shots) { Shot 'twice' }
+    # The letters of a file are not those of the terminals.
+    function Blood-Config { Read-Config 'config.toml' }
+    Wheel ([int](830 * $s)) ([int](300 * $s)) 2 -Ctrl
+    Check 'Ctrl and the wheel over a file change only its letters' { (Blood-Config) -match 'editor_font_size = 15' -and (Blood-Config) -match '(?m)^font_size = 13' }
+    if ($Shots) { Shot 'letters' }
+    Keys '^0'
+    Check 'and Ctrl+0 brings them back' { (Blood-Config) -match 'editor_font_size = 13' }
 
     Palette 'Wrap Long Lines'
     if ($Shots) { Shot 'editor-page' }

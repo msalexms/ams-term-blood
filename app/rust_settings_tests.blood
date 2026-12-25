@@ -30,6 +30,7 @@ island_gap = 30
 backdrop_style = "custom"
 explorer_density = "comfortable"
 explorer_font_size = 30
+editor_font_size = 17
 explorer_mono_names = true
 [custom_backdrop]
 base = [1, 2, 255]
@@ -44,7 +45,7 @@ size = 0.45
     assert !cfg.restore_tabs && !cfg.auto_reconnect && !cfg.check_updates && !cfg.notify_long_commands && !cfg.server_load
     assert cfg.unfocused_split_opacity == 1.0 && cfg.dock == .Floating && cfg.icons == .Soft
     assert cfg.backdrop == "#0102ff #ff5014@25,70,45 motion=50"
-    assert cfg.files_roomy && cfg.files_mono && cfg.files_font_size == 16.0 && cfg.island_gap == 24.0
+    assert cfg.files_roomy && cfg.files_mono && cfg.files_font_size == 16.0 && cfg.editor_font_size == 17.0 && cfg.island_gap == 24.0
     assert rst_taken("backdrop_style = \"solid\"").backdrop == "none"
     assert rst_taken("backdrop_style = \"ember\"").backdrop == "ember"
 }

@@ -69,6 +69,10 @@ try {
         if ($Shots) { Shot 'dock-swell' }
         Drag ($middle - 119 * $k) $low ($middle - 160 * $k) ($low - 250 * $k)
         if ($Shots) { Shot 'dock-dragged' }
+        $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
+        Wheel ([int](($r.R - $r.L) - 88 * $k)) ([int](($r.B - $r.T) - 24 * $k)) 1
+        Check 'the wheel over the size at the foot changes that of the terminals' { (Read-Config 'config.toml') -match '(?m)^font_size = 14' }
+        if ($Shots) { Shot 'letters-foot' }
         Check 'the floating bar is dragged and its place kept' { $t = Read-Config 'config.toml'; $t -match '(?m)^dock_y = 0\.[456]' -and $t -match '(?m)^dock_x = 0\.4' -and $t -notmatch '(?m)^sidebar = false' }
         Click ($middle - 160 * $k) ($low - 250 * $k)
         Check 'and its buttons work there' { (Read-Config 'config.toml') -match '(?m)^sidebar = false' }

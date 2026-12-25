@@ -44,3 +44,20 @@ test "the panels are apart from each other and from the window" {
     let d = bt_columns_of(cfg, 1000.0, 0.0, 0.0, 0.0, 12.0)
     assert d.work_x == 12.0 && d.work_w == 976.0
 }
+
+test "a panel is taken to the other side by its top" {
+    let cfg: BtConfig = cfg_default()
+    let c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
+    // The sidebar at the left, and the files at the right.
+    assert !bt_panel_to(cfg, c, .Sessions, 300.0).sidebar_right && bt_panel_to(cfg, c, .Sessions, 500.0).sidebar_right
+    assert !bt_panel_to(cfg, c, .Files, 600.0).files_left && bt_panel_to(cfg, c, .Files, 300.0).files_left
+    // At the same side, the one nearer the edge is the outer one.
+    cfg.sidebar_right = true
+    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
+    assert !bt_panel_to(cfg, c, .Sessions, 900.0).files_outer && bt_panel_to(cfg, c, .Sessions, 600.0).files_outer
+    assert bt_panel_to(cfg, c, .Files, 950.0).files_outer && !bt_panel_to(cfg, c, .Files, 600.0).files_outer
+    // And there it stays.
+    cfg.files_outer = true
+    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
+    assert bt_panel_to(cfg, c, .Files, 950.0).files_outer && bt_panel_to(cfg, c, .Sessions, 600.0).files_outer
+}

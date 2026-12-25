@@ -1737,6 +1737,8 @@ priv struct BtWin {
     last_chrome_dark: bool = true,
     /// The panel whose edge is being dragged.
     edge: Option<BtPanel> = .None,
+    /// The panel that is being taken to another place.
+    panel_grab: Option<BtPanelGrab> = .None,
     dragging: bool = false,
     drag_split: Option<SplitId> = .None,
     drag_dir: SplitDir = SplitDir.Horizontal,
@@ -1826,6 +1828,8 @@ priv struct BtApp {
     new_version: Option<BtNewVersion> = .None,
     /// When to look at the load of the servers next.
     load_ns: u64 = 0u64,
+    /// When the wheel last changed the size of the letters.
+    size_ns: u64 = 0u64,
     distros_said: std.bytes.Bytes = std.bytes.Bytes.new(),
     /// The terminals being recorded.
     recordings: Vec<BtRecording> = [],
@@ -2220,11 +2224,11 @@ priv fn bt_bind_window_fonts(mut win: BtWin, cfg: BtConfig, now_ns: u64) -> bool
 priv fn bt_measure_metrics(
     sh: ui.Window,
     cfg: BtConfig,
+    font_size: f32,
     reg_face: u8,
     is_headless: bool,
 ) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
-    let font_size: f32 = ch_clamp_f32(cfg.font_size, 6.0, 72.0)
     let lh_mult: f32 = ch_clamp_f32(cfg.line_height, 0.8, 2.5)
     let cw_mult: f32 = ch_clamp_f32(cfg.cell_width, 0.7, 1.8)
     let pad_x: f32 = defaults.pad_x + ch_clamp_f32(cfg.padding_x, 0.0, 64.0)
@@ -2705,8 +2709,7 @@ priv fn bt_apply_pane_config(
     bold_face: u8,
     italic_face: u8,
     bold_italic_face: u8,
-    metrics: ui.terminal.CellMetrics,
-    apply_metrics: bool,
+    metrics: Option<ui.terminal.CellMetrics>,
     quick: bool,
 ) {
     pane.state.set_custom_theme(move bt_clone_theme(theme), theme_kind)
@@ -2718,10 +2721,7 @@ priv fn bt_apply_pane_config(
     pane.state.bold_face = bold_face
     pane.state.italic_face = italic_face
     pane.state.bold_italic_face = bold_italic_face
-    if apply_metrics {
-        let font_size: f32 = ch_clamp_f32(cfg.font_size, 6.0, 72.0)
-        pane.state.set_metrics(metrics, font_size)
-    }
+    if metrics is .Some(one) { pane.state.set_metrics(one, bt_type_size(cfg, bt_runs_editor(pane))) }
     pane.state.dirty = true
 }
 
@@ -2737,13 +2737,10 @@ priv fn bt_apply_config_to_win(
 ) -> bool needs { ui.WindowHost } {
     let font_changed: bool = bt_bind_window_fonts(mut win, cfg, now_ns)
     let do_measure: bool = force_remeasure || font_changed
-    let metrics: ui.terminal.CellMetrics = if do_measure {
-        bt_measure_metrics(win.sh, cfg, win.reg_face, is_headless)
-    } else if win.model.panes.len() > 0u64 {
-        win.model.panes[0u64].state.metrics
-    } else {
-        bt_measure_metrics(win.sh, cfg, win.reg_face, is_headless)
-    }
+    // Of the terminals, and of the editor.
+    let sizes: Option<(ui.terminal.CellMetrics, ui.terminal.CellMetrics)> = if do_measure {
+        .Some((bt_measure_metrics(win.sh, cfg, bt_type_size(cfg, false), win.reg_face, is_headless), bt_measure_metrics(win.sh, cfg, bt_type_size(cfg, true), win.reg_face, is_headless)))
+    } else { .None }
     win.model.cfg = cfg_clone(cfg)
     win.model.theme = bt_clone_theme(theme)
     win.model.is_dark = is_dark
@@ -2759,6 +2756,7 @@ priv fn bt_apply_config_to_win(
     let bold_italic_face: u8 = win.bold_italic_face
     let i: u64 = 0u64
     while i < win.model.panes.len() {
+        let metrics: Option<ui.terminal.CellMetrics> = if sizes is .Some(both) { .Some(if bt_runs_editor(win.model.panes[i]) { both.1 } else { both.0 }) } else { .None }
         bt_apply_pane_config(
             mut win.model.panes[i],
             cfg,
@@ -2769,7 +2767,6 @@ priv fn bt_apply_config_to_win(
             italic_face,
             bold_italic_face,
             metrics,
-            do_measure,
             win.model.is_quick,
         )
         i += 1u64
@@ -3026,8 +3023,8 @@ priv fn bt_spawn_pane(
     let bold_face: u8 = app.wins[wi].bold_face
     let italic_face: u8 = app.wins[wi].italic_face
     let bold_italic_face: u8 = app.wins[wi].bold_italic_face
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, reg_face, app.is_headless)
-    let font_size: f32 = ch_clamp_f32(app.cfg.font_size, 6.0, 72.0)
+    let font_size: f32 = bt_type_size(app.cfg, bt_starts_editor(app.shells.view_of(), shell))
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, font_size, reg_face, app.is_headless)
     state.set_metrics(metrics, font_size)
     state.set_custom_theme(move theme, theme_kind)
     state.bg_alpha = bt_pane_bg_alpha(app.cfg, app.wins[wi].model.is_quick)
@@ -3257,7 +3254,7 @@ priv fn bt_open_window(
     }
     bt_sync_config_meta_win(mut win, app.cfg_store)
     let _ = bt_bind_window_fonts(mut win, app.cfg, now_ns)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(win.sh, app.cfg, win.reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(win.sh, app.cfg, bt_type_size(app.cfg, false), win.reg_face, app.is_headless)
     if !app.is_headless && !is_quick {
         let want_w_u32: u32 = dm_ceil_u32(cols.to_f32() * metrics.cell_w + metrics.pad_x * 2.0 + side_w)
         let want_h_u32: u32 = dm_ceil_u32(rows.to_f32() * metrics.cell_h + metrics.pad_y * 2.0 + init_bar_h)
@@ -3939,22 +3936,6 @@ priv fn bt_step_scrollback(cur: u64, dir: i32) -> u64 {
     }
 }
 
-priv fn bt_set_font_size(
-    mut app: BtApp,
-    win_id: u64,
-    next_size: f32,
-    mux: view BtMux,
-    now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
-    let clamped: f32 = bt_round_2(ch_clamp_f32(next_size, 6.0, 72.0))
-    if clamped == app.cfg.font_size {
-        return
-    }
-    app.cfg.font_size = clamped
-    bt_persist_field(mut app, win_id, "font_size", bt_fmt_f32_toml(clamped), false, now_ns)
-    bt_apply_config_all(mut app, mux, now_ns, true)
-}
-
 priv fn bt_apply_imported_config(
     mut app: BtApp,
     win_id: u64,
@@ -4000,6 +3981,7 @@ priv fn bt_reload_config(
     let reloaded: Option<BtConfig> = cio_poll_reload(mut app.cfg_store)
     if move reloaded is .Some(next_cfg) {
         let remeasure: bool = next_cfg.font_size != app.cfg.font_size
+            || next_cfg.editor_font_size != app.cfg.editor_font_size
             || next_cfg.line_height != app.cfg.line_height
             || next_cfg.cell_width != app.cfg.cell_width
             || next_cfg.padding_x != app.cfg.padding_x
@@ -4176,7 +4158,7 @@ priv fn bt_open_tab_in(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return false }
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, bt_type_size(app.cfg, bt_starts_editor(app.shells.view_of(), shell)), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, shell, mux, now_ns) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
@@ -4235,7 +4217,7 @@ priv fn bt_split_with(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_split(mut app.wins[wi].model.ws, dir) else { return false }
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, bt_type_size(app.cfg, bt_starts_editor(app.shells.view_of(), shell)), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, shell, mux, now_ns) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
@@ -4619,9 +4601,9 @@ priv fn bt_exec_action(
                 }
             }
         }
-        .FontIncrease => bt_set_font_size(mut app, win_id, app.cfg.font_size + 1.0, mux, now_ns),
-        .FontDecrease => bt_set_font_size(mut app, win_id, app.cfg.font_size - 1.0, mux, now_ns),
-        .FontReset => bt_set_font_size(mut app, win_id, dm_FONT_SIZE_PT, mux, now_ns),
+        .FontIncrease => bt_step_type(mut app, win_id, .Some(1.0), mux, now_ns),
+        .FontDecrease => bt_step_type(mut app, win_id, .Some(-1.0), mux, now_ns),
+        .FontReset => bt_step_type(mut app, win_id, .None, mux, now_ns),
         .ReloadConfig => bt_reload_config(mut app, win_id, mux, now_ns, true),
         .JumpPrevPrompt => bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.JumpPrompt(-1i64), mux, now_ns),
         .JumpNextPrompt => bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.JumpPrompt(1i64), mux, now_ns),
@@ -4949,8 +4931,9 @@ priv fn bt_handle_msg(
             }
         }
         .StepFontSize(dir) => {
-            bt_set_font_size(mut app, win_id, app.cfg.font_size + dir.to_f32(), mux, now_ns)
+            bt_set_type_size(mut app, win_id, false, app.cfg.font_size + dir.to_f32(), mux, now_ns)
         }
+        .StepEditorFont(dir) => bt_set_type_size(mut app, win_id, true, app.cfg.editor_font_size + dir.to_f32(), mux, now_ns)
         .StepLineHeight(dir) => {
             let next: f32 = bt_round_2(ch_clamp_f32(app.cfg.line_height + dir.to_f32() * 0.05, 0.8, 2.5))
             if next != app.cfg.line_height {
@@ -5807,10 +5790,10 @@ priv fn bt_handle_host_event(
                 next_scale
             }
             if next_scale != cur_scale {
-                let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
-                let font_size: f32 = ch_clamp_f32(app.cfg.font_size, 6.0, 72.0)
                 let pi: u64 = 0u64
                 while pi < app.wins[wi].model.panes.len() {
+                    let font_size: f32 = bt_type_size(app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi]))
+                    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, font_size, app.wins[wi].reg_face, app.is_headless)
                     app.wins[wi].model.panes[pi].state.set_metrics(metrics, font_size)
                     pi += 1u64
                 }
@@ -5844,6 +5827,7 @@ priv fn bt_handle_host_event(
         return true
     }
     if bt_menu_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
+    if bt_panel_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if app.wins[wi].edge is .Some(panel) {
         if ev.kind == ui.engine.EV_MOVE {
             bt_drag_edge(mut app, win_id, panel, ev.a.to_f32() / 16.0, mux, now_ns)
@@ -5896,6 +5880,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
+    if bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_picture_event(mut app.wins[wi], ev) { return true }
     if bt_side_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     if bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
@@ -5965,6 +5950,10 @@ priv fn bt_handle_host_event(
         bt_files_pressed(mut app.wins[wi], ui.terminal.mods_from_host_for(ev.mods, app.platform), px, py)
         if py >= bar_h && !bt_over_foot(app.wins[wi].model, py) && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px, bt_gap(app.wins[wi].model)) is .Some(panel) {
             app.wins[wi].edge = .Some(panel)
+            return true
+        }
+        if py >= bar_h && bt_grip_at(app.wins[wi].model, px, py) is .Some(panel) {
+            app.wins[wi].panel_grab = .Some(BtPanelGrab { panel, x: px, y: py })
             return true
         }
         if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || bt_over_foot(app.wins[wi].model, py) {
@@ -6674,7 +6663,7 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pane_id)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, bt_type_size(app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi])), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     let .Some(entry) = app.wins[wi].model.panes.try_remove(pi) else { return }
     let BtPaneEntry { state, mux_id, launch, cwd, tries, .. } = move entry

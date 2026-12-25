@@ -12,6 +12,8 @@ priv struct BtServerLoad {
     load: u64
     memory: u64
     disk: u64
+    /// Seconds since it was turned on, or 0.
+    up: u64 = 0u64
 }
 
 /// `12.34` in hundredths.
@@ -38,6 +40,7 @@ priv fn bt_load_read(text: str) -> Option<BtServerLoad> {
     let total: u64 = 0u64
     let free: Option<u64> = .None
     let disk: u64 = 0u64
+    let up: u64 = 0u64
     for line in text.split("\n") {
         let gap: u64 = try { line.find(" ")? } catch { _ => continue }
         let value: str = line[gap + 1u64..line.len()].trim().clone()
@@ -48,16 +51,25 @@ priv fn bt_load_read(text: str) -> Option<BtServerLoad> {
             // Old kernels don't say what is available.
             "MemFree:" => if free is .None { free = bt_hundredths(value) },
             "D" => disk = (bt_hundredths(value.replace("%", "")) ?? 0u64) / 100u64,
+            "U" => up = (bt_hundredths(value) ?? 0u64) / 100u64,
             _ => {},
         }
     }
     let .Some(busy) = load else { return .None }
     if total == 0u64 { return .None }
     let left: u64 = std.num.min((free ?? 0u64) / 100u64, total)
-    .Some(BtServerLoad { load: busy, memory: (total - left) * 100u64 / total, disk: std.num.min(disk, 100u64) })
+    .Some(BtServerLoad { load: busy, memory: (total - left) * 100u64 / total, disk: std.num.min(disk, 100u64), up })
 }
 
-priv fn bt_load_text(l: BtServerLoad) -> str { "Load ${l.load / 100u64}.${bt_pad2(l.load % 100u64)} · RAM ${l.memory}% · Disk ${l.disk}%" }
+priv fn bt_load_text(l: BtServerLoad) -> str { "Load ${l.load / 100u64}.${bt_pad2(l.load % 100u64)} · RAM ${l.memory}% · Disk ${l.disk}%${if l.up > 0u64 { " · up ${bt_up_text(l.up)}" } else { "" }}" }
+
+/// `93784` as `1d 2h`.
+priv fn bt_up_text(secs: u64) -> str {
+    let days: u64 = secs / 86400u64
+    let hours: u64 = secs % 86400u64 / 3600u64
+    let mins: u64 = secs % 3600u64 / 60u64
+    if days > 0u64 { "${days}d ${hours}h" } else if hours > 0u64 { "${hours}h ${mins}m" } else if mins > 0u64 { "${mins}m" } else { "${secs}s" }
+}
 
 /// Where the client of the session `id` leaves it.
 priv fn bt_load_file(id: str) -> str needs { std.sys.Env } {

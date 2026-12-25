@@ -1,0 +1,69 @@
+/// The size of the letters: that of the terminals, and that of the files in the editor. The keys
+/// and the wheel change the one of what they are used on.
+namespace amsterm
+
+/// Between two steps of the wheel: a touchpad sends many.
+priv const BT_SIZE_STEP_NS: u64 = 40_000_000u64
+
+priv fn bt_type_size(cfg: BtConfig, editor: bool) -> f32 {
+    if editor { ch_clamp_f32(cfg.editor_font_size, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX) } else { ch_clamp_f32(cfg.font_size, 6.0, 72.0) }
+}
+
+/// Whether what a pane runs is the editor.
+priv fn bt_runs_editor(p: BtPaneEntry) -> bool { p.launch is .Some(shell) && shell.id == "edit" }
+
+/// The same of a shell that is going to start.
+priv fn bt_starts_editor(shells: [winshells.Shell], shell: Option<u64>) -> bool {
+    shell is .Some(i) && i < shells.len() && shells[i].id == "edit"
+}
+
+/// Whether `pane` has a file in the editor.
+priv fn bt_pane_edits(m: BtWinModel, pane: Option<PaneId>) -> bool {
+    let .Some(id) = pane else { return false }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), id) else { return false }
+    bt_runs_editor(m.panes[pi])
+}
+
+/// Whether `x`, `y` is over the text size at the foot of the window, which is before the last button.
+priv fn bt_over_size(m: BtWinModel, x: f32, y: f32) -> bool {
+    bt_over_foot(m, y) && x >= m.win_w - 105.0 && x < m.win_w - 57.0
+}
+
+/// The letters of the terminals or of the editor are `next` points. Every window has them.
+priv fn bt_set_type_size(mut app: BtApp, win_id: u64, editor: bool, next: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
+    let was: f32 = bt_type_size(app.cfg, editor)
+    let now: f32 = bt_round_2(if editor { ch_clamp_f32(next, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX) } else { ch_clamp_f32(next, 6.0, 72.0) })
+    if now == was { return }
+    if editor { app.cfg.editor_font_size = now } else { app.cfg.font_size = now }
+    bt_persist_field(mut app, win_id, if editor { "editor_font_size" } else { "font_size" }, bt_fmt_f32_toml(now), false, now_ns)
+    bt_apply_config_all(mut app, mux, now_ns, true)
+    bt_set_toast(mut app, win_id, "${if editor { "Editor font size" } else { "Font size" }} ${ch_fmt_pt(now)}", now_ns)
+}
+
+/// The keys: a step of what has the focus, or the size that it has at first.
+priv fn bt_step_type(mut app: BtApp, win_id: u64, by: Option<f32>, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let editor: bool = bt_pane_edits(app.wins[wi].model, ly_active_pane(app.wins[wi].model.ws))
+    let next: f32 = if by is .Some(step) { bt_type_size(app.cfg, editor) + step } else { bt_type_size(cfg_default(), editor) }
+    bt_set_type_size(mut app, win_id, editor, next, mux, now_ns)
+}
+
+/// The wheel over the size at the foot, or with Ctrl over a terminal or a file.
+priv fn bt_size_wheel(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
+    if ev.kind != ui.engine.EV_SCROLL || !app.wins[wi].has_ptr { return false }
+    let x: f32 = app.wins[wi].pointer_x
+    let y: f32 = app.wins[wi].pointer_y
+    let editor: bool = false
+    if !bt_over_size(app.wins[wi].model, x, y) {
+        let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+        if !mods.ctrl && !mods.super_key { return false }
+        let res: LyLayoutResult = bt_cards(app.wins[wi].model)
+        let .Some(at) = bt_hit_pane(res.panes.view_of(), x, y) else { return false }
+        editor = bt_pane_edits(app.wins[wi].model, .Some(at.pane))
+    }
+    if ev.b != 0i32 && now_ns.saturating_sub(app.size_ns) >= BT_SIZE_STEP_NS {
+        app.size_ns = now_ns
+        bt_set_type_size(mut app, win_id, editor, bt_type_size(app.cfg, editor) + if ev.b < 0i32 { -1.0 } else { 1.0 }, mux, now_ns)
+    }
+    true
+}

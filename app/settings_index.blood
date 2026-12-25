@@ -20,7 +20,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 47] = [
+priv const BT_SETTINGS: [BtSetting; 48] = [
     BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
     BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
     BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
@@ -29,6 +29,7 @@ priv const BT_SETTINGS: [BtSetting; 47] = [
     BtSetting { title: "Liquid Glass", words: "blur translucent vibrancy", tab: .Appearance },
     BtSetting { title: "Unfocused Split Opacity", words: "dim panels panes focus", tab: .Appearance },
     BtSetting { title: "Roomy File List", words: "explorer sftp density rows compact comfortable", tab: .Appearance },
+    BtSetting { title: "Editor Font Size", words: "letter text zoom", tab: .Editor },
     BtSetting { title: "File List Font Size", words: "explorer sftp letter", tab: .Appearance },
     BtSetting { title: "Monospace File Names", words: "explorer sftp letter", tab: .Appearance },
     BtSetting { title: "Sidebar on the Right", words: "panels sessions side left columns order", tab: .Appearance },

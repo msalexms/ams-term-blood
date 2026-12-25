@@ -115,6 +115,13 @@ try {
     Drag ([int]((8 + 274) * $s)) ([int](300 * $s)) ([int]((8 + 334) * $s)) ([int](300 * $s))
     Check 'the edge of the sidebar is dragged' { (State-Config) -match 'sidebar_width = 270' }
     if ($Shots) { Shot 'panels-wide' }
+    # By its top it goes to the other side, and comes back.
+    $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $far = $r.R - $r.L
+    Drag ([int](180 * $s)) ([int](74 * $s)) ($far - [int](80 * $s)) ([int](90 * $s))
+    Check 'the sidebar is taken to the other side' { (State-Config) -match 'sidebar_right = true' }
+    if ($Shots) { Shot 'panels-taken' }
+    Drag ($far - [int](180 * $s)) ([int](74 * $s)) ([int](120 * $s)) ([int](90 * $s))
+    Check 'and brought back' { (State-Config) -match 'sidebar_right = false' }
     Palette 'Sidebar on the Right'
     if ($Shots) { Shot 'panels-settings' }
     Keys '{ESC}'

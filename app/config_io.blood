@@ -202,6 +202,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         files_roomy: cfg.files_roomy,
         files_mono: cfg.files_mono,
         files_font_size: cfg.files_font_size,
+        editor_font_size: cfg.editor_font_size,
         sidebar: cfg.sidebar,
         sidebar_width: cfg.sidebar_width,
         sidebar_right: cfg.sidebar_right,

@@ -71,6 +71,8 @@ priv fn bt_editor_changed(text: str, ext: str, change: BtEditorChange) -> Option
 priv fn bt_settings_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     ch_section_label(mut v, "sec_all", pal, "ALL FILES")
     v.col("grp_all", ch_group_box(mut v, pal)) { mut v =>
+        ch_settings_stepper(mut v, "size", pal, "Editor Font Size", "Also with Ctrl and the wheel over a file", ch_fmt_pt(m.cfg.editor_font_size), BtMsg.StepEditorFont(-1i32), BtMsg.StepEditorFont(1i32))
+        ch_hairline_h(mut v, "a0", pal, 0.06)
         ch_settings_toggle(mut v, "numbers", pal, "Line Numbers", "", m.editor.numbers, BtMsg.EditorSet(.Numbers))
         ch_hairline_h(mut v, "a1", pal, 0.06)
         ch_settings_toggle(mut v, "highlight", pal, "Highlight the Current Line", "", m.editor.highlight, BtMsg.EditorSet(.Highlight))

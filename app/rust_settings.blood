@@ -47,6 +47,7 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
     cfg.files_roomy = theirs.explorer_comfortable
     cfg.files_mono = theirs.explorer_mono_names
     cfg.files_font_size = ch_clamp_f32(theirs.explorer_font_size, BT_FILES_FONT_MIN, BT_FILES_FONT_MAX)
+    cfg.editor_font_size = ch_clamp_f32(theirs.editor_font_size, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX)
     bt_take_rust_keys(mut cfg.keys, theirs.keybindings.view_of(), platform)
 }
 

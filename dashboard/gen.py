@@ -55,7 +55,7 @@ NOTES = {
     "ams-app/sidebar": "Barra con herramientas, shells y sesiones SSH. Con carpetas.",
     "ams-app/sftp_view": "Panel a la derecha de los terminales. Conectar y transferir no bloquean la ventana.",
     "ams-app/theme": "Los 21 temas de la versión Rust; importa el elegido allí.",
-    "ams-app/editor": "Editor de terminal (blood-editor + blood-edit) en una pestaña. Con resaltado de sintaxis. Edita archivos del servidor y los sube al guardar. Se abre junto al terminal o en una pestaña.",
+    "ams-app/editor": "Editor de terminal (blood-editor + blood-edit) en una pestaña. Con resaltado de sintaxis. Edita archivos del servidor y los sube al guardar. Se abre junto al terminal o en una pestaña. Muestra imágenes. Falta el tamaño de letra propio.",
     "ams-core/update": "Librería blood-update: la app avisa de versiones nuevas y abre la descarga, como la de Rust.",
     "ams-core/backup": "Librería blood-backup: copia diaria al arrancar y restaurar desde la paleta.",
     "ams-pty/lib": "ConPTY vía pkg/pty; librería blood-winshells y selector en la paleta.",
@@ -239,10 +239,19 @@ CHECKLISTS = [
         ("Los seis juegos de iconos de píxeles", True),
         ("Botón derecho: pegar, copiar y menús; el central cierra pestañas", True),
         ("Paneles a izquierda o derecha, con el ancho a mano", True),
+        ("Terminales en tarjetas con cabecera, barra superior y colores del tema", True),
+        ("Panel de archivos y barra lateral como en Rust", True),
+        ("Cursor suave y barra flotante de botones", True),
+        ("Imágenes, menú de la pestaña de un archivo y archivos grandes del servidor", True),
+        ("Tamaño de letra propio del editor", False),
+        ("Arrastrar paneles por su asa", False),
+        ("Rueda sobre el tamaño del texto y tiempo encendido del servidor", False),
+        ("Versión 0.4.0 publicada para Windows y Linux", False),
     ]),
 ]
 
 LOG = [
+    "La ventana se parece a la de Rust: terminales en tarjetas, barra superior, panel de archivos, barra lateral, cursor suave y barra flotante. Las imágenes se ven en la ventana, la pestaña de un archivo tiene su menú y los archivos grandes del servidor llegan en segundo plano. Publicadas la versión 0.3.0 y blood-edit 0.12.0. 213 tests de la app.",
     "Botón derecho para pegar, copiar y abrir menús, y central para cerrar pestañas, con la nueva librería blood-clicks. Los seis juegos de iconos de píxeles de Rust, e iconos en pestañas, barra lateral, inicio y archivos. Los paneles cambian de lado y de ancho. blood-settings 0.3.0. 191 tests de la app.",
     "Publicadas las versiones 0.1.0 y 0.2.0 para Windows y Linux en ams-term-blood-releases, un repositorio público sin código. La app avisa cuando hay una nueva. Dos logs se mueven juntos por hora con F6 (blood-edit 0.10.1) y las reglas del editor se cambian en Ajustes. 182 tests de la app.",
     "La app funciona en Linux: 175 tests y la ventana manejada con el teclado en cada cambio, con terminal, editor, servidor SSH real y panel de archivos. Hay instalador. Publicada blood-termstream 0.4.0: en Windows la salida ya no se pega al prompt.",
