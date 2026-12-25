@@ -105,6 +105,8 @@ function Close-App($a) {
 $rows = @(); $apps = [ordered]@{ Rust = $Rust; Blood = $Blood }
 function Row($app, $what, $value) { $script:rows += [pscustomobject]@{ app = $app; what = $what; value = [math]::Round($value, 1) } }
 
+# What was open would be seen through a window without paint.
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 # The first start of each one, that makes its files, doesn't count.
 foreach ($k in $apps.Keys) { $a = Open-App $apps[$k]; Start-Sleep 6; Shot "first-$k"; Row $k 'first window ms' $a.window; Close-App $a }
 for ($i = 0; $i -lt $Starts; $i++) {
