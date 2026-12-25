@@ -121,10 +121,10 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
 /// What the right button does in the file panel, where the left one would do `msg`: the menu of an
 /// entry, of all the marked ones when it is one of them, or of the folder.
 priv fn bt_files_right(b: BtBrowser, msg: BtMsg) -> Option<BtFileAct> {
-    if !(b.view is .Listing) { return .None }
+    if !(b.view is .Listing | .Confirm | .Move) { return .None }
     match msg {
         .Files(act) => match act {
-            .Open(i) | .Menu(i) | .Mark(i) => {
+            .Open(i) | .EditAt(i) | .Mark(i) | .Fetch(i) | .Kill(i) => {
                 if i >= b.entries.len() { return .None }
                 .Some(if b.marked.contains(b.entries[i].path) { BtFileAct.MenuMarked } else { BtFileAct.Menu(i) })
             }
@@ -180,7 +180,7 @@ priv fn bt_click_program(mut app: BtApp, win_id: u64, wi: u64, pi: u64, right: b
 
 /// While a menu is open everything goes to it. Whether it was.
 priv fn bt_menu_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let rows: u64 = match app.wins[wi].model.menu { .Some(menu) => menu.rows.len(), .None => return false }
+    if app.wins[wi].model.menu is .None { return false }
     let at: Option<u64> = app.wins[wi].model.menu_at
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
         let x: f32 = ev.a.to_f32() / 16.0
@@ -197,7 +197,8 @@ priv fn bt_menu_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
             bt_menu_hide(mut app.wins[wi].model)
         } else if ev.a == ui.engine.HOST_KEY_UP || ev.a == ui.engine.HOST_KEY_DOWN {
-            app.wins[wi].model.menu_at = bt_menu_step(rows, at, ev.a == ui.engine.HOST_KEY_DOWN)
+            let down: bool = ev.a == ui.engine.HOST_KEY_DOWN
+            app.wins[wi].model.menu_at = match app.wins[wi].model.menu { .Some(menu) => bt_menu_next(menu.rows.view_of(), at, down), .None => .None }
             app.wins[wi].model.dirty = true
         } else if ev.a == ui.engine.HOST_KEY_ENTER && (ev.mods & ui.engine.MOD_REPEAT) == 0u32 {
             if at is .Some(n) { bt_handle_msg(mut app, win_id, BtMsg.MenuPick(n), mux, now_ns) }
@@ -215,7 +216,7 @@ priv fn bt_menu_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
 priv fn bt_menu_pick(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let (msg, x, y) = match app.wins[wi].model.menu {
-        .Some(menu) => if n < menu.rows.len() { (menu.rows[n].msg, menu.x, menu.y) } else { return },
+        .Some(menu) => if n < menu.rows.len() && !menu.rows[n].quiet { (menu.rows[n].msg, menu.x, menu.y) } else { return },
         .None => return,
     }
     bt_menu_hide(mut app.wins[wi].model)

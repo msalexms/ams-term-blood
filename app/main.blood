@@ -1750,6 +1750,8 @@ priv struct BtWin {
     /// The tab with the button down over it, where it was pressed, and whether it is being dragged.
     tab_from: Option<(u64, f32)> = .None,
     tab_moving: bool = false,
+    /// The same with a row of the file panel.
+    file_from: Option<BtFileGrab> = .None,
     /// The tab that was last pressed and when: twice in a row gives it a name.
     tab_last: Option<(u64, u64)> = .None,
     has_ptr: bool = false,
@@ -5867,6 +5869,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
+    if bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
         if bt_copy_and_unselect(mut app, win_id, wi, ev, mux, now_ns) { return true }
@@ -5930,6 +5933,7 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
+        bt_files_pressed(mut app.wins[wi], ui.terminal.mods_from_host_for(ev.mods, app.platform), px, py)
         if py >= bar_h && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px, bt_gap(app.wins[wi].model)) is .Some(panel) {
             app.wins[wi].edge = .Some(panel)
             return true
@@ -6006,7 +6010,7 @@ priv fn bt_handle_host_event(
             }
             return true
         }
-        if bt_tab_dragged(mut app.wins[wi], px) { return true }
+        if bt_tab_dragged(mut app.wins[wi], px) || bt_files_dragged(mut app.wins[wi], px, py) { return true }
         if app.wins[wi].pane_drag_active {
             if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                 let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pid)
@@ -6060,6 +6064,7 @@ priv fn bt_handle_host_event(
             }
             return true
         }
+        if bt_files_dropped(mut app, win_id, wi, ev, mux, now_ns) { return true }
         if bt_tab_released(mut app.wins[wi], ev) {
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             return true
@@ -6955,11 +6960,12 @@ priv fn bt_run_headless_demo(
                 app.wins[wi].model.panel_head = BtFilesHead { path: "/home/demo", back: true, starred: true }
                 app.wins[wi].model.panel_rows = [
                     BtFileRow { text: "..", act: .Up, look: .Folder },
-                    BtFileRow { text: "docs/", act: .Open(0u64), look: .Folder, more: .Some(0u64) },
-                    BtFileRow { text: "site/", act: .Open(1u64), look: .Folder, more: .Some(1u64) },
-                    BtFileRow { text: "backup.tar.gz", detail: "1.4 MB", act: .Menu(2u64), more: .Some(2u64) },
-                    BtFileRow { text: "notes.txt", detail: "812 B", act: .Menu(3u64), more: .Some(3u64) },
+                    BtFileRow { text: "docs", act: .Open(0u64), look: .Folder, entry: .Some(0u64) },
+                    BtFileRow { text: "site", act: .Open(1u64), look: .Folder, entry: .Some(1u64) },
+                    BtFileRow { text: "backup.tar.gz", detail: "1.4 MB", act: .EditAt(2u64), entry: .Some(2u64) },
+                    BtFileRow { text: "notes.txt", detail: "812 B", act: .EditAt(3u64), entry: .Some(3u64) },
                 ]
+                app.wins[wi].model.panel_status = "2 folders \u{00B7} 2 files"
                 app.wins[wi].model.dirty = true
             }
         }
@@ -7665,6 +7671,9 @@ priv fn bt_close_files(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs } {
     }
     for i in 0u64..app.wins.len() {
         app.wins[i].model.panel_rows = []
+        app.wins[i].model.panel_bars = []
+        app.wins[i].model.panel_status = ""
+        app.wins[i].model.typing = .Nowhere
         app.wins[i].model.panel_scroll = 0u64
         app.wins[i].model.dirty = true
     }

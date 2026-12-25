@@ -1,0 +1,186 @@
+/// The keyboard and the mouse over the file panel: the field that filters, moving along the rows, and
+/// dragging a row onto a folder.
+namespace amsterm
+
+priv const BT_FILE_DRAG_PT: f32 = 6.0
+
+/// A row with the button down over it: its number, the entry, and where that was.
+@derive(Copy)
+priv struct BtFileGrab { row: u64, entry: u64, x: f32, y: f32, moving: bool = false }
+
+/// What the panel does with a key while it has the keyboard; `.None` leaves it for the rest.
+priv fn bt_files_key(b: BtBrowser, rows: [BtFileRow], at: Option<u64>, key: i32, letter: i32, plain: bool, ctrl: bool) -> Option<BtFileAct> {
+    let here: Option<u64> = match at { .Some(n) => if n < rows.len() { rows[n].entry } else { .None }, .None => .None }
+    let some: bool = !b.marked.is_empty()
+    if ctrl {
+        if letter == 118i32 && !b.clip.is_empty() { return .Some(.Paste) }
+        if letter != 99i32 && letter != 120i32 { return .None }
+        let cut: bool = letter == 120i32
+        if some { return .Some(.Marked(if cut { .Cut } else { .Copy })) }
+        return if here.is_some() { .Some(if cut { .Cut } else { .Copy }) } else { .None }
+    }
+    if !plain { return .None }
+    if key == ui.engine.HOST_KEY_ENTER {
+        if at is .Some(n) && here.is_some() { return .Some(rows[n].act) }
+        return .None
+    }
+    if key == ui.engine.HOST_KEY_BACKSPACE { return .Some(.Up) }
+    if key == ui.engine.HOST_KEY_F2 { return if here.is_some() { .Some(.Rename) } else { .None } }
+    if key == ui.engine.HOST_KEY_DELETE {
+        if some { return .Some(.Marked(.Delete)) }
+        if here is .Some(i) { return .Some(.Kill(i)) }
+        return .None
+    }
+    if key == ui.engine.HOST_KEY_ESCAPE {
+        if b.view != BtBrowserView.Listing { return .Some(.List) }
+        if b.marking { return .Some(.Unmark) }
+        return .Some(.Nothing)
+    }
+    .None
+}
+
+/// Whether the key or the text of `ev` was for the panel.
+priv fn bt_files_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, ime_text: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.wins[wi].model.typing == BtTyping.Nowhere { return false }
+    if app.browsers.is_empty() || bt_files_width(app.wins[wi].model) <= 0.0 {
+        app.wins[wi].model.typing = .Nowhere
+        return false
+    }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+    let plain: bool = !mods.ctrl && !mods.alt && !mods.super_key
+    if app.wins[wi].model.typing == BtTyping.FileList {
+        if ev.kind != ui.engine.EV_KEY { return bt_files_list_text(mut app, wi, ev) }
+        let at: Option<u64> = app.wins[wi].model.file_at
+        if plain && (ev.a == ui.engine.HOST_KEY_UP || ev.a == ui.engine.HOST_KEY_DOWN) {
+            let to: Option<u64> = bt_file_step(app.wins[wi].model.panel_rows.view_of(), at, ev.a == ui.engine.HOST_KEY_DOWN)
+            app.wins[wi].model.file_at = to
+            app.wins[wi].model.file_over = .None
+            if to is .Some(n) { bt_files_reveal(mut app.wins[wi].model, n) }
+            return true
+        }
+        let letter: i32 = if mods.ctrl && !mods.alt && !mods.super_key { km_normalize_host_key(ev.a, mods) ?? 0i32 } else { 0i32 }
+        let .Some(act) = bt_files_key(app.browsers[0u64], app.wins[wi].model.panel_rows.view_of(), at, ev.a, letter, plain, letter != 0i32) else {
+            // Anything else is for the terminal, which has the keyboard again.
+            if ev.a != 0i32 && (plain || letter != 0i32) { app.wins[wi].model.typing = .Nowhere; app.wins[wi].model.dirty = true }
+            return false
+        }
+        if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
+        if act == BtFileAct.Nothing {
+            app.wins[wi].model.typing = .Nowhere
+            app.wins[wi].model.dirty = true
+            return true
+        }
+        if act is .Rename | .Cut | .Copy { if at is .Some(n) { if app.wins[wi].model.panel_rows[n].entry is .Some(i) { let _ = bt_browser_do(mut app.browsers[0u64], .Take(i), "") } } }
+        bt_files_act(mut app, win_id, act, mux, now_ns)
+        let list: bool = act is .Up | .Open(_) | .Unmark | .List | .Kill(_) | .Marked(_) | .Copy | .Cut | .Mark(_)
+        if list { if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(now) { app.wins[now].model.typing = .FileList } }
+        return true
+    }
+    let text: str = app.browsers[0u64].filter.clone()
+    if ev.kind == ui.engine.EV_KEY {
+        if mods.ctrl && !mods.alt && (km_normalize_host_key(ev.a, mods) ?? 0i32) == 118i32 {
+            for piece in (app.wins[wi].sh.clipboard_read() ?? "").split("\n") { text.push(piece.trim()); break }
+        } else if !plain {
+            return false
+        } else if ev.a == ui.engine.HOST_KEY_BACKSPACE {
+            text = bt_pop_utf8_scalar(text)
+        } else if ev.a == ui.engine.HOST_KEY_ESCAPE {
+            text = ""
+            app.wins[wi].model.typing = .Nowhere
+        } else if ev.a == ui.engine.HOST_KEY_ENTER || ev.a == ui.engine.HOST_KEY_DOWN {
+            app.wins[wi].model.typing = .FileList
+            app.wins[wi].model.file_at = bt_file_step(app.wins[wi].model.panel_rows.view_of(), .None, true)
+        } else if ev.a == ui.engine.HOST_KEY_SPACE {
+            text.push(" ")
+        }
+    } else if ev.kind == ui.engine.EV_TEXT {
+        if mods.ctrl && !mods.alt || mods.super_key { return false }
+        if ev.b > 32i32 && ev.b != 127i32 && !(ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32) && !(ev.b >= 0xF700i32 && ev.b <= 0xF8FFi32) && ev.b <= 0x10FFFFi32 {
+            text.push(std.text.from_scalar(ev.b.to_u32()))
+        }
+    } else if ev.kind == ui.engine.EV_COMMIT {
+        text.push(ime_text)
+    } else {
+        return ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_PREEDIT
+    }
+    if text != app.browsers[0u64].filter {
+        app.browsers[0u64].filter = text
+        app.wins[wi].model.panel_scroll = 0u64
+    }
+    let at: Option<u64> = app.wins[wi].model.file_at
+    bt_fill_files(mut app, wi, "")
+    app.wins[wi].model.file_at = at
+    true
+}
+
+/// Text while the rows have the keyboard goes to the terminal, which has it from then on.
+priv fn bt_files_list_text(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent) -> bool {
+    if ev.kind == ui.engine.EV_KEY_UP { return true }
+    if ev.kind == ui.engine.EV_TEXT && ev.b < 32i32 { return true }
+    if ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT {
+        app.wins[wi].model.typing = .Nowhere
+        app.wins[wi].model.dirty = true
+    }
+    false
+}
+
+/// The left button went down at a point of the window: the panel remembers what was held and which
+/// row that is, and what had the keyboard loses it.
+priv fn bt_files_pressed(mut win: BtWin, mods: vt.KeyMods, x: f32, y: f32) {
+    if win.model.typing != BtTyping.Nowhere {
+        win.model.typing = .Nowhere
+        win.model.dirty = true
+    }
+    win.model.press_ctrl = mods.ctrl || mods.super_key
+    win.model.press_shift = mods.shift
+    win.file_from = .None
+    if bt_file_row_at(win.model, x, y) is .Some(row) {
+        if win.model.panel_rows[row].entry is .Some(entry) { win.file_from = .Some(BtFileGrab { row, entry, x, y }) }
+    }
+}
+
+/// The pointer moved. Whether a row is being dragged.
+priv fn bt_files_dragged(mut win: BtWin, x: f32, y: f32) -> bool {
+    let over: Option<u64> = bt_file_row_at(win.model, x, y)
+    if over != win.model.file_over {
+        win.model.file_over = over
+        win.model.dirty = true
+    }
+    let .Some(from) = win.file_from else { return false }
+    if !from.moving {
+        if std.f32.abs(x - from.x) < BT_FILE_DRAG_PT && std.f32.abs(y - from.y) < BT_FILE_DRAG_PT { return false }
+        win.file_from = .Some(BtFileGrab { moving: true, ..from })
+    }
+    let to: Option<u64> = match over {
+        .Some(n) => if n != from.row && win.model.panel_rows[n].entry.is_some() && win.model.panel_rows[n].look == .Folder { over } else { .None },
+        .None => .None,
+    }
+    if to != win.model.file_drop {
+        win.model.file_drop = to
+        win.model.dirty = true
+    }
+    true
+}
+
+/// The button went up. Whether a row was being dragged; then the panel asks whether to move it, or
+/// all the marked ones when it is one of them.
+priv fn bt_files_dropped(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let from: Option<BtFileGrab> = app.wins[wi].file_from
+    let to: Option<u64> = app.wins[wi].model.file_drop
+    app.wins[wi].file_from = .None
+    app.wins[wi].model.file_drop = .None
+    let .Some(one) = from else { return false }
+    if !one.moving { return false }
+    app.wins[wi].bar_press_active = false
+    app.wins[wi].model.dirty = true
+    // Away from the row, so that it doesn't count as a click.
+    let _ = bt_scene_input(mut app.wins[wi], ui.engine.HostEvent { a: -1600i32, b: -1600i32, ..ev }, -100.0, -100.0)
+    if to is .Some(row) && !app.browsers.is_empty() && row < app.wins[wi].model.panel_rows.len() && one.entry < app.browsers[0u64].entries.len() {
+        if app.wins[wi].model.panel_rows[row].entry is .Some(folder) {
+            let all: bool = app.browsers[0u64].marked.contains(app.browsers[0u64].entries[one.entry].path)
+            let _ = bt_browser_do(mut app.browsers[0u64], if all { .MenuMarked } else { .Take(one.entry) }, "")
+            bt_files_act(mut app, win_id, .MoveInto(folder), mux, now_ns)
+        }
+    }
+    true
+}

@@ -11,21 +11,73 @@ priv fn bt_show_files(mut app: BtApp, win_id: u64, notice: str) needs { std.sys.
     if app.browsers.is_empty() { return }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     app.wins[wi].model.panel_scroll = 0u64
+    app.wins[wi].model.file_at = .None
     bt_fill_files(mut app, wi, notice)
 }
 
 /// The same without moving the rows.
 priv fn bt_fill_files(mut app: BtApp, wi: u64, notice: str) needs { std.sys.Clock } {
-    app.wins[wi].model.panel_rows = bt_browser_rows(app.browsers[0u64], notice)
+    app.wins[wi].model.panel_rows = bt_browser_rows(app.browsers[0u64])
+    app.wins[wi].model.panel_bars = bt_browser_bars(app.browsers[0u64], notice)
+    app.wins[wi].model.panel_status = bt_browser_status(app.browsers[0u64])
+    if app.wins[wi].has_ptr { app.wins[wi].model.file_over = bt_file_row_at(app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y) }
     app.wins[wi].model.panel_head = bt_files_head(app.browsers[0u64])
     app.wins[wi].model.dirty = true
 }
 
+/// A row pressed with Ctrl or Shift is marked instead of opened.
+priv fn bt_files_marks(m: BtWinModel, act: BtFileAct) -> BtFileAct {
+    match act {
+        .Open(i) | .EditAt(i) | .Mark(i) => if m.press_shift { .MarkTo(i) } else if m.press_ctrl { .Mark(i) } else { act },
+        _ => act,
+    }
+}
+
 /// Does what was pressed in the panel.
-priv fn bt_files_act(mut app: BtApp, win_id: u64, act: BtFileAct, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    if app.browsers.is_empty() || act == BtFileAct.Nothing { return }
+priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.browsers.is_empty() || pressed == BtFileAct.Nothing { return }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let act: BtFileAct = bt_files_marks(app.wins[wi].model, pressed)
+    app.wins[wi].model.press_ctrl = false
+    app.wins[wi].model.press_shift = false
     let notice: str = ""
+    // The line of what a search found inside a file.
+    let line: u64 = 0u64
+    if act is .EditAt(i) {
+        let _ = bt_browser_do(mut app.browsers[0u64], .Take(i), "")
+        act = .Edit
+    } else if act is .Open(_) {
+        notice = bt_browser_do(mut app.browsers[0u64], act, "")
+        if !notice.is_empty() || app.browsers[0u64].target.is_empty() {
+            bt_show_files(mut app, win_id, notice)
+            app.wins[wi].model.typing = .FileList
+            return
+        }
+        act = .Edit
+    } else if act is .Found(i) && i < app.browsers[0u64].found.len() {
+        line = app.browsers[0u64].found[i].line
+        notice = bt_browser_do(mut app.browsers[0u64], act, "")
+        if !notice.is_empty() {
+            bt_show_files(mut app, win_id, notice)
+            return
+        }
+        act = if app.browsers[0u64].target[0u64].attrs.is_dir() { .OpenIt } else { .Edit }
+    }
+    // What has the keyboard from now on.
+    app.wins[wi].model.typing = match act {
+        .Filter => .FileFilter,
+        .Open(_) | .OpenIt | .Up | .Crumb(_) | .Back | .Forward | .Mark(_) | .MarkTo(_) | .MarkMode | .MarkAll => .FileList,
+        _ => .Nowhere,
+    }
+    app.wins[wi].model.dirty = true
+    if act == BtFileAct.Filter { return }
+    if act is .Menu(_) | .MenuMarked { let _ = bt_browser_do(mut app.browsers[0u64], act, "") }
+    let menu: Vec<BtMenuRow> = bt_files_menu(app.browsers[0u64], app.cfg, act)
+    if !menu.is_empty() {
+        bt_fill_files(mut app, wi, "")
+        bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move menu)
+        return
+    }
     match act {
         .Rename | .Modes | .NewFolder | .NewFile | .GoTo | .Search => {
             if bt_file_form(app.browsers[0u64], act) is .Some(form) { bt_open_form(mut app, win_id, form.clone()) }
@@ -66,12 +118,12 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, act: BtFileAct, mux: view BtMu
         },
         _ => {
             notice = bt_browser_do(mut app.browsers[0u64], act, bt_downloads_dir())
-            if act is .Star | .StarThis | .Sort(_) | .Reverse | .Hidden | .Follow { bt_keep_places(mut app) }
+            if act is .Star | .StarThis | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_keep_places(mut app) }
         },
     }
     // Marking and ticking don't move what is under the mouse.
-    if act is .Mark(_) | .Star | .StarThis | .Sort(_) | .Reverse | .Hidden | .Follow { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
-    if act == BtFileAct.Edit && notice.is_empty() { bt_open_remote_edit(mut app, win_id, 0u64, mux, now_ns) }
+    if act is .Mark(_) | .MarkTo(_) | .MarkMode | .MarkOne | .Unmark | .Kill(_) | .Fetch(_) | .Delete | .Marked(_) | .MoveInto(_) | .Star | .StarThis | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
+    if act == BtFileAct.Edit && notice.is_empty() { bt_open_remote_edit(mut app, win_id, line, mux, now_ns) }
 }
 
 priv fn bt_ask_files(mut app: BtApp, win_id: u64, title: str, folder: bool, now_ns: u64) -> Vec<str> needs { ui.desktop.Host } {

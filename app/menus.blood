@@ -1,5 +1,5 @@
-/// The menus of the right button: over a terminal, a tab or a saved session. The file panel has its
-/// own, which takes the place of the list. This file says what they have and draws them; what the
+/// The menus: of the right button over a terminal, a tab or a saved session, and of some buttons.
+/// Those of the file panel are made in files_menu.blood. This file says what they have and draws them; what the
 /// buttons of the mouse open is decided in menus_host.blood.
 namespace amsterm
 
@@ -36,6 +36,8 @@ priv struct BtMenuRow {
     apart: bool = false,
     danger: bool = false,
     ticked: bool = false,
+    /// Only says what the next ones are.
+    quiet: bool = false,
     /// The colour it is about.
     dot: Option<i64> = .None,
 }
@@ -48,6 +50,8 @@ priv struct BtMenu {
 }
 
 priv fn bt_menu_row(text: str, msg: BtMsg) -> BtMenuRow { BtMenuRow { text: text.clone(), msg } }
+
+priv fn bt_menu_title(text: str) -> BtMenuRow { BtMenuRow { text: text.clone(), msg: BtMsg.Noop, quiet: true } }
 
 /// A row for a command of the app, with the keys it has now.
 priv fn bt_menu_act(text: str, act: BtAction, entries: [BtPaletteEntry]) -> BtMenuRow {
@@ -141,6 +145,16 @@ priv fn bt_folder_menu(i: u64, folders: [str]) -> Vec<BtMenuRow> {
     out
 }
 
+/// The row after `at` that can be chosen, going round.
+priv fn bt_menu_next(rows: [BtMenuRow], at: Option<u64>, down: bool) -> Option<u64> {
+    let to: Option<u64> = at
+    for _ in 0u64..rows.len() {
+        to = bt_menu_step(rows.len(), to, down)
+        if to is .Some(n) && !rows[n].quiet { return to }
+    }
+    .None
+}
+
 /// The row after `at`, going round.
 priv fn bt_menu_step(rows: u64, at: Option<u64>, down: bool) -> Option<u64> {
     if rows == 0u64 { return .None }
@@ -195,15 +209,15 @@ priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, pal: ChPalette, m
     if row.apart {
         v.col_ix(1000u64 + n, ui.Box { w: .Fill, h: .Fixed { pt: BT_MENU_LINE_PT }, justify: .Center }) { mut v => ch_hairline_h(mut v, "line", pal, 0.16) }
     }
-    let ink: ui.Color = if row.danger { ch_danger(pal, 1.0) } else { ch_fg(pal, 0.92) }
+    let ink: ui.Color = if row.danger { ch_danger(pal, 1.0) } else { ch_fg(pal, if row.quiet { 0.5 } else { 0.92 }) }
     let row_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if chosen { ch_fg(pal, 0.12) } else { ui.Color.clear() }),
-        hover_bg: .Some(ch_fg(pal, 0.10)),
-        pressed_bg: .Some(ch_fg(pal, 0.16)),
+        hover_bg: .Some(ch_fg(pal, if row.quiet { 0.0 } else { 0.10 })),
+        pressed_bg: .Some(ch_fg(pal, if row.quiet { 0.0 } else { 0.16 })),
         radius: 6.0,
         pad: ui.Insets.xy(8.0, 0.0),
     })
-    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, ui.FACE_REGULAR), text_trim: .Cap })
+    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(if row.quiet { 11.0 } else { 12.5 }, ui.FACE_REGULAR), text_trim: .Cap })
     let side_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
     v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: BT_MENU_ROW_PT }, gap: 8.0, align: .Center }) { mut v =>
         v.on_click(BtMsg.MenuPick(n))

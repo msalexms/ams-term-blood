@@ -12,13 +12,21 @@ priv fn bt_browser_wait(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sy
     last
 }
 
-/// Presses the row that begins with `text`, or the button at its end.
+/// Presses the row that is `text`, with the right button if `menu` or when it is a file; or else a
+/// button under the rows, or something of the menu of what was pressed last.
 priv fn bt_press(mut b: BtBrowser, text: str, menu: bool, local: str) -> str needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
-    for row in bt_browser_rows(b, "") {
-        if !row.text.starts_with(text) || row.act == BtFileAct.Nothing { continue }
+    for row in bt_browser_rows(b) {
+        if row.text != text || row.act == BtFileAct.Nothing { continue }
         let act: BtFileAct = row.act
-        if menu { if row.more is .Some(i) { act = .Menu(i) } }
+        if row.entry is .Some(i) && (menu || act == BtFileAct.EditAt(i)) { act = .Menu(i) }
         return bt_browser_do(mut b, act, local)
+    }
+    for bar in bt_browser_bars(b, "") {
+        for chip in bar.chips { if chip.0 == text { return bt_browser_do(mut b, chip.1, local) } }
+    }
+    for row in bt_files_menu(b, cfg_default(), .MenuMarked) {
+        if row.text != text { continue }
+        if row.msg is .Files(act) { return bt_browser_do(mut b, act, local) }
     }
     "no row $text"
 }
@@ -34,10 +42,10 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     let home: str = b.dir.clone()
     assert bt_browser_go(mut b, remote) == ""
     // Folders come first.
-    let rows = bt_browser_rows(b, "")
+    let rows = bt_browser_rows(b)
     assert rows.len() == 3u64
     assert rows[0u64].act == BtFileAct.Up
-    assert rows[1u64].text == "docs/"
+    assert rows[1u64].text == "docs" && bt_browser_status(b) == "1 folder \u{00B7} 1 file"
     assert rows[2u64].text == "note.txt" && rows[2u64].detail == "5 B"
 
     // Downloads never overwrite, and one work at a time.
@@ -45,24 +53,23 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     assert bt_press(mut b, "Download", false, local) == ""
     let _ = bt_press(mut b, "note.txt", false, local)
     assert bt_press(mut b, "Download", false, local) == "Wait for the current work"
-    let _ = bt_press(mut b, "Back to", false, local)
     assert bt_browser_wait(mut b).starts_with("Saved in $local")
     let _ = bt_press(mut b, "note.txt", false, local)
     let _ = bt_press(mut b, "Download", false, local)
     let _ = bt_browser_wait(mut b)
 
     // Upload, and stop one half way.
-    assert bt_press(mut b, "docs/", false, local) == ""
-    assert bt_browser_rows(b, "").len() == 2u64
+    assert bt_press(mut b, "docs", false, local) == ""
+    assert bt_browser_rows(b).len() == 2u64 && bt_browser_status(b) == "Empty folder"
     assert bt_browser_change(mut b, .Folder(sftp.join(b.dir, "up"))) == ""
-    assert bt_press(mut b, "up/", false, local) == ""
+    assert bt_press(mut b, "up", false, local) == ""
     let here: str = b.dir.clone()
     assert bt_browser_upload(mut b, ["$local/note.txt", "$local/big.bin"]) == ""
     assert bt_browser_wait(mut b) == "Uploaded 2 items"
     assert bt_names(b) == "big.bin note.txt"
     assert bt_browser_upload(mut b, ["$local/big.bin"]) == ""
     let _ = bt_browser_step(mut b)
-    assert bt_press(mut b, "Stop it", false, local) == "Stopped"
+    assert bt_press(mut b, "Stop", false, local) == "Stopped"
     let _ = bt_browser_wait(mut b)
     assert bt_names(b) == "big.bin note.txt"
 
@@ -78,11 +85,11 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     assert bt_browser_do(mut b, .MarkMode, local) == ""
     assert bt_press(mut b, "big.bin", false, local) == ""
     assert bt_press(mut b, "note.txt", false, local) == ""
-    assert bt_browser_rows(b, "").any({ (r: BtFileRow) -> bool => r.mark == .Some(true) })
-    assert bt_press(mut b, "2 marked", false, local) == ""
-    let _ = bt_press(mut b, "Cut", false, local)
+    assert bt_browser_rows(b).any({ (r: BtFileRow) -> bool => r.mark == .Some(true) })
+    assert bt_browser_bars(b, "")[0u64].lines[0u64] == "2 selected"
+    let _ = bt_browser_do(mut b, .Marked(.Cut), local)
     let _ = bt_browser_do(mut b, .Up, local)
-    assert bt_press(mut b, "Move 2 here", false, local) == ""
+    assert bt_press(mut b, "Paste here", false, local) == ""
     assert bt_browser_wait(mut b) == "Moved 2 items"
     assert bt_names(b) == "up big.bin note.txt"
     assert b.clip.is_empty()
@@ -90,8 +97,8 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     // Copies: into a folder, and beside the original.
     let _ = bt_press(mut b, "note.txt", false, local)
     let _ = bt_press(mut b, "Copy", false, local)
-    let _ = bt_press(mut b, "up/", true, local)
-    assert bt_press(mut b, "Paste 1 inside", false, local) == ""
+    let _ = bt_press(mut b, "up", true, local)
+    assert bt_press(mut b, "Paste into folder", false, local) == ""
     assert bt_browser_wait(mut b) == "Copied note.txt"
     let _ = bt_browser_do(mut b, .Forget, local)
     let _ = bt_press(mut b, "note.txt", false, local)
@@ -110,7 +117,24 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     let _ = bt_browser_do(mut b, .Hidden, local)
     assert !bt_names(b).contains(".dot")
     assert bt_browser_change(mut b, .File(sftp.join(b.dir, ".dot"))) != ""
-    let _ = bt_browser_do(mut b, .List, local)
+    // The filter hides names, also from what is marked; the titles of the columns turn round.
+    b.filter = "NOTE"
+    assert bt_browser_rows(b).len() == 3u64
+    let _ = bt_browser_do(mut b, .MarkAll, local)
+    assert b.marked.len() == 2u64
+    b.filter = "zzz"
+    assert bt_browser_rows(b)[1u64].text == "No files match this filter."
+    b.filter = ""
+    let _ = bt_browser_do(mut b, .Mark(0u64), local)
+    let _ = bt_browser_do(mut b, .MarkTo(2u64), local)
+    assert b.marked.len() == 3u64
+    let _ = bt_browser_do(mut b, .Unmark, local)
+    let _ = bt_browser_do(mut b, .SortBy(.Name), local)
+    assert b.options.reverse
+    let _ = bt_browser_do(mut b, .SortBy(.Size), local)
+    assert b.options.reverse && bt_names(b).starts_with("up big.bin")
+    let _ = bt_browser_do(mut b, .SortBy(.Name), local)
+    assert !b.options.reverse
     let _ = bt_press(mut b, "note copy.txt", false, local)
     let other: BtForm = bt_file_form(b, .Rename) ?? bt_no_form()
     assert other.text("value") == "note copy.txt"
@@ -164,15 +188,27 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     assert b.edits.is_empty()
     assert !std.sys.Fs.exists("${local}/edit")?
 
-    // Deleting asks first.
+    // What is dragged onto a folder goes there after a yes, and never into itself.
     let _ = bt_browser_do(mut b, .Up, local)
-    let _ = bt_press(mut b, "up/", true, local)
-    let _ = bt_press(mut b, "Delete...", false, local)
-    let _ = bt_press(mut b, "No, keep it", false, local)
+    assert bt_browser_change(mut b, .File(sftp.join(b.dir, "zz.txt"))) == ""
+    let _ = bt_browser_do(mut b, .Take(0u64), local)
+    let _ = bt_browser_do(mut b, .MoveInto(0u64), local)
+    assert b.view == BtBrowserView.Listing
+    let _ = bt_press(mut b, "zz.txt", true, local)
+    let _ = bt_browser_do(mut b, .MoveInto(0u64), local)
+    assert b.view == BtBrowserView.Move
+    assert bt_press(mut b, "Move", false, local) == ""
+    assert bt_browser_wait(mut b) == "Moved zz.txt" && !bt_names(b).contains("zz.txt")
+
+    // Deleting asks first.
+    let _ = bt_press(mut b, "up", true, local)
+    let _ = bt_press(mut b, "Delete", false, local)
+    let _ = bt_press(mut b, "Cancel", false, local)
     assert b.jobs.is_empty() && bt_names(b).starts_with("up")
-    let _ = bt_press(mut b, "up/", true, local)
-    let _ = bt_press(mut b, "Delete...", false, local)
-    assert bt_press(mut b, "Yes, delete it", false, local) == ""
+    let _ = bt_press(mut b, "up", true, local)
+    let _ = bt_press(mut b, "Delete", false, local)
+    assert bt_browser_bars(b, "")[0u64].warn
+    assert bt_press(mut b, "Delete", false, local) == ""
     assert bt_browser_wait(mut b) == "Deleted up"
     assert bt_names(b) == "big.bin note.txt other.txt"
     bt_browser_close(mut b)

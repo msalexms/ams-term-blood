@@ -5,3 +5,29 @@ test "the file panel takes room only when it has rows and the terminal keeps eno
     assert bt_files_fit(true, 600.0, 210.0, 300.0) == 0.0 && bt_files_fit(true, 700.0, 210.0, 300.0) == 230.0
     assert bt_files_fit(false, 1200.0, 210.0, 300.0) == 0.0
 }
+
+test "the path is as many of its last folders as fit" {
+    let all: Vec<(str, Option<u64>)> = bt_crumbs("/home/deploy/shop-api", 250.0)
+    assert all.len() == 4u64 && all[0u64] == ("/", .Some(0u64)) && all[3u64] == ("shop-api", .Some(3u64))
+    let few: Vec<(str, Option<u64>)> = bt_crumbs("/home/deploy/shop-api", 120.0)
+    assert few.len() == 3u64 && few[1u64].1 is .None && few[2u64].1 == .Some(3u64)
+    assert bt_crumbs("/", 100.0).len() == 1u64
+    assert bt_crumb_path("/home/deploy/shop-api", 2u64) == "/home/deploy" && bt_crumb_path("/home", 0u64) == "/"
+}
+
+test "the arrows go from entry to entry and stop at the ends" {
+    let rows: Vec<BtFileRow> = [
+        BtFileRow { text: "..", act: .Up },
+        BtFileRow { text: "a", act: .Open(0u64), entry: .Some(0u64) },
+        BtFileRow { text: "b", act: .EditAt(1u64), entry: .Some(1u64) },
+    ]
+    assert bt_file_step(rows.view_of(), .None, true) == .Some(1u64) && bt_file_step(rows.view_of(), .None, false) == .Some(2u64)
+    assert bt_file_step(rows.view_of(), .Some(1u64), true) == .Some(2u64) && bt_file_step(rows.view_of(), .Some(2u64), true) == .Some(2u64)
+    assert bt_file_step(rows.view_of(), .Some(1u64), false) == .Some(1u64)
+}
+
+test "the buttons of a bar go to another line when they don't fit" {
+    let chips: Vec<(str, BtFileAct)> = [("Download", .Nothing), ("Cut", .Nothing), ("Copy", .Nothing), ("Delete", .Nothing), ("Done", .Nothing)]
+    assert bt_chip_lines(chips.view_of(), 264.0) == [4u64, 1u64]
+    assert bt_chip_lines(chips.view_of(), 60.0).len() == 5u64
+}

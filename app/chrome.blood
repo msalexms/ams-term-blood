@@ -237,6 +237,18 @@ priv struct BtWinModel {
     panel_rows: Vec<BtFileRow>,
     panel_head: BtFilesHead = BtFilesHead {},
     panel_scroll: u64,
+    /// What it says under the rows: with buttons, and in its last line.
+    panel_bars: Vec<BtFilesBar> = [],
+    panel_status: str = "",
+    /// What of the panel has the keyboard, and the row it is at.
+    typing: BtTyping = .Nowhere,
+    /// What was held when the button of the mouse went down over it.
+    press_ctrl: bool = false,
+    press_shift: bool = false,
+    file_at: Option<u64> = .None,
+    /// The row under the mouse, and the folder that what is dragged would go to.
+    file_over: Option<u64> = .None,
+    file_drop: Option<u64> = .None,
     /// The folder of each saved session.
     side_folders: Vec<str>,
     /// The colour of each session, 0 for none.
@@ -398,12 +410,22 @@ priv fn ch_clamp_dim(win_dim: f32, desired: f32) -> f32 {
     if avail < desired { avail } else { desired }
 }
 
+/// Up to here `ch_fg` is not for text.
+priv const BT_FAINT: f32 = 0.2
+
 priv fn ch_bg(pal: ChPalette, a: f32) -> ui.Color {
     ui.terminal.srgb_to_ui(pal.bg, a)
 }
 
+/// The colour of the text, let through as much as `a`. A faint one is a fill or a line, and there it
+/// looks as it would mixed by eye: the toolkit mixes light, which makes them glare on a dark panel.
 priv fn ch_fg(pal: ChPalette, a: f32) -> ui.Color {
-    ui.terminal.srgb_to_ui(pal.fg, a)
+    if a <= 0.0 || a > BT_FAINT { return ui.terminal.srgb_to_ui(pal.fg, a) }
+    let from: ui.Color = ui.terminal.srgb_to_ui(pal.bg, 1.0)
+    let to: ui.Color = ui.terminal.srgb_to_ui(pal.fg, 1.0)
+    let far: f32 = to.g - from.g
+    if std.f32.abs(far) < 0.01 { return ui.terminal.srgb_to_ui(pal.fg, a) }
+    ui.terminal.srgb_to_ui(pal.fg, ch_clamp_f32((ui.Color.over_srgb(from, to, a).g - from.g) / far, 0.0, 1.0))
 }
 
 priv fn ch_accent(pal: ChPalette, a: f32) -> ui.Color {

@@ -1,0 +1,106 @@
+/// The menus of the file panel: of an entry, of the marked ones, of the folder, of the button New,
+/// of the bookmarks and of the way of showing the files. They have what those of the Rust ams-term.
+namespace amsterm
+
+priv fn bt_file_item(text: str, act: BtFileAct) -> BtMenuRow { bt_menu_row(text, .Files(act)) }
+priv fn bt_file_item_keys(text: str, act: BtFileAct, keys: str) -> BtMenuRow { BtMenuRow { keys: keys.clone(), ..bt_file_item(text, act) } }
+priv fn bt_file_tick(text: str, on: bool, act: BtFileAct) -> BtMenuRow { BtMenuRow { ticked: on, ..bt_file_item(text, act) } }
+priv fn bt_file_apart(move row: BtMenuRow) -> BtMenuRow { BtMenuRow { apart: true, ..row } }
+
+/// The menu that `act` opens; empty when it is not of those.
+priv fn bt_files_menu(b: BtBrowser, cfg: BtConfig, act: BtFileAct) -> Vec<BtMenuRow> {
+    match act {
+        .Menu(_) | .MenuMarked => if b.target.is_empty() { [] } else { bt_entry_menu(b) },
+        .New => bt_new_menu(),
+        .Here => bt_folder_here_menu(b),
+        .Places => bt_places_menu(b),
+        .Options => bt_view_menu(b, cfg),
+        _ => [],
+    }
+}
+
+priv fn bt_entry_menu(b: BtBrowser) -> Vec<BtMenuRow> {
+    let one: bool = b.target.len() == 1u64
+    let dir: bool = one && b.target[0u64].attrs.is_dir()
+    let out: Vec<BtMenuRow> = []
+    if !one { out.push(bt_menu_title("${b.target.len()} items selected")) }
+    if one {
+        out.push(if dir { bt_file_item_keys("Open folder", .OpenIt, "Enter") } else { bt_file_item_keys("Open in editor", .Edit, "Enter") })
+        out.push(if dir { bt_file_tick("Bookmark folder", b.places.contains(b.target[0u64].path), .Star) } else { bt_file_item("Open with default app", .OpenWith) })
+    }
+    out.push(BtMenuRow { apart: one, ..bt_file_item(if dir { "Download folder" } else { "Download" }, .Download) })
+    out.push(bt_file_item("Download to\u{2026}", .DownloadTo))
+    out.push(bt_file_apart(bt_file_item_keys("Cut", .Cut, "Ctrl+X")))
+    out.push(bt_file_item_keys("Copy", .Copy, "Ctrl+C"))
+    if dir && !b.clip.is_empty() { out.push(bt_file_item_keys("Paste into folder", .PasteInto, "Ctrl+V")) }
+    out.push(bt_file_item("Duplicate", .Duplicate))
+    out.push(bt_file_item(if one { "Copy path" } else { "Copy paths" }, .CopyPath))
+    if one {
+        out.push(bt_file_apart(bt_file_item_keys("Rename\u{2026}", .Rename, "F2")))
+        out.push(bt_file_item("Permissions\u{2026}", .Modes))
+        out.push(bt_file_item("Properties", .Info))
+        out.push(bt_file_item("Select multiple", .MarkOne))
+    }
+    out.push(BtMenuRow { danger: true, ..bt_file_apart(bt_file_item_keys(if one { "Delete" } else { "Delete ${b.target.len()} items\u{2026}" }, .Delete, "Del")) })
+    if !one { out.push(bt_file_item_keys("Clear selection", .Unmark, "Esc")) }
+    out
+}
+
+priv fn bt_new_menu() -> Vec<BtMenuRow> {
+    [
+        bt_file_item("New folder\u{2026}", .NewFolder),
+        bt_file_item("New empty file\u{2026}", .NewFile),
+        bt_file_apart(bt_file_item("Upload files\u{2026}", .Upload)),
+        bt_file_item("Upload folder\u{2026}", .UploadFolder),
+        bt_menu_title("Or drop files here from outside"),
+    ]
+}
+
+priv fn bt_folder_here_menu(b: BtBrowser) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [
+        bt_file_item("New folder\u{2026}", .NewFolder),
+        bt_file_item("New empty file\u{2026}", .NewFile),
+    ]
+    if !b.clip.is_empty() { out.push(bt_file_item_keys("Paste ${bt_count(b.clip.len(), "item")} here", .Paste, "Ctrl+V")) }
+    out.push(bt_file_apart(bt_file_item("Upload files\u{2026}", .Upload)))
+    out.push(bt_file_item("Upload folder\u{2026}", .UploadFolder))
+    out.push(bt_file_apart(bt_file_item("Select files", .MarkMode)))
+    out.push(bt_file_item("Select all", .MarkAll))
+    out.push(bt_file_apart(bt_file_item("Search in this folder\u{2026}", .Search)))
+    if !b.found.is_empty() { out.push(bt_file_item("What the last search found", .Found(BT_SEARCH_MOST))) }
+    out.push(bt_file_item("Go to the terminal's folder", .Terminal))
+    out.push(bt_file_item("Refresh", .Reload))
+    out
+}
+
+priv fn bt_places_menu(b: BtBrowser) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [
+        bt_file_item(if b.places.contains(b.dir) { "Remove this folder from bookmarks" } else { "Bookmark this folder" }, .StarThis),
+        bt_file_item("Home folder", .Home),
+    ]
+    if !b.places.is_empty() { out.push(bt_file_apart(bt_menu_title("Bookmarks"))) }
+    for i in 0u64..b.places.len() { out.push(bt_file_item(bt_short_path(b.places[i], 34u64), .Place(i))) }
+    let recent: Vec<str> = bt_recent(b)
+    if !recent.is_empty() { out.push(bt_file_apart(bt_menu_title("Recent"))) }
+    for i in 0u64..recent.len() { out.push(bt_file_item(bt_short_path(recent[i], 34u64), .Recent(i))) }
+    out
+}
+
+priv fn bt_view_menu(b: BtBrowser, cfg: BtConfig) -> Vec<BtMenuRow> {
+    let size: str = ch_fmt_pt(cfg.files_font_size)
+    [
+        bt_file_tick("Follow the terminal's folder", b.options.follow, .Follow),
+        bt_file_tick("Show hidden files", b.options.hidden, .Hidden),
+        bt_file_tick("Select multiple", b.marking, if b.marking { .Unmark } else { .MarkMode }),
+        bt_file_apart(bt_menu_title("Sort by")),
+        bt_file_tick("Name", b.options.sort == BtFileSort.Name, .Sort(.Name)),
+        bt_file_tick("Size", b.options.sort == BtFileSort.Size, .Sort(.Size)),
+        bt_file_tick("Modified", b.options.sort == BtFileSort.Date, .Sort(.Date)),
+        bt_file_tick("Backwards", b.options.reverse, .Reverse),
+        bt_file_apart(bt_menu_title("Appearance")),
+        BtMenuRow { ticked: cfg.files_roomy, ..bt_menu_row("Comfortable rows", .ToggleFilesRoomy) },
+        BtMenuRow { ticked: cfg.files_mono, ..bt_menu_row("Monospace file names", .ToggleFilesMono) },
+        BtMenuRow { keys: size.clone(), ..bt_menu_row("Bigger names", .StepFilesFont(1i32)) },
+        BtMenuRow { keys: size, ..bt_menu_row("Smaller names", .StepFilesFont(-1i32)) },
+    ]
+}
