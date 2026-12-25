@@ -306,7 +306,7 @@ CHECKLISTS = [
         ("Archivos del editor como pestañas, con su cabecera y su menú", True),
         ("Pie discreto del editor: posición, origen, sangría y lenguaje", True),
         ("Todas las librerías con cabecera y README completos", True),
-        ("Versión 0.6.0 publicada para Windows y Linux", False),
+        ("Versión 0.6.0 publicada para Windows y Linux", True),
         ("Filtro de líneas en una pestaña propia", True),
         ("Ventana sin la barra de título en Linux", False),
         ("Probar en Linux con Wayland y con una tarjeta gráfica real", False),
@@ -316,6 +316,7 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Publicada la versión 0.6.0 para Windows y Linux, con todas las pruebas de ventana en verde: editor, SSH, paneles, menús y barra lateral en Windows, y la ventana en Linux.",
     "Las líneas filtradas de un archivo se abren en su propia pestaña y las pestañas de archivos se ordenan arrastrando. Todas las librerías tienen cabecera y README completos. Corregido un fallo de seguridad en el servidor de blood-sftp (0.11.1): por enlaces simbólicos se podía salir de su carpeta. Publicadas también blood-edit 0.17.0, blood-highlight 0.1.1, blood-sessions 0.12.1 y blood-logtime 0.1.1. La app pasa todas sus pruebas en Linux.",
     "El editor se parece al de Rust: los archivos comparten sitio como pestañas, con aviso de cambios sin guardar, y F6 y F9 pasan al terminal y al segundo editor. La barra lateral tiene paneles de snippets, túneles y AI Hub. Publicada blood-edit 0.16.0. Cuatro subagentes dejan los repositorios de las librerías con cabecera y README completos. 232 tests de la app.",
     "Corregido este panel: muchos módulos terminados seguían como pendientes y el porcentaje salía muy bajo. La revisión sacó dos cosas sin apuntar: los archivos de WSL y la ventana translúcida.",
