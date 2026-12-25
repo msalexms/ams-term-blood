@@ -36,6 +36,7 @@ test "the menus of a file have what can be done with it" {
     let both: Vec<BtMenuRow> = bt_doc_menu(doc, place)
     assert ept_has(both.view_of(), "Close others") && ept_has(both.view_of(), "Close to the right") && ept_has(both.view_of(), "Move to the other editor") && ept_has(both.view_of(), "Go to its terminal")
     assert ept_has(bt_more_menu(doc, place).view_of(), "Save") && ept_has(bt_more_menu(doc, place).view_of(), "Table view")
+    for r in bt_more_menu(doc, BtDocPlace { synced: true, ..place }) { assert r.ticked == (r.text == "Sync editors by time") }
     // A picture has nothing to write or to look for.
     let picture: Vec<BtMenuRow> = bt_more_menu(ept_doc(1u64, "a.png"), place)
     assert !ept_has(picture.view_of(), "Wrap long lines") && ept_has(picture.view_of(), "Full width")
