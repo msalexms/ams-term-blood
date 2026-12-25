@@ -1,5 +1,9 @@
 # Changes
 
+## 0.5.0
+
+- The end of a file of a server of more than 4 MB can be edited. The rest stays as it is, and so does what is added to it meanwhile, as in a log.
+
 ## 0.4.0
 
 - Every terminal and panel is a card of its own over the backdrop, as in the Rust ams-term. The space between them is in Settings.

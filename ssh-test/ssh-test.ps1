@@ -169,7 +169,7 @@ try {
     Check 'a large file of the server is edited too' { (Get-Item "$remote\largo.log").Length -eq $lines.Length + 1 }
     Keys '^q'
     Row (RowOf 'enorme.log'); Start-Sleep -Seconds 3; Shot 'end-of'; Keys 'x'; Keys '^s'; Start-Sleep -Seconds 1; Keys '^q'
-    Check 'the end of a huge one is only read' { (Get-Item "$remote\enorme.log").Length -eq $lines.Length * 3 + 5 }
+    Check 'the end of a huge one is edited, and the rest stays' { (Get-Item "$remote\enorme.log").Length -eq $lines.Length * 3 + 6 }
     Shot 'after-end'; Keys '{ESC}'
     Row (RowOf 'foto.png'); Start-Sleep -Seconds 2; Shot 'picture-there'; Keys '^w'
     Remove-Item "$remote\largo.log", "$remote\enorme.log", "$remote\foto.png"

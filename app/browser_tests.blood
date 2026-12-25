@@ -198,14 +198,43 @@ priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, st
     assert bt_browser_wait(mut b) == ""
     assert b.edits.len() == 1u64 && b.edits[0u64].line == 7u64 && std.sys.Fs.stat(b.edits[0u64].local)?.len == much.len()
     bt_edit_drop(mut b, 0u64)
-    // Of one that is too big to edit there is the end, and nothing goes back.
+    // Of one that is too big to edit whole there is the end, and only that is changed.
     while much.len() <= BT_EDIT_MAX_BYTES { much.push_str("one line of a log\n") }
     provide { sftp.Stream.Process(proc) } { b.client.write_file(far, much.view_of())? }
     assert bt_edit_fetch_path(mut b, far, "${local}/big", 0u64, false).starts_with("Its last")
     assert b.edits[0u64].part && (std.sys.Fs.read_text(b.edits[0u64].local) ?? "").starts_with("one line of a log\n")
+    let from: u64 = b.edits[0u64].from
+    assert from > much.len() - BT_EDIT_NOW_BYTES && b.edits[0u64].end == much.len() && !b.edits[0u64].fixed
+    let want = std.bytes.Bytes.new()
+    want.push_bytes(much.view_of()[0u64..from])
+    want.push_str("shorter\n")
+    std.sys.Fs.write(b.edits[0u64].local, std.bytes.of_str("shorter\n"))?
     b.edits[0u64].sent_ns = 0i64
-    assert bt_edit_sync(mut b, true).is_none()
+    assert (bt_edit_sync(mut b, true) ?? "").starts_with("Saved")
+    provide { sftp.Stream.Process(proc) } { assert std.bytes.eq(b.client.read_file(far, 9000000u64)?, want.view_of()) }
+    // The log goes on: the first save says so, and the second one keeps the new lines at the end.
+    let grown = std.bytes.Bytes.new()
+    grown.push_bytes(want.view_of())
+    grown.push_str("new line\n")
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, grown.view_of())? }
+    std.sys.Fs.write(b.edits[0u64].local, std.bytes.of_str("now it is longer\n"))?
+    b.edits[0u64].sent_ns = 0i64
+    assert (bt_edit_sync(mut b, true) ?? "").contains("changed on the server")
+    b.edits[0u64].sent_ns = 0i64
+    assert (bt_edit_sync(mut b, true) ?? "").starts_with("Saved")
+    provide { sftp.Stream.Process(proc) } {
+        let there: Vec<u8> = b.client.read_file(far, 9000000u64)?
+        assert std.text.from_utf8_lossy(there.view_of()[from..there.len()]) == "now it is longer\nnew line\n"
+        // Cut meanwhile: there is nowhere to put it.
+        b.client.write_file(far, std.bytes.of_str("cut\n"))?
+    }
+    b.edits[0u64].sent_ns = 0i64
+    let _ = bt_edit_sync(mut b, true)
+    b.edits[0u64].sent_ns = 0i64
+    assert (bt_edit_sync(mut b, true) ?? "").contains("shorter on the server")
+    b.edits[0u64].failed = false
     bt_edit_drop(mut b, 0u64)
+    assert bt_all_text(std.bytes.of_str("a\u{F1}o")) && !bt_all_text([97u8, 255u8])
     provide { sftp.Stream.Process(proc) } { b.client.remove_file(far)? }
 
     // What is dragged onto a folder goes there after a yes, and never into itself.
