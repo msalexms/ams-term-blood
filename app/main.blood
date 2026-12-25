@@ -2911,7 +2911,7 @@ priv fn bt_dispatch_pane_actions(
         let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
         let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
         let is_remote: bool = app.wins[wi].model.panes[pi].is_remote
-        let far: bool = if app.wins[wi].model.panes[pi].launch is .Some(shell) { shell.id.starts_with("ssh:") } else { false }
+        let far: bool = if app.wins[wi].model.panes[pi].launch is .Some(shell) { bt_files_of(shell).is_some() } else { false }
         match move act {
             .SendBytes(bytes) => {
                 bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
@@ -4636,19 +4636,12 @@ priv fn bt_exec_action(
             bt_set_toast(mut app, win_id, "The snippet of these keys is not there any more", now_ns)
         }
         .Files(idx) => {
-            if idx < app.sessions.len() && !bt_files_keep(mut app, win_id) {
-                bt_close_files(mut app)
-                bt_drop_browser(mut app)
-                let title: str = app.sessions[idx].name.clone()
-                let notice: str = bt_connect_browser(mut app, idx, win_id)
-                if !notice.is_empty() {
-                    bt_show_notice(mut app, win_id, notice)
-                } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                    app.wins[wi].model.panel_title = title
-                    app.wins[wi].model.panel_rows = [bt_quiet_row("Connecting...")]
-                    app.wins[wi].model.panel_head = BtFilesHead {}
-                    app.wins[wi].model.dirty = true
-                    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+            if idx < app.sessions.len() {
+                if bt_saved_files(app.sessions[idx], app.shells.view_of()) is .Some(session) {
+                    let title: str = app.sessions[idx].name.clone()
+                    bt_open_files(mut app, win_id, session, title, mux, now_ns)
+                } else {
+                    bt_set_toast(mut app, win_id, "Only the sessions of SSH and WSL have files here", now_ns)
                 }
             }
         }
@@ -7703,13 +7696,13 @@ priv fn bt_drop_browser(mut app: BtApp) {
     app.pick_beside = false
 }
 
-/// Starts connecting to saved session `idx`. Returns why it failed, or `""`.
-priv fn bt_connect_browser(mut app: BtApp, idx: u64, win_id: u64) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+/// Starts connecting to `session`. Returns why it failed, or `""`.
+priv fn bt_connect_browser(mut app: BtApp, session: str, win_id: u64) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     try {
-        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["sftp", app.sessions[idx].id.clone(), "--ask", bt_ask_dir()])?
+        let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), ["sftp", session.clone(), "--ask", bt_ask_dir()])?
         try {
             let dial: BtDial = bt_dial(proc, win_id)?
-            dial.session = app.sessions[idx].id.clone()
+            dial.session = session.clone()
             app.dials.push(move dial)
             ""
         } catch {

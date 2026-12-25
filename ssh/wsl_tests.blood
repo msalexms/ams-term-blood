@@ -1,0 +1,9 @@
+namespace amstermssh
+
+test "what names a distribution" {
+    assert wsl_of("wsl") == .Some("") && wsl_of("wsl:Ubuntu-24.04") == .Some("Ubuntu-24.04")
+    assert wsl_of("me@wsl:22").is_none() && wsl_of("wsl2").is_none()
+    assert is_distro("Ubuntu-24.04") && is_distro("kali_linux")
+    for bad in ["", "..", "-e", "a\\b", "a/b", "a b"] { assert !is_distro(bad) }
+    assert is_local("folder:/srv") && !is_local("saved-id")
+}

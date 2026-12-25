@@ -23,7 +23,7 @@ priv fn bt_dock_items(m: BtWinModel) -> Vec<BtDockItem> {
     let out: Vec<BtDockItem> = [BtDockItem { icon: .Server, label: "Sidebar", act: .ToggleSidebar, active: m.sidebar_open }]
     let files: bool = !m.panel_rows.is_empty()
     let on_server: bool = match ly_active_pane(m.ws) {
-        .Some(id) => match bt_find_pane_idx(m.panes.view_of(), id) { .Some(i) => m.panes[i].program == "ssh", .None => false },
+        .Some(id) => match bt_find_pane_idx(m.panes.view_of(), id) { .Some(i) => m.panes[i].program == "ssh" || m.panes[i].program == "wsl", .None => false },
         .None => false,
     }
     if files || on_server {

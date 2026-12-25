@@ -4,7 +4,7 @@ namespace amsterm
 
 priv struct BtWantedPath {
     win_id: u64,
-    /// The saved session that has it; `""` for this computer.
+    /// The session of the panel that has it, as `bt_files_of` says; `""` for this computer.
     session: str,
     path: str,
     /// 0 when the text didn't say one.
@@ -83,7 +83,7 @@ priv fn bt_want_path(mut app: BtApp, wi: u64, pi: u64, target: ui.terminal.LinkT
     let .File { path, line, .. } = target else { return false }
     if path.is_empty() || path.len() > ui.desktop.MAX_INPUT_BYTES || (is_remote && !far) { return false }
     let session: str = ""
-    if far && app.wins[wi].model.panes[pi].launch is .Some(shell) { session = shell.id[4u64..shell.id.len()].clone() }
+    if far && app.wins[wi].model.panes[pi].launch is .Some(shell) { session = bt_files_of(shell) ?? "" }
     let cwd: str = if far { app.wins[wi].model.panes[pi].far_cwd.clone() } else { app.wins[wi].model.panes[pi].cwd.clone() }
     // A shell that doesn't say its folder still writes it in its prompt.
     if cwd.is_empty() { cwd = bt_prompt_cwd(bt_cursor_line(app.wins[wi].model.panes[pi]), far) }
@@ -115,12 +115,7 @@ priv fn bt_wanted_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.
         return
     } else if !app.wanted[0u64].asked {
         app.wanted[0u64].asked = true
-        for i in 0u64..app.sessions.len() {
-            if app.sessions[i].id == session {
-                bt_exec_action(mut app, win_id, BtAction.Files(i), mux, now_ns)
-                return
-            }
-        }
+        if bt_open_files_of(mut app, win_id, session, mux, now_ns) { return }
         said = "That session is no longer saved"
     }
     let _ = app.wanted.try_remove(0u64)

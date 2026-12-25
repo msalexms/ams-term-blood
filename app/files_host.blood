@@ -270,7 +270,7 @@ priv fn bt_followed_cwd(app: BtApp, win_id: u64) -> str {
     let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return "" }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return "" }
     if app.wins[wi].model.panes[pi].launch is .Some(shell) {
-        if shell.id == "ssh:${app.browsers[0u64].session}" && !app.wins[wi].model.panes[pi].far_cwd.is_empty() {
+        if (bt_files_of(shell) ?? "") == app.browsers[0u64].session && !app.wins[wi].model.panes[pi].far_cwd.is_empty() {
             return bt_at_home(app.wins[wi].model.panes[pi].far_cwd, app.browsers[0u64].home)
         }
     }

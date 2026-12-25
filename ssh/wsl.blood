@@ -1,0 +1,98 @@
+/// The files and commands of a WSL distribution, asked for as if it were a server: `wsl` is the
+/// default one and `wsl:NAME` another. Its files come through the folder that Windows shares, and
+/// `folder:PATH` serves any other in the same way.
+namespace amstermssh
+
+/// Which distribution `id` names (`""` for the default one), if it names one.
+fn wsl_of(id: str) -> Option<str> {
+    if id == "wsl" { return .Some("") }
+    if id.starts_with("wsl:") { .Some(id[4..id.len()].clone()) } else { .None }
+}
+
+fn is_local(id: str) -> bool { wsl_of(id).is_some() || id.starts_with("folder:") }
+
+/// Whether `name` can be a distribution, and not a path or an option.
+fn is_distro(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = std.text.ascii_lower(name.byte(i))
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || (b == '-' && i > 0)) { return false }
+    }
+    !name.is_empty() && name != "." && name != ".."
+}
+
+priv fn wsl_command(distro: str, command: str) -> std.sys.Command needs { std.sys.Env } {
+    let system = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
+    let cmd = std.sys.command("$system\\System32\\wsl.exe")
+    if !distro.is_empty() {
+        cmd.args.push("-d")
+        cmd.args.push(distro.clone())
+    }
+    for word in ["-e", "sh", "-c"] { cmd.args.push(word.clone()) }
+    cmd.args.push(command.clone())
+    cmd
+}
+
+/// What `command` says in the distribution; nothing when it fails.
+priv fn wsl_says(distro: str, command: str) -> str needs { std.sys.Env, std.sys.Process } {
+    try { std.sys.Process.run(wsl_command(distro, command))?.stdout.trim().clone() } catch { _ => "" }
+}
+
+fn wsl_failed(message: str) -> ssh.SshError { ssh.SshError.Transport { message: message.clone() } }
+
+/// Does what is asked of `id`, a distribution or a folder.
+fn local_work(mode: Mode, id: str, command: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { ssh.SshError } {
+    if id.starts_with("folder:") {
+        if mode != .Files { fail wsl_failed("a folder only has files") }
+        serve(id[7..id.len()].clone(), "/")?
+        return 0
+    }
+    if std.os.target() != .Windows { fail wsl_failed("WSL is only for Windows") }
+    let distro = wsl_of(id) ?? ""
+    if !distro.is_empty() && !is_distro(distro) { fail wsl_failed("'$distro' isn't a distribution") }
+    if mode == .Command {
+        let cmd = wsl_command(distro, command)
+        cmd.stdout = .Inherit
+        cmd.stderr = .Inherit
+        let ended = try { std.sys.Process.run_status(cmd)? } catch { _ => fail wsl_failed("WSL can't be started") }
+        return match ended.status { .Code { code } => code, _ => 255 }
+    }
+    if mode != .Files { fail wsl_failed("a distribution only has files and commands") }
+    // Asking starts the distribution: its folder is shared only while it runs.
+    if distro.is_empty() { distro = wsl_says("", "printf %s \"$$WSL_DISTRO_NAME\"") }
+    if !is_distro(distro) { fail wsl_failed("WSL isn't ready, or has no distributions") }
+    let home = wsl_says(distro, "printf %s \"$$HOME\"")
+    let root = "\\\\wsl.localhost\\$distro"
+    // The name before Windows 11.
+    let older = "\\\\wsl$$\\$distro"
+    if !has_folder(root) && has_folder(older) { root = older }
+    if !has_folder(root) { fail wsl_failed("the files of $distro can't be reached") }
+    serve(root, if home.starts_with("/") { home } else { "/" })?
+    0
+}
+
+priv fn has_folder(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.list(path)?
+        true
+    } catch { _ => false }
+}
+
+/// Speaks SFTP over the standard input and output until the other side ends.
+priv fn serve(root: str, home: str) needs { std.sys.Fs, std.sys.Stdio } fails { ssh.SshError } {
+    let server = sftp.Server.new(root, home)
+    let input = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    let ended: std.Result<(), ssh.SshError> = try {
+        while std.sys.Stdio.read_in_max(mut input, 65536)? > 0 {
+            server.turn(mut input, mut out)?
+            std.sys.Stdio.write_out(out.view_of())?
+            out.clear()
+        }
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Ok(()),
+        _ => .Err(wsl_failed("that isn't SFTP")),
+    }
+    server.close()
+    ended?
+}

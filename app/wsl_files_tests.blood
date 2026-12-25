@@ -1,0 +1,14 @@
+namespace amsterm
+
+priv fn bt_t_wsl(id: str, move args: Vec<str>) -> winshells.Shell { winshells.Shell { id: id.clone(), label: "x", program: "C:\\Windows\\System32\\wsl.exe", args } }
+
+test "whose files a terminal has" {
+    assert bt_files_of(bt_t_wsl("wsl", [])) == .Some("wsl")
+    assert bt_files_of(bt_t_wsl("wsl:Debian", ["-d", "Debian"])) == .Some("wsl:Debian")
+    // A saved one, in its folder and with its command.
+    assert bt_files_of(bt_t_wsl("ssh:a1", ["--cd", "/srv", "-d", "Ubuntu-24.04", "-e", "sh", "-d", "no"])) == .Some("wsl:Ubuntu-24.04")
+    assert bt_files_of(bt_t_wsl("wsl", ["-e", "sh", "-d", "no"])) == .Some("wsl")
+    assert bt_files_of(winshells.Shell { id: "ssh:a", label: "a", program: "C:\\x\\ams-term-ssh.exe", args: [] }) == .Some("a")
+    assert bt_files_of(winshells.Shell { id: "ssh:b", label: "b", program: "C:\\Windows\\System32\\cmd.exe", args: [] }).is_none()
+    assert bt_wsl_title("wsl:Debian") == "WSL: Debian" && bt_is_wsl("wsl") && !bt_is_wsl("wslfoo")
+}

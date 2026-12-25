@@ -1,0 +1,72 @@
+/// The terminals whose files the panel can show: those of a server and those of a WSL
+/// distribution. `ams-term-ssh` takes both, by the id of the saved session or `wsl:NAME`.
+namespace amsterm
+
+/// What to ask for the files of a terminal opened as `shell`, if it has files of its own.
+priv fn bt_files_of(shell: winshells.Shell) -> Option<str> {
+    let stem: str = bt_program_stem(shell.program)
+    if stem == "wsl" { return .Some(bt_wsl_id(shell.args.view_of())) }
+    if stem == "ssh" && shell.id.starts_with("ssh:") { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None }
+}
+
+/// `wsl:NAME` for the distribution in the words after `wsl.exe`, or `wsl` for the default one.
+priv fn bt_wsl_id(args: [str]) -> str {
+    for i in 0u64..args.len() {
+        // What follows is for the program inside.
+        if args[i] == "-e" || args[i] == "--exec" || args[i] == "--" { break }
+        if (args[i] == "-d" || args[i] == "--distribution") && i + 1u64 < args.len() && bt_is_distro(args[i + 1u64]) { return "wsl:${args[i + 1u64]}" }
+    }
+    "wsl"
+}
+
+/// What to ask for the files of the terminal in front.
+priv fn bt_front_files(m: BtWinModel) -> Option<str> {
+    let .Some(pid) = ly_active_pane(m.ws) else { return .None }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return .None }
+    if !m.panes[pi].running { return .None }
+    let .Some(shell) = m.panes[pi].launch else { return .None }
+    bt_files_of(shell)
+}
+
+/// How the panel calls it.
+priv fn bt_wsl_title(session: str) -> str { if session == "wsl" { "WSL" } else { "WSL: ${session[4u64..session.len()]}" } }
+
+/// What the files of saved session `s` are asked with. The shells of Windows have none.
+priv fn bt_saved_files(s: sessions.Session, shells: [winshells.Shell]) -> Option<str> {
+    if s.protocol != "local" { return .Some(s.id.clone()) }
+    let .Some(i) = bt_shell_by_id(shells, "ssh:${s.id}") else { return .None }
+    bt_files_of(shells[i])
+}
+
+/// Opens the panel for `session`, called `title`.
+priv fn bt_open_files(mut app: BtApp, win_id: u64, session: str, title: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
+    if bt_files_keep(mut app, win_id) { return }
+    bt_close_files(mut app)
+    bt_drop_browser(mut app)
+    let notice: str = bt_connect_browser(mut app, session, win_id)
+    if !notice.is_empty() {
+        bt_show_notice(mut app, win_id, notice)
+    } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        app.wins[wi].model.panel_title = title.clone()
+        app.wins[wi].model.panel_rows = [bt_quiet_row("Connecting...")]
+        app.wins[wi].model.panel_head = BtFilesHead {}
+        app.wins[wi].model.dirty = true
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    }
+}
+
+/// The same from the id alone. False when there is no such session any more.
+priv fn bt_open_files_of(mut app: BtApp, win_id: u64, session: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
+    if bt_is_wsl(session) {
+        bt_open_files(mut app, win_id, session, bt_wsl_title(session), mux, now_ns)
+        return true
+    }
+    for i in 0u64..app.sessions.len() {
+        if app.sessions[i].id == session {
+            let title: str = app.sessions[i].name.clone()
+            bt_open_files(mut app, win_id, session, title, mux, now_ns)
+            return true
+        }
+    }
+    false
+}

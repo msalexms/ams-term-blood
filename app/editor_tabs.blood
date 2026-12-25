@@ -70,17 +70,17 @@ priv fn bt_tab_server(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
     if bt_file_edit(app, path).is_none() { return }
-    let id: str = "ssh:${app.browsers[0u64].session}"
+    let session: str = app.browsers[0u64].session.clone()
     let there: Option<PaneId> = .None
     for p in app.wins[wi].model.panes {
-        if p.running && p.launch is .Some(shell) && shell.id == id { there = .Some(p.id) }
+        if p.running && p.launch is .Some(shell) && (bt_files_of(shell) ?? "") == session { there = .Some(p.id) }
     }
     if there is .Some(pane) {
         bt_go_pane(mut app, win_id, pane, mux, now_ns)
         return
     }
     for n in 0u64..app.shells.len() {
-        if app.shells[n].id == id {
+        if (bt_files_of(app.shells[n]) ?? "") == session {
             bt_exec_action(mut app, win_id, .NewShell(n), mux, now_ns)
             return
         }

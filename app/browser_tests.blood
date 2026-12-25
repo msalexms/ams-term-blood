@@ -64,8 +64,8 @@ test "what to bring of a file that changed" {
     assert bt_watch_plan(true, false, 5000000u64, 6000000u64, 2000000u64) == .Some((2000000u64 - BT_EDIT_NOW_BYTES, false))
 }
 
-priv fn bt_browser_exercise(remote: str, local: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
-    let b = bt_browser_start(bt_dial(sftp.Process.spawn(bt_sftp_server(), [])?, 1u64)?)?
+priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
+    let b = bt_browser_start(bt_dial(sftp.Process.spawn(program, args)?, 1u64)?)?
     let home: str = b.dir.clone()
     assert bt_browser_go(mut b, remote) == ""
     // Folders come first.
@@ -419,32 +419,46 @@ test "sizes of files for people" {
     assert bt_file_size(52428800u64) == "50 MB"
 }
 
+/// The whole work of the panel against `program`: `own` when it is `ams-term-ssh`.
+priv fn bt_browser_against(program: str, own: bool) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError, std.Malformed } {
+    let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
+    let dir: str = "${temp}/amsterm-browser-${std.sys.Clock.now()}"
+    let source: str = "${dir}/remote"
+    let local: str = "${dir}/local"
+    std.sys.Fs.make_dir_all("${source}/docs")?
+    std.sys.Fs.make_dir_all(local)?
+    std.sys.Fs.write("${source}/note.txt", std.bytes.of_str("hello"))?
+    let big = std.bytes.Bytes.new()
+    for i in 0u64..700000u64 {
+        big.push_byte((i % 253u64).to_u8())
+    }
+    std.sys.Fs.write("${local}/big.bin", big.view_of().to_vec())?
+    // The MSYS server names `C:\x` as `/c/x`.
+    let unix: str = source.replace("\\", "/")
+    let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
+    if own {
+        bt_browser_exercise(program, ["sftp", "folder:$dir"], "/remote", local)?
+    } else {
+        bt_browser_exercise(program, [], if bt_windows() { "/${drive}${unix[2u64..unix.len()]}" } else { source }, local)?
+    }
+    assert std.sys.Fs.read_text("${local}/note copy.txt")? == "hello"
+    let sent: Vec<u8> = std.sys.Fs.read("${source}/docs/big.bin")?
+    assert std.bytes.eq(sent, big.view_of())
+    // note.txt, its copy and big.bin: no `.part` left.
+    assert std.sys.Fs.list(local)?.len() == 3u64
+    std.sys.Fs.remove_tree(dir)?
+}
+
 test "browser lists a real sftp-server, opens folders and downloads without overwriting" {
     provide { sftp.WinPipeSys, std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
-        if std.sys.Fs.exists(bt_sftp_server())? {
-            let temp: str = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }) ?? "/tmp"
-            let dir: str = "${temp}/amsterm-browser-${std.sys.Clock.now()}"
-            let source: str = "${dir}/remote"
-            let local: str = "${dir}/local"
-            std.sys.Fs.make_dir_all("${source}/docs")?
-            std.sys.Fs.make_dir_all(local)?
-            std.sys.Fs.write("${source}/note.txt", std.bytes.of_str("hello"))?
-            let big = std.bytes.Bytes.new()
-            for i in 0u64..700000u64 {
-                big.push_byte((i % 253u64).to_u8())
-            }
-            std.sys.Fs.write("${local}/big.bin", big.view_of().to_vec())?
-            // The MSYS server names `C:\x` as `/c/x`.
-            let unix: str = source.replace("\\", "/")
-            let drive: str = std.text.ascii_lower_str(unix[0u64..1u64].clone())
-            bt_browser_exercise(if bt_windows() { "/${drive}${unix[2u64..unix.len()]}" } else { source }, local)?
-            assert std.sys.Fs.read_text("${local}/note copy.txt")? == "hello"
-            let sent: Vec<u8> = std.sys.Fs.read("${source}/docs/big.bin")?
-            assert std.bytes.eq(sent, big.view_of())
-            // note.txt, its copy and big.bin: no `.part` left.
-            assert std.sys.Fs.list(local)?.len() == 3u64
-            std.sys.Fs.remove_tree(dir)?
-        }
+        if std.sys.Fs.exists(bt_sftp_server())? { bt_browser_against(bt_sftp_server(), false)? }
+    }
+}
+
+// As with the files of WSL. The checks say where `ams-term-ssh` was built.
+test "browser with the files that ams-term-ssh serves" {
+    provide { sftp.WinPipeSys, std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live } {
+        if std.sys.Env.var_non_empty("AMS_TERM_TEST_SSH") is .Some(program) { bt_browser_against(program, true)? }
     }
 }
 

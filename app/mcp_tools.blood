@@ -190,6 +190,12 @@ priv fn bt_mcp_target(launch: Option<winshells.Shell>) -> str {
     bt_mcp_word(shell.args.view_of(), "shell")
 }
 
+/// The same for its files, which one of WSL has too.
+priv fn bt_mcp_files_of(launch: Option<winshells.Shell>) -> str {
+    if launch is .Some(shell) && bt_files_of(shell) is .Some(id) && bt_is_wsl(id) { return id.clone() }
+    bt_mcp_target(launch)
+}
+
 /// The kind of the terminal that `launch` opened, for one of SSH.
 priv fn bt_mcp_kind(saved: [sessions.Session], launch: Option<winshells.Shell>) -> Option<agent.Kind> {
     let target: str = bt_mcp_target(launch)
@@ -334,7 +340,7 @@ priv fn bt_mcp_file(app: BtApp, w: u64, p: u64, name: str, args: std.json.Value)
     let launch: Option<winshells.Shell> = app.wins[w].model.panes[p].launch.clone()
     let from: str = match launch { .Some(shell) => bt_mcp_word(shell.args.view_of(), "--sessions"), .None => "" }
     let secret: str = match bt_mcp_seen(app, app.wins[w].model.panes[p].mux_id) { .Some(i) => app.mcp.seen[i].secret.clone(), .None => "" }
-    let body: str = "{\"tool\":\"$name\",\"target\":${std.json.encode(bt_mcp_target(launch))},\"sessions\":${std.json.encode(from)},\"secret\":${std.json.encode(secret)},\"arguments\":${args.encode()}}"
+    let body: str = "{\"tool\":\"$name\",\"target\":${std.json.encode(bt_mcp_files_of(launch))},\"sessions\":${std.json.encode(from)},\"secret\":${std.json.encode(secret)},\"arguments\":${args.encode()}}"
     let request = std.bytes.Bytes.new()
     request.push_str(body)
     try {
@@ -486,7 +492,7 @@ priv fn bt_mcp_run(mut app: BtApp, name: str, args: std.json.Value, calls: [BtMc
             bt_mcp_need_str(args, "path")?
         }
         if name == "sftp_write" { let _ = bt_mcp_need_str(args, "content")? }
-        if !running || bt_mcp_target(app.wins[w].model.panes[p].launch).is_empty() {
+        if !running || bt_mcp_files_of(app.wins[w].model.panes[p].launch).is_empty() {
             fail BtMcpWrong { message: "Session '$id' does not have SFTP available" }
         }
         if bt_mcp_files(calls) >= BT_MCP_FILES { return .Later }

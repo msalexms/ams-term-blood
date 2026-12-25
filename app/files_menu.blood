@@ -41,7 +41,7 @@ priv fn bt_entry_menu(b: BtBrowser) -> Vec<BtMenuRow> {
     out.push(bt_file_item(if one { "Copy path" } else { "Copy paths" }, .CopyPath))
     if one {
         out.push(bt_file_apart(bt_file_item_keys("Rename\u{2026}", .Rename, "F2")))
-        out.push(bt_file_item("Permissions\u{2026}", .Modes))
+        if !bt_is_wsl(b.session) { out.push(bt_file_item("Permissions\u{2026}", .Modes)) }
         out.push(bt_file_item("Properties", .Info))
         out.push(bt_file_item("Select multiple", .MarkOne))
     }
