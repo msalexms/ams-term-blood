@@ -1,0 +1,123 @@
+/// The tools that change what is saved: they read the file, change it as `mcp_saved.blood` says,
+/// keep a copy of what there was, and have the app read it again.
+namespace amsterm
+
+priv fn bt_mcp_file_text(path: str) -> str needs { std.sys.Fs } fails { BtMcpWrong } {
+    try { if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" } } catch { _ => fail BtMcpWrong { message: "Cannot read $path" } }
+}
+
+/// Writes `text` where `old` was, which stays beside it.
+priv fn bt_mcp_write(path: str, old: str, text: str) needs { std.sys.Fs } fails { BtMcpWrong } {
+    try {
+        if !old.is_empty() { std.sys.Fs.write("$path.bak", std.bytes.of_str(old))? }
+        std.sys.write_text(path, text)?
+    } catch { _ => fail BtMcpWrong { message: "Could not save: $path can't be written" } }
+}
+
+priv fn bt_mcp_off_now() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    bt_mcp_off(try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => "" })
+}
+
+/// Turns tools off, and all the others on, from the next call.
+priv fn bt_mcp_set_off(mut app: BtApp, off: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let file: str = bt_config_file("settings.toml")
+    let text: str = try { if std.sys.Fs.exists(file)? { std.sys.Fs.read_text(file)? } else { "" } } catch { _ => return false }
+    let .Some(made) = bt_mcp_with_off(text, off.view_of()) else { return false }
+    if !bt_keep_private(file, made) { return false }
+    app.mcp.off = off.clone()
+    app.side_stale = true
+    true
+}
+
+priv fn bt_mcp_snippets_changed(mut app: BtApp) needs { std.sys.Env, std.sys.Fs, std.Log } {
+    app.snippets = bt_load_snippets()
+    bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
+    app.side_stale = true
+}
+
+/// The snippets as they are saved. One that has none starts with the default ones.
+priv fn bt_mcp_store(path: str) -> (str, snippets.Store) needs { std.sys.Fs } fails { BtMcpWrong } {
+    let old: str = bt_mcp_file_text(path)?
+    if old.is_empty() { return ("", snippets.Store.default_seeded()) }
+    try { (old.clone(), snippets.Store.from_toml(old)?) } catch { snippets.Invalid { message } => fail BtMcpWrong { message: "snippets.toml: $message" } }
+}
+
+/// Does tool `name` if it is one of these: its answer.
+priv fn bt_mcp_saved_run(mut app: BtApp, name: str, args: std.json.Value, mux: view BtMux, now_ns: u64) -> Option<str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { BtMcpWrong } {
+    let file: str = bt_config_file("sessions.toml")
+    let today: str = std.time.format_rfc3339(std.sys.Clock.wall())
+    match name {
+        "list_session_folders" => .Some(bt_mcp_folders(bt_mcp_file_text(file)?)?),
+        "manage_session_folder" => {
+            let old: str = bt_mcp_file_text(file)?
+            let (text, said) = bt_mcp_folder(old, args)?
+            bt_mcp_write(file, old, text)?
+            bt_reload_sessions(mut app)
+            .Some(said)
+        }
+        "save_session_profile" => {
+            let old: str = bt_mcp_file_text(file)?
+            let before: Option<sessions.Session> = .None
+            let id: str = "bl${std.sys.Clock.now()}"
+            if bt_mcp_str(args, "id") is .Some(had) {
+                id = had.clone()
+                for s in app.sessions { if s.id == had { before = .Some(s.clone()) } }
+                if before.is_none() { fail BtMcpWrong { message: "Saved session '$had' not found" } }
+            }
+            let moves: bool = bt_mcp_has(args, "host") || bt_mcp_has(args, "port") || bt_mcp_has(args, "username")
+            let s: sessions.Session = bt_mcp_profile_of(args, before, id, before.is_some() && moves && bt_secret("has", id, ""))?
+            let text: str = try { sessions.put(old, s)? } catch { sessions.Invalid { message } => fail BtMcpWrong { message: "Could not save: $message" } }
+            bt_mcp_write(file, old, text)?
+            bt_reload_sessions(mut app)
+            bt_mcp_profile(text, id, today)?
+        }
+        "delete_session_profile" => {
+            let id: str = bt_mcp_need_str(args, "id")?
+            let old: str = bt_mcp_file_text(file)?
+            let .Some(was) = bt_mcp_profile(old, id, today)? else { fail BtMcpWrong { message: "Saved session '$id' not found" } }
+            let why: str = bt_change_session(file, id, .Delete)
+            if !why.is_empty() { fail BtMcpWrong { message: "Could not save: $why" } }
+            let _ = bt_secret("delete", id, "")
+            bt_reload_sessions(mut app)
+            .Some("{\"deleted\":$was}")
+        }
+        "list_snippets" => {
+            let (_, store) = bt_mcp_store(bt_config_file("snippets.toml"))?
+            .Some(bt_mcp_snippets(store.snippets.view_of()))
+        }
+        "save_snippet" | "delete_snippet" => {
+            let path: str = bt_config_file("snippets.toml")
+            let (old, store) = bt_mcp_store(path)?
+            let said: str = ""
+            if name == "save_snippet" {
+                let .Some(mark) = bt_agent_token() else { fail BtMcpWrong { message: "Could not save: no random source" } }
+                let made: snippets.Snippet = bt_mcp_snippet_of(args, store.snippets.view_of(), "snip-${mark[0u64..8u64]}")?
+                said = bt_mcp_snippet(made)
+                store.upsert(move made)
+            } else {
+                let gone: snippets.Snippet = bt_mcp_find_snippet(store.snippets.view_of(), bt_mcp_need_str(args, "id")?)?
+                said = "{\"deleted\":${bt_mcp_snippet(gone)}}"
+                let _ = store.remove(gone.id)
+            }
+            bt_mcp_write(path, old, store.to_toml())?
+            bt_mcp_snippets_changed(mut app)
+            .Some(said)
+        }
+        "reload_config" => .Some(bt_mcp_reload(mut app, mux, now_ns)?),
+        _ => .None,
+    }
+}
+
+/// Reads everything again. A file that is not valid leaves all as it was.
+priv fn bt_mcp_reload(mut app: BtApp, mux: view BtMux, now_ns: u64) -> str needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { BtMcpWrong } {
+    for one in ["settings.toml", "sessions.toml", "snippets.toml"] {
+        let path: str = bt_config_file(one)
+        let text: str = bt_mcp_file_text(path)?
+        let good: bool = try { toml.parse(text)?; true } catch { _ => false }
+        if !good { fail BtMcpWrong { message: "$path is not valid TOML; nothing was reloaded" } }
+    }
+    bt_reload_sessions(mut app)
+    bt_mcp_snippets_changed(mut app)
+    if !app.wins.is_empty() { bt_reload_config(mut app, app.wins[0u64].model.win_id, mux, now_ns, false) }
+    "{\"saved_sessions\":${app.sessions.len()},\"snippets\":${app.snippets.len()},\"partly_read\":[]}"
+}

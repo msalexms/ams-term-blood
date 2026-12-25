@@ -77,6 +77,8 @@ priv struct BtMcpState {
     token: str = "",
     /// Whether one has to be shown.
     needs_token: bool = true,
+    /// The tools that the user turned off.
+    off: Vec<str> = [],
     now_ns: u64 = 0u64,
     calls: Vec<BtMcpCall> = [],
     seen: Vec<BtMcpSeen> = [],
@@ -279,6 +281,11 @@ priv fn bt_mcp_route(app: BtApp, args: std.json.Value) -> BtMcpRoute needs { std
     let wanted: str = bt_mcp_str(args, "saved_id") ?? ""
     let out: Option<BtMcpRoute> = .None
     if !wanted.is_empty() {
+        for one in app.sessions {
+            if one.id != wanted { continue }
+            let why: str = bt_mcp_elsewhere(args, one)
+            if !why.is_empty() { fail BtMcpWrong { message: why } }
+        }
         for one in app.shells {
             if one.id == "ssh:$wanted" { out = .Some(BtMcpRoute { shell: one.clone(), file: "", secret: secret.clone() }) }
         }
@@ -435,11 +442,13 @@ priv fn bt_mcp_start_act(mut app: BtApp, act: BtMcpAct, calls: [BtMcpCall], mux:
     match act {
         .Read { uri } => {
             let denied: str = bt_mcp_denied(app.agent_mode, false)
+            if denied.is_empty() { denied = bt_mcp_turned_off(app.mcp.off.view_of(), bt_mcp_read_tool(uri)) }
             bt_agent_log(mut app, bt_agent_says("read_resource", "", bt_mcp_short(uri, 80u64), denied.is_empty()), now_ns)
             .Done { result: if denied.is_empty() { bt_mcp_resource(app, uri) } else { bt_mcp_failed(denied) } }
         }
         .Tool { name, arguments } => {
             let denied: str = bt_mcp_denied(app.agent_mode, bt_mcp_writes(name))
+            if denied.is_empty() { denied = bt_mcp_turned_off(app.mcp.off.view_of(), name) }
             if !denied.is_empty() {
                 bt_agent_log(mut app, bt_agent_says(name, bt_mcp_short(bt_mcp_str(bt_mcp_json(arguments) ?? std.json.object().finish(), "session_id") ?? "", 24u64), denied, false), now_ns)
                 return .Done { result: bt_mcp_failed(denied) }
@@ -477,6 +486,7 @@ priv fn bt_mcp_run(mut app: BtApp, name: str, args: std.json.Value, calls: [BtMc
         return .Done { result: bt_mcp_ok(agent.sessions_response(list.view_of()).body) }
     }
     if name == "list_saved_sessions" { return .Done { result: bt_mcp_saved_now() } }
+    if bt_mcp_saved_run(mut app, name, args, mux, now_ns)? is .Some(said) { return .Done { result: bt_mcp_ok(said) } }
     if name == "open_ssh_session" { return bt_mcp_dial(mut app, args, mux, now_ns) }
     if name == "open_local_session" {
         let mux_id: u64 = app.next_mux_id
@@ -641,6 +651,7 @@ priv fn bt_mcp_drop_job(mut job: BtMcpJob) needs { sftp.WinPipeSys } {
 
 priv fn bt_mcp_live(app: BtApp) -> Vec<mcp.Resource> {
     let out: Vec<mcp.Resource> = []
+    if !bt_mcp_turned_off(app.mcp.off.view_of(), "list_sessions").is_empty() { return out }
     for one in bt_agent_sessions(app) {
         out.push(mcp.Resource { uri: "ams-term://session/${one.id}/screen", name: "Screen: ${one.title}", description: "Current terminal screen for session ${one.id}", mime_type: "text/plain" })
     }
@@ -682,7 +693,7 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
             }
             calls.retain { call => !call.done }
         }
-        let first: BtMcpPass = bt_mcp_pass(ask.request, [], bt_mcp_live(app))
+        let first: BtMcpPass = bt_mcp_pass(ask.request, [], bt_mcp_live(app), app.mcp.off)
         if first.acts.is_empty() {
             bt_mcp_reply(mut app.mcp_servers[0u64], ask.conn, first.reply)
         } else if first.acts.len() > BT_MCP_BATCH {
@@ -721,7 +732,7 @@ priv fn bt_mcp_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.d
             calls[i].results.push(result.clone())
         }
         if calls[i].results.len() == calls[i].acts.len() {
-            let whole: BtMcpPass = bt_mcp_pass(calls[i].request, calls[i].results, bt_mcp_live(app))
+            let whole: BtMcpPass = bt_mcp_pass(calls[i].request, calls[i].results, bt_mcp_live(app), app.mcp.off)
             bt_mcp_reply(mut app.mcp_servers[0u64], calls[i].conn, whole.reply)
             calls[i].done = true
         }

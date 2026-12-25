@@ -1,0 +1,195 @@
+/// What agents may do with the saved sessions, their folders and the snippets: each function takes
+/// the text of a file and what is asked, and gives the change and the answer. No file is touched here.
+namespace amsterm
+
+/// Whether the argument `key` was given a value.
+priv fn bt_mcp_has(args: std.json.Value, key: str) -> bool {
+    match args.get_view(key) {
+        .Some(value) => !value.is_null(),
+        .None => false,
+    }
+}
+
+priv fn bt_mcp_text_or_null(from: toml.Value, key: str) -> str {
+    match from.get_str(key) {
+        .Some(text) => std.json.encode(text),
+        .None => "null",
+    }
+}
+
+/// The saved sessions of a `sessions.toml` as the Rust program writes them, each with its id. They hold no
+/// passwords. `now` stands for a missing date, as there.
+priv fn bt_mcp_profiles(text: str, now: str) -> Vec<(str, str)> fails { BtMcpWrong } {
+    let doc: toml.Value = try { toml.parse(text)? } catch { toml.Error { msg, .. } => fail BtMcpWrong { message: "sessions.toml: $msg" } }
+    let list: Vec<(str, str)> = []
+    let items = doc.get_array("sessions") ?? []
+    for item in items {
+        let tags: Vec<str> = []
+        let marks = item.get_array("tags") ?? []
+        for mark in marks {
+            if mark is toml.Value.Str { v: word } { tags.push(std.json.encode(word)) }
+        }
+        let id: str = item.get_str("id") ?? ""
+        let one: str = "{\"id\":${std.json.encode(id)},\"name\":${std.json.encode(item.get_str("name") ?? "")},\"folder\":${std.json.encode(item.get_str("folder") ?? "")}"
+        one.push(",\"protocol\":${std.json.encode(item.get_str("protocol") ?? "ssh")},\"host\":${std.json.encode(item.get_str("host") ?? "")},\"port\":${item.get_int("port") ?? 22i64},\"username\":${std.json.encode(item.get_str("username") ?? "")}")
+        one.push(",\"auth_method\":${std.json.encode(item.get_str("auth_method") ?? "auto")},\"key_path\":${bt_mcp_text_or_null(item, "key_path")},\"jump_host\":${bt_mcp_text_or_null(item, "jump_host")},\"agent_forwarding\":${item.get_bool("agent_forwarding") ?? false},\"x11_forwarding\":${item.get_bool("x11_forwarding") ?? false}")
+        one.push(",\"shell\":${bt_mcp_text_or_null(item, "shell")},\"cwd\":${bt_mcp_text_or_null(item, "cwd")},\"tags\":[${std.text.join(tags, ",")}],\"startup_command\":${bt_mcp_text_or_null(item, "startup_command")},\"favorite\":${item.get_bool("favorite") ?? false},\"color\":${item.get_int("color") ?? 0i64}")
+        one.push(",\"created_at\":${std.json.encode(item.get_str("created_at") ?? now.clone())},\"last_used\":${bt_mcp_text_or_null(item, "last_used")},\"use_count\":${item.get_int("use_count") ?? 0i64}}")
+        list.push((move id, move one))
+    }
+    list
+}
+
+priv fn bt_mcp_saved(text: str, now: str) -> BtMcpResult {
+    let list: Vec<(str, str)> = try { bt_mcp_profiles(text, now)? } catch { BtMcpWrong { message } => return bt_mcp_failed(message) }
+    let all: Vec<str> = []
+    for one in list { all.push(one.1.clone()) }
+    bt_mcp_ok("[${std.text.join(all, ",")}]")
+}
+
+/// The saved session `id` as it is told, or `.None`.
+priv fn bt_mcp_profile(text: str, id: str, now: str) -> Option<str> fails { BtMcpWrong } {
+    for one in bt_mcp_profiles(text, now)? { if one.0 == id { return .Some(one.1.clone()) } }
+    .None
+}
+
+/// The session that `save_session_profile` asks for: `before` changed, or a new one called `id`.
+/// `has_secret` is whether the one there was has a saved password, that must not go anywhere else.
+priv fn bt_mcp_profile_of(args: std.json.Value, before: Option<sessions.Session>, id: str, has_secret: bool) -> sessions.Session fails { BtMcpWrong } {
+    if bt_mcp_has(args, "password") || bt_mcp_has(args, "passphrase") {
+        fail BtMcpWrong { message: "Passwords can't be set from here: the user types them in the app" }
+    }
+    let s: sessions.Session = match before {
+        .Some(old) => old.clone(),
+        .None => if (bt_mcp_str(args, "protocol") ?? "") == "local" {
+            sessions.Session { id: id.clone(), folder: "Local", protocol: "local", host: "localhost", port: 0i64, shell: "powershell" }
+        } else {
+            sessions.Session { id: id.clone() }
+        },
+    }
+    if bt_mcp_str(args, "name") is .Some(v) { s.name = v.trim().clone() }
+    if bt_mcp_str(args, "host") is .Some(v) { s.host = v.trim().clone() }
+    if bt_mcp_str(args, "username") is .Some(v) { s.username = v.trim().clone() }
+    if bt_mcp_str(args, "folder") is .Some(v) { s.folder = v.trim().clone() }
+    if bt_mcp_str(args, "key_path") is .Some(v) { s.key_path = v.trim().clone() }
+    if bt_mcp_str(args, "jump_host") is .Some(v) { s.jump_host = v.trim().clone() }
+    if bt_mcp_str(args, "startup_command") is .Some(v) { s.startup_command = v.trim().clone() }
+    if bt_mcp_str(args, "shell") is .Some(v) { s.shell = v.trim().clone() }
+    if bt_mcp_str(args, "cwd") is .Some(v) { s.cwd = v.trim().clone() }
+    if bt_mcp_has(args, "port") {
+        let port: u64 = bt_mcp_num(args, "port") ?? 0u64
+        if port < 1u64 || port > 65535u64 { fail BtMcpWrong { message: "'port' must be between 1 and 65535" } }
+        s.port = port.to_i64()
+    }
+    if bt_mcp_has(args, "color") {
+        let color: u64 = bt_mcp_num(args, "color") ?? 99u64
+        if color > 6u64 { fail BtMcpWrong { message: "'color' must be between 0 and 6" } }
+        s.color = color.to_i64()
+    }
+    s.favorite = bt_mcp_flag(args, "favorite", s.favorite)
+    if s.name.is_empty() { fail BtMcpWrong { message: "A profile needs a 'name'" } }
+    if s.protocol == "ssh" && s.host.is_empty() { fail BtMcpWrong { message: "An SSH profile needs a 'host'" } }
+    if before is .Some(old) && has_secret && (old.host != s.host || old.port != s.port || old.username != s.username) {
+        fail BtMcpWrong { message: "This profile has a saved password, which would be sent to the new address. The user can change host, port or username in the app, or you can create another profile" }
+    }
+    s
+}
+
+/// A saved password goes only to the server the user saved it for: why these arguments of
+/// `open_ssh_session` would send it to another, or `""`.
+priv fn bt_mcp_elsewhere(args: std.json.Value, saved: sessions.Session) -> str {
+    let host: bool = (bt_mcp_str(args, "host") ?? saved.host.clone()) == saved.host
+    let port: bool = !bt_mcp_has(args, "port") || (bt_mcp_num(args, "port") ?? 0u64).to_i64() == saved.port
+    let user: bool = saved.username.trim().is_empty() || (bt_mcp_str(args, "username") ?? saved.username.clone()) == saved.username
+    if host && port && user { "" } else { "host, port and username must match the profile in saved_id; leave them out, or connect without saved_id" }
+}
+
+priv fn bt_mcp_folders(text: str) -> str fails { BtMcpWrong } {
+    let list: Vec<sessions.Folder> = try { sessions.folders(text)? } catch { sessions.Invalid { message } => fail BtMcpWrong { message: message.clone() } }
+    let out: Vec<str> = []
+    for one in list { out.push("{\"name\":${std.json.encode(one.name)},\"sessions\":${one.count}}") }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// The `sessions.toml` that `manage_session_folder` leaves, and the answer.
+priv fn bt_mcp_folder(text: str, args: std.json.Value) -> (str, str) fails { BtMcpWrong } {
+    let name: str = bt_mcp_need_str(args, "name")?
+    let action: str = bt_mcp_need_str(args, "action")?
+    try {
+        if action == "create" {
+            return (sessions.add_folder(text, name)?, "{\"ok\":true,\"name\":${std.json.encode(name.trim())}}")
+        }
+        if action == "rename" {
+            let to: str = (bt_mcp_str(args, "new_name") ?? "").trim().clone()
+            if to.is_empty() { fail BtMcpWrong { message: "'new_name' is required to rename" } }
+            let moved: sessions.Moved = sessions.rename_folder(text, name, to)?
+            return (moved.text.clone(), "{\"ok\":true,\"name\":${std.json.encode(to)},\"sessions\":${moved.count}}")
+        }
+        if action == "delete" {
+            let moved: sessions.Moved = sessions.rename_folder(text, name, "")?
+            return (moved.text.clone(), "{\"ok\":true,\"sessions_ungrouped\":${moved.count}}")
+        }
+    } catch {
+        sessions.Invalid { message } => fail BtMcpWrong { message: message.clone() },
+        BtMcpWrong { message } => fail BtMcpWrong { message: message.clone() },
+    }
+    fail BtMcpWrong { message: "'action' must be create, rename or delete" }
+}
+
+priv fn bt_mcp_snippet(s: snippets.Snippet) -> str {
+    "{\"id\":${std.json.encode(s.id)},\"name\":${std.json.encode(s.name)},\"category\":${std.json.encode(s.category)},\"command\":${std.json.encode(s.command)},\"send_enter\":${s.send_enter},\"description\":${std.json.encode(s.description)}}"
+}
+
+priv fn bt_mcp_snippets(list: [snippets.Snippet]) -> str {
+    let out: Vec<str> = []
+    for one in list { out.push(bt_mcp_snippet(one)) }
+    "[${std.text.join(out, ",")}]"
+}
+
+priv fn bt_mcp_find_snippet(list: [snippets.Snippet], id: str) -> snippets.Snippet fails { BtMcpWrong } {
+    for one in list { if one.id == id { return one.clone() } }
+    fail BtMcpWrong { message: "Snippet '$id' not found" }
+}
+
+/// The snippet that `save_snippet` asks for: one of `list` changed, or a new one called `id`.
+priv fn bt_mcp_snippet_of(args: std.json.Value, list: [snippets.Snippet], id: str) -> snippets.Snippet fails { BtMcpWrong } {
+    let s: snippets.Snippet = match bt_mcp_str(args, "id") {
+        .Some(had) => bt_mcp_find_snippet(list, had)?,
+        .None => snippets.Snippet { id: id.clone(), name: "", category: "Custom", command: "", send_enter: true, description: "" },
+    }
+    if bt_mcp_str(args, "name") is .Some(v) { s.name = v.clone() }
+    if bt_mcp_str(args, "command") is .Some(v) { s.command = v.clone() }
+    if bt_mcp_str(args, "category") is .Some(v) { s.category = v.clone() }
+    if bt_mcp_str(args, "description") is .Some(v) { s.description = v.clone() }
+    s.send_enter = bt_mcp_flag(args, "send_enter", s.send_enter)
+    if s.name.trim().is_empty() || s.command.trim().is_empty() { fail BtMcpWrong { message: "A snippet needs 'name' and 'command'" } }
+    s
+}
+
+/// The tools that the user turned off, from `settings.toml`.
+priv fn bt_mcp_off(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let doc: toml.Value = try { toml.parse(text)? } catch { _ => return out }
+    let items = doc.get_array("agent_disabled_tools") ?? []
+    for item in items { if item is toml.Value.Str { v: name } { out.push(name.clone()) } }
+    out
+}
+
+/// `text` with those tools turned off, and the rest as it was. `.None` when it is not good TOML.
+priv fn bt_mcp_with_off(text: str, off: [str]) -> Option<str> {
+    let list: Vec<str> = []
+    for name in off { list.push(std.json.encode(name)) }
+    let made: str = try { toml.set_value_with(text, "agent_disabled_tools", "[${std.text.join(list, ", ")}]", .V1_0)? } catch { _ => return .None }
+    if bt_mcp_off(made).len() == off.len() { .Some(move made) } else { .None }
+}
+
+/// Why the tool may not be used, when the user has it turned off, or `""`.
+priv fn bt_mcp_turned_off(off: [str], name: str) -> str {
+    for one in off { if one == name { return "The tool '$name' is turned off in Settings > AI agents" } }
+    ""
+}
+
+/// The tool that reading a resource amounts to.
+priv fn bt_mcp_read_tool(uri: str) -> str {
+    if uri == "ams-term://sessions" { "list_sessions" } else if uri == "ams-term://saved-sessions" { "list_saved_sessions" } else { "read_screen" }
+}

@@ -24,10 +24,8 @@ struct Visitor {
     /// The program won't send more; the server won't.
     ended: bool
     finished: bool
-    /// What the poller looks at: 1 for reading, 2 for writing.
+    /// What the poller looks at: 1 for reading, 2 for writing, 0 while it doesn't know it.
     watching: u64
-    /// The poller doesn't know it yet.
-    fresh: bool
 }
 
 struct Run {

@@ -14,6 +14,11 @@ priv fn bt_mcp_prop(name: str, kind: str, about: str) -> str {
     "\"$name\":{\"type\":\"$kind\",\"description\":${std.json.encode(about)}}"
 }
 
+/// A property that is one of a few words, and one that is a list of them.
+priv fn bt_mcp_choice(name: str, options: str, about: str) -> str { "\"$name\":{\"type\":\"string\",\"enum\":[$options],\"description\":${std.json.encode(about)}}" }
+
+priv fn bt_mcp_words(name: str, about: str) -> str { "\"$name\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":${std.json.encode(about)}}" }
+
 priv fn bt_mcp_tool(name: str, about: str, writes: bool, properties: Vec<str>, required: Vec<str>) -> mcp.Tool {
     let needs_: str = ""
     for one in required {
@@ -70,7 +75,7 @@ priv fn bt_mcp_tools() -> Vec<mcp.Tool> {
         ], ["session_id", "text"]),
         bt_mcp_tool("send_keys", "Send named keys or key combinations (for example Enter, Ctrl+C, Up, Tab).", true, [
             target.clone(),
-            "\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Key names to send in order.\"}",
+            bt_mcp_words("keys", "Key names to send in order."),
         ], ["session_id", "keys"]),
         bt_mcp_tool("run_command", "Run a command in the interactive shell and capture output plus exit code using non-echoing markers.", true, [
             target.clone(),
@@ -91,6 +96,34 @@ priv fn bt_mcp_tools() -> Vec<mcp.Tool> {
             bt_mcp_prop("cols", "integer", "New width in columns."),
             bt_mcp_prop("rows", "integer", "New height in rows."),
         ], ["session_id", "cols", "rows"]),
+        bt_mcp_tool("exec_command", "Run a command on a session's machine in its own channel, apart from the interactive terminal, so several can run in parallel. The user watches it live in an 'Agent' terminal tab. Returns the output (stdout and stderr together) and the exit code. If it outlives timeout_ms, or background is true, it keeps running as a job: use read_job and stop_job. It has no terminal, so nothing can answer prompts. For long scripts put the program in stdin (command: 'python3 -' or 'bash -s') and no quoting is needed.", true, [
+            target.clone(),
+            bt_mcp_prop("command", "string", "Command line for the login shell of the SSH user, or for the shell of a local session."),
+            bt_mcp_prop("cwd", "string", "Folder to run in. Default: the home folder over SSH, the folder of the terminal in local sessions."),
+            bt_mcp_prop("stdin", "string", "Text sent to the standard input of the command."),
+            bt_mcp_prop("background", "boolean", "Return at once with a job_id instead of waiting (default false)."),
+            bt_mcp_prop("timeout_ms", "integer", "How long to wait for it to end (default 30000, at most 110000). The command is not killed."),
+            bt_mcp_prop("max_bytes", "integer", "Maximum output bytes to return (default 65536)."),
+        ], ["session_id", "command"]),
+        bt_mcp_tool("follow_log", "Follow a log file as it grows (tail -F, it survives rotation) in its own channel, without taking the terminal. Returns the last lines and a job_id; call read_job with since_seq and wait_ms to get new lines as they arrive. SSH and WSL sessions. Following stops with stop_job, or by itself when nobody reads it for 10 minutes.", false, [
+            target.clone(),
+            bt_mcp_prop("path", "string", "Path of the log file."),
+            bt_mcp_prop("lines", "integer", "Lines from the end to start with (default 50, at most 5000)."),
+            bt_mcp_prop("filter", "string", "Only lines that match this extended regular expression (grep -E)."),
+        ], ["session_id", "path"]),
+        bt_mcp_tool("read_job", "Read the output and state of a job started by exec_command, follow_log or sync_directory. Pass the next_seq of the previous answer as since_seq to get only what is new, and wait_ms to wait for it instead of polling.", false, [
+            bt_mcp_prop("job_id", "string", "Job id."),
+            bt_mcp_prop("since_seq", "integer", "Start at this output offset (default 0)."),
+            bt_mcp_prop("wait_ms", "integer", "Wait up to this long for new output or for the job to end (default 0, at most 110000)."),
+            bt_mcp_prop("until_done", "boolean", "With wait_ms, wait for the job to end and not just for new output."),
+            bt_mcp_prop("max_bytes", "integer", "Maximum output bytes to return (default 65536)."),
+        ], ["job_id"]),
+        bt_mcp_tool("list_jobs", "List running jobs and the last ones that ended.", false, [
+            bt_mcp_prop("session_id", "string", "Only the jobs of this session."),
+        ], []),
+        bt_mcp_tool("stop_job", "Stop a running job and the command behind it.", true, [
+            bt_mcp_prop("job_id", "string", "Job id."),
+        ], ["job_id"]),
         bt_mcp_tool("sftp_list", "List a remote directory over SFTP.", false, [
             remote.clone(),
             bt_mcp_prop("path", "string", "Remote directory path."),
@@ -124,12 +157,72 @@ priv fn bt_mcp_tools() -> Vec<mcp.Tool> {
             bt_mcp_prop("path", "string", "Remote path to delete."),
             bt_mcp_prop("is_dir", "boolean", "Set true to remove a directory instead of a file."),
         ], ["session_id", "path"]),
+        bt_mcp_tool("sync_directory", "Copy a folder tree one way between this PC and a session's machine, transferring only files that are missing, differ in size or are newer at the source. By default it is a dry run that only lists what it would do: call it again with dry_run false to apply it. Symbolic links are skipped. A long sync continues as a job (see read_job).", true, [
+            remote.clone(),
+            bt_mcp_choice("direction", "\"upload\",\"download\"", "upload: this PC to the session's machine; download: the other way."),
+            bt_mcp_prop("local_path", "string", "Absolute path of the folder on this PC."),
+            bt_mcp_prop("remote_path", "string", "Folder on the session's machine; created if missing."),
+            bt_mcp_prop("dry_run", "boolean", "Only list the changes (default true)."),
+            bt_mcp_prop("delete", "boolean", "Also delete what the destination has and the source does not (default false)."),
+            bt_mcp_prop("compare_content", "boolean", "Compare the contents of files of the same size instead of their dates; slower, it reads them over the network (default false)."),
+            bt_mcp_words("exclude", "Patterns to leave alone on both sides: a name at any depth (.git, *.pyc) or a path from the root (build/*)."),
+            bt_mcp_prop("timeout_ms", "integer", "How long to wait for it to end (default 60000, at most 110000)."),
+            bt_mcp_prop("max_bytes", "integer", "Maximum bytes of the list of changes to return (default 65536)."),
+        ], ["session_id", "direction", "local_path", "remote_path"]),
+        bt_mcp_tool("save_session_profile", "Create a saved session profile, or change one by passing its id: fields left out keep their value and an empty string clears one. Passwords are not accepted: the user types them in the app.", true, [
+            bt_mcp_prop("id", "string", "Profile to change. Leave out to create one."),
+            bt_mcp_prop("name", "string", "Name shown in the list; required for a new profile."),
+            bt_mcp_choice("protocol", "\"ssh\",\"local\"", "Only for a new profile (default ssh)."),
+            bt_mcp_prop("host", "string", "SSH host."),
+            bt_mcp_prop("port", "integer", "SSH port (default 22)."),
+            bt_mcp_prop("username", "string", "SSH username."),
+            bt_mcp_prop("key_path", "string", "Path to a private key file."),
+            bt_mcp_prop("jump_host", "string", "ProxyJump host: another profile, or user@host:port."),
+            bt_mcp_prop("folder", "string", "Folder it is listed in."),
+            bt_mcp_prop("startup_command", "string", "Command sent when the session opens."),
+            bt_mcp_prop("shell", "string", "For local profiles: powershell, pwsh, cmd, bash, wsl or wsl:<distro>."),
+            bt_mcp_prop("cwd", "string", "Folder a local session starts in."),
+            bt_mcp_prop("favorite", "boolean", "Pin it at the top of the list."),
+            bt_mcp_prop("color", "integer", "Label colour: 0 none, 1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 purple."),
+        ], []),
+        bt_mcp_tool("delete_session_profile", "Delete a saved session profile and its stored password. Returns the deleted profile.", true, [
+            bt_mcp_prop("id", "string", "Profile id."),
+        ], ["id"]),
+        bt_mcp_tool("list_session_folders", "List the folders of saved sessions and how many sessions each has.", false, [], []),
+        bt_mcp_tool("manage_session_folder", "Create, rename or delete a folder of saved sessions. Deleting one keeps its sessions, outside any folder. To move a session, change its folder with save_session_profile.", true, [
+            bt_mcp_choice("action", "\"create\",\"rename\",\"delete\"", "What to do."),
+            bt_mcp_prop("name", "string", "Folder name."),
+            bt_mcp_prop("new_name", "string", "New name, to rename."),
+        ], ["action", "name"]),
+        bt_mcp_tool("list_snippets", "List the saved command snippets.", false, [], []),
+        bt_mcp_tool("save_snippet", "Create a command snippet, or change one by passing its id: fields left out keep their value. {{name}} and {{name:default}} in the command are asked for when the user runs it.", true, [
+            bt_mcp_prop("id", "string", "Snippet to change. Leave out to create one."),
+            bt_mcp_prop("name", "string", "Name; required for a new snippet."),
+            bt_mcp_prop("command", "string", "Command text; required for a new snippet."),
+            bt_mcp_prop("category", "string", "Category it is listed in."),
+            bt_mcp_prop("description", "string", "What it does."),
+            bt_mcp_prop("send_enter", "boolean", "Run it at once instead of only typing it (default true)."),
+        ], []),
+        bt_mcp_tool("delete_snippet", "Delete a snippet. Returns the deleted snippet.", true, [
+            bt_mcp_prop("id", "string", "Snippet id."),
+        ], ["id"]),
+        bt_mcp_tool("reload_config", "Read settings.toml, sessions.toml and snippets.toml from disk again and apply them without restarting. Nothing changes if a file is not valid. The settings of this agent server (port, token, allowed tools) are not reloaded.", true, [], []),
     ]
+}
+
+/// The heading that `name` goes under in the settings. In the order that they are shown.
+priv fn bt_mcp_group(name: str) -> str {
+    if name.starts_with("sftp_") || name == "sync_directory" { return "Files (SFTP)" }
+    for one in ["exec_command", "follow_log", "read_job", "list_jobs", "stop_job"] { if name == one { return "Independent commands and jobs" } }
+    for one in ["list_saved_sessions", "save_session_profile", "delete_session_profile", "list_session_folders", "manage_session_folder"] { if name == one { return "Saved profiles and folders" } }
+    for one in ["list_sessions", "open_local_session", "open_ssh_session", "close_session"] { if name == one { return "Sessions" } }
+    if name.ends_with("_snippet") || name == "list_snippets" { return "Snippets" }
+    if name == "reload_config" { "App" } else { "Terminal" }
 }
 
 /// Whether tool `name` changes something. One nobody knows counts as if it did.
 priv fn bt_mcp_writes(name: str) -> bool {
-    for reads in ["list_sessions", "list_saved_sessions", "read_screen", "read_output_since", "wait_for_output", "sftp_list", "sftp_read"] {
+    for reads in ["list_sessions", "list_saved_sessions", "read_screen", "read_output_since", "wait_for_output", "sftp_list", "sftp_read", "follow_log", "read_job", "list_jobs", "list_session_folders", "list_snippets"] {
         if name == reads {
             return false
         }
@@ -185,8 +278,13 @@ priv layer BtMcpDesk.Kept(results: Vec<BtMcpResult>, live: Vec<mcp.Resource>): B
     fn screens() -> Vec<mcp.Resource> { live.clone() }
 }
 
-priv layer mcp.Toolbox.BtDesk(): mcp.Toolbox needs { BtMcpDesk } {
-    fn list() -> Vec<mcp.Tool> { bt_mcp_tools() }
+/// Those of `off` are not offered. A client that asks for one anyway is told why not.
+priv layer mcp.Toolbox.BtDesk(off: Vec<str>): mcp.Toolbox needs { BtMcpDesk } {
+    fn list() -> Vec<mcp.Tool> {
+        let all: Vec<mcp.Tool> = bt_mcp_tools()
+        all.retain { tool => bt_mcp_turned_off(off.view_of(), tool.name).is_empty() }
+        all
+    }
     fn call(name: str, ask: mcp.Ask) -> mcp.Answer fails { mcp.ToolError, mcp.InputNeeded } {
         let .Some(done) = BtMcpDesk.ask(.Tool { name: name.clone(), arguments: ask.arguments.clone() }) else { return mcp.Answer { content: [] } }
         if !done.ok {
@@ -229,9 +327,15 @@ priv struct BtMcpPass {
     acts: Vec<BtMcpAct>,
 }
 
-priv fn bt_mcp_pass(request: mcp.HttpRequest, results: Vec<BtMcpResult>, live: Vec<mcp.Resource>) -> BtMcpPass {
+/// Whether the message calls a tool. One turned off is let through, for the app to say why not.
+priv fn bt_mcp_calls(body: str) -> bool {
+    let .Some(message) = bt_mcp_json(body) else { return false }
+    (bt_mcp_str(message, "method") ?? "") == "tools/call"
+}
+
+priv fn bt_mcp_pass(request: mcp.HttpRequest, results: Vec<BtMcpResult>, live: Vec<mcp.Resource>, off: Vec<str> = []) -> BtMcpPass {
     let about: mcp.About = mcp.About { name: "ams-term", version: VERSION_TRIPLE.clone(), resources: true }
-    provide { BtMcpDesk.Kept(results, live), mcp.Toolbox.BtDesk(), mcp.Resources.BtDesk(), mcp.Prompts.None(), mcp.Completions.None(), mcp.Session.Kept() } {
+    provide { BtMcpDesk.Kept(results, live), mcp.Toolbox.BtDesk(if bt_mcp_calls(request.body) { [] } else { off }), mcp.Resources.BtDesk(), mcp.Prompts.None(), mcp.Completions.None(), mcp.Session.Kept() } {
         let said: mcp.HttpReply = mcp.http_answer(request, about, [])
         let body: str = said.body.clone()
         // Nothing here changes by itself, so a subscription ends as it starts.
@@ -361,35 +465,6 @@ priv fn bt_mcp_screen_id(uri: str) -> Option<str> {
         return .None
     }
     .Some(uri[head.len()..uri.len() - tail.len()].clone())
-}
-
-priv fn bt_mcp_text_or_null(from: toml.Value, key: str) -> str {
-    match from.get_str(key) {
-        .Some(text) => std.json.encode(text),
-        .None => "null",
-    }
-}
-
-/// The saved sessions as the Rust program lists them. They hold no passwords. `now` stands for a
-/// missing date, as there.
-priv fn bt_mcp_saved(text: str, now: str) -> BtMcpResult {
-    let doc: toml.Value = try { toml.parse(text)? } catch { toml.Error { msg, .. } => return bt_mcp_failed("sessions.toml: $msg") }
-    let list: Vec<str> = []
-    let items = doc.get_array("sessions") ?? []
-    for item in items {
-        let tags: Vec<str> = []
-        let marks = item.get_array("tags") ?? []
-        for mark in marks {
-            if mark is toml.Value.Str { v: word } { tags.push(std.json.encode(word)) }
-        }
-        let one: str = "{\"id\":${std.json.encode(item.get_str("id") ?? "")},\"name\":${std.json.encode(item.get_str("name") ?? "")},\"folder\":${std.json.encode(item.get_str("folder") ?? "")}"
-        one.push(",\"protocol\":${std.json.encode(item.get_str("protocol") ?? "ssh")},\"host\":${std.json.encode(item.get_str("host") ?? "")},\"port\":${item.get_int("port") ?? 22i64},\"username\":${std.json.encode(item.get_str("username") ?? "")}")
-        one.push(",\"auth_method\":${std.json.encode(item.get_str("auth_method") ?? "auto")},\"key_path\":${bt_mcp_text_or_null(item, "key_path")},\"jump_host\":${bt_mcp_text_or_null(item, "jump_host")},\"agent_forwarding\":${item.get_bool("agent_forwarding") ?? false}")
-        one.push(",\"shell\":${bt_mcp_text_or_null(item, "shell")},\"cwd\":${bt_mcp_text_or_null(item, "cwd")},\"tags\":[${std.text.join(tags, ",")}],\"startup_command\":${bt_mcp_text_or_null(item, "startup_command")},\"favorite\":${item.get_bool("favorite") ?? false},\"color\":${item.get_int("color") ?? 0i64}")
-        one.push(",\"created_at\":${std.json.encode(item.get_str("created_at") ?? now.clone())},\"last_used\":${bt_mcp_text_or_null(item, "last_used")},\"use_count\":${item.get_int("use_count") ?? 0i64}}")
-        list.push(move one)
-    }
-    bt_mcp_ok("[${std.text.join(list, ",")}]")
 }
 
 /// The port and the token of `settings.toml`, where the Rust program keeps them.

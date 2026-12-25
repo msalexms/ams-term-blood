@@ -133,6 +133,7 @@ priv fn bt_agent_start(mut app: BtApp) -> str needs { std.sys.Net, std.sys.Fs, s
     try {
         let server: agent.Server = agent.Server.open(BT_AGENT_PORT)?
         app.agent_token = token
+        app.mcp.off = bt_mcp_off_now()
         let config: agent.Config = bt_agent_config(app, agent.Server.port(server))
         app.agent_servers.push(move server)
         std.sys.Fs.make_dir_all(dir)?
@@ -405,7 +406,12 @@ priv fn bt_agent_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui
     let now_ns: u64 = std.sys.Clock.now()
     let now_ms: u64 = now_ns / 1000000u64
     for request in waiting {
-        bt_agent_log(mut app, bt_agent_note(request.action, true), now_ns)
+        let off: str = bt_mcp_turned_off(app.mcp.off.view_of(), bt_agent_note(request.action, true).tool)
+        bt_agent_log(mut app, bt_agent_note(request.action, off.is_empty()), now_ns)
+        if !off.is_empty() {
+            agent.Server.reply(mut app.agent_servers[0u64], request.conn, agent.error_response(403u16, off))
+            continue
+        }
         // Answered in a later turn, by `bt_agent_progress`.
         match request.action {
             .Exec { id, command, timeout_ms, max_bytes } => {
@@ -493,10 +499,10 @@ priv fn bt_agent_note(action: agent.Action, ok: bool) -> BtAgentSaid {
         .Health => bt_agent_says("health", "", "", ok),
         .ListSessions => bt_agent_says("list_sessions", "", "", ok),
         .ReadScreen { id, .. } => bt_agent_says("read_screen", id, "", ok),
-        .ReadOutput { id, .. } => bt_agent_says("read_output", id, "", ok),
+        .ReadOutput { id, .. } => bt_agent_says("read_output_since", id, "", ok),
         .SendInput { id, input } => bt_agent_says("send_input", id, "${input.len()} bytes", ok),
         .Exec { id, command, .. } => bt_agent_says("run_command", id, command.replace("\n", " "), ok),
-        .Wait { id, .. } => bt_agent_says("wait_for", id, "", ok),
+        .Wait { id, .. } => bt_agent_says("wait_for_output", id, "", ok),
         .OpenLocal { .. } => bt_agent_says("open_local_session", "", "", ok),
         .OpenSaved { saved_id, .. } => bt_agent_says("open_ssh_session", "", saved_id, ok),
         .CloseSession { id } => bt_agent_says("close_session", id, "", ok),

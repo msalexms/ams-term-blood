@@ -1,0 +1,88 @@
+namespace amsterm
+
+priv const BT_T_SAVED: str = "folders = [\"Empty\"]\n\n[[sessions]]\nid = \"a\"\nname = \"Web\"\nhost = \"h\"\nport = 22\nusername = \"me\"\nfolder = \"Work\"\ntags = [\"x\"]\n"
+
+priv fn bt_t_args(text: str) -> std.json.Value { bt_mcp_json(text) ?? std.json.Value.Null }
+
+priv fn bt_t_refusal(args: str, before: Option<sessions.Session>, secret: bool) -> str {
+    try { let _: sessions.Session = bt_mcp_profile_of(bt_t_args(args), before, "n", secret)?; "" } catch { BtMcpWrong { message } => message.clone() }
+}
+
+test "mcp: a profile is made and changed, and never with a password" {
+    let made = try { bt_mcp_profile_of(bt_t_args("{\"name\":\" New \",\"host\":\"x\",\"color\":3,\"favorite\":true}"), .None, "n", false)? } catch { _ => { assert false; return } }
+    assert made.id == "n" && made.name == "New" && made.port == 22i64 && made.color == 3i64 && made.favorite && made.protocol == "ssh"
+    let changed = try { bt_mcp_profile_of(bt_t_args("{\"id\":\"n\",\"folder\":\"Work\",\"key_path\":\"\"}"), .Some(made.clone()), "n", true)? } catch { _ => { assert false; return } }
+    assert changed.name == "New" && changed.folder == "Work"
+    let local = try { bt_mcp_profile_of(bt_t_args("{\"name\":\"L\",\"protocol\":\"local\"}"), .None, "l", false)? } catch { _ => { assert false; return } }
+    assert local.protocol == "local" && local.folder == "Local" && local.shell == "powershell"
+    assert bt_t_refusal("{\"name\":\"a\",\"host\":\"b\",\"password\":\"c\"}", .None, false).starts_with("Passwords can't")
+    assert bt_t_refusal("{\"host\":\"b\"}", .None, false) == "A profile needs a 'name'"
+    assert bt_t_refusal("{\"name\":\"b\"}", .None, false) == "An SSH profile needs a 'host'"
+    assert bt_t_refusal("{\"name\":\"b\",\"host\":\"c\",\"port\":70000}", .None, false).contains("'port'")
+    assert bt_t_refusal("{\"name\":\"b\",\"host\":\"c\",\"color\":7}", .None, false).contains("'color'")
+    // Its password stays with the address it was saved for.
+    assert bt_t_refusal("{\"host\":\"other\"}", .Some(made.clone()), true).contains("saved password")
+    assert bt_t_refusal("{\"host\":\"other\"}", .Some(made), false).is_empty()
+}
+
+test "mcp: a saved password only goes to its server" {
+    let s = sessions.Session { id: "a", host: "h", port: 2222i64, username: "me" }
+    assert bt_mcp_elsewhere(bt_t_args("{\"saved_id\":\"a\"}"), s).is_empty()
+    assert bt_mcp_elsewhere(bt_t_args("{\"host\":\"h\",\"port\":2222,\"username\":\"me\"}"), s).is_empty()
+    for args in ["{\"host\":\"evil\"}", "{\"port\":22}", "{\"username\":\"root\"}"] { assert !bt_mcp_elsewhere(bt_t_args(args), s).is_empty() }
+}
+
+test "mcp: folders are listed, made, renamed and removed" {
+    try {
+        assert bt_mcp_folders(BT_T_SAVED)? == "[{\"name\":\"Empty\",\"sessions\":0},{\"name\":\"Work\",\"sessions\":1}]"
+        let (text, said) = bt_mcp_folder(BT_T_SAVED, bt_t_args("{\"action\":\"rename\",\"name\":\"Work\",\"new_name\":\"Home\"}"))?
+        assert said == "{\"ok\":true,\"name\":\"Home\",\"sessions\":1}" && text.contains("folder = \"Home\"") && text.contains("tags = [\"x\"]")
+        let (more, _) = bt_mcp_folder(BT_T_SAVED, bt_t_args("{\"action\":\"create\",\"name\":\"New\"}"))?
+        assert bt_mcp_folders(more)?.contains("\"New\"")
+        let (less, gone) = bt_mcp_folder(BT_T_SAVED, bt_t_args("{\"action\":\"delete\",\"name\":\"Work\"}"))?
+        assert gone == "{\"ok\":true,\"sessions_ungrouped\":1}" && !bt_mcp_folders(less)?.contains("Work")
+        let .Some(one) = bt_mcp_profile(BT_T_SAVED, "a", "now")? else { assert false; return }
+        assert one.contains("\"folder\":\"Work\"") && one.contains("\"x11_forwarding\":false") && bt_mcp_json(one).is_some()
+    } catch { _ => assert false }
+    for args in ["{\"action\":\"rename\",\"name\":\"Work\"}", "{\"action\":\"create\",\"name\":\"Work\"}", "{\"action\":\"burn\",\"name\":\"Work\"}", "{\"name\":\"Work\"}"] {
+        let wrong: bool = try { let _: (str, str) = bt_mcp_folder(BT_T_SAVED, bt_t_args(args))?; false } catch { _ => true }
+        assert wrong
+    }
+}
+
+test "mcp: a snippet is made with the usual values and changed in part" {
+    try {
+        let made = bt_mcp_snippet_of(bt_t_args("{\"name\":\"Up\",\"command\":\"uptime\"}"), [], "snip-1")?
+        assert bt_mcp_snippet(made) == "{\"id\":\"snip-1\",\"name\":\"Up\",\"category\":\"Custom\",\"command\":\"uptime\",\"send_enter\":true,\"description\":\"\"}"
+        let list: Vec<snippets.Snippet> = [made.clone()]
+        let changed = bt_mcp_snippet_of(bt_t_args("{\"id\":\"snip-1\",\"send_enter\":false}"), list.view_of(), "x")?
+        assert changed.id == "snip-1" && changed.command == "uptime" && !changed.send_enter
+    } catch { _ => assert false }
+    for args in ["{\"id\":\"gone\"}", "{\"name\":\"a\"}"] {
+        let wrong: bool = try { let _: snippets.Snippet = bt_mcp_snippet_of(bt_t_args(args), [], "x")?; false } catch { _ => true }
+        assert wrong
+    }
+}
+
+test "mcp: tools are turned off in settings.toml, and are neither offered nor done" {
+    let old: str = "# mine\ntheme = \"MonoIce\"\n"
+    let .Some(made) = bt_mcp_with_off(old, ["run_command", "send_input"]) else { assert false; return }
+    assert bt_mcp_off(made) == ["run_command", "send_input"] && made.starts_with("# mine\n")
+    let .Some(back) = bt_mcp_with_off(made, []) else { assert false; return }
+    assert bt_mcp_off(back).is_empty() && bt_mcp_off("not toml [").is_empty()
+    assert bt_mcp_turned_off(["run_command"], "run_command") == "The tool 'run_command' is turned off in Settings > AI agents"
+    let list = bt_mcp_pass(bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"), [], [], ["run_command"])
+    assert !list.reply.body.contains("\"run_command\"") && list.reply.body.contains("\"send_input\"")
+    let call = bt_mcp_pass(bt_t_ask("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_command\",\"arguments\":{}}}"), [], [], ["run_command"])
+    assert call.acts.len() == 1u64
+    assert bt_mcp_read_tool("ams-term://sessions") == "list_sessions" && bt_mcp_read_tool("ams-term://session/t1/screen") == "read_screen"
+}
+
+test "mcp: every tool is under a heading" {
+    let seen: Vec<str> = []
+    for tool in bt_mcp_tools() {
+        let group: str = bt_mcp_group(tool.name)
+        if !seen.contains(group) { seen.push(group) }
+    }
+    assert std.text.join(seen, "|") == "Sessions|Saved profiles and folders|Terminal|Independent commands and jobs|Files (SFTP)|Snippets|App"
+}

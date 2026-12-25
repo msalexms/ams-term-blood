@@ -16,10 +16,8 @@ fn Run.welcome(mut r: Run, listener: i32, mut poller: std.sys.Poller) needs { st
         return
     }
     let id: u32 = r.route.clients[r.route.last()].open_direct(f.host, f.port.to_u32(), "127.0.0.1", 0)?
-    r.visitors.push(Visitor { channel: id, fd: raw, open: false, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 0, fresh: false })
-    let i: u64 = r.visitors.len() - 1
-    watch(raw, id, mut poller, true)
-    r.visitors[i].watching = 1
+    r.visitors.push(Visitor { channel: id, fd: raw, open: false, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 1 })
+    watch(raw, id, mut poller, 0, 1)
 }
 
 priv fn shut(raw: i32) needs { std.sys.Net } {
@@ -31,10 +29,20 @@ priv fn shut(raw: i32) needs { std.sys.Net } {
 
 priv fn token(id: u32) -> std.sys.Token { std.sys.Token { raw: VISITORS + id.to_u64() } }
 
-priv fn watch(raw: i32, id: u32, mut poller: std.sys.Poller, read: bool) needs { std.sys.Poll } {
-    let interest = if read { std.sys.Interest.of(.Readable) } else { std.sys.Interest.empty() }
+/// Has the poller look at `now` instead of `before`: 1 for reading and 2 for writing. It takes no
+/// descriptor to look at for nothing, so with 0 it leaves it.
+priv fn watch(raw: i32, id: u32, mut poller: std.sys.Poller, before: u64, now: u64) needs { std.sys.Poll } {
+    let interest = std.sys.Interest.empty()
+    if now & 1 == 1 { interest = interest.with(.Readable) }
+    if now & 2 == 2 { interest = interest.with(.Writable) }
     let _ = try {
-        std.sys.Poll.register(mut poller, raw, token(id), interest)?
+        if now == 0 {
+            std.sys.Poll.deregister(mut poller, raw)?
+        } else if before == 0 {
+            std.sys.Poll.register(mut poller, raw, token(id), interest)?
+        } else {
+            std.sys.Poll.modify(mut poller, raw, token(id), interest)?
+        }
         true
     } catch { _ => false }
 }
@@ -91,10 +99,6 @@ fn Run.serve_visitors(mut r: Run, mut poller: std.sys.Poller) needs { std.sys.Ne
     while i < r.visitors.len() {
         let id: u32 = r.visitors[i].channel
         let raw: i32 = r.visitors[i].fd
-        if r.visitors[i].fresh {
-            watch(raw, id, mut poller, false)
-            r.visitors[i].fresh = false
-        }
         let fd = std.os.from_raw(raw)
         let gone: bool = false
         let from: u64 = 0
@@ -135,14 +139,8 @@ fn Run.serve_visitors(mut r: Run, mut poller: std.sys.Poller) needs { std.sys.Ne
         let watching: u64 = if !r.visitors[i].ended && r.route.waiting(id) < ENOUGH { 1 } else { 0 }
         if !empty { watching += 2 }
         if watching != r.visitors[i].watching {
+            watch(raw, id, mut poller, r.visitors[i].watching, watching)
             r.visitors[i].watching = watching
-            let interest = std.sys.Interest.empty()
-            if watching & 1 == 1 { interest = interest.with(.Readable) }
-            if watching & 2 == 2 { interest = interest.with(.Writable) }
-            let _ = try {
-                std.sys.Poll.modify(mut poller, raw, token(id), interest)?
-                true
-            } catch { _ => false }
         }
         i += 1
     }

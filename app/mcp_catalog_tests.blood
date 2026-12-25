@@ -12,7 +12,7 @@ priv fn bt_t_path(from: std.json.Value, keys: Vec<str>) -> std.json.Value {
     at
 }
 
-test "mcp: the 19 tools of the Rust program, and which ones write" {
+test "mcp: the 33 tools of the Rust program, and which ones write" {
     let names: Vec<str> = []
     for tool in bt_mcp_tools() {
         names.push(tool.name.clone())
@@ -27,7 +27,7 @@ test "mcp: the 19 tools of the Rust program, and which ones write" {
             assert !bt_t_path(schema, ["properties", name.as_str() ?? "?"]).is_null()
         }
     }
-    assert std.text.join(names, " ") == "list_sessions list_saved_sessions open_local_session open_ssh_session close_session read_screen read_output_since send_input send_keys run_command wait_for_output resize_session sftp_list sftp_read sftp_write sftp_upload sftp_download sftp_mkdir sftp_delete"
+    assert std.text.join(names, " ") == "list_sessions list_saved_sessions open_local_session open_ssh_session close_session read_screen read_output_since send_input send_keys run_command wait_for_output resize_session exec_command follow_log read_job list_jobs stop_job sftp_list sftp_read sftp_write sftp_upload sftp_download sftp_mkdir sftp_delete sync_directory save_session_profile delete_session_profile list_session_folders manage_session_folder list_snippets save_snippet delete_snippet reload_config"
     assert bt_mcp_writes("something_new")
 }
 
@@ -130,7 +130,7 @@ test "mcp: saved sessions keep the fields of the Rust program" {
     let .Some(list) = bt_mcp_json(done.text) else { assert false; return }
     assert done.ok && list.len() == 2u64
     let .Some(first) = list.at_view(0u64) else { return }
-    assert first.encode() == "{\"id\":\"a\",\"name\":\"Web\",\"folder\":\"\",\"protocol\":\"ssh\",\"host\":\"h\",\"port\":22,\"username\":\"\",\"auth_method\":\"auto\",\"key_path\":\"C:\\\\k\",\"jump_host\":null,\"agent_forwarding\":false,\"shell\":null,\"cwd\":null,\"tags\":[\"x\",\"y\"],\"startup_command\":null,\"favorite\":true,\"color\":0,\"created_at\":\"2026-01-02T03:04:05Z\",\"last_used\":null,\"use_count\":0}"
+    assert first.encode() == "{\"id\":\"a\",\"name\":\"Web\",\"folder\":\"\",\"protocol\":\"ssh\",\"host\":\"h\",\"port\":22,\"username\":\"\",\"auth_method\":\"auto\",\"key_path\":\"C:\\\\k\",\"jump_host\":null,\"agent_forwarding\":false,\"x11_forwarding\":false,\"shell\":null,\"cwd\":null,\"tags\":[\"x\",\"y\"],\"startup_command\":null,\"favorite\":true,\"color\":0,\"created_at\":\"2026-01-02T03:04:05Z\",\"last_used\":null,\"use_count\":0}"
     assert bt_mcp_saved("", "x").text == "[]"
     assert !bt_mcp_saved("[[", "x").ok
 }
