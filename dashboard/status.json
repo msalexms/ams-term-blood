@@ -1,5 +1,5 @@
 {
- "updated": "25/12/2026 15:44",
+ "updated": "26/12/2026 00:21",
  "components": [
   {
    "name": "ams-core",
@@ -448,7 +448,7 @@
    ]
   },
   {
-   "title": "Librerías independientes (26 repos públicos)",
+   "title": "Librerías independientes (36 repos públicos)",
    "items": [
     {
      "text": "blood-ssh: SSH 2 completo, sin programas externos",
@@ -555,6 +555,46 @@
      "done": true
     },
     {
+     "text": "blood-autosuggest: comandos ya usados",
+     "done": true
+    },
+    {
+     "text": "blood-textcodec: codificaciones de texto",
+     "done": true
+    },
+    {
+     "text": "blood-childproc: procesos hijos",
+     "done": true
+    },
+    {
+     "text": "blood-cmdblocks: bloques de comandos",
+     "done": true
+    },
+    {
+     "text": "blood-elevate: permisos de administrador",
+     "done": true
+    },
+    {
+     "text": "blood-mdblocks: Markdown por bloques",
+     "done": true
+    },
+    {
+     "text": "blood-tiff: imágenes TIFF",
+     "done": true
+    },
+    {
+     "text": "blood-ico: iconos y cursores",
+     "done": true
+    },
+    {
+     "text": "blood-winpdf: PDF con el motor de Windows",
+     "done": true
+    },
+    {
+     "text": "blood-mediaplay: vídeo y audio con el motor de Windows",
+     "done": true
+    },
+    {
      "text": "Publicadas en github.com/msalexms",
      "done": true
     },
@@ -617,7 +657,7 @@
    "title": "Linux",
    "items": [
     {
-     "text": "26 librerías pasan sus tests en Linux, con cada cambio",
+     "text": "36 librerías pasan sus tests en Linux, con cada cambio",
      "done": true
     },
     {
@@ -678,11 +718,11 @@
      "done": true
     },
     {
-     "text": "Tests de la app: 234 de 234",
+     "text": "Tests de la app: 304 de 304",
      "done": true
     },
     {
-     "text": "Prueba de la ventana real: más de 140 comprobaciones",
+     "text": "Prueba de la ventana real: más de 170 comprobaciones",
      "done": true
     },
     {
@@ -1052,68 +1092,85 @@
    "items": [
     {
      "text": "Visita guiada",
-     "done": false
+     "done": true
     },
     {
      "text": "Sugerir comandos ya usados, en gris",
-     "done": false
+     "done": true
     },
     {
      "text": "Temas claros rehechos y tamaño de la barra",
-     "done": false
+     "done": true
     },
     {
      "text": "Formulario de sesión más simple",
-     "done": false
+     "done": true
     },
     {
      "text": "Markdown con formato en el editor",
-     "done": false
+     "done": true
     },
     {
-     "text": "PDF, vídeo y audio en el editor",
-     "done": false
+     "text": "PDF, vídeo y audio en el editor (en Windows, como en Rust)",
+     "done": true
     },
     {
      "text": "Archivos binarios en hexadecimal",
-     "done": false
+     "done": true
     },
     {
      "text": "Elegir la codificación del texto",
-     "done": false
+     "done": true
     },
     {
-     "text": "Terminales de administrador",
-     "done": false
+     "text": "Terminales de administrador (sin aceptar aún el aviso real de Windows)",
+     "done": true
     },
     {
      "text": "Espacio alrededor de los comandos",
-     "done": false
+     "done": true
     },
     {
      "text": "Panel de archivos en todos los terminales locales",
-     "done": false
+     "done": true
     },
     {
      "text": "Reabrir los terminales en su carpeta",
-     "done": false
+     "done": true
     },
     {
-     "text": "Importar de MobaXterm y X11 por SSH",
-     "done": false
+     "text": "Importar de MobaXterm y X11 por SSH (en Linux el X11 aún no dibuja)",
+     "done": true
     },
     {
      "text": "Las 14 herramientas MCP nuevas y elegir cuáles se dan",
-     "done": false
+     "done": true
     },
     {
      "text": "Un icono para cada tipo de archivo",
-     "done": false
+     "done": true
+    },
+    {
+     "text": "Imágenes ICO y TIFF, y el logotipo en Home",
+     "done": true
+    },
+    {
+     "text": "Editar una conexión fallida y reintentar",
+     "done": true
+    },
+    {
+     "text": "Paneles propios en cada pestaña",
+     "done": true
+    },
+    {
+     "text": "Mucho texto de golpe en equipos sin tarjeta gráfica",
+     "done": true
     }
    ]
   }
  ],
  "log": [
+  "Todo lo que añadió Rust 0.7 ya está en Blood. Lo último: PDF, vídeo y audio dentro del editor, con dos librerías nuevas (blood-winpdf y blood-mediaplay), e imágenes ICO y TIFF. En equipos sin tarjeta gráfica, los programas que escriben mucho terminan hasta siete veces antes.",
   "Publicada la versión 0.6.2: en Windows ya no se abre una consola detrás de la ventana, y las novedades están al día. Medida junto a la de Rust en un Windows limpio. El port sigue a Rust 0.6.4; lo que añadió la 0.7 está apuntado como pendiente.",
   "Publicada la versión 0.6.1 para Windows y Linux. En Linux con X11 la ventana tampoco lleva la barra de título del sistema, con blood-frameless 0.2.0: se mueve, se maximiza y cambia de tamaño como las demás. El menú del editor marca si los logs se mueven a la vez.",
   "Publicada la versión 0.6.0 para Windows y Linux, con todas las pruebas de ventana en verde: editor, SSH, paneles, menús y barra lateral en Windows, y la ventana en Linux.",

@@ -1,5 +1,26 @@
 # Changes
 
+## 0.7.0
+
+It does what version 0.7.1 of the Rust program does.
+
+- A guided tour the first time, and "What's new" and About whenever you want them.
+- PDF documents, audio and video open in the editor. They use the engines of Windows, so on Linux a message says that they can't be shown. Pictures can be ICO and TIFF too.
+- Markdown files are shown as they look, with links, boxes to tick, folds, tables, pictures and code.
+- A file that isn't text is shown as bytes, and a text file is read and saved in the encoding you choose.
+- Commands typed before are suggested in grey while you type. Tab writes the rest.
+- Backspace erases the selected part of what you are typing in the shell.
+- Space around each command and colours in its output, both optional.
+- The files panel works with every terminal of this computer, follows its folder, and has an icon for each kind of file, bookmarks and notes when you stop over a button.
+- Each tab has its own panels, and terminals open again in the folder where they were, also those of servers.
+- Terminals as administrator.
+- Importing the sessions of MobaXterm, a simpler session form, and folders of sessions that fold.
+- Programs with windows that run on a server are shown here (X11), on Windows.
+- A connection that fails says why, and can be edited to try again.
+- Agents have 33 tools and a window with what they have asked for. Each tool can be turned off, and what an agent runs goes to a tab of its own that you can take over.
+- Light themes made again, and Aurora from the start.
+- Without a graphics card, a program that prints a lot ends several times sooner, and the window uses about half of the processor when nothing happens.
+
 ## 0.6.2
 
 - On Windows, opening the program from the Start menu or the desktop no longer opens a console window behind it.

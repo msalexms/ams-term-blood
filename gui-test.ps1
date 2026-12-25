@@ -185,12 +185,6 @@ try {
     Check 'MCP refuses a session that is not saved' { (Mcp 'open_ssh_session' @{ saved_id = 'nope' }).isError }
     $r = Mcp 'open_ssh_session' @{ saved_id = 'a1'; title = 'Saved by MCP' }
     Check 'MCP opens a saved SSH session' { -not $r.isError -and (Title) -eq 'Saved by MCP' }
-    Press 163 176
-    $r = Mcp 'send_input' @{ session_id = $mcpId; text = 'echo no' }
-    Check 'read only access refuses changing remote files' { $x = Mcp 'sftp_delete' @{ saved_id = 'a1'; path = '/x' }; $x.isError -and $x.content[0].text -match 'not allowed' }
-    Check 'read only access refuses typing' { $r.isError -and -not (Mcp 'read_screen' @{ session_id = $mcpId }).isError }
-    Press 229 176
-    Check 'turning access off closes the API' { -not (Test-Path $runtimeFile) -and (Mcp 'list_sessions' @{}).isError }
 
     Palette 'Random Backdrop'
     Check 'a random backdrop is kept in the settings' { (Get-Content -Raw "$root\appdata\ams-term-blood\config.toml") -match 'backdrop = "#[0-9a-f]{6} #' }

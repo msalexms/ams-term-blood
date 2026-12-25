@@ -51,6 +51,8 @@ try {
     Palette 'Settings: What Agents'; Start-Sleep 1; Shot 'page'
     Press 875 410; Start-Sleep 1
     Check 'paused, everything is refused' { (Ask 'list_sessions') -match '"isError":true|^4' }
+    Press 798 410; Start-Sleep 1
+    Check 'read only, they look and change nothing' { (Ask 'list_sessions') -match '"isError":false' -and (Ask 'open_local_session') -match '"isError":true|^4' }
     Press 730 410; Start-Sleep 1
     Check 'and works again with full access' { (Ask 'list_sessions') -match '"isError":false' }
     Set-Clipboard '-'; Press 861 523; Start-Sleep 1

@@ -5,7 +5,7 @@
 set -euo pipefail
 root=${BLOOD_PORT_ROOT:-$HOME/blood-port}
 libs="agent backdrop backup clicks console credentials edit editor filedrop filesearch frameless frost highlight icons logtime mcp
-  autosuggest sessions sessionwatch settings sftp snippets ssh termstream tunnel update winshells"
+  autosuggest childproc cmdblocks elevate ico mdblocks mediaplay sessions sessionwatch settings sftp snippets ssh termstream textcodec tiff tunnel update winpdf winshells"
 get() { # URL SHA256 FILE
   curl -fsSL --retry 3 -o "$3" "$1"
   echo "$2  $3" | sha256sum -c -
