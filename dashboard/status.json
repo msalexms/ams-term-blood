@@ -1,5 +1,5 @@
 {
- "updated": "25/12/2026 14:53",
+ "updated": "25/12/2026 15:44",
  "components": [
   {
    "name": "ams-core",
@@ -1046,9 +1046,75 @@
      "done": false
     }
    ]
+  },
+  {
+   "title": "Lo nuevo de Rust 0.7",
+   "items": [
+    {
+     "text": "Visita guiada",
+     "done": false
+    },
+    {
+     "text": "Sugerir comandos ya usados, en gris",
+     "done": false
+    },
+    {
+     "text": "Temas claros rehechos y tamaño de la barra",
+     "done": false
+    },
+    {
+     "text": "Formulario de sesión más simple",
+     "done": false
+    },
+    {
+     "text": "Markdown con formato en el editor",
+     "done": false
+    },
+    {
+     "text": "PDF, vídeo y audio en el editor",
+     "done": false
+    },
+    {
+     "text": "Archivos binarios en hexadecimal",
+     "done": false
+    },
+    {
+     "text": "Elegir la codificación del texto",
+     "done": false
+    },
+    {
+     "text": "Terminales de administrador",
+     "done": false
+    },
+    {
+     "text": "Espacio alrededor de los comandos",
+     "done": false
+    },
+    {
+     "text": "Panel de archivos en todos los terminales locales",
+     "done": false
+    },
+    {
+     "text": "Reabrir los terminales en su carpeta",
+     "done": false
+    },
+    {
+     "text": "Importar de MobaXterm y X11 por SSH",
+     "done": false
+    },
+    {
+     "text": "Las 14 herramientas MCP nuevas y elegir cuáles se dan",
+     "done": false
+    },
+    {
+     "text": "Un icono para cada tipo de archivo",
+     "done": false
+    }
+   ]
   }
  ],
  "log": [
+  "Publicada la versión 0.6.2: en Windows ya no se abre una consola detrás de la ventana, y las novedades están al día. Medida junto a la de Rust en un Windows limpio. El port sigue a Rust 0.6.4; lo que añadió la 0.7 está apuntado como pendiente.",
   "Publicada la versión 0.6.1 para Windows y Linux. En Linux con X11 la ventana tampoco lleva la barra de título del sistema, con blood-frameless 0.2.0: se mueve, se maximiza y cambia de tamaño como las demás. El menú del editor marca si los logs se mueven a la vez.",
   "Publicada la versión 0.6.0 para Windows y Linux, con todas las pruebas de ventana en verde: editor, SSH, paneles, menús y barra lateral en Windows, y la ventana en Linux.",
   "Las líneas filtradas de un archivo se abren en su propia pestaña y las pestañas de archivos se ordenan arrastrando. Todas las librerías tienen cabecera y README completos. Corregido un fallo de seguridad en el servidor de blood-sftp (0.11.1): por enlaces simbólicos se podía salir de su carpeta. Publicadas también blood-edit 0.17.0, blood-highlight 0.1.1, blood-sessions 0.12.1 y blood-logtime 0.1.1. La app pasa todas sus pruebas en Linux.",

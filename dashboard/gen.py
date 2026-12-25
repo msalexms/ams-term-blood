@@ -313,9 +313,27 @@ CHECKLISTS = [
         ("Probar a copiar desde vim y tmux por SSH", False),
         ("Probar la descarga desde el aviso de versión nueva", False),
     ]),
+    ("Lo nuevo de Rust 0.7", [
+        ("Visita guiada", False),
+        ("Sugerir comandos ya usados, en gris", False),
+        ("Temas claros rehechos y tamaño de la barra", False),
+        ("Formulario de sesión más simple", False),
+        ("Markdown con formato en el editor", False),
+        ("PDF, vídeo y audio en el editor", False),
+        ("Archivos binarios en hexadecimal", False),
+        ("Elegir la codificación del texto", False),
+        ("Terminales de administrador", False),
+        ("Espacio alrededor de los comandos", False),
+        ("Panel de archivos en todos los terminales locales", False),
+        ("Reabrir los terminales en su carpeta", False),
+        ("Importar de MobaXterm y X11 por SSH", False),
+        ("Las 14 herramientas MCP nuevas y elegir cuáles se dan", False),
+        ("Un icono para cada tipo de archivo", False),
+    ]),
 ]
 
 LOG = [
+    "Publicada la versión 0.6.2: en Windows ya no se abre una consola detrás de la ventana, y las novedades están al día. Medida junto a la de Rust en un Windows limpio. El port sigue a Rust 0.6.4; lo que añadió la 0.7 está apuntado como pendiente.",
     "Publicada la versión 0.6.1 para Windows y Linux. En Linux con X11 la ventana tampoco lleva la barra de título del sistema, con blood-frameless 0.2.0: se mueve, se maximiza y cambia de tamaño como las demás. El menú del editor marca si los logs se mueven a la vez.",
     "Publicada la versión 0.6.0 para Windows y Linux, con todas las pruebas de ventana en verde: editor, SSH, paneles, menús y barra lateral en Windows, y la ventana en Linux.",
     "Las líneas filtradas de un archivo se abren en su propia pestaña y las pestañas de archivos se ordenan arrastrando. Todas las librerías tienen cabecera y README completos. Corregido un fallo de seguridad en el servidor de blood-sftp (0.11.1): por enlaces simbólicos se podía salir de su carpeta. Publicadas también blood-edit 0.17.0, blood-highlight 0.1.1, blood-sessions 0.12.1 y blood-logtime 0.1.1. La app pasa todas sus pruebas en Linux.",
