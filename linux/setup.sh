@@ -4,7 +4,7 @@
 #   linux/setup.sh && BLOOD_LIBS=~/blood-port/libs python3 build.py
 set -euo pipefail
 root=${BLOOD_PORT_ROOT:-$HOME/blood-port}
-libs="agent backdrop backup clicks console credentials edit editor filedrop filesearch highlight icons logtime mcp
+libs="agent backdrop backup clicks console credentials edit editor filedrop filesearch frameless frost highlight icons logtime mcp
   sessions sessionwatch settings sftp snippets ssh termstream tunnel update winshells"
 get() { # URL SHA256 FILE
   curl -fsSL --retry 3 -o "$3" "$1"
