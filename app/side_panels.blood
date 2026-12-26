@@ -242,7 +242,7 @@ priv fn bt_is_tunnel(p: BtPaneEntry) -> bool { match p.launch { .Some(shell) => 
 /// tunnel.
 priv fn bt_tunnel_via(m: BtWinModel) -> Option<str> {
     if m.overlay is .Home { .. } { return .None }
-    let .Some(front) = ly_active_pane(m.ws) else { return .None }
+    let .Some(front) = ly_terminal(m.ws) else { return .None }
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), front) else { return .None }
     let .Some(shell) = m.panes[pi].launch else { return .None }
     if shell.id == "tunnel" && shell.args.len() > 1u64 { return .Some(shell.args[1u64].clone()) }
@@ -256,7 +256,7 @@ priv fn bt_panel_rows(m: BtWinModel) -> Vec<BtPanelRow> {
         .Tunnels => {
             let out: Vec<BtPanelRow> = []
             let ready: bool = bt_tunnel_via(m).is_some()
-            if ready { out.push(.NewTunnel(!m.tunnel_wrong.is_empty())) } else if ly_active_pane(m.ws).is_none() || m.overlay is .Home { .. } { out.push(.NoTunnel("No active session.\nOpen an SSH session to manage local port forwards (-L).")) } else { out.push(.NoTunnel("SSH Port Forwarding (-L) activates automatically when an SSH tab is focused.")) }
+            if ready { out.push(.NewTunnel(!m.tunnel_wrong.is_empty())) } else if ly_terminal(m.ws).is_none() || m.overlay is .Home { .. } { out.push(.NoTunnel("No active session.\nOpen an SSH session to manage local port forwards (-L).")) } else { out.push(.NoTunnel("SSH Port Forwarding (-L) activates automatically when an SSH tab is focused.")) }
             let first: u64 = out.len()
             for i in 0u64..m.panes.len() {
                 if !bt_is_tunnel(m.panes[i]) { continue }

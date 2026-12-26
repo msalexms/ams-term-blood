@@ -1,11 +1,5 @@
 namespace amsterm
 
-test "the file panel takes room only when it has rows and the terminal keeps enough" {
-    assert bt_files_fit(true, 1200.0, 210.0, 300.0) == 300.0
-    assert bt_files_fit(true, 600.0, 210.0, 300.0) == 0.0 && bt_files_fit(true, 700.0, 210.0, 300.0) == 230.0
-    assert bt_files_fit(false, 1200.0, 210.0, 300.0) == 0.0
-}
-
 test "the path is as many of its last folders as fit" {
     let all: Vec<(str, Option<u64>)> = bt_crumbs("/home/deploy/shop-api", 250.0)
     assert all.len() == 4u64 && all[0u64] == ("/", .Some(0u64)) && all[3u64] == ("shop-api", .Some(3u64))

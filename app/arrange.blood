@@ -4,70 +4,50 @@ namespace amsterm
 @derive(Copy, Eq, Show)
 priv enum BtShape { Single, Columns, Rows, Grid }
 
-/// How many panes a shape asks for; with more, they all take part.
+/// How many terminals a shape has.
 priv fn bt_shape_panes(shape: BtShape) -> u64 { match shape { .Single => 1u64, .Columns | .Rows => 2u64, .Grid => 4u64 } }
 
-/// The one that a tab has now, as near as it is to one of them.
-priv fn bt_shape_of(tab: LyTab) -> BtShape {
-    match tab.nodes[tab.root] {
-        .Leaf { .. } => .Single,
-        .Split { dir, first, second, .. } => if tab.nodes[first] is .Split { .. } || tab.nodes[second] is .Split { .. } { .Grid } else if dir == SplitDir.Horizontal { .Columns } else { .Rows },
-    }
+/// The one that the terminals of a tab have now, when it is one of them.
+priv fn bt_shape_of(tab: LyTab) -> Option<BtShape> {
+    let items: Vec<LyItem> = ly_pruned(ly_flat(tab).view_of(), 0u64, ly_tab_panes(tab).view_of())
+    if items.len() == 1u64 { return .Some(.Single) }
+    let .Split { dir, .. } = items[0u64] else { return .None }
+    if items.len() == 3u64 { return .Some(if dir == SplitDir.Horizontal { BtShape.Columns } else { .Rows }) }
+    if items.len() == 7u64 && items[1u64] is .Split { .. } && items[4u64] is .Split { .. } { .Some(.Grid) } else { .None }
 }
 
-/// The columns of `count` panes in `shape`, by how many go in each.
-priv fn bt_shape_columns(shape: BtShape, count: u64) -> Vec<u64> {
-    let wide: u64 = match shape {
-        .Columns => count,
-        .Rows | .Single => 1u64,
-        .Grid => {
-            let n: u64 = 1u64
-            while n * n < count { n += 1u64 }
-            n
-        }
-    }
-    let out: Vec<u64> = []
-    for c in 0u64..wide {
-        let some: u64 = count / wide + (if c < count % wide { 1u64 } else { 0u64 })
-        if some > 0u64 { out.push(some) }
-    }
+/// The terminals of a tab with the one in use before the others.
+priv fn ly_front_first(tab: LyTab) -> Vec<PaneId> {
+    let out: Vec<PaneId> = [tab.focused]
+    for one in ly_tab_panes(tab) { if one != tab.focused { out.push(one) } }
     out
 }
 
-/// Gives the panes of the tab in front that shape, in the order that they had.
+/// Gives the terminals of the tab in front that shape, where the one in use is; the rest stays.
 priv fn ly_arrange(mut ws: LyWorkspace, shape: BtShape) -> bool {
     if ws.active >= ws.tabs.len() { return false }
-    let panes: Vec<PaneId> = ly_tab_panes(ws.tabs[ws.active])
-    if panes.len() < 2u64 { return false }
-    let nodes: Vec<LyNode> = []
-    let columns: Vec<u64> = []
-    let next: u64 = 0u64
-    for some in bt_shape_columns(shape, panes.len()) {
-        let leaves: Vec<u64> = []
-        for _ in 0u64..some {
-            leaves.push(nodes.len())
-            nodes.push(LyNode.Leaf { pane: panes[next] })
-            next += 1u64
-        }
-        columns.push(ly_chain(mut ws, mut nodes, leaves.view_of(), .Vertical))
-    }
-    let root: u64 = ly_chain(mut ws, mut nodes, columns.view_of(), .Horizontal)
     let active: u64 = ws.active
-    ws.tabs[active].nodes = nodes
-    ws.tabs[active].root = root
+    let panes: Vec<PaneId> = ly_front_first(ws.tabs[active])
+    if panes.len() != bt_shape_panes(shape) { return false }
+    let group: Vec<LyItem> = match shape {
+        .Single => [LyItem.Leaf(panes[0u64])],
+        .Columns | .Rows => ly_halves(mut ws, if shape == .Columns { .Horizontal } else { .Vertical }, [LyItem.Leaf(panes[0u64])], [LyItem.Leaf(panes[1u64])]),
+        .Grid => {
+            let top: Vec<LyItem> = ly_halves(mut ws, .Horizontal, [LyItem.Leaf(panes[0u64])], [LyItem.Leaf(panes[1u64])])
+            let low: Vec<LyItem> = ly_halves(mut ws, .Horizontal, [LyItem.Leaf(panes[2u64])], [LyItem.Leaf(panes[3u64])])
+            ly_halves(mut ws, .Vertical, top.view_of(), low.view_of())
+        }
+    }
+    let keep: Vec<PaneId> = [panes[0u64]]
+    let items: Vec<LyItem> = ly_flat(ws.tabs[active])
+    for one in ly_leaves(items.view_of()) { if ly_is_special(one) { keep.push(one) } }
+    let left: Vec<LyItem> = ly_pruned(items.view_of(), 0u64, keep.view_of())
+    let at: u64 = ly_place(left.view_of(), panes[0u64]) ?? 0u64
+    let next: Vec<LyItem> = ly_swap_part(left.view_of(), at, at + 1u64, group.view_of())
+    ly_unflat(mut ws.tabs[active], next.view_of())
+    ws.tabs[active].tile = ws.tabs[active].focused
     ws.tabs[active].zoomed = .None
     true
 }
 
-/// Joins `parts` with splits that give each the same room; the node that has them all.
-priv fn ly_chain(mut ws: LyWorkspace, mut nodes: Vec<LyNode>, parts: [u64], dir: SplitDir) -> u64 {
-    let at: u64 = parts.len - 1u64
-    let joined: u64 = parts[at]
-    while at > 0u64 {
-        at -= 1u64
-        let share: f32 = 1.0 / (parts.len - at).to_f32()
-        nodes.push(LyNode.Split { id: ly_alloc_split(mut ws), dir, ratio: share, first: parts[at], second: joined })
-        joined = nodes.len() - 1u64
-    }
-    joined
-}
+priv fn ly_halves(mut ws: LyWorkspace, dir: SplitDir, first: [LyItem], second: [LyItem]) -> Vec<LyItem> { ly_pair(.Split { id: ly_alloc_split(mut ws), dir, ratio: LY_DEFAULT_RATIO }, first, second) }

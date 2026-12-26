@@ -231,10 +231,6 @@ priv enum BtMsg {
     /// What agents may do, from the foot.
     AgentMenu,
     /// Of the tab of a file: closes those after it, shows it twice, copies its path, goes to its server.
-    TabRest(u64),
-    TabTwin(u64),
-    TabPath(u64),
-    TabServer(u64),
     /// Something done with a saved session.
     Saved(u64, BtSavedDo),
     /// A button of the guided tour or of the note of news.
@@ -744,53 +740,6 @@ priv fn bt_pane_mark(broadcast: bool, panes: u64, skips: bool, recording: bool) 
     if !recording { typing } else if typing.is_empty() { "REC" } else { "REC   $typing" }
 }
 
-priv fn bt_draw_split_node(
-    m: BtWinModel,
-    pal: ChPalette,
-    nodes: [LyNode],
-    node_idx: u64,
-    w_pt: f32,
-    h_pt: f32,
-    depth: u64,
-    mut v: ui.View<BtMsg>,
-) {
-    if depth > CH_MAX_SPLIT_DEPTH || node_idx >= nodes.len() {
-        return
-    }
-    let w_sz: ui.Sizing = if depth == 0u64 { .Fill } else { .Fixed { pt: w_pt } }
-    let h_sz: ui.Sizing = if depth == 0u64 { .Fill } else { .Fixed { pt: h_pt } }
-    match nodes[node_idx] {
-        LyNode.Leaf { pane } => {
-            v.col_ix(ly_pane_raw(pane), ui.Box { w: w_sz, h: h_sz }) { mut v => bt_draw_pane(m, pal, pane, w_pt, h_pt, mut v) }
-        }
-        LyNode.Split { id, dir, ratio, first, second } => {
-            let split_key: u64 = ly_split_raw(id).wrapping_add(CH_SPLIT_KEY_OFFSET)
-            // Between cards there is only the backdrop.
-            let div_alpha: f32 = if !m.is_quick { 0.0 } else if pal.is_dark { 0.18 } else { 0.16 }
-            let div_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, div_alpha)) })
-            let div_px: f32 = bt_split_gap(m)
-            match dir {
-                SplitDir.Horizontal => {
-                    let sp: LySpanSplit = ly_split_span(w_pt, ratio, div_px)
-                    v.row_ix(split_key, ui.Box { w: w_sz, h: h_sz }) { mut v =>
-                        bt_draw_split_node(m, pal, nodes, first, sp.first_len, h_pt, depth + 1u64, mut v)
-                        v.rect("div", ui.Box { style: div_st, w: .Fixed { pt: sp.div_len }, h: .Fill })
-                        bt_draw_split_node(m, pal, nodes, second, sp.second_len, h_pt, depth + 1u64, mut v)
-                    }
-                }
-                SplitDir.Vertical => {
-                    let sp: LySpanSplit = ly_split_span(h_pt, ratio, div_px)
-                    v.col_ix(split_key, ui.Box { w: w_sz, h: h_sz }) { mut v =>
-                        bt_draw_split_node(m, pal, nodes, first, w_pt, sp.first_len, depth + 1u64, mut v)
-                        v.rect("div", ui.Box { style: div_st, w: .Fill, h: .Fixed { pt: sp.div_len } })
-                        bt_draw_split_node(m, pal, nodes, second, w_pt, sp.second_len, depth + 1u64, mut v)
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// A terminal: in its card, or filling its place in the quick terminal.
 priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32, mut v: ui.View<BtMsg>) {
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return }
@@ -808,49 +757,64 @@ priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32
     }
 }
 
-priv fn bt_draw_workspace(
-    m: BtWinModel,
-    pal: ChPalette,
-    avail_w: f32,
-    avail_h: f32,
-    mut v: ui.View<BtMsg>,
-) {
-    let active: u64 = m.ws.active
-    if m.ws.tabs.len() == 0u64 || active >= m.ws.tabs.len() {
-        return
-    }
-    if m.ws.tabs[active].zoomed is .Some(zp) {
-        if ly_find_pane_in_tab(m.ws.tabs[active], zp) is .Some(_) {
-            v.stack("bt_zoom_stack", ui.Box.fill()) { mut v =>
-                v.col_ix(ly_pane_raw(zp), ui.Box.fill()) { mut v => bt_draw_pane(m, pal, zp, avail_w, avail_h, mut v) }
-                // How many are hidden, and a click that brings them back.
-                let hidden: u64 = ly_pane_count(m.ws.tabs[active]) - 1u64 + (if bt_files_width(m) > 0.0 { 1u64 } else { 0u64 })
-                let keys: str = bt_menu_act("", .ToggleZoom, m.palette_entries.view_of()).keys
-                let says: str = "Maximized \u{b7} $hidden tile${if hidden == 1u64 { "" } else { "s" }} hidden  \u{b7}  Restore${if keys.is_empty() { "" } else { "  $keys" }}"
-                let top: f32 = if bt_find_pane_idx(m.panes.view_of(), zp) is .Some(pi) && bt_runs_editor(m.panes[pi]) { 9.0 } else { 7.0 }
-                v.col("bt_zoom_wrap", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }), w: .Fill, h: .Fill, align: .Center, justify: .Start }) { mut v =>
+/// Every tile of the tab in front in its place, or the only one that is seen.
+priv fn bt_draw_workspace(m: BtWinModel, pal: ChPalette, room: LyRect, mut v: ui.View<BtMsg>) {
+    let res: LyLayoutResult = bt_cards(m)
+    v.stack("bt_tiles", ui.Box.fill()) { mut v =>
+        for one in res.panes {
+            if one.pane == LY_EDITOR || one.pane == LY_SIDE { continue }
+            bt_draw_placed(m, one, room, mut v) { mut v => bt_draw_pane(m, pal, one.pane, one.rect.w, one.rect.h, mut v) }
+        }
+        for one in res.panels {
+            bt_draw_placed(m, one, room, mut v) { mut v => bt_draw_panel(m, pal, one.pane, one.rect, mut v) }
+        }
+        // Between cards there is only the backdrop.
+        if m.is_quick {
+            let line: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, if pal.is_dark { 0.18 } else { 0.16 })) })
+            for d in res.dividers {
+                v.col_ix(ly_split_raw(d.split).wrapping_add(CH_SPLIT_KEY_OFFSET), ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: d.rect.x - room.x, top: d.rect.y - room.y, right: 0.0, bottom: 0.0 } }), w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
                     v.decorative()
-                    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
-                    let pill_st: ui.StyleId = v.style(ui.Style {
-                        bg: .Some(ui.Color.over_srgb(ground, ch_accent(pal, 1.0), 0.14)),
-                        hover_bg: .Some(ui.Color.over_srgb(ground, ch_accent(pal, 1.0), 0.28)),
-                        border: .Some(ch_accent(pal, 0.55)),
-                        border_w: 1.0,
-                        radius: 10.0,
-                        pad: ui.Insets.xy(11.0, 0.0),
-                    })
-                    v.row("bt_zoom_pill", ui.Box { style: pill_st, w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
-                        v.on_click(BtMsg.Act(.ToggleZoom))
-                        v.describe(0u8, "Restore tiles")
-                        v.text("lbl", says, v.style(ui.Style { color: .Some(ch_fg(pal, 1.0)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap }))
-                    }
+                    v.rect("div", ui.Box { style: line, w: .Fixed { pt: d.rect.w }, h: .Fixed { pt: d.rect.h } })
                 }
             }
-            return
+        }
+        if bt_alone(m) { bt_draw_restore(m, pal, mut v) }
+    }
+}
+
+/// `what` in the place of a tile.
+priv fn bt_draw_placed(m: BtWinModel, one: LyPaneRect, room: LyRect, mut v: ui.View<BtMsg>, what: (mut ui.View<BtMsg>) -> ()) {
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: one.rect.x - room.x, top: one.rect.y - room.y, right: 0.0, bottom: 0.0 } })
+    v.col_ix(ly_pane_raw(one.pane), ui.Box { style: place, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.decorative()
+        v.col("tile", ui.Box { w: .Fixed { pt: one.rect.w }, h: .Fixed { pt: one.rect.h } }) { mut v => what(mut v) }
+    }
+}
+
+/// How many tiles are hidden behind the one that takes the whole room, and a click that brings them back.
+priv fn bt_draw_restore(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let .Some(zp) = m.ws.tabs[m.ws.active].zoomed else { return }
+    let hidden: u64 = ly_tile_count(m.ws.tabs[m.ws.active]) - 1u64
+    let keys: str = bt_menu_act("", .ToggleZoom, m.palette_entries.view_of()).keys
+    let says: str = "Maximized \u{b7} $hidden tile${if hidden == 1u64 { "" } else { "s" }} hidden  \u{b7}  Restore${if keys.is_empty() { "" } else { "  $keys" }}"
+    let top: f32 = if ly_is_editor_tile(zp) { 9.0 } else { 7.0 }
+    v.col("bt_zoom_wrap", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }), w: .Fill, h: .Fill, align: .Center, justify: .Start }) { mut v =>
+        v.decorative()
+        let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
+        let pill_st: ui.StyleId = v.style(ui.Style {
+            bg: .Some(ui.Color.over_srgb(ground, ch_accent(pal, 1.0), 0.14)),
+            hover_bg: .Some(ui.Color.over_srgb(ground, ch_accent(pal, 1.0), 0.28)),
+            border: .Some(ch_accent(pal, 0.55)),
+            border_w: 1.0,
+            radius: 10.0,
+            pad: ui.Insets.xy(11.0, 0.0),
+        })
+        v.row("bt_zoom_pill", ui.Box { style: pill_st, w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
+            v.on_click(BtMsg.Act(.ToggleZoom))
+            v.describe(0u8, "Restore tiles")
+            v.text("lbl", says, v.style(ui.Style { color: .Some(ch_fg(pal, 1.0)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap }))
         }
     }
-    let nodes: [LyNode] = m.ws.tabs[active].nodes.view_of()
-    bt_draw_split_node(m, pal, nodes, m.ws.tabs[active].root, avail_w, avail_h, 0u64, mut v)
 }
 
 /// A message: its mark and its text, as in the Rust ams-term.
@@ -1024,14 +988,13 @@ priv fn bt_draw_confirm(
 
 /// Renders the complete window tree: root background, chrome bar, split panes, bell flash,
 /// non-blocking toast/config pills, and any active modal overlay.
-/// The panels at one side of the terminals, from left to right.
-priv fn bt_draw_panels(m: BtWinModel, pal: ChPalette, height: f32, left: bool, mut v: ui.View<BtMsg>) {
-    let c: BtColumns = bt_columns(m)
-    let sessions: bool = c.sessions_w > 0.0 && m.cfg.sidebar_right != left
-    let files: bool = c.files_w > 0.0 && m.cfg.files_left == left
-    if files && (!sessions || c.files_x < c.sessions_x) { v.stack("files_at", ui.Box { w: .Fixed { pt: c.files_w }, h: .Fill }) { mut v => bt_draw_files(m, pal, height, mut v); bt_draw_grip(pal, c.files_w, mut v) } }
-    if sessions { v.stack("sessions_at", ui.Box { w: .Fixed { pt: c.sessions_w }, h: .Fill }) { mut v => bt_draw_sidebar(m, pal, height, mut v); bt_draw_grip(pal, c.sessions_w, mut v) } }
-    if files && sessions && c.files_x > c.sessions_x { v.stack("files_at", ui.Box { w: .Fixed { pt: c.files_w }, h: .Fill }) { mut v => bt_draw_files(m, pal, height, mut v); bt_draw_grip(pal, c.files_w, mut v) } }
+/// The first page, between the panels.
+priv fn bt_draw_first_page(m: BtWinModel, pal: ChPalette, room: LyRect, query: str, selected: u64, mut v: ui.View<BtMsg>) {
+    let (middle, panels, _) = bt_home_columns(m)
+    v.stack("bt_first", ui.Box.fill()) { mut v =>
+        if !m.is_quick { for one in panels { bt_draw_placed(m, one, room, mut v) { mut v => bt_draw_panel(m, pal, one.pane, one.rect, mut v) } } }
+        bt_draw_placed(m, LyPaneRect { pane: LY_EDITOR, rect: if m.is_quick { room } else { middle } }, room, mut v) { mut v => bt_draw_home(m, pal, query, selected, mut v) }
+    }
 }
 
 /// The backdrop is darker under the top bar, down to `solid`, and little by little less after it: there
@@ -1079,12 +1042,11 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             })
             v.row("bt_body", ui.Box { style: body_st, w: .Fill, h: .Fill, gap }) { mut v =>
             if bt_rail_width(m) > 0.0 { bt_draw_rail(m, pal, mut v) }
-            bt_draw_panels(m, pal, room.h, true, mut v)
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
                 // The page lets the backdrop through, so the terminals can't be under it.
-                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, room.w, room.h, mut v) }
+                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, room, mut v) }
                 if m.overlay is .Home { query, selected } {
-                    bt_draw_home(m, pal, query, selected, mut v)
+                    bt_draw_first_page(m, pal, room, query, selected, mut v)
                 }
                 if m.bell_flash {
                     let bell_st: ui.StyleId = v.style(ui.Style {
@@ -1098,7 +1060,6 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                     }
                 }
             }
-            bt_draw_panels(m, pal, room.h, false, mut v)
             }
             if bt_dock_height(m) > 0.0 { bt_draw_foot(m, pal, mut v) }
         }

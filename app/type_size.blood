@@ -4,9 +4,11 @@ namespace amsterm
 
 /// Between two steps of the wheel: a touchpad sends many.
 priv const BT_SIZE_STEP_NS: u64 = 40_000_000u64
+priv const BT_FONT_MIN: f32 = 9.0
+priv const BT_FONT_MAX: f32 = 32.0
 
 priv fn bt_type_size(cfg: BtConfig, editor: bool) -> f32 {
-    if editor { ch_clamp_f32(cfg.editor_font_size, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX) } else { ch_clamp_f32(cfg.font_size, 6.0, 72.0) }
+    if editor { ch_clamp_f32(cfg.editor_font_size, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX) } else { ch_clamp_f32(cfg.font_size, BT_FONT_MIN, BT_FONT_MAX) }
 }
 
 /// The same of a shell that is going to start.
@@ -29,7 +31,7 @@ priv fn bt_over_size(m: BtWinModel, x: f32, y: f32) -> bool {
 /// The letters of the terminals or of the editor are `next` points. Every window has them.
 priv fn bt_set_type_size(mut app: BtApp, win_id: u64, editor: bool, next: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
     let was: f32 = bt_type_size(app.cfg, editor)
-    let now: f32 = bt_round_2(if editor { ch_clamp_f32(next, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX) } else { ch_clamp_f32(next, 6.0, 72.0) })
+    let now: f32 = bt_round_2(if editor { ch_clamp_f32(next, BT_EDITOR_FONT_MIN, BT_EDITOR_FONT_MAX) } else { ch_clamp_f32(next, BT_FONT_MIN, BT_FONT_MAX) })
     if now == was { return }
     if editor { app.cfg.editor_font_size = now } else { app.cfg.font_size = now }
     bt_persist_field(mut app, win_id, if editor { "editor_font_size" } else { "font_size" }, bt_fmt_f32_toml(now), false, now_ns)

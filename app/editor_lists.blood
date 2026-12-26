@@ -75,6 +75,6 @@ priv fn bt_list_show(mut app: BtApp, win_id: u64, pane: PaneId, folder: str, nam
     let .Some(pi) = bt_find_pane_idx(app.wins[w].model.panes.view_of(), pane) else { return }
     let .Some(shell) = app.wins[w].model.panes[pi].launch else { return }
     app.shells.push(winshells.Shell { id: "edit", label: bt_short_path(name, 22u64), program: shell.program.clone(), args: bt_list_args(shell.args.view_of(), file) })
-    let _ = bt_pile_with(mut app, win_id, pane, app.shells.len() - 1u64, mux, now_ns)
+    let _ = bt_pile_with(mut app, win_id, ly_pile_at(app.wins[w].model.ws, pane), app.shells.len() - 1u64, mux, now_ns)
     try { let _ = app.shells.pop()? } catch { _ => {} }
 }

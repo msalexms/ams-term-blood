@@ -31,11 +31,14 @@ priv fn bt_doc_send(mut app: BtApp, win_id: u64, pane: PaneId, keys: str, mux: v
     bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
 }
 
-/// Opens `shell`, an editor, in the place of `onto`, which waits behind.
-priv fn bt_pile_with(mut app: BtApp, win_id: u64, onto: PaneId, shell: u64, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+/// Opens `shell`, an editor, after the file in front of the editor `group`, or of the one used last.
+priv fn bt_pile_with(mut app: BtApp, win_id: u64, group: Option<u64>, shell: u64, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let pane: PaneId = ly_alloc_pane(mut app.wins[wi].model.ws)
-    if !ly_pile(mut app.wins[wi].model.ws, onto, pane) { return false }
+    let g: u64 = group ?? app.wins[wi].model.ws.group
+    ly_doc_in(mut app.wins[wi].model.ws, g, pane)
+    bt_leave_home(mut app, win_id)
+    bt_tiles_turn(mut app.wins[wi].model)
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pane)
     let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, true, app.wins[wi].reg_face, app.is_headless)
     if !bt_spawn_pane(mut app, win_id, pane, metrics.grid_for(rect.w, rect.h), "", "", true, .Some(shell), mux, now_ns) {
@@ -56,16 +59,13 @@ priv fn bt_pane_with(m: BtWinModel, path: str) -> Option<PaneId> {
     .None
 }
 
-/// The editor of the tab in front where another file goes: the one with the focus, or the last one.
-priv fn bt_editor_here(m: BtWinModel) -> Option<PaneId> {
-    if ly_active_pane(m.ws) is .Some(front) { if bt_is_editor(m, front) { return .Some(front) } }
-    bt_other_editor(m, m.ws.active, .None)
-}
+/// The file in front of the editor used last.
+priv fn bt_editor_here(m: BtWinModel) -> Option<PaneId> { ly_doc_front(m.ws, if m.ws.piles[m.ws.group].is_empty() { 0u64 } else { m.ws.group }) }
 
 /// Shows `pane`, in whatever tab it is.
 priv fn bt_doc_show(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    if ly_active_pane(app.wins[wi].model.ws) == .Some(pane) { return }
+    if bt_tile_in_use(app.wins[wi].model.ws, pane) { return }
     if ly_focus_pane(mut app.wins[wi].model.ws, pane) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
 }
 
@@ -91,54 +91,64 @@ priv fn bt_doc_close(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux,
     app.wins[w].model.dirty = true
 }
 
-/// The last tab used other than the one in front.
-priv fn bt_tab_before(m: BtWinModel) -> Option<u64> {
-    let out: Option<u64> = .None
-    let seq: u64 = 0u64
-    for i in 0u64..m.ws.tabs.len() {
-        if i != m.ws.active && bt_other_editor(m, i, .None).is_none() && m.ws.tabs[i].mru_seq >= seq {
-            out = .Some(i)
-            seq = m.ws.tabs[i].mru_seq
-        }
-    }
-    out
+priv const BT_NO_DOCS: str = "No files open in the editor"
+
+/// Whether the focus is on the tile of `pane`, and that shows it.
+priv fn bt_tile_in_use(ws: LyWorkspace, pane: PaneId) -> bool {
+    if ly_active_pane(ws) != .Some(pane) || !ly_in_sight(ws, pane) { return false }
+    ws.active >= ws.tabs.len() || ly_editor_whole(ws) || ws.tabs[ws.active].tile == ly_leaf_of(ws, pane)
 }
 
-/// Leaves only the terminal of the tab; the files stay open behind. With no terminal in it, goes to
-/// the last one used or opens another.
-priv fn bt_editor_hide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+/// The files have the keyboard when their tile has the focus.
+priv fn bt_tile_focused(mut m: BtWinModel) {
+    let files: bool = m.ws.active < m.ws.tabs.len() && m.ws.tabs[m.ws.active].tile == LY_FILES
+    if files { m.typing = .FileList } else if m.typing == .FileList || m.typing == .FileFilter { m.typing = .Nowhere }
+    m.dirty = true
+}
+
+/// Takes the editor away; its files stay open, and the terminals and the panels where they are.
+priv fn bt_editor_hide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let at: u64 = app.wins[wi].model.ws.active
-    if at >= app.wins[wi].model.ws.tabs.len() { return }
-    let shell: Option<PaneId> = .None
-    for one in ly_tab_panes(app.wins[wi].model.ws.tabs[at]) { if shell.is_none() && !bt_is_editor(app.wins[wi].model, one) { shell = .Some(one) } }
-    if shell is .Some(pane) {
-        let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
-        app.wins[wi].model.ws.tabs[at].zoomed = .Some(pane)
-    } else if bt_tab_before(app.wins[wi].model) is .Some(i) {
-        let _ = ly_select_tab(mut app.wins[wi].model.ws, i)
+    if at < app.wins[wi].model.ws.tabs.len() {
+        app.wins[wi].model.ws.tabs[at].editor = false
     } else {
-        bt_exec_new_tab(mut app, win_id, .None, mux, now_ns)
-        return
+        app.wins[wi].model.ws.editor_lone = false
+        bt_show_home(mut app.wins[wi])
     }
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
 }
 
-/// From the terminal to the editor, and back.
-priv fn bt_editor_switch(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+/// Shows the editor or takes it away.
+priv fn bt_editor_switch(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    if bt_docs_open(app.wins[wi].model) == 0u64 {
-        bt_edit_file(mut app, win_id, true, mux, now_ns)
+    let .Some(pane) = bt_editor_here(app.wins[wi].model) else {
+        bt_set_toast(mut app, win_id, BT_NO_DOCS, now_ns)
         return
     }
     if bt_editor_shows(app.wins[wi].model) {
         bt_editor_hide(mut app, win_id, mux, now_ns)
         return
     }
+    let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
     bt_leave_home(mut app, win_id)
-    let there: Option<PaneId> = bt_other_editor(app.wins[wi].model, app.wins[wi].model.ws.active, .None)
-    for i in 0u64..app.wins[wi].model.ws.tabs.len() { if there.is_none() { there = bt_other_editor(app.wins[wi].model, i, .None) } }
-    if there is .Some(pane) { bt_doc_show(mut app, win_id, pane, mux, now_ns) }
+    bt_tile_focused(mut app.wins[wi].model)
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+}
+
+/// From the editor beside the terminals to the editor in all of their room, and back.
+priv fn bt_editor_wide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pane) = bt_editor_here(app.wins[wi].model) else {
+        bt_set_toast(mut app, win_id, BT_NO_DOCS, now_ns)
+        return
+    }
+    app.wins[wi].model.ws.editor_split = !app.wins[wi].model.ws.editor_split
+    let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
+    bt_leave_home(mut app, win_id)
+    bt_tile_focused(mut app.wins[wi].model)
+    if app.wins[wi].model.ws.editor_split && app.wins[wi].model.ws.tabs.is_empty() { bt_set_toast(mut app, win_id, "Open a terminal to see it next to the editor", now_ns) }
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
 }
 
 /// Where the other files of the place of `pane` are to close: all of them, or those after it.
@@ -197,11 +207,10 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
             bt_menu_show(mut app.wins[w].model, x, y, move rows)
         }
         .Side => {
-            let other: Option<PaneId> = bt_other_editor(app.wins[w].model, app.wins[w].model.ws.active, .Some(pane))
-            if ly_to_side(mut app.wins[w].model.ws, pane, other) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
+            if ly_to_side(mut app.wins[w].model.ws, pane) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
         }
-        .Twin => bt_tab_twin(mut app, win_id, app.wins[w].model.ws.active, mux, now_ns),
-        .Server => bt_tab_server(mut app, win_id, app.wins[w].model.ws.active, mux, now_ns),
+        .Twin => bt_doc_twin(mut app, win_id, pane, mux, now_ns),
+        .Server => bt_doc_server(mut app, win_id, pane, mux, now_ns),
         .Whole => bt_exec_action(mut app, win_id, .ToggleZoom, mux, now_ns),
         .Hide => bt_editor_hide(mut app, win_id, mux, now_ns),
         .Smaller | .Fits | .Bigger => if bt_picture_of(app.wins[w].model, pane) is .Some(n) {
@@ -246,16 +255,8 @@ priv fn bt_doc_clicked(mut app: BtApp, win_id: u64, wi: u64, pane: PaneId, right
     true
 }
 
-/// How several files in one place are kept from one run to the next: their paths and which is in front.
+/// How several files in one place were kept before 0.7.5: their paths and which is in front.
 priv const BT_PILE_MARK: str = "\u{1f}"
-
-priv fn bt_pile_text(files: [str], front: u64) -> str {
-    if files.len() == 1u64 { return files[0u64].clone() }
-    let out: str = ""
-    for one in files { out.push("$one$BT_PILE_MARK") }
-    out.push("$front")
-    out
-}
 
 /// The paths, and which is in front.
 priv fn bt_pile_files(text: str) -> (Vec<str>, u64) {
@@ -266,44 +267,6 @@ priv fn bt_pile_files(text: str) -> (Vec<str>, u64) {
     let _ = parts.try_pop()
     let n: u64 = parts.len()
     (move parts, std.num.min(front, n - 1u64))
-}
-
-/// What a place of the layout is saved as: its files that can be opened again.
-priv fn bt_saved_place(m: BtWinModel, pane: PaneId) -> Option<BtSavedNode> {
-    let files: Vec<str> = []
-    let front: u64 = 0u64
-    for one in ly_pile_of(m.ws, pane) {
-        let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), one) else { continue }
-        let .Some(node) = bt_saved_pane(m.panes[pi]) else { continue }
-        let .Pane { shell, cwd } = node else { continue }
-        if shell != "edit" { return .Some(node.clone()) }
-        if one == pane { front = files.len() }
-        files.push(cwd.clone())
-    }
-    if files.is_empty() { .None } else { .Some(BtSavedNode.Pane { shell: "edit", cwd: bt_pile_text(files.view_of(), front) }) }
-}
-
-/// Opens the rest of the files that were with `first`, which is already open.
-priv fn bt_pile_again(mut app: BtApp, win_id: u64, first: str, rest: [str], front: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(host) = bt_pane_with(app.wins[wi].model, first) else { return }
-    let .Some(found) = ly_find_pane(app.wins[wi].model.ws, host) else { return }
-    let tab: u64 = app.wins[wi].model.ws.active
-    let focus: PaneId = app.wins[wi].model.ws.tabs[found.tab_idx].focused
-    let last: PaneId = host
-    for path in rest {
-        let .Some(one) = bt_editor_shell(app, win_id, path, 0u64) else { continue }
-        if bt_real_folder(path).is_empty() { continue }
-        app.shells.push(one.clone())
-        let made: bool = bt_pile_with(mut app, win_id, last, app.shells.len() - 1u64, mux, now_ns)
-        try { let _ = app.shells.pop()? } catch { _ => {} }
-        let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-        if made { last = ly_active_pane(app.wins[w].model.ws) ?? last }
-    }
-    let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    if bt_pane_with(app.wins[w].model, front) is .Some(pane) { ly_show(mut app.wins[w].model.ws, pane) }
-    if focus != host { let _ = ly_focus_pane(mut app.wins[w].model.ws, focus) }
-    let _ = ly_select_tab(mut app.wins[w].model.ws, tab)
 }
 
 /// The name of the session that the panel shows.

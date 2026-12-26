@@ -1755,10 +1755,6 @@ priv struct BtWin {
     last_light_chrome: bool = false,
     chrome_theme_synced: bool = false,
     last_chrome_dark: bool = true,
-    /// The panel whose edge is being dragged.
-    edge: Option<BtPanel> = .None,
-    /// The panel that is being taken to another place.
-    panel_grab: Option<BtPanelGrab> = .None,
     dragging: bool = false,
     drag_dir: SplitDir = SplitDir.Horizontal,
     /// The line that is held, and how far from its start.
@@ -1828,6 +1824,8 @@ priv struct BtApp {
     is_demo: bool,
     /// The session last opened from the sidebar, and when.
     last_dial: Option<(u64, u64)> = .None,
+    /// The session of the sidebar that was pressed last, and when.
+    last_side: Option<(u64, u64)> = .None,
     /// The files that are shown in a second editor.
     mirrors: Vec<BtMirror> = [],
     /// The windows whose title bar is ours.
@@ -1835,7 +1833,6 @@ priv struct BtApp {
     /// The folders where the open editors leave lists of lines.
     lists: Vec<str> = [],
     /// While the tabs of the last time open: a file that is open, those that go with it and the one in front.
-    piles: Vec<(str, Vec<str>, str)> = [],
     is_headless: bool,
     default_cols: u64,
     sized: bool,
@@ -2924,6 +2921,7 @@ priv fn bt_sync_window_layout(
     immediate: bool,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    bt_tiles_turn(mut app.wins[wi].model)
     let res: LyLayoutResult = bt_cards(app.wins[wi].model)
     let active_pane: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
     let is_multi: bool = res.panes.len() > 1u64
@@ -3505,10 +3503,20 @@ priv fn bt_close_pane_force(
     let _ = ly_close_pane(mut app.wins[wi].model.ws, pane_id)
     bt_menu_forget(mut app.wins[wi].model, pane_id)
     if ly_is_empty(app.wins[wi].model.ws) {
-        bt_close_window_force(mut app, win_id, mux)
+        bt_no_tabs(mut app, win_id, wi, mux, now_ns)
     } else {
         bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     }
+}
+
+/// The last tab is gone: the first page comes back, as in the Rust ams-term. The quick terminal goes.
+priv fn bt_no_tabs(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    if app.wins[wi].model.is_quick || app.is_headless || !app.initial_cmd.is_empty() {
+        bt_close_window_force(mut app, win_id, mux)
+        return
+    }
+    bt_show_home(mut app.wins[wi])
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
 }
 
 priv fn bt_close_tab_force(
@@ -3540,7 +3548,7 @@ priv fn bt_close_tab_force(
         bt_remove_pty(mut app, mid, mux)
     }
     if ly_is_empty(app.wins[wi].model.ws) {
-        bt_close_window_force(mut app, win_id, mux)
+        bt_no_tabs(mut app, win_id, wi, mux, now_ns)
     } else {
         bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     }
@@ -4027,15 +4035,6 @@ priv fn bt_nudge_split(mut ws: LyWorkspace, want_dir: SplitDir, delta: f32) -> b
     false
 }
 
-/// The edge of a panel goes to `x`, in every window: they share the configuration.
-priv fn bt_drag_edge(mut app: BtApp, win_id: u64, panel: BtPanel, x: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let wide: f32 = bt_edge_to(app.cfg, bt_columns(app.wins[wi].model), panel, x, bt_gap(app.wins[wi].model))
-    if wide == (if panel == BtPanel.Files { app.cfg.files_width } else { app.cfg.sidebar_width }) { return }
-    if panel == BtPanel.Files { app.cfg.files_width = wide } else { app.cfg.sidebar_width = wide }
-    bt_apply_config_all(mut app, mux, now_ns, false)
-}
-
 priv fn bt_persist_field(
     mut app: BtApp,
     win_id: u64,
@@ -4310,6 +4309,7 @@ priv fn bt_open_tab_in(
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return false }
+    bt_tiles_turn(mut app.wins[wi].model)
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
     let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_starts_editor(app.shells.view_of(), shell), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
@@ -4341,7 +4341,7 @@ priv fn bt_exec_split(mut app: BtApp, win_id: u64, dir: SplitDir, mux: view BtMu
 priv fn bt_split_same(mut app: BtApp, win_id: u64, dir: SplitDir, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let shell: Option<u64> = .None
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
+        if ly_terminal(app.wins[wi].model.ws) is .Some(pid) {
             if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
                 if app.wins[wi].model.panes[pi].launch is .Some(program) {
                     if program.id != "edit" && program.id != "tunnel" {
@@ -4369,6 +4369,7 @@ priv fn bt_split_with(
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_split(mut app.wins[wi].model.ws, dir) else { return false }
+    bt_tiles_turn(mut app.wins[wi].model)
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
     let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_starts_editor(app.shells.view_of(), shell), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
@@ -4407,67 +4408,58 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
     let opened: u64 = 0u64
     // The window came with a terminal: the first one of these, or one of its own.
     let first: Option<(Option<u64>, str)> = std.mem.replace(mut app.first_saved, .None)
+    let docs: Vec<BtSavedDoc> = []
+    let edited: Vec<TabId> = []
+    let whole: bool = false
     for line in text.split("\n") {
+        if line == "w" { whole = true }
+        if bt_read_doc(line) is .Some(d) { docs.push(move d) }
         let .Some(tab) = bt_read_saved(line) else { continue }
-        // The first terminal of the tab, and then the splits.
-        let lead: BtSavedNode = bt_first_saved(tab.nodes.view_of(), 0u64)
-        let .Pane { shell, cwd } = lead else { continue }
-        let idx: Option<u64> = bt_saved_shell(mut app, win_id, shell, cwd)
-        // A file or a session that was deleted, or a shell that was uninstalled.
+        for d in bt_old_docs(tab.nodes.view_of()) { docs.push(BtSavedDoc { side: false, front: d.front, path: d.path.clone() }) }
+        // The first terminal of the tab, and then the others.
+        let .Some((shell, cwd)) = bt_first_saved(tab.nodes.view_of()) else { continue }
+        let idx: Option<u64> = bt_saved_shell(mut app, shell)
+        // A session that was deleted, or a shell that was uninstalled.
         if idx is .None && !shell.is_empty() { continue }
         if opened == 0u64 && first is .Some(had) {
             if had.0 is .Some(n) && bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { app.wins[w].model.ws.tabs[0u64].title = .Some(app.shells[n].label.clone()) }
-        } else if !bt_open_tab_in(mut app, win_id, idx, bt_saved_start(mut app, shell, idx, cwd), mux, now_ns) { continue }
+        } else if !bt_open_tab_in(mut app, win_id, idx, bt_saved_start(mut app, idx, cwd), mux, now_ns) { continue }
         opened += 1u64
         if tab.front { front = opened }
-        bt_restore_splits(mut app, win_id, tab.nodes.view_of(), 0u64, mux, now_ns)
+        if tab.panels is .Some(had) && bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { app.wins[w].model.sidebar_open = had.0 }
+        bt_restore_tiles(mut app, win_id, tab.nodes.view_of(), mux, now_ns)
         let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
         let at: u64 = app.wins[wi].model.ws.active
         if !tab.title.is_empty() { app.wins[wi].model.ws.tabs[at].title = .Some(tab.title.clone()) }
         if tab.panels is .Some(had) { app.wins[wi].tab_panels.push(BtTabPanels { tab: app.wins[wi].model.ws.tabs[at].id, sidebar: had.0, files: had.1 }) }
+        if tab.editor { edited.push(app.wins[wi].model.ws.tabs[at].id) }
         let panes: Vec<PaneId> = ly_tab_panes(app.wins[wi].model.ws.tabs[at])
         if tab.focus < panes.len() { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panes[tab.focus]) }
     }
-    bt_restored(mut app, win_id, mux, now_ns)
-    bt_restore_far(mut app, win_id, text)
-    if opened == 0u64 { return false }
+    if opened == 0u64 {
+        bt_restore_docs(mut app, win_id, docs.view_of(), mux, now_ns)
+        bt_restore_far(mut app, win_id, text)
+        return false
+    }
     if first is .None { bt_close_tab_force(mut app, win_id, 0u64, mux, now_ns) }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
     let _ = ly_select_tab(mut app.wins[wi].model.ws, if front > 0u64 { front - 1u64 } else { 0u64 })
+    if !docs.is_empty() {
+        let at: u64 = app.wins[wi].model.ws.active
+        let id: TabId = app.wins[wi].model.ws.tabs[at].id
+        let pane: PaneId = app.wins[wi].model.ws.tabs[at].focused
+        bt_restore_docs(mut app, win_id, docs.view_of(), mux, now_ns)
+        let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
+        let some: bool = !app.wins[w].model.ws.piles[0u64].is_empty()
+        app.wins[w].model.ws.editor_split = !whole
+        for t in 0u64..app.wins[w].model.ws.tabs.len() { app.wins[w].model.ws.tabs[t].editor = some && edited.contains(app.wins[w].model.ws.tabs[t].id) }
+        // At full width the terminal would be under the files.
+        if !(whole && edited.contains(id)) { let _ = ly_focus_pane(mut app.wins[w].model.ws, pane) }
+        app.wins[w].model.ws.group = 0u64
+    }
+    bt_restore_far(mut app, win_id, text)
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     true
-}
-
-/// Splits the pane with the focus as the node `at` says; it already has the first terminal.
-priv fn bt_restore_splits(mut app: BtApp, win_id: u64, nodes: [BtSavedNode], at: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    if at >= nodes.len() { return }
-    let .Split { dir, parts } = nodes[at] else { return }
-    let .Some(middle) = bt_saved_end(nodes, at + 1u64) else { return }
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(here) = ly_active_pane(app.wins[wi].model.ws) else { return }
-    let lead: BtSavedNode = bt_first_saved(nodes, middle)
-    let there: Option<PaneId> = .None
-    if lead is .Pane { shell, cwd } {
-        let idx: Option<u64> = bt_saved_shell(mut app, win_id, shell, cwd)
-        if (idx is .Some(_) || shell.is_empty()) && bt_split_with(mut app, win_id, dir, idx, bt_saved_start(mut app, shell, idx, cwd), mux, now_ns) {
-            let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-            there = ly_active_pane(app.wins[w].model.ws)
-            let _ = ly_resize_split(mut app.wins[w].model.ws, ly_last_split(app.wins[w].model.ws), parts.to_f32() / 1000.0)
-        }
-    }
-    if there is .Some(pane) {
-        bt_restore_splits(mut app, win_id, nodes, middle, mux, now_ns)
-        let _ = pane
-    }
-    let .Some(w2) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let _ = ly_focus_pane(mut app.wins[w2].model.ws, here)
-    bt_restore_splits(mut app, win_id, nodes, at + 1u64, mux, now_ns)
-}
-
-/// The terminal at the top left of the subtree that starts at `at`.
-priv fn bt_first_saved(nodes: [BtSavedNode], at: u64) -> BtSavedNode {
-    for i in at..nodes.len() { if nodes[i] is .Pane { .. } { return nodes[i].clone() } }
-    BtSavedNode.Pane { shell: "", cwd: "" }
 }
 
 /// `path` if it is still there.
@@ -4594,6 +4586,7 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
                 if ly_focus_dir(mut app.wins[wi].model.ws, NavDir.Left, bounds) {
+                    bt_tile_focused(mut app.wins[wi].model)
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
             }
@@ -4602,6 +4595,7 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
                 if ly_focus_dir(mut app.wins[wi].model.ws, NavDir.Right, bounds) {
+                    bt_tile_focused(mut app.wins[wi].model)
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
             }
@@ -4610,6 +4604,7 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
                 if ly_focus_dir(mut app.wins[wi].model.ws, NavDir.Up, bounds) {
+                    bt_tile_focused(mut app.wins[wi].model)
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
             }
@@ -4618,6 +4613,7 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
                 if ly_focus_dir(mut app.wins[wi].model.ws, NavDir.Down, bounds) {
+                    bt_tile_focused(mut app.wins[wi].model)
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
             }
@@ -4632,9 +4628,11 @@ priv fn bt_exec_action(
         }
         .PaneToTab => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                let sidebar: bool = app.wins[wi].model.sidebar_open
                 if ly_pane_to_tab(mut app.wins[wi].model.ws) {
+                    bt_tab_alone(mut app.wins[wi], sidebar)
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
-                    bt_set_toast(mut app, win_id, "Moved to a new tab \u{2014} drop its tab on another to join them again", now_ns)
+                    bt_set_toast(mut app, win_id, BT_MOVED_TO_TAB, now_ns)
                 } else {
                     bt_set_toast(mut app, win_id, "This terminal is already alone in its tab", now_ns)
                 }
@@ -4649,6 +4647,10 @@ priv fn bt_exec_action(
         }
         .Home => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                if app.wins[wi].model.overlay is .Home { .. } {
+                    bt_leave_home(mut app, win_id)
+                    return
+                }
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
                 bt_show_home(mut app.wins[wi])
             }
@@ -4665,43 +4667,28 @@ priv fn bt_exec_action(
         .CloseOtherTabs => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_close_tabs(mut app, win_id, app.wins[wi].model.ws.active, false, mux, now_ns) },
         .Reconnect => {
             let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-            let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+            let .Some(pid) = ly_terminal(app.wins[wi].model.ws) else { return }
             let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
-            if app.wins[wi].model.panes[pi].program == "ssh" || app.wins[wi].model.panes[pi].exited_banner {
+            // One that goes on is left alone.
+            if app.wins[wi].model.panes[pi].exited_banner {
                 app.wins[wi].model.panes[pi].tries = 0u64
                 bt_reopen_pane(mut app, win_id, pid, mux, now_ns)
-            } else {
-                bt_set_bad_toast(mut app, win_id, "This terminal is not an SSH session", now_ns)
-            }
-        }
-        .Arrange(.Single) => {
-            // The others are closed, and what has something to lose asks first.
-            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-            let at: u64 = app.wins[wi].model.ws.active
-            if at >= app.wins[wi].model.ws.tabs.len() { return }
-            let stays: PaneId = app.wins[wi].model.ws.tabs[at].focused
-            for pane in ly_tab_panes(app.wins[wi].model.ws.tabs[at]) {
-                if pane == stays { continue }
-                bt_request_close_pane(mut app, win_id, pane, mux, now_ns)
-                let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-                if !(app.wins[w].model.overlay is .None) { return }
             }
         }
         .ResetLayout => {
             let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-            let _ = ly_equalize(mut app.wins[wi].model.ws)
             let at: u64 = app.wins[wi].model.ws.active
-            if at < app.wins[wi].model.ws.tabs.len() { app.wins[wi].model.ws.tabs[at].zoomed = .None }
-            app.cfg.sidebar_width = BT_SIDEBAR_W_PT
-            app.cfg.files_width = BT_FILES_W_PT
-            bt_persist_field(mut app, win_id, "sidebar_width", bt_fmt_f32_toml(app.cfg.sidebar_width), false, now_ns)
-            bt_persist_field(mut app, win_id, "files_width", bt_fmt_f32_toml(app.cfg.files_width), false, now_ns)
-            bt_apply_config_all(mut app, mux, now_ns, false)
+            app.wins[wi].model.ws.wide = bt_first_wide(app.cfg)
+            ly_reset_tiles(mut app.wins[wi].model.ws, at, bt_ws_bounds(app.wins[wi].model).w)
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             bt_set_toast(mut app, win_id, "Layout reset", now_ns)
         }
         .Arrange(shape) => {
-            // The terminals that are missing are opened first.
+            // Those that are too many are closed, and those that are missing are opened.
+            let .Some(first) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            if app.wins[first].model.ws.active >= app.wins[first].model.ws.tabs.len() { return }
+            let all: Vec<PaneId> = ly_front_first(app.wins[first].model.ws.tabs[app.wins[first].model.ws.active])
+            for i in bt_shape_panes(shape)..all.len() { bt_close_pane_force(mut app, win_id, all[i], mux, now_ns) }
             loop {
                 let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
                 let at: u64 = app.wins[wi].model.ws.active
@@ -4888,10 +4875,10 @@ priv fn bt_exec_action(
         .SaveSession => bt_edit_session(mut app, win_id, .None, ""),
         .SaveSnippet => bt_edit_snippet(mut app, win_id, .None),
         .EditFile => bt_edit_file(mut app, win_id, false, mux, now_ns),
-        .EditBeside => bt_edit_file(mut app, win_id, true, mux, now_ns),
+        .EditBeside => bt_editor_wide(mut app, win_id, mux, now_ns),
         .EditorSwitch => bt_editor_switch(mut app, win_id, mux, now_ns),
         .EditorSide => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-            if bt_editor_here(app.wins[wi].model) is .Some(pane) { bt_doc_do(mut app, win_id, pane, .Side, mux, now_ns) }
+            if bt_editor_here(app.wins[wi].model) is .Some(pane) { bt_doc_do(mut app, win_id, pane, .Side, mux, now_ns) } else { bt_set_toast(mut app, win_id, BT_NO_DOCS, now_ns) }
         },
         .DeleteSession => {
             bt_drop_browser(mut app)
@@ -5096,10 +5083,6 @@ priv fn bt_handle_msg(
             bt_menu_under(mut app.wins[wi], end, move rows)
             bt_menu_hang(mut app.wins[wi].model, move subs)
         },
-        .TabRest(i) => bt_close_tabs(mut app, win_id, i, true, mux, now_ns),
-        .TabTwin(i) => bt_tab_twin(mut app, win_id, i, mux, now_ns),
-        .TabPath(i) => bt_tab_path(mut app, win_id, i, now_ns),
-        .TabServer(i) => bt_tab_server(mut app, win_id, i, mux, now_ns),
         .AgentMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, bt_agent_menu(app.agent_mode))
         },
@@ -5110,7 +5093,7 @@ priv fn bt_handle_msg(
         .LayoutMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let at: u64 = app.wins[wi].model.ws.active
             let some: bool = at < app.wins[wi].model.ws.tabs.len()
-            let now: Option<BtShape> = if some { .Some(bt_shape_of(app.wins[wi].model.ws.tabs[at])) } else { .None }
+            let now: Option<BtShape> = if some { bt_shape_of(app.wins[wi].model.ws.tabs[at]) } else { .None }
             let zoomed: bool = some && (app.wins[wi].model.ws.tabs[at].zoomed is .Some(_))
             let rows: Vec<BtMenuRow> = bt_layout_menu(now, zoomed, app.wins[wi].model.broadcast, app.wins[wi].model.palette_entries.view_of())
             let end: f32 = bt_bar_end_y(app.wins[wi].model)
@@ -5779,6 +5762,15 @@ priv fn bt_forward_ev_to_pane(
     }
 }
 
+/// Whether the keys of the program work with what is over the window: not while it waits for an answer.
+priv fn bt_keys_go_on(app: BtApp, wi: u64) -> bool {
+    match app.wins[wi].model.overlay {
+        .Home { .. } | .Palette { .. } | .Settings { .. } => true,
+        .Form => bt_form_lets_keys(app.wins[wi].model),
+        _ => false,
+    }
+}
+
 priv fn bt_handle_overlay_event(
     mut app: BtApp,
     win_id: u64,
@@ -5828,7 +5820,12 @@ priv fn bt_handle_overlay_event(
                             return
                         }
                     }
-                    _ => {}
+                    // What is written has these for itself.
+                    .Copy => {}
+                    _ => if bt_keys_go_on(app, wi) {
+                        bt_exec_action(mut app, win_id, action, mux, now_ns)
+                        return
+                    }
                 }
                 if ev.kind == ui.engine.EV_TEXT {
                     return
@@ -6127,19 +6124,6 @@ priv fn bt_handle_host_event(
     }
     if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ESCAPE && bt_pane_let_go(mut app.wins[wi]) { return true }
     if bt_menu_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
-    if bt_panel_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
-    if app.wins[wi].edge is .Some(panel) {
-        if ev.kind == ui.engine.EV_MOVE {
-            bt_drag_edge(mut app, win_id, panel, ev.a.to_f32() / 16.0, mux, now_ns)
-            return true
-        }
-        if ev.kind == ui.engine.EV_UP {
-            app.wins[wi].edge = .None
-            let files: bool = panel == BtPanel.Files
-            bt_persist_field(mut app, win_id, if files { "files_width" } else { "sidebar_width" }, bt_fmt_f32_toml(if files { app.cfg.files_width } else { app.cfg.sidebar_width }), false, now_ns)
-            return true
-        }
-    }
     if app.wins[wi].dragging {
         if ev.kind == ui.engine.EV_MOVE {
             let px: f32 = ev.a.to_f32() / 16.0
@@ -6147,7 +6131,10 @@ priv fn bt_handle_host_event(
             app.wins[wi].has_ptr = true
             app.wins[wi].pointer_x = px
             app.wins[wi].pointer_y = py
-            if app.wins[wi].drag_line is .Some(line) && line.container_span > 1.0 {
+            if app.wins[wi].drag_line is .Some(line) && line.split == LY_FILES_LINE {
+                bt_column_to(mut app.wins[wi].model.ws, line, app.wins[wi].drag_off, px, bt_ws_bounds(app.wins[wi].model).w * 0.3)
+                bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+            } else if app.wins[wi].drag_line is .Some(line) && line.container_span > 1.0 {
                 let ratio: f32 = bt_split_ratio(line, app.wins[wi].drag_off, if line.dir == .Horizontal { px } else { py })
                 if ly_resize_split(mut app.wins[wi].model.ws, line.split, ratio) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -6179,7 +6166,7 @@ priv fn bt_handle_host_event(
         return true
     }
     if bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
-    if bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
+    if bt_picture_wheel(mut app.wins[wi], ev, app.platform) || bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_md_key(mut app, win_id, wi, ev, mux) || bt_md_pointer(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_picture_event(mut app.wins[wi], ev) { return true }
     if bt_side_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
@@ -6189,7 +6176,6 @@ priv fn bt_handle_host_event(
         if bt_copy_and_unselect(mut app, win_id, wi, ev, mux, now_ns) || bt_editor_takes(mut app, wi, ev, mux) { return true }
         match if bt_editor_has(app.wins[wi].model, ev, app.platform) { BtKeyMatch.Unmatched } else { km_match_event_full(app.keymap, ev, app.platform) } {
             // Without an editor, these keys are for the terminal.
-            .Matched(.EditorSwitch | .EditorSide) if bt_docs_open(app.wins[wi].model) == 0u64 => {}
             .Matched(action) => {
                 bt_exec_action(mut app, win_id, action, mux, now_ns)
                 return true
@@ -6202,18 +6188,6 @@ priv fn bt_handle_host_event(
     }
     if ev.kind == ui.engine.EV_KEY {
         if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
-            if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
-                if app.wins[wi].model.panes[pi].exited_banner && (app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.None) {
-                    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
-                    let is_repeat: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
-                    if !is_repeat && !mods.ctrl && !mods.alt && !mods.super_key
-                        && (ev.a == ui.engine.HOST_KEY_ENTER || ev.a == ui.engine.HOST_KEY_SPACE)
-                    {
-                        bt_close_pane_force(mut app, win_id, pid, mux, now_ns)
-                        return true
-                    }
-                }
-            }
             let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pid)
             let lx: f32 = app.wins[wi].pointer_x - rect.x
             let ly: f32 = app.wins[wi].pointer_y - rect.y
@@ -6225,7 +6199,8 @@ priv fn bt_handle_host_event(
         || ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_MODS
     {
         if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
-            if ev.kind == ui.engine.EV_TEXT && (ev.b == 114i32 || ev.b == 82i32) {
+            let held: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+            if ev.kind == ui.engine.EV_TEXT && (ev.b == 114i32 || ev.b == 82i32) && !held.ctrl && !held.alt && !held.super_key && (ev.mods & ui.engine.MOD_REPEAT) == 0u32 {
                 if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
                     let ended: bool = app.wins[wi].model.panes[pi].exited_banner && (app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.None)
                     if ended {
@@ -6252,28 +6227,9 @@ priv fn bt_handle_host_event(
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
         bt_files_pressed(mut app.wins[wi], ui.terminal.mods_from_host_for(ev.mods, app.platform), px, py)
-        if py >= bar_h && !bt_over_foot(app.wins[wi].model, py) && bt_edge_at(app.cfg, bt_columns(app.wins[wi].model), px, bt_gap(app.wins[wi].model)) is .Some(panel) {
-            app.wins[wi].edge = .Some(panel)
-            return true
-        }
-        if py >= bar_h && bt_grip_at(app.wins[wi].model, px, py) is .Some(panel) {
-            app.wins[wi].panel_grab = .Some(BtPanelGrab { panel, x: px, y: py })
-            return true
-        }
-        if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || bt_over_foot(app.wins[wi].model, py) {
-            app.wins[wi].bar_press_active = true
-            app.wins[wi].last_ptr_in_bar = true
-            if py < bar_h && bt_tab_pressed(mut app.wins[wi], px, now_ns) is .Some(i) {
-                bt_tab_name(mut app, win_id, i)
-                return true
-            }
-            let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
-            app.wins[wi].model.dirty = true
-            bt_drain_win_msgs(mut app, win_id, mux, now_ns)
-            return true
-        }
         let res: LyLayoutResult = bt_cards(app.wins[wi].model)
-        if bt_hit_divider(res.dividers.view_of(), px, py) is .Some(div) {
+        let below: bool = py >= bar_h && !bt_over_foot(app.wins[wi].model, py) && px >= bt_rail_width(app.wins[wi].model)
+        if below && bt_hit_divider(res.dividers.view_of(), px, py) is .Some(div) {
             let twice: bool = app.wins[wi].line_last is .Some(last) && last.0 == div.split && now_ns.saturating_sub(last.1) < BT_TWICE_NS
             app.wins[wi].line_last = if twice { .None } else { .Some((div.split, now_ns)) }
             if twice {
@@ -6289,10 +6245,29 @@ priv fn bt_handle_host_event(
             app.wins[wi].model.dirty = true
             return true
         }
+        if below && bt_panel_at(app.wins[wi].model, px, py) is .Some(panel) {
+            if app.wins[wi].model.ws.active < app.wins[wi].model.ws.tabs.len() && !ly_editor_whole(app.wins[wi].model.ws) { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panel) }
+            if bt_several(app.wins[wi].model) && bt_grip_at(app.wins[wi].model, px, py).is_some() {
+                app.wins[wi].moving = .Some(BtPaneGrab { pane: panel, x: px, y: py })
+                return true
+            }
+        }
+        if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) {
+            app.wins[wi].bar_press_active = true
+            app.wins[wi].last_ptr_in_bar = true
+            if py < bar_h && bt_tab_pressed(mut app.wins[wi], px, now_ns) is .Some(i) {
+                bt_tab_name(mut app, win_id, i)
+                return true
+            }
+            let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
+            app.wins[wi].model.dirty = true
+            bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+            return true
+        }
         if bt_hit_pane(res.panes.view_of(), px, py) is .Some(pr) {
             let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
-            if mods.ctrl && mods.alt && res.panes.len() > 1u64 {
-                app.wins[wi].moving = .Some(BtPaneGrab { pane: pr.pane, x: px, y: py })
+            if mods.ctrl && mods.alt && bt_several(app.wins[wi].model) {
+                app.wins[wi].moving = .Some(BtPaneGrab { pane: ly_leaf_of(app.wins[wi].model.ws, pr.pane), x: px, y: py })
                 return true
             }
             let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
@@ -6307,8 +6282,7 @@ priv fn bt_handle_host_event(
                 bt_drain_win_msgs(mut app, win_id, mux, now_ns)
                 return true
             }
-            let cur_active: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
-            if cur_active != .Some(pr.pane) {
+            if !bt_tile_in_use(app.wins[wi].model.ws, pr.pane) {
                 if ly_focus_pane(mut app.wins[wi].model.ws, pr.pane) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
@@ -6316,7 +6290,7 @@ priv fn bt_handle_host_event(
             let .Some(wi2) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
             if head {
                 // By its header a pane is taken to another place.
-                if res.panes.len() > 1u64 && py < pr.rect.y + BT_DOC_HEAD_PT { app.wins[wi2].moving = .Some(BtPaneGrab { pane: pr.pane, x: px, y: py }) }
+                if bt_several(app.wins[wi2].model) && py < pr.rect.y + BT_DOC_HEAD_PT { app.wins[wi2].moving = .Some(BtPaneGrab { pane: ly_leaf_of(app.wins[wi2].model.ws, pr.pane), x: px, y: py }) }
                 return true
             }
             if bt_md_pressed(mut app, win_id, wi2, px, py, now_ns) { return true }
@@ -6362,7 +6336,7 @@ priv fn bt_handle_host_event(
             app.wins[wi].model.dirty = true
         }
         bt_line_over(mut app.wins[wi], px, py)
-        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || bt_over_foot(app.wins[wi].model, py) || head.is_some()
+        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) || head.is_some()
         let bar_pressed: bool = app.wins[wi].bar_press_active
         if in_bar || bar_pressed || app.wins[wi].last_ptr_in_bar {
             app.wins[wi].last_ptr_in_bar = in_bar
@@ -6422,13 +6396,13 @@ priv fn bt_handle_host_event(
     if ev.kind == ui.engine.EV_SCROLL {
         let px: f32 = app.wins[wi].pointer_x
         let py: f32 = app.wins[wi].pointer_y
-        if app.wins[wi].has_ptr && py >= bar_h && bt_over_sessions(bt_columns(app.wins[wi].model), px)
+        if app.wins[wi].has_ptr && py >= bar_h && bt_panel_at(app.wins[wi].model, px, py) == .Some(LY_SESSIONS)
             && (app.wins[wi].model.overlay is BtOverlay.None)
         {
             bt_sidebar_scroll(mut app.wins[wi].model, ev.b)
             return true
         }
-        if app.wins[wi].has_ptr && py >= bar_h && bt_over_files(bt_columns(app.wins[wi].model), px)
+        if app.wins[wi].has_ptr && py >= bar_h && bt_panel_at(app.wins[wi].model, px, py) == .Some(LY_FILES)
             && (app.wins[wi].model.overlay is BtOverlay.None)
         {
             bt_files_scroll(mut app.wins[wi].model, ev.b)
@@ -6480,19 +6454,15 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
     } else if win.model.drop_shown is .Some(_) {
         want_kind = 4u8
         want_cursor = ui.PointerCursor.Pointer
-    } else if win.edge is .Some(_) || ((win.model.overlay is BtOverlay.None) && !win.pane_drag_active && win.has_ptr
-        && win.pointer_y >= bt_chrome_bar_height(win.model) && bt_edge_at(win.model.cfg, bt_columns(win.model), win.pointer_x, bt_gap(win.model)) is .Some(_))
-    {
-        want_kind = 1u8
-        want_cursor = ui.PointerCursor.ResizeEW
     } else if win.model.overlay is BtOverlay.None {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
-        if !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x) || bt_over_foot(win.model, win.pointer_y) || bt_over_dock(win.model, win.pointer_x, win.pointer_y) || bt_head_at(win.model, win.pointer_x, win.pointer_y).is_some()) {
+        let on_line: bool = !win.pane_drag_active && win.has_ptr && win.pointer_y >= bar_h && win.pointer_x >= bt_rail_width(win.model) && !bt_over_foot(win.model, win.pointer_y) && bt_hit_divider(bt_cards(win.model).dividers.view_of(), win.pointer_x, win.pointer_y).is_some()
+        if !on_line && !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x, win.pointer_y) || bt_over_foot(win.model, win.pointer_y) || bt_over_dock(win.model, win.pointer_x, win.pointer_y) || bt_head_at(win.model, win.pointer_x, win.pointer_y).is_some()) {
             want_kind = 0u8
             want_cursor = ui.PointerCursor.Default
         } else {
             let res: LyLayoutResult = bt_cards(win.model)
-            let hit_div: Option<LyDivider> = if !win.pane_drag_active && win.has_ptr {
+            let hit_div: Option<LyDivider> = if on_line {
                 bt_hit_divider(res.dividers.view_of(), win.pointer_x, win.pointer_y)
             } else {
                 .None
@@ -6956,7 +6926,7 @@ priv fn bt_stays_ended(app: BtApp, wi: u64, pi: u64) -> bool {
 /// Opens another tab with what the terminal in front runs, in its folder.
 priv fn bt_duplicate_tab(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(pid) = ly_terminal(app.wins[wi].model.ws) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
     let cwd: str = app.wins[wi].model.panes[pi].cwd.clone()
     let shell: Option<u64> = .None
@@ -7961,7 +7931,7 @@ priv fn bt_load_snippets() -> Vec<snippets.Snippet> needs { std.sys.Env, std.sys
 
 priv fn bt_leave_home(mut app: BtApp, win_id: u64) {
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        if app.wins[wi].model.overlay is .Home { .. } {
+        if app.wins[wi].model.overlay is .Home { .. } && (!app.wins[wi].model.ws.tabs.is_empty() || ly_editor_on(app.wins[wi].model.ws)) {
             app.wins[wi].model.overlay = BtOverlay.None
             app.wins[wi].model.dirty = true
         }
@@ -8661,34 +8631,18 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         bt_show_notice(mut app, win_id, .Err("${bt_program_file("ams-term-edit")} was not found next to ams-term"))
         return
     }
-    let onto: Option<PaneId> = match bt_find_win_idx(app.wins.view_of(), win_id) { .Some(wi) => bt_editor_here(app.wins[wi].model), .None => .None }
-    if onto is .Some(pane) {
-        app.shells.push(one.clone())
-        let _ = bt_pile_with(mut app, win_id, pane, app.shells.len() - 1u64, mux, now_ns)
-        try { let _ = app.shells.pop()? } catch { _ => {} }
-    } else {
-        bt_run_editor(mut app, win_id, one, beside, mux, now_ns)
-    }
+    bt_run_editor(mut app, win_id, one, .None, mux, now_ns)
     if !bt_is_picture(path) { return }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         if ly_active_pane(app.wins[wi].model.ws) is .Some(pane) && bt_picture_of(app.wins[wi].model, pane).is_none() { bt_picture_open(mut app.wins[wi], pane, path) }
     }
 }
 
-/// The editor `one` in a tab or beside the focused terminal.
-priv fn bt_run_editor(mut app: BtApp, win_id: u64, one: winshells.Shell, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+/// The editor `one` in the editor used last, or in `group`.
+priv fn bt_run_editor(mut app: BtApp, win_id: u64, one: winshells.Shell, group: Option<u64>, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     // A one-off launch target: it is not offered in the palette or the sidebar.
     app.shells.push(one.clone())
-    let editor: Option<u64> = .Some(app.shells.len() - 1u64)
-    let room: bool = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
-        bounds.w >= BT_EDITOR_BESIDE_PT && ly_active_pane(app.wins[wi].model.ws).is_some()
-    } else {
-        false
-    }
-    if !beside || !room || !bt_split_with(mut app, win_id, SplitDir.Horizontal, editor, bt_focused_cwd(app, win_id), mux, now_ns) {
-        bt_exec_new_tab(mut app, win_id, editor, mux, now_ns)
-    }
+    let _ = bt_pile_with(mut app, win_id, group, app.shells.len() - 1u64, mux, now_ns)
     try { let _ = app.shells.pop()? } catch { _ => {} }
 }
 

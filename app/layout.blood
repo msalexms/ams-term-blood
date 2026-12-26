@@ -3,8 +3,8 @@
 /// geometry, arena compaction, and directional focus navigation deterministically.
 namespace amsterm
 
-priv const LY_MIN_RATIO: f32 = 0.1
-priv const LY_MAX_RATIO: f32 = 0.9
+priv const LY_MIN_RATIO: f32 = 0.12
+priv const LY_MAX_RATIO: f32 = 0.88
 priv const LY_DEFAULT_RATIO: f32 = 0.5
 priv const LY_MAX_PANES_PER_TAB: u64 = 64u64
 priv const LY_MAX_TABS: u64 = 64u64
@@ -65,7 +65,10 @@ priv struct LyDivider {
 }
 
 priv struct LyLayoutResult {
+    /// The terminals and the editors, each by the file that it shows.
     panes: Vec<LyPaneRect>,
+    /// The list of sessions and the files.
+    panels: Vec<LyPaneRect>,
     dividers: Vec<LyDivider>,
 }
 
@@ -79,11 +82,23 @@ priv struct LyTab {
     id: TabId,
     root: u64,
     nodes: Vec<LyNode>,
+    /// The terminal in use.
     focused: PaneId,
+    /// The tile that takes the whole room.
     zoomed: Option<PaneId>,
     title: Option<str>,
     unread: bool,
     mru_seq: u64,
+    /// The tile with the focus: that terminal, a panel or an editor.
+    tile: PaneId,
+    /// Whether the files that are open show in this tab.
+    editor: bool = false,
+    /// Where each hidden tile was, in the order they were hidden.
+    hidden: Vec<LySlot> = [],
+    /// The whole layout from before the last one was hidden.
+    memory: Vec<LyItem> = [],
+    /// The room it had the last time.
+    area: Option<LyRect> = .None,
 }
 
 priv struct LyWorkspace {
@@ -93,8 +108,22 @@ priv struct LyWorkspace {
     next_tab: u64,
     next_split: u64,
     next_seq: u64,
-    /// Panes that share one place, in order: one of them is in it and the others wait. Only of two or more.
-    piles: Vec<Vec<PaneId>> = [],
+    /// The files that are open in the main editor and in the one to the side, in order. They are of the
+    /// window: every tab shows the same ones.
+    piles: [Vec<PaneId>; 2] = [[], []],
+    /// The file in front in each.
+    fronts: [Option<PaneId>; 2] = [.None, .None],
+    /// The editor used last.
+    group: u64 = 0u64,
+    /// The editor beside the terminals and not over all of them.
+    editor_split: bool = true,
+    /// Whether it shows when there are no tabs.
+    editor_lone: bool = false,
+    /// Whether the list of sessions and the files are open, and how wide.
+    shown: [bool; 2] = [false, false],
+    wide: [f32; 2] = [0.0, 0.0],
+    /// Sessions at the right, files at the left, and files at the edge.
+    sides: [bool; 3] = [false, false, false],
 }
 
 @derive(Copy)
@@ -110,27 +139,6 @@ priv struct LyTabPaneLoc {
     loc: LyPaneLoc,
 }
 
-@derive(Copy)
-priv struct LyLayoutFrame {
-    node_idx: u64,
-    rect: LyRect,
-}
-
-@derive(Copy)
-priv struct LySpanSplit {
-    first_len: f32,
-    div_len: f32,
-    second_len: f32,
-}
-
-@derive(Copy)
-priv struct LyNavScore {
-    has_overlap: bool,
-    primary: f32,
-    overlap: f32,
-    perp: f32,
-}
-
 priv fn ly_make_single_pane_tab(tab_id: TabId, pane: PaneId, mru_seq: u64) -> LyTab {
     let nodes: Vec<LyNode> = Vec.with_capacity<LyNode>(1u64)
     nodes.push(LyNode.Leaf { pane })
@@ -143,6 +151,7 @@ priv fn ly_make_single_pane_tab(tab_id: TabId, pane: PaneId, mru_seq: u64) -> Ly
         title: .None,
         unread: false,
         mru_seq,
+        tile: pane,
     }
 }
 
@@ -193,44 +202,6 @@ priv fn ly_sanitize_rect(bounds: LyRect) -> LyRect {
     LyRect { x, y, w, h }
 }
 
-priv fn ly_split_span(span: f32, ratio: f32, div_px: f32) -> LySpanSplit {
-    let eff_div: f32 = if div_px > span { span } else { div_px }
-    let avail: f32 = span - eff_div
-    let t: f32 = if std.f32.is_finite(ratio) { ly_clamp_ratio(ratio) } else { LY_DEFAULT_RATIO }
-    let raw_first: f32 = avail * t
-    let first_len: f32 = if raw_first < 0.0f32 {
-        0.0f32
-    } else if raw_first > avail {
-        avail
-    } else {
-        raw_first
-    }
-    let second_len: f32 = avail - first_len
-    LySpanSplit { first_len, div_len: eff_div, second_len }
-}
-
-priv fn ly_interval_overlap(a0: f32, a1: f32, b0: f32, b1: f32) -> f32 {
-    let lo: f32 = std.f32.max(a0, b0)
-    let hi: f32 = std.f32.min(a1, b1)
-    if hi > lo { hi - lo } else { 0.0f32 }
-}
-
-priv fn ly_first_leaf(nodes: [LyNode], start: u64) -> Option<PaneId> {
-    let n: u64 = nodes.len()
-    let cur: u64 = start
-    let steps: u64 = 0u64
-    while cur < n && steps < n {
-        match nodes[cur] {
-            LyNode.Leaf { pane } => return .Some(pane),
-            LyNode.Split { first, .. } => {
-                cur = first
-                steps += 1u64
-            }
-        }
-    }
-    .None
-}
-
 priv fn ly_find_pane_in_tab(tab: LyTab, target: PaneId) -> Option<LyPaneLoc> {
     let n: u64 = tab.nodes.len()
     if n == 0u64 || tab.root >= n {
@@ -271,55 +242,7 @@ priv fn ly_find_pane(ws: LyWorkspace, target: PaneId) -> Option<LyTabPaneLoc> {
     .None
 }
 
-/// Rewrites `tab.nodes` to contain only nodes reachable from `start_root` in dense pre-order,
-/// remapping `tab.root` and all split child indices so closed slots never accumulate.
-priv fn ly_compact_tab(mut tab: LyTab, start_root: u64) {
-    let old_len: u64 = tab.nodes.len()
-    if old_len == 0u64 || start_root >= old_len {
-        tab.nodes = Vec.new<LyNode>()
-        tab.root = 0u64
-        return
-    }
-    let remap: Vec<u64> = Vec.filled<u64>(old_len, LY_NO_NODE)
-    let order: Vec<u64> = Vec.with_capacity<u64>(old_len)
-    let stack: Vec<u64> = Vec.with_capacity<u64>(old_len)
-    stack.push(start_root)
-    while stack.try_pop() is .Some(old_idx) {
-        if old_idx >= old_len || remap[old_idx] != LY_NO_NODE {
-            continue
-        }
-        remap[old_idx] = order.len()
-        order.push(old_idx)
-        match tab.nodes[old_idx] {
-            LyNode.Leaf { .. } => {}
-            LyNode.Split { first, second, .. } => {
-                stack.push(second)
-                stack.push(first)
-            }
-        }
-    }
-    let live_len: u64 = order.len()
-    let new_nodes: Vec<LyNode> = Vec.with_capacity<LyNode>(live_len)
-    let i: u64 = 0u64
-    while i < live_len {
-        let old_idx: u64 = order[i]
-        match tab.nodes[old_idx] {
-            LyNode.Leaf { pane } => {
-                new_nodes.push(LyNode.Leaf { pane })
-            }
-            LyNode.Split { id, dir, ratio, first, second } => {
-                let new_first: u64 = if first < old_len && remap[first] != LY_NO_NODE { remap[first] } else { LY_NO_NODE }
-                let new_second: u64 = if second < old_len && remap[second] != LY_NO_NODE { remap[second] } else { LY_NO_NODE }
-                new_nodes.push(LyNode.Split { id, dir, ratio, first: new_first, second: new_second })
-            }
-        }
-        i += 1u64
-    }
-    tab.root = remap[start_root]
-    tab.nodes = new_nodes
-}
-
-priv fn ly_remove_tab_and_select_mru(mut ws: LyWorkspace, idx: u64) -> Option<LyTab> {
+priv fn ly_remove_tab(mut ws: LyWorkspace, idx: u64) -> Option<LyTab> {
     if idx >= ws.tabs.len() {
         return .None
     }
@@ -329,94 +252,13 @@ priv fn ly_remove_tab_and_select_mru(mut ws: LyWorkspace, idx: u64) -> Option<Ly
     if rem_len == 0u64 {
         ws.active = 0u64
     } else if was_active {
-        let best_idx: u64 = 0u64
-        let best_seq: u64 = ws.tabs[0u64].mru_seq
-        let i: u64 = 1u64
-        while i < rem_len {
-            if ws.tabs[i].mru_seq > best_seq {
-                best_seq = ws.tabs[i].mru_seq
-                best_idx = i
-            }
-            i += 1u64
-        }
-        ws.active = best_idx
-        ws.tabs[best_idx].unread = false
+        // The one that takes its place, or the last.
+        ws.active = std.num.min(idx, rem_len - 1u64)
+        ws.tabs[ws.active].unread = false
     } else if idx < ws.active {
         ws.active -= 1u64
     }
     removed
-}
-
-priv fn ly_eval_nav_candidate(src: LyRect, cand: LyRect, dir: NavDir, eps: f32) -> Option<LyNavScore> {
-    let src_cx: f32 = src.x + src.w * 0.5f32
-    let src_cy: f32 = src.y + src.h * 0.5f32
-    let c_cx: f32 = cand.x + cand.w * 0.5f32
-    let c_cy: f32 = cand.y + cand.h * 0.5f32
-    let primary: f32 = 0.0f32
-    let overlap: f32 = 0.0f32
-    let perp: f32 = 0.0f32
-    match dir {
-        NavDir.Left => {
-            if cand.x + cand.w > src.x + eps || c_cx >= src_cx - eps {
-                return .None
-            }
-            let gap: f32 = src.x - (cand.x + cand.w)
-            primary = if gap < 0.0f32 { 0.0f32 } else { gap }
-            overlap = ly_interval_overlap(src.y, src.y + src.h, cand.y, cand.y + cand.h)
-            perp = std.f32.abs(c_cy - src_cy)
-        }
-        NavDir.Right => {
-            if cand.x < src.x + src.w - eps || c_cx <= src_cx + eps {
-                return .None
-            }
-            let gap: f32 = cand.x - (src.x + src.w)
-            primary = if gap < 0.0f32 { 0.0f32 } else { gap }
-            overlap = ly_interval_overlap(src.y, src.y + src.h, cand.y, cand.y + cand.h)
-            perp = std.f32.abs(c_cy - src_cy)
-        }
-        NavDir.Up => {
-            if cand.y + cand.h > src.y + eps || c_cy >= src_cy - eps {
-                return .None
-            }
-            let gap: f32 = src.y - (cand.y + cand.h)
-            primary = if gap < 0.0f32 { 0.0f32 } else { gap }
-            overlap = ly_interval_overlap(src.x, src.x + src.w, cand.x, cand.x + cand.w)
-            perp = std.f32.abs(c_cx - src_cx)
-        }
-        NavDir.Down => {
-            if cand.y < src.y + src.h - eps || c_cy <= src_cy + eps {
-                return .None
-            }
-            let gap: f32 = cand.y - (src.y + src.h)
-            primary = if gap < 0.0f32 { 0.0f32 } else { gap }
-            overlap = ly_interval_overlap(src.x, src.x + src.w, cand.x, cand.x + cand.w)
-            perp = std.f32.abs(c_cx - src_cx)
-        }
-    }
-    .Some(LyNavScore {
-        has_overlap: overlap > eps,
-        primary,
-        overlap,
-        perp,
-    })
-}
-
-priv fn ly_nav_is_better(cand: LyNavScore, best: LyNavScore, eps: f32) -> bool {
-    if cand.has_overlap && !best.has_overlap {
-        true
-    } else if !cand.has_overlap && best.has_overlap {
-        false
-    } else if cand.primary + eps < best.primary {
-        true
-    } else if best.primary + eps < cand.primary {
-        false
-    } else if cand.overlap > best.overlap + eps {
-        true
-    } else if best.overlap > cand.overlap + eps {
-        false
-    } else {
-        cand.perp + eps < best.perp
-    }
 }
 
 priv fn ly_workspace_new() -> (LyWorkspace, PaneId) {
@@ -439,60 +281,57 @@ priv fn ly_is_empty(ws: LyWorkspace) -> bool {
     ws.tabs.len() == 0u64
 }
 
+/// Whether the files that are open are in sight: in a tab, or without any.
+priv fn ly_editor_on(ws: LyWorkspace) -> bool {
+    !ws.piles[0u64].is_empty() && if ws.active < ws.tabs.len() { ws.tabs[ws.active].editor } else { ws.editor_lone }
+}
+
+/// Whether the editor takes the place of the terminals.
+priv fn ly_editor_whole(ws: LyWorkspace) -> bool { ly_editor_on(ws) && (!ws.editor_split || ws.active >= ws.tabs.len()) }
+
+priv fn ly_doc_front(ws: LyWorkspace, group: u64) -> Option<PaneId> {
+    if ws.fronts[group] is .Some(one) { if ws.piles[group].contains(one) { return .Some(one) } }
+    if ws.piles[group].is_empty() { .None } else { .Some(ws.piles[group][ws.piles[group].len() - 1u64]) }
+}
+
+/// What the tile `leaf` shows.
+priv fn ly_resolve(ws: LyWorkspace, leaf: PaneId) -> PaneId {
+    if leaf == LY_EDITOR { ly_doc_front(ws, 0u64) ?? leaf } else if leaf == LY_SIDE { ly_doc_front(ws, 1u64) ?? leaf } else { leaf }
+}
+
+/// The tile where `pane` is.
+priv fn ly_leaf_of(ws: LyWorkspace, pane: PaneId) -> PaneId {
+    match ly_pile_at(ws, pane) { .Some(g) => if g == 0u64 { LY_EDITOR } else { LY_SIDE }, .None => pane }
+}
+
+/// What the keys go to: a terminal or a file. With the focus on a panel, the terminal in use.
 priv fn ly_active_pane(ws: LyWorkspace) -> Option<PaneId> {
-    if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
-        return .None
-    }
+    if ly_editor_whole(ws) { return ly_doc_front(ws, if ws.piles[ws.group].is_empty() { 0u64 } else { ws.group }) }
+    if ws.active >= ws.tabs.len() { return .None }
+    let tile: PaneId = ws.tabs[ws.active].tile
+    if ly_is_editor_tile(tile) && ly_editor_on(ws) { if ly_doc_front(ws, if tile == LY_EDITOR { 0u64 } else { 1u64 }) is .Some(one) { return .Some(one) } }
     .Some(ws.tabs[ws.active].focused)
 }
 
-priv fn ly_pane_count(tab: LyTab) -> u64 {
-    let n: u64 = tab.nodes.len()
-    if n == 0u64 || tab.root >= n {
-        return 0u64
-    }
-    let visited: Vec<bool> = Vec.filled<bool>(n, false)
-    let stack: Vec<u64> = Vec.with_capacity<u64>(n)
-    stack.push(tab.root)
-    let count: u64 = 0u64
-    while stack.try_pop() is .Some(idx) {
-        if idx >= n || visited[idx] {
-            continue
-        }
-        visited[idx] = true
-        match tab.nodes[idx] {
-            LyNode.Leaf { .. } => { count += 1u64 }
-            LyNode.Split { first, second, .. } => {
-                stack.push(second)
-                stack.push(first)
-            }
-        }
-    }
-    count
+/// The terminal in use, whatever has the focus.
+priv fn ly_terminal(ws: LyWorkspace) -> Option<PaneId> { if ws.active < ws.tabs.len() { .Some(ws.tabs[ws.active].focused) } else { .None } }
+
+/// Whether `pane` is in sight, or would be without the first page over it.
+priv fn ly_in_sight(ws: LyWorkspace, pane: PaneId) -> bool {
+    if ly_pile_at(ws, pane) is .Some(g) { return ly_editor_on(ws) && ly_doc_front(ws, g) == .Some(pane) && (ly_editor_whole(ws) || ws.tabs[ws.active].zoomed is .None || ws.tabs[ws.active].zoomed == .Some(ly_leaf_of(ws, pane))) }
+    ws.active < ws.tabs.len() && !ly_editor_whole(ws) && ly_find_pane_in_tab(ws.tabs[ws.active], pane).is_some() && (ws.tabs[ws.active].zoomed is .None || ws.tabs[ws.active].zoomed == .Some(pane))
 }
 
+/// How many terminals a tab has.
+priv fn ly_pane_count(tab: LyTab) -> u64 { ly_tab_panes(tab).len() }
+
+/// How many tiles, whatever they are.
+priv fn ly_tile_count(tab: LyTab) -> u64 { ly_leaves(ly_flat(tab).view_of()).len() }
+
+/// The terminals of a tab, in order.
 priv fn ly_tab_panes(tab: LyTab) -> Vec<PaneId> {
-    let n: u64 = tab.nodes.len()
-    if n == 0u64 || tab.root >= n {
-        return Vec.new<PaneId>()
-    }
-    let visited: Vec<bool> = Vec.filled<bool>(n, false)
-    let stack: Vec<u64> = Vec.with_capacity<u64>(n)
-    let out: Vec<PaneId> = Vec.with_capacity<PaneId>(n)
-    stack.push(tab.root)
-    while stack.try_pop() is .Some(idx) {
-        if idx >= n || visited[idx] {
-            continue
-        }
-        visited[idx] = true
-        match tab.nodes[idx] {
-            LyNode.Leaf { pane } => out.push(pane),
-            LyNode.Split { first, second, .. } => {
-                stack.push(second)
-                stack.push(first)
-            }
-        }
-    }
+    let out: Vec<PaneId> = []
+    for one in ly_leaves(ly_flat(tab).view_of()) { if !ly_is_special(one) { out.push(one) } }
     out
 }
 
@@ -503,8 +342,11 @@ priv fn ly_new_tab(mut ws: LyWorkspace) -> Option<PaneId> {
     let pane: PaneId = ly_alloc_pane(mut ws)
     let tab_id: TabId = ly_alloc_tab(mut ws)
     let seq: u64 = ly_alloc_seq(mut ws)
+    // The files stay beside the new terminal, and go from over it.
+    let editor: bool = ly_editor_on(ws) && ws.editor_split
     ws.tabs.push(ly_make_single_pane_tab(tab_id, pane, seq))
     ws.active = ws.tabs.len() - 1u64
+    ws.tabs[ws.active].editor = editor
     .Some(pane)
 }
 
@@ -514,6 +356,8 @@ priv fn ly_select_tab(mut ws: LyWorkspace, idx: u64) -> bool {
     }
     let seq: u64 = ly_alloc_seq(mut ws)
     ws.active = idx
+    // Files at full width would be over it.
+    if !ws.editor_split { ws.tabs[idx].editor = false }
     ws.tabs[idx].unread = false
     ws.tabs[idx].mru_seq = seq
     true
@@ -612,40 +456,69 @@ priv fn ly_split_for(mut ws: LyWorkspace, dir: SplitDir, new_pane: PaneId) -> bo
         return false
     }
     let old_pane: PaneId = ws.tabs[active].focused
-    let .Some(loc) = ly_find_pane_in_tab(ws.tabs[active], old_pane) else {
-        return false
-    }
-    let split_id: SplitId = ly_alloc_split(mut ws)
-    let first_idx: u64 = ws.tabs[active].nodes.len()
-    ws.tabs[active].nodes.push(LyNode.Leaf { pane: old_pane })
-    let second_idx: u64 = ws.tabs[active].nodes.len()
-    ws.tabs[active].nodes.push(LyNode.Leaf { pane: new_pane })
-    ws.tabs[active].nodes[loc.node_idx] = LyNode.Split {
-        id: split_id,
-        dir,
-        ratio: LY_DEFAULT_RATIO,
-        first: first_idx,
-        second: second_idx,
-    }
+    if ly_find_pane_in_tab(ws.tabs[active], old_pane).is_none() { return false }
+    let items: Vec<LyItem> = ly_flat(ws.tabs[active])
+    let one: Vec<LyItem> = [LyItem.Leaf(new_pane)]
+    let next: Vec<LyItem> = ly_beside(mut ws, items.view_of(), ly_place(items.view_of(), old_pane) ?? 0u64, dir, one.view_of(), false, LY_DEFAULT_RATIO)
+    ly_unflat(mut ws.tabs[active], next.view_of())
     ws.tabs[active].focused = new_pane
+    ws.tabs[active].tile = new_pane
     ws.tabs[active].zoomed = .None
     true
 }
 
 priv fn ly_close_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
-    let .Some(at) = ly_pile_at(ws, pane) else { return ly_take_pane(mut ws, pane) }
-    let order: Vec<PaneId> = ly_pile_of(ws, pane)
-    let left: Vec<PaneId> = []
-    let place: u64 = 0u64
-    for i in 0u64..order.len() { if order[i] == pane { place = i } else { left.push(order[i]) } }
-    if ly_find_pane(ws, pane).is_some() { ly_put_in_place(mut ws, pane, left[std.num.min(place, left.len() - 1u64)]) }
-    if left.len() > 1u64 { ws.piles[at] = move left } else { let _ = ws.piles.try_remove(at) }
+    let .Some(g) = ly_pile_at(ws, pane) else { return ly_take_pane(mut ws, pane) }
+    ly_doc_out(mut ws, g, pane)
+    ly_docs_settle(mut ws)
     true
 }
 
-/// Which pile `pane` is in.
+/// Takes a file out of its editor, which shows the next one.
+priv fn ly_doc_out(mut ws: LyWorkspace, g: u64, pane: PaneId) {
+    let left: Vec<PaneId> = []
+    let place: u64 = 0u64
+    for i in 0u64..ws.piles[g].len() { if ws.piles[g][i] == pane { place = i } else { left.push(ws.piles[g][i]) } }
+    if ws.fronts[g] == .Some(pane) { ws.fronts[g] = if left.is_empty() { .None } else { .Some(left[std.num.min(place, left.len() - 1u64)]) } }
+    ws.piles[g] = move left
+}
+
+/// The main editor is never empty while the other has files, and without any there is no editor.
+priv fn ly_docs_settle(mut ws: LyWorkspace) {
+    if ws.piles[0u64].is_empty() && !ws.piles[1u64].is_empty() {
+        ws.piles[0u64] = ws.piles[1u64].clone()
+        ws.fronts[0u64] = ws.fronts[1u64]
+        ws.piles[1u64] = []
+        ws.fronts[1u64] = .None
+    }
+    if ws.piles[1u64].is_empty() { ws.group = 0u64 }
+    if ws.piles[0u64].is_empty() {
+        ws.editor_lone = false
+        for t in 0u64..ws.tabs.len() { ws.tabs[t].editor = false }
+    }
+    for t in 0u64..ws.tabs.len() {
+        if ws.tabs[t].tile == LY_SIDE && ws.piles[1u64].is_empty() { ws.tabs[t].tile = LY_EDITOR }
+        if ws.tabs[t].tile == LY_EDITOR && ws.piles[0u64].is_empty() { ws.tabs[t].tile = ws.tabs[t].focused }
+    }
+}
+
+/// Puts `pane`, a file that is nowhere, in an editor, after the one in front, and shows it.
+priv fn ly_doc_in(mut ws: LyWorkspace, group: u64, pane: PaneId) {
+    let g: u64 = if ws.piles[0u64].is_empty() { 0u64 } else { group }
+    let order: Vec<PaneId> = []
+    let front: Option<PaneId> = ly_doc_front(ws, g)
+    for one in ws.piles[g] {
+        order.push(one)
+        if front == .Some(one) { order.push(pane) }
+    }
+    if front.is_none() { order.push(pane) }
+    ws.piles[g] = move order
+    let _ = ly_focus_pane(mut ws, pane)
+}
+
+/// The editor that has `pane`: 0 the main one, 1 the one to the side.
 priv fn ly_pile_at(ws: LyWorkspace, pane: PaneId) -> Option<u64> {
-    for i in 0u64..ws.piles.len() { if ws.piles[i].contains(pane) { return .Some(i) } }
+    for g in 0u64..2u64 { if ws.piles[g].contains(pane) { return .Some(g) } }
     .None
 }
 
@@ -656,47 +529,22 @@ priv fn ly_pile_of(ws: LyWorkspace, pane: PaneId) -> Vec<PaneId> {
 
 /// The one of them that shows.
 priv fn ly_shown(ws: LyWorkspace, pane: PaneId) -> PaneId {
-    for one in ly_pile_of(ws, pane) { if ly_find_pane(ws, one).is_some() { return one } }
-    pane
-}
-
-priv fn ly_put_in_place(mut ws: LyWorkspace, old: PaneId, new: PaneId) {
-    let .Some(found) = ly_find_pane(ws, old) else { return }
-    let t: u64 = found.tab_idx
-    ws.tabs[t].nodes[found.loc.node_idx] = LyNode.Leaf { pane: new }
-    if ws.tabs[t].focused == old { ws.tabs[t].focused = new }
-    if ws.tabs[t].zoomed == .Some(old) { ws.tabs[t].zoomed = .Some(new) }
+    match ly_pile_at(ws, pane) { .Some(g) => ly_doc_front(ws, g) ?? pane, .None => pane }
 }
 
 /// Puts `pane` in front of those it shares its place with.
-priv fn ly_show(mut ws: LyWorkspace, pane: PaneId) {
-    let old: PaneId = ly_shown(ws, pane)
-    if old != pane { ly_put_in_place(mut ws, old, pane) }
-}
+priv fn ly_show(mut ws: LyWorkspace, pane: PaneId) { if ly_pile_at(ws, pane) is .Some(g) { ws.fronts[g] = .Some(pane) } }
 
-/// Puts `pane`, that is nowhere, in the place of `onto`, right after it.
-priv fn ly_pile(mut ws: LyWorkspace, onto: PaneId, pane: PaneId) -> bool {
-    if ly_shown(ws, onto) == onto && ly_find_pane(ws, onto).is_none() { return false }
-    let order: Vec<PaneId> = []
-    for one in ly_pile_of(ws, onto) {
-        order.push(one)
-        if one == onto { order.push(pane) }
-    }
-    match ly_pile_at(ws, onto) { .Some(i) => { ws.piles[i] = move order }, .None => ws.piles.push(move order) }
-    ly_show(mut ws, pane)
+/// Takes the file `pane` to the other editor. The only one of the main editor stays when there is no
+/// other: they would just change sides.
+priv fn ly_to_side(mut ws: LyWorkspace, pane: PaneId) -> bool {
+    let .Some(g) = ly_pile_at(ws, pane) else { return false }
+    if g == 0u64 && ws.piles[0u64].len() < 2u64 && ws.piles[1u64].is_empty() { return false }
+    ly_doc_out(mut ws, g, pane)
+    ws.piles[1u64 - g].push(pane)
+    ws.fronts[1u64 - g] = .Some(pane)
+    ly_docs_settle(mut ws)
     ly_focus_pane(mut ws, pane)
-}
-
-/// Takes `pane` from its place to the one of `onto` or, without it, to a new one beside.
-priv fn ly_to_side(mut ws: LyWorkspace, pane: PaneId, onto: Option<PaneId>) -> bool {
-    let mates: Vec<PaneId> = ly_pile_of(ws, pane)
-    if onto is .Some(to) && mates.contains(to) || onto.is_none() && mates.len() < 2u64 { return false }
-    if !ly_focus_pane(mut ws, pane) { return false }
-    let active: u64 = ws.active
-    if onto is .Some(to) && ly_find_pane_in_tab(ws.tabs[active], ly_shown(ws, to)).is_none() { return false }
-    if onto.is_none() && ly_pane_count(ws.tabs[active]) >= LY_MAX_PANES_PER_TAB { return false }
-    if !ly_close_pane(mut ws, pane) { return false }
-    match onto { .Some(to) => ly_pile(mut ws, to, pane), .None => ly_split_for(mut ws, .Horizontal, pane) }
 }
 
 /// Puts `pane` before or after `other` in the pile they share.
@@ -722,93 +570,64 @@ priv fn ly_sort_pile(mut ws: LyWorkspace, pane: PaneId, other: PaneId) -> bool {
     true
 }
 
-/// Takes the place of `pane` out of the layout.
+/// Takes the terminal `pane` out of the layout; without any other, the tab goes.
 priv fn ly_take_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
-    let .Some(found) = ly_find_pane(ws, pane) else {
-        return false
-    }
-    let tab_idx: u64 = found.tab_idx
-    let loc: LyPaneLoc = found.loc
-    if loc.parent_idx == LY_NO_NODE {
-        let _ = ly_remove_tab_and_select_mru(mut ws, tab_idx)
+    let .Some(found) = ly_find_pane(ws, pane) else { return false }
+    let t: u64 = found.tab_idx
+    if !ly_is_special(pane) && ly_pane_count(ws.tabs[t]) < 2u64 {
+        let _ = ly_drop_tab(mut ws, t)
         return true
     }
-    let node_count: u64 = ws.tabs[tab_idx].nodes.len()
-    if loc.parent_idx >= node_count {
-        return false
-    }
-    let parent_node: LyNode = ws.tabs[tab_idx].nodes[loc.parent_idx]
-    let LyNode.Split { first, second, .. } = parent_node else {
-        return false
-    }
-    let sibling_idx: u64 = if loc.is_first { second } else { first }
-    if sibling_idx >= node_count || sibling_idx == loc.parent_idx || sibling_idx == loc.node_idx {
-        return false
-    }
-    let sibling_node: LyNode = ws.tabs[tab_idx].nodes[sibling_idx]
-    if sibling_node is LyNode.Split { first: sf, second: ss, .. } {
-        if sf == loc.parent_idx || ss == loc.parent_idx {
-            return false
-        }
-    }
-    ws.tabs[tab_idx].nodes[loc.parent_idx] = sibling_node
-    let promoted_leaf: Option<PaneId> = ly_first_leaf(ws.tabs[tab_idx].nodes.view_of(), loc.parent_idx)
-    let cur_root: u64 = ws.tabs[tab_idx].root
-    ly_compact_tab(mut ws.tabs[tab_idx], cur_root)
-    if ws.tabs[tab_idx].focused == pane {
-        if promoted_leaf is .Some(next_pane) {
-            ws.tabs[tab_idx].focused = next_pane
-        }
-    }
-    let remaining: u64 = ly_pane_count(ws.tabs[tab_idx])
-    if remaining <= 1u64 || ws.tabs[tab_idx].zoomed == .Some(pane) {
-        ws.tabs[tab_idx].zoomed = .None
-    }
+    let left: Vec<LyItem> = ly_without(ly_flat(ws.tabs[t]).view_of(), pane)
+    ly_unflat(mut ws.tabs[t], left.view_of())
+    let first: PaneId = ly_tab_panes(ws.tabs[t])[0u64]
+    if ws.tabs[t].focused == pane { ws.tabs[t].focused = first }
+    if ws.tabs[t].tile == pane { ws.tabs[t].tile = ws.tabs[t].focused }
+    if ws.tabs[t].zoomed == .Some(pane) || ly_tile_count(ws.tabs[t]) < 2u64 { ws.tabs[t].zoomed = .None }
     true
+}
+
+/// Takes a tab out. The files go on open: without tabs, in the whole window.
+priv fn ly_drop_tab(mut ws: LyWorkspace, idx: u64) -> Option<LyTab> {
+    let on: bool = ly_editor_on(ws)
+    let out: Option<LyTab> = ly_remove_tab(mut ws, idx)
+    if ws.tabs.is_empty() { ws.editor_lone = on }
+    out
 }
 
 priv fn ly_close_tab(mut ws: LyWorkspace, idx: u64) -> Vec<PaneId> {
-    let removed: Option<LyTab> = ly_remove_tab_and_select_mru(mut ws, idx)
-    match removed {
-        .Some(tab) => {
-            let out: Vec<PaneId> = []
-            for pane in ly_tab_panes(tab) {
-                for one in ly_pile_of(ws, pane) { out.push(one) }
-                if ly_pile_at(ws, pane) is .Some(i) { let _ = ws.piles.try_remove(i) }
-            }
-            out
-        }
-        .None => Vec.new<PaneId>(),
-    }
+    match ly_drop_tab(mut ws, idx) { .Some(tab) => ly_tab_panes(tab), .None => [] }
 }
 
+/// Gives the whole room to the tile with the focus, or brings the others back.
 priv fn ly_toggle_zoom(mut ws: LyWorkspace) -> bool {
-    if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
-        return false
-    }
+    if ws.active >= ws.tabs.len() { return false }
     let active: u64 = ws.active
-    if ly_pane_count(ws.tabs[active]) <= 1u64 {
-        return false
-    }
     if ws.tabs[active].zoomed is .Some(_) {
         ws.tabs[active].zoomed = .None
-    } else {
-        let foc: PaneId = ws.tabs[active].focused
-        ws.tabs[active].zoomed = .Some(foc)
+        return true
     }
+    if ly_tile_count(ws.tabs[active]) <= 1u64 { return false }
+    ws.tabs[active].zoomed = .Some(ws.tabs[active].tile)
     true
 }
 
-/// Exchanges the focused pane with its neighbour in `dir`; the focus goes with it.
+/// The tiles of the tab in front, by what they are.
+priv fn ly_tiles(ws: LyWorkspace, bounds: LyRect, gap: f32) -> Vec<LyPaneRect> {
+    let res: LyLayoutResult = ly_compute_rects(ws, bounds, gap)
+    let out: Vec<LyPaneRect> = []
+    for one in res.panels { out.push(one) }
+    for one in res.panes { out.push(LyPaneRect { pane: ly_leaf_of(ws, one.pane), rect: one.rect }) }
+    out
+}
+
+/// Exchanges the tile with the focus with its neighbour in `dir`; the focus goes with it.
 priv fn ly_swap_dir(mut ws: LyWorkspace, dir: NavDir, bounds: LyRect) -> bool {
-    let .Some(moved) = ly_active_pane(ws) else { return false }
-    if !ly_focus_dir(mut ws, dir, bounds) {
-        return false
-    }
+    if ws.active >= ws.tabs.len() || ly_editor_whole(ws) { return false }
     let active: u64 = ws.active
-    let other: PaneId = ws.tabs[active].focused
-    ly_swap_leaves(mut ws.tabs[active], moved, other)
-    ws.tabs[active].focused = moved
+    let here: PaneId = ws.tabs[active].tile
+    let .Some(other) = ly_neighbour(ly_tiles(ws, bounds, 0.0).view_of(), here, dir) else { return false }
+    ly_swap_leaves(mut ws.tabs[active], here, other)
     true
 }
 
@@ -822,11 +641,11 @@ priv enum LyDrop {
     Swap,
 }
 
-/// The outer third of `rect` on each side splits it; the middle swaps.
+/// The outer part of `rect` on each side splits it; the middle swaps.
 priv fn ly_drop_zone(rect: LyRect, x: f32, y: f32) -> LyDrop {
     let fx: f32 = (x - rect.x) / std.f32.max(rect.w, 1.0)
     let fy: f32 = (y - rect.y) / std.f32.max(rect.h, 1.0)
-    let best: f32 = 0.33
+    let best: f32 = 0.26
     let zone: LyDrop = .Swap
     for side in [(fx, LyDrop.Left), (1.0 - fx, LyDrop.Right), (fy, LyDrop.Top), (1.0 - fy, LyDrop.Bottom)] {
         if side.0 < best {
@@ -837,35 +656,24 @@ priv fn ly_drop_zone(rect: LyRect, x: f32, y: f32) -> LyDrop {
     zone
 }
 
-/// Moves `pane` to `zone` of `target`, both in the active tab, and focuses it.
+/// Moves `pane` to `zone` of `target`, both in the active tab, and focuses it. Either can be any tile.
 priv fn ly_move_pane(mut ws: LyWorkspace, pane: PaneId, target: PaneId, zone: LyDrop) -> bool {
+    if ws.active >= ws.tabs.len() { return false }
     let active: u64 = ws.active
-    if pane == target || active >= ws.tabs.len()
-        || ly_find_pane_in_tab(ws.tabs[active], pane).is_none() || ly_find_pane_in_tab(ws.tabs[active], target).is_none()
-    {
-        return false
-    }
+    let from: PaneId = ly_leaf_of(ws, pane)
+    let to: PaneId = ly_leaf_of(ws, target)
+    let items: Vec<LyItem> = ly_flat(ws.tabs[active])
+    if from == to || !ly_holds(items.view_of(), from) || !ly_holds(items.view_of(), to) { return false }
     if zone == .Swap {
-        ly_swap_leaves(mut ws.tabs[active], pane, target)
+        ly_swap_leaves(mut ws.tabs[active], from, to)
         return ly_focus_pane(mut ws, pane)
     }
-    // The target stays, so this takes a leaf out and never the tab.
-    if !ly_take_pane(mut ws, pane) {
-        return false
-    }
-    let .Some(loc) = ly_find_pane_in_tab(ws.tabs[active], target) else { return false }
-    let id: SplitId = ly_alloc_split(mut ws)
     let first: bool = zone == .Left || zone == .Top
-    let at: u64 = ws.tabs[active].nodes.len()
-    ws.tabs[active].nodes.push(LyNode.Leaf { pane: if first { pane } else { target } })
-    ws.tabs[active].nodes.push(LyNode.Leaf { pane: if first { target } else { pane } })
-    ws.tabs[active].nodes[loc.node_idx] = LyNode.Split {
-        id,
-        dir: if zone == .Left || zone == .Right { SplitDir.Horizontal } else { SplitDir.Vertical },
-        ratio: LY_DEFAULT_RATIO,
-        first: at,
-        second: at + 1u64,
-    }
+    let dir: SplitDir = if zone == .Left || zone == .Right { .Horizontal } else { .Vertical }
+    let left: Vec<LyItem> = ly_without(items.view_of(), from)
+    let one: Vec<LyItem> = [LyItem.Leaf(from)]
+    let next: Vec<LyItem> = ly_beside(mut ws, left.view_of(), ly_place(left.view_of(), to) ?? 0u64, dir, one.view_of(), first, ly_drop_ratio(from, to, dir, first))
+    ly_unflat(mut ws.tabs[active], next.view_of())
     ly_focus_pane(mut ws, pane)
 }
 
@@ -881,52 +689,67 @@ priv fn ly_swap_leaves(mut tab: LyTab, a: PaneId, b: PaneId) {
     }
 }
 
-/// Takes the focused pane out of its split into a tab of its own.
+/// Takes the terminal in use out of its split into a tab of its own, right after this one.
 priv fn ly_pane_to_tab(mut ws: LyWorkspace) -> bool {
-    let .Some(pane) = ly_active_pane(ws) else { return false }
-    if ws.tabs.len() >= LY_MAX_TABS || ly_pane_count(ws.tabs[ws.active]) <= 1u64 || !ly_take_pane(mut ws, pane) {
-        return false
-    }
+    if ws.active >= ws.tabs.len() || ws.tabs.len() >= LY_MAX_TABS || ly_pane_count(ws.tabs[ws.active]) <= 1u64 { return false }
+    let at: u64 = ws.active
+    let pane: PaneId = ws.tabs[at].focused
+    if !ly_take_pane(mut ws, pane) { return false }
     let tab_id: TabId = ly_alloc_tab(mut ws)
     let seq: u64 = ly_alloc_seq(mut ws)
     ws.tabs.push(ly_make_single_pane_tab(tab_id, pane, seq))
     ws.active = ws.tabs.len() - 1u64
-    true
+    ly_move_tab(mut ws, ws.active, at + 1u64)
 }
 
 /// Puts the active tab to the right of the tab before it, as one tab.
 priv fn ly_join_previous(mut ws: LyWorkspace) -> bool { ws.active > 0u64 && ly_join_tabs(mut ws, ws.active, ws.active - 1u64) }
 
-/// The panes of tab `from` go to the right half of tab `into`, which comes to the front.
+/// The terminals of tab `from` go to the right of those of tab `into`, which comes to the front.
 priv fn ly_join_tabs(mut ws: LyWorkspace, from: u64, into: u64) -> bool {
-    let to: u64 = into
-    if from == to || from >= ws.tabs.len() || to >= ws.tabs.len() {
-        return false
-    }
-    if ly_pane_count(ws.tabs[from]) + ly_pane_count(ws.tabs[to]) > LY_MAX_PANES_PER_TAB {
-        return false
-    }
-    let split_id: SplitId = ly_alloc_split(mut ws)
+    if from == into || from >= ws.tabs.len() || into >= ws.tabs.len() { return false }
+    let came: u64 = ly_pane_count(ws.tabs[from])
+    let had: u64 = ly_pane_count(ws.tabs[into])
+    if came + had > LY_MAX_PANES_PER_TAB { return false }
     let .Some(tab) = ws.tabs.try_remove(from) else { return false }
-    if from < to { to -= 1u64 }
-    let base: u64 = ws.tabs[to].nodes.len()
-    for node in tab.nodes {
-        ws.tabs[to].nodes.push(match node {
-            LyNode.Leaf { pane } => LyNode.Leaf { pane },
-            LyNode.Split { id, dir, ratio, first, second } => LyNode.Split { id, dir, ratio, first: first + base, second: second + base },
-        })
-    }
-    let top: u64 = ws.tabs[to].nodes.len()
-    let left: u64 = ws.tabs[to].root
-    ws.tabs[to].nodes.push(LyNode.Split { id: split_id, dir: .Horizontal, ratio: LY_DEFAULT_RATIO, first: left, second: base + tab.root })
-    ly_compact_tab(mut ws.tabs[to], top)
+    let to: u64 = if from < into { into - 1u64 } else { into }
+    let group: Vec<LyItem> = ly_pruned(ly_flat(tab).view_of(), 0u64, ly_tab_panes(tab).view_of())
+    let items: Vec<LyItem> = ly_flat(ws.tabs[to])
+    let next: Vec<LyItem> = ly_beside(mut ws, items.view_of(), ly_around(items.view_of(), ly_tab_panes(ws.tabs[to]).view_of()), .Horizontal, group.view_of(), false, had.to_f32() / (had + came).to_f32())
+    ly_unflat(mut ws.tabs[to], next.view_of())
     ws.tabs[to].zoomed = .None
     ws.active = to
     ly_focus_pane(mut ws, tab.focused)
 }
 
+/// Gives the focus to `pane`: a terminal, in whatever tab, a file, in the tab in front, or a panel there.
 priv fn ly_focus_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
-    ly_show(mut ws, pane)
+    if ly_pile_at(ws, pane) is .Some(g) {
+        ws.fronts[g] = .Some(pane)
+        ws.group = g
+        if ws.active >= ws.tabs.len() {
+            ws.editor_lone = true
+            return true
+        }
+        let at: u64 = ws.active
+        let leaf: PaneId = ly_leaf_of(ws, pane)
+        ws.tabs[at].editor = true
+        ws.tabs[at].tile = leaf
+        if ws.tabs[at].zoomed is .Some(z) && z != leaf { ws.tabs[at].zoomed = .None }
+        // Its tile is there at once, to know how big it is.
+        let _ = ly_sync_tiles(mut ws, at, match ws.tabs[at].area { .Some(r) => r.w, .None => 1000.0 })
+        ws.tabs[at].tile = leaf
+        return true
+    }
+    if ly_is_special(pane) {
+        if ws.active >= ws.tabs.len() { return false }
+        let at: u64 = ws.active
+        if !ly_holds(ly_flat(ws.tabs[at]).view_of(), pane) { return false }
+        ws.tabs[at].tile = pane
+        if ly_is_editor_tile(pane) { ws.group = if pane == LY_EDITOR { 0u64 } else { 1u64 } }
+        if ws.tabs[at].zoomed is .Some(z) && z != pane { ws.tabs[at].zoomed = .None }
+        return true
+    }
     let .Some(found) = ly_find_pane(ws, pane) else {
         return false
     }
@@ -936,202 +759,82 @@ priv fn ly_focus_pane(mut ws: LyWorkspace, pane: PaneId) -> bool {
     if ws.tabs[tab_idx].zoomed is .Some(z_pane) && z_pane != pane {
         ws.tabs[tab_idx].zoomed = .None
     }
+    // From under the files, when they take all of the room.
+    if ly_editor_whole(ws) { ws.tabs[tab_idx].editor = false }
     ws.tabs[tab_idx].focused = pane
+    ws.tabs[tab_idx].tile = pane
     ws.tabs[tab_idx].unread = false
     ws.tabs[tab_idx].mru_seq = seq
     true
 }
 
 priv fn ly_resize_split(mut ws: LyWorkspace, split: SplitId, ratio: f32) -> bool {
-    if !std.f32.is_finite(ratio) {
-        return false
-    }
-    if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
-        return false
-    }
+    if !std.f32.is_finite(ratio) || ws.active >= ws.tabs.len() { return false }
     let active: u64 = ws.active
-    let n: u64 = ws.tabs[active].nodes.len()
-    let i: u64 = 0u64
-    while i < n {
-        if ws.tabs[active].nodes[i] is LyNode.Split { id, dir, first, second, .. } {
-            if id == split {
-                ws.tabs[active].nodes[i] = LyNode.Split {
-                    id,
-                    dir,
-                    ratio: ly_clamp_ratio(ratio),
-                    first,
-                    second,
-                }
-                return true
-            }
-        }
-        i += 1u64
+    let items: Vec<LyItem> = ly_flat(ws.tabs[active])
+    for i in 0u64..items.len() {
+        let .Split { id, dir, .. } = items[i] else { continue }
+        if id != split { continue }
+        // The files can be thin in a very wide window.
+        let wide: bool = dir == SplitDir.Horizontal
+        let least: f32 = if wide && items[i + 1u64] == LyItem.Leaf(LY_FILES) { 0.01 } else { LY_MIN_RATIO }
+        let most: f32 = if wide && items[ly_end(items.view_of(), i + 1u64)] == LyItem.Leaf(LY_FILES) { 0.99 } else { LY_MAX_RATIO }
+        items[i] = .Split { id, dir, ratio: ly_ratio_within(ratio, least, most) }
+        ly_unflat(mut ws.tabs[active], items.view_of())
+        return true
     }
     false
 }
 
+/// The same room for each side of every split; the panels, a quarter.
 priv fn ly_equalize(mut ws: LyWorkspace) -> bool {
-    if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
-        return false
-    }
+    if ws.active >= ws.tabs.len() { return false }
     let active: u64 = ws.active
-    let n: u64 = ws.tabs[active].nodes.len()
-    let i: u64 = 0u64
-    while i < n {
-        let node: LyNode = ws.tabs[active].nodes[i]
-        match node {
-            LyNode.Leaf { .. } => {}
-            LyNode.Split { id, dir, first, second, .. } => {
-                ws.tabs[active].nodes[i] = LyNode.Split {
-                    id,
-                    dir,
-                    ratio: LY_DEFAULT_RATIO,
-                    first,
-                    second,
-                }
-            }
-        }
-        i += 1u64
+    let items: Vec<LyItem> = ly_flat(ws.tabs[active])
+    for i in 0u64..items.len() {
+        let .Split { id, dir, .. } = items[i] else { continue }
+        let a: bool = ly_list_at(items.view_of(), i + 1u64)
+        let b: bool = ly_list_at(items.view_of(), ly_end(items.view_of(), i + 1u64))
+        items[i] = .Split { id, dir, ratio: if a == b { LY_DEFAULT_RATIO } else if a { 0.24 } else { 0.76 } }
     }
+    ly_unflat(mut ws.tabs[active], items.view_of())
     true
 }
 
 priv fn ly_compute_rects(ws: LyWorkspace, bounds: LyRect, divider_px: f32) -> LyLayoutResult {
-    let panes: Vec<LyPaneRect> = Vec.new<LyPaneRect>()
-    let dividers: Vec<LyDivider> = Vec.new<LyDivider>()
-    if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
-        return LyLayoutResult { panes, dividers }
-    }
-    let active: u64 = ws.active
-    let safe_bounds: LyRect = ly_sanitize_rect(bounds)
-    let div_px: f32 = if std.f32.is_finite(divider_px) && divider_px > 0.0f32 { divider_px } else { 0.0f32 }
-    if ws.tabs[active].zoomed is .Some(z_pane) {
-        if ly_find_pane_in_tab(ws.tabs[active], z_pane) is .Some(_) {
-            panes.push(LyPaneRect { pane: z_pane, rect: safe_bounds })
-            return LyLayoutResult { panes, dividers }
+    let panes: Vec<LyPaneRect> = []
+    let panels: Vec<LyPaneRect> = []
+    let dividers: Vec<LyDivider> = []
+    let safe: LyRect = ly_sanitize_rect(bounds)
+    let gap: f32 = if std.f32.is_finite(divider_px) && divider_px > 0.0f32 { divider_px } else { 0.0f32 }
+    if ly_editor_whole(ws) {
+        // The files from side to side, between the panels.
+        let (room, columns, lines) = ly_columns(ws, safe, gap)
+        let first: PaneId = ly_doc_front(ws, 0u64) ?? LY_EDITOR
+        if ly_doc_front(ws, 1u64) is .Some(second) {
+            let half: f32 = std.f32.max(0.0, (room.w - gap) * 0.5)
+            panes.push(LyPaneRect { pane: first, rect: LyRect { x: room.x, y: room.y, w: half, h: room.h } })
+            panes.push(LyPaneRect { pane: second, rect: LyRect { x: room.x + half + gap, y: room.y, w: half, h: room.h } })
+        } else {
+            panes.push(LyPaneRect { pane: first, rect: room })
         }
+        return LyLayoutResult { panes, panels: move columns, dividers: move lines }
     }
-    let n: u64 = ws.tabs[active].nodes.len()
-    let root: u64 = ws.tabs[active].root
-    if n == 0u64 || root >= n {
-        return LyLayoutResult { panes, dividers }
+    if ws.active >= ws.tabs.len() { return LyLayoutResult { panes, panels, dividers } }
+    let items: Vec<LyItem> = ly_flat(ws.tabs[ws.active])
+    let tiles: Vec<LyPaneRect> = []
+    if ws.tabs[ws.active].zoomed is .Some(z) && ly_holds(items.view_of(), z) {
+        tiles.push(LyPaneRect { pane: z, rect: safe })
+    } else {
+        ly_lay(items.view_of(), 0u64, safe, gap, mut tiles, mut dividers)
     }
-    let visited: Vec<bool> = Vec.filled<bool>(n, false)
-    let stack: Vec<LyLayoutFrame> = Vec.with_capacity<LyLayoutFrame>(n)
-    stack.push(LyLayoutFrame { node_idx: root, rect: safe_bounds })
-    while stack.try_pop() is .Some(frame) {
-        if frame.node_idx >= n || visited[frame.node_idx] {
-            continue
-        }
-        visited[frame.node_idx] = true
-        let r: LyRect = frame.rect
-        match ws.tabs[active].nodes[frame.node_idx] {
-            LyNode.Leaf { pane } => {
-                panes.push(LyPaneRect { pane, rect: r })
-            }
-            LyNode.Split { id, dir, ratio, first, second } => {
-                match dir {
-                    SplitDir.Horizontal => {
-                        let sp: LySpanSplit = ly_split_span(r.w, ratio, div_px)
-                        let first_rect: LyRect = LyRect { x: r.x, y: r.y, w: sp.first_len, h: r.h }
-                        let div_rect: LyRect = LyRect { x: r.x + sp.first_len, y: r.y, w: sp.div_len, h: r.h }
-                        let second_rect: LyRect = LyRect {
-                            x: r.x + sp.first_len + sp.div_len,
-                            y: r.y,
-                            w: sp.second_len,
-                            h: r.h,
-                        }
-                        dividers.push(LyDivider {
-                            split: id,
-                            dir: SplitDir.Horizontal,
-                            rect: div_rect,
-                            container_start: r.x,
-                            container_span: r.w,
-                        })
-                        stack.push(LyLayoutFrame { node_idx: second, rect: second_rect })
-                        stack.push(LyLayoutFrame { node_idx: first, rect: first_rect })
-                    }
-                    SplitDir.Vertical => {
-                        let sp: LySpanSplit = ly_split_span(r.h, ratio, div_px)
-                        let first_rect: LyRect = LyRect { x: r.x, y: r.y, w: r.w, h: sp.first_len }
-                        let div_rect: LyRect = LyRect { x: r.x, y: r.y + sp.first_len, w: r.w, h: sp.div_len }
-                        let second_rect: LyRect = LyRect {
-                            x: r.x,
-                            y: r.y + sp.first_len + sp.div_len,
-                            w: r.w,
-                            h: sp.second_len,
-                        }
-                        dividers.push(LyDivider {
-                            split: id,
-                            dir: SplitDir.Vertical,
-                            rect: div_rect,
-                            container_start: r.y,
-                            container_span: r.h,
-                        })
-                        stack.push(LyLayoutFrame { node_idx: second, rect: second_rect })
-                        stack.push(LyLayoutFrame { node_idx: first, rect: first_rect })
-                    }
-                }
-            }
-        }
-    }
-    LyLayoutResult { panes, dividers }
+    for one in tiles { if ly_is_list(one.pane) { panels.push(one) } else { panes.push(LyPaneRect { pane: ly_resolve(ws, one.pane), rect: one.rect }) } }
+    LyLayoutResult { panes, panels, dividers }
 }
 
+/// Gives the focus to the nearest tile in `dir`.
 priv fn ly_focus_dir(mut ws: LyWorkspace, dir: NavDir, bounds: LyRect) -> bool {
-    if ws.tabs.len() == 0u64 || ws.active >= ws.tabs.len() {
-        return false
-    }
-    let active: u64 = ws.active
-    if ws.tabs[active].zoomed is .Some(_) {
-        return false
-    }
-    if ly_pane_count(ws.tabs[active]) <= 1u64 {
-        return false
-    }
-    let focused_pane: PaneId = ws.tabs[active].focused
-    let safe_bounds: LyRect = ly_sanitize_rect(bounds)
-    if safe_bounds.w <= 0.0f32 || safe_bounds.h <= 0.0f32 {
-        return false
-    }
-    // Rebase to the origin so large finite offsets cannot degrade precision.
-    let local_bounds: LyRect = LyRect { x: 0.0f32, y: 0.0f32, w: safe_bounds.w, h: safe_bounds.h }
-    let layout: LyLayoutResult = ly_compute_rects(ws, local_bounds, 0.0f32)
-    let has_src: bool = false
-    let src_rect: LyRect = LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-    let i: u64 = 0u64
-    while i < layout.panes.len() {
-        if layout.panes[i].pane == focused_pane {
-            src_rect = layout.panes[i].rect
-            has_src = true
-            break
-        }
-        i += 1u64
-    }
-    if !has_src {
-        return false
-    }
-    let scale: f32 = std.f32.max(1.0f32, std.f32.max(local_bounds.w, local_bounds.h))
-    let eps: f32 = std.f32.max(0.0001f32, scale * 0.000001f32)
-    let has_best: bool = false
-    let best_pane: PaneId = focused_pane
-    let best_score: LyNavScore = LyNavScore { has_overlap: false, primary: 0.0, overlap: 0.0, perp: 0.0 }
-    let j: u64 = 0u64
-    while j < layout.panes.len() {
-        let entry: LyPaneRect = layout.panes[j]
-        if entry.pane != focused_pane && entry.rect.w > 0.0f32 && entry.rect.h > 0.0f32 {
-            if ly_eval_nav_candidate(src_rect, entry.rect, dir, eps) is .Some(score) {
-                if !has_best || ly_nav_is_better(score, best_score, eps) {
-                    has_best = true
-                    best_pane = entry.pane
-                    best_score = score
-                }
-            }
-        }
-        j += 1u64
-    }
-    if !has_best {
-        return false
-    }
-    ly_focus_pane(mut ws, best_pane)
+    if ws.active >= ws.tabs.len() || ly_editor_whole(ws) { return false }
+    let .Some(next) = ly_neighbour(ly_tiles(ws, bounds, 0.0).view_of(), ws.tabs[ws.active].tile, dir) else { return false }
+    ly_focus_pane(mut ws, ly_resolve(ws, next))
 }

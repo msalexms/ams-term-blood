@@ -166,16 +166,9 @@ priv fn bt_docs(m: BtWinModel, pane: PaneId) -> Vec<BtDoc> {
     out
 }
 
-/// The editors in sight in tab `i`, but not the one in the place of `pane`.
-priv fn bt_other_editor(m: BtWinModel, i: u64, pane: Option<PaneId>) -> Option<PaneId> {
-    if i >= m.ws.tabs.len() { return .None }
-    let here: Option<PaneId> = match pane { .Some(p) => .Some(ly_shown(m.ws, p)), .None => .None }
-    let out: Option<PaneId> = .None
-    for one in ly_tab_panes(m.ws.tabs[i]) {
-        if here == .Some(one) { continue }
-        if bt_find_pane_idx(m.panes.view_of(), one) is .Some(n) { if bt_runs_editor(m.panes[n]) && !m.panes[n].exited_banner { out = .Some(one) } }
-    }
-    out
+/// Whether there is another editor besides the one of `pane`.
+priv fn bt_other_editor(m: BtWinModel, pane: PaneId) -> bool {
+    match ly_pile_at(m.ws, pane) { .Some(g) => !m.ws.piles[1u64 - g].is_empty(), .None => false }
 }
 
 /// How many files are open in the window.
@@ -186,11 +179,7 @@ priv fn bt_docs_open(m: BtWinModel) -> u64 {
 }
 
 /// Whether an editor is in sight.
-priv fn bt_editor_shows(m: BtWinModel) -> bool {
-    if m.ws.active >= m.ws.tabs.len() || (m.overlay is .Home { .. }) { return false }
-    let .Some(one) = bt_other_editor(m, m.ws.active, .None) else { return false }
-    match m.ws.tabs[m.ws.active].zoomed { .Some(z) => bt_find_pane_idx(m.panes.view_of(), z) is .Some(i) && bt_runs_editor(m.panes[i]), .None => ly_find_pane(m.ws, one).is_some() }
-}
+priv fn bt_editor_shows(m: BtWinModel) -> bool { !(m.overlay is .Home { .. }) && ly_editor_on(m.ws) }
 
 priv fn bt_doc_width(d: BtDoc) -> f32 { std.num.min(bt_letters(d.name), BT_DOC_NAME_MAX).to_f32() * BT_DOC_LETTER_PT + BT_DOC_EXTRA_PT }
 
@@ -296,8 +285,8 @@ priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
 /// What a file and its place are like, for the menus.
 priv fn bt_doc_place(m: BtWinModel, pane: PaneId, server: bool) -> BtDocPlace {
     let files: Vec<PaneId> = ly_pile_of(m.ws, pane)
-    let split: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
-    BtDocPlace { files: files.len(), last: files[files.len() - 1u64] == pane, other: bt_other_editor(m, m.ws.active, .Some(pane)).is_some(), beside: split, server }
+    let split: bool = bt_several(m)
+    BtDocPlace { files: files.len(), last: files[files.len() - 1u64] == pane, other: bt_other_editor(m, pane), beside: split, server }
 }
 
 priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool, several: bool, mut v: ui.View<BtMsg>) {

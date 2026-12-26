@@ -1,63 +1,84 @@
 namespace amsterm
 
-test "the panels go at either side of the terminals" {
-    let cfg: BtConfig = cfg_default()
-    let c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
-    assert c.sessions_x == 46.0 && c.files_x == 700.0 && c.work_x == 246.0 && c.work_w == 454.0
-    assert bt_over_sessions(c, 46.0) && !bt_over_sessions(c, 246.0) && bt_over_files(c, 999.0) && !bt_over_files(c, 699.0)
-    cfg.sidebar_right = true
-    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
-    assert c.sessions_x == 800.0 && c.files_x == 500.0 && c.work_x == 46.0 && c.work_w == 454.0
-    cfg.files_outer = true
-    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
-    assert c.files_x == 700.0 && c.sessions_x == 500.0
-    cfg.files_left = true
-    c = bt_columns_of(cfg, 1000.0, 0.0, 200.0, 300.0, 0.0)
-    assert c.files_x == 0.0 && c.sessions_x == 800.0 && c.work_x == 300.0 && c.work_w == 500.0
-    c = bt_columns_of(cfg, 1000.0, 0.0, 0.0, 0.0, 0.0)
-    assert c.work_x == 0.0 && c.work_w == 1000.0 && !bt_over_files(c, 0.0)
+priv const PNT_ROOM: LyRect = LyRect { x: 0.0, y: 0.0, w: 1200.0, h: 700.0 }
+
+priv fn pnt_rect(ws: LyWorkspace, tile: PaneId) -> LyRect {
+    for one in ly_tiles(ws, PNT_ROOM, 12.0) { if one.pane == tile { return one.rect } }
+    LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
 }
 
-test "the edge of a panel is dragged" {
-    let cfg: BtConfig = cfg_default()
-    let c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
-    assert bt_edge_at(cfg, c, 248.0, 0.0) == .Some(BtPanel.Sessions) && bt_edge_at(cfg, c, 697.0, 0.0) == .Some(BtPanel.Files)
-    assert bt_edge_at(cfg, c, 400.0, 0.0).is_none() && bt_edge_at(cfg, c, 46.0, 0.0).is_none()
-    assert bt_edge_to(cfg, c, .Sessions, 296.0, 0.0) == 250.0 && bt_edge_to(cfg, c, .Files, 600.0, 0.0) == 400.0
-    assert bt_edge_to(cfg, c, .Sessions, 0.0, 0.0) == BT_SIDE_W_MIN && bt_edge_to(cfg, c, .Files, 0.0, 0.0) == BT_FILES_W_MAX
-    cfg.sidebar_right = true
-    cfg.files_left = true
-    let d = bt_columns_of(cfg, 1000.0, 0.0, 200.0, 300.0, 0.0)
-    assert bt_edge_to(cfg, d, .Sessions, 700.0, 0.0) == 300.0 && bt_edge_to(cfg, d, .Files, 350.0, 0.0) == 350.0
+priv fn pnt_ws(sessions: bool, files: bool) -> (LyWorkspace, PaneId) {
+    let (ws, a) = ly_workspace_new()
+    ws.wide = [240.0, 300.0]
+    ws.shown = [sessions, files]
+    let _ = ly_sync_tiles(mut ws, 0u64, PNT_ROOM.w)
+    (move ws, a)
+}
+
+test "the panels are tiles at either side of the terminal" {
+    let (ws, a) = pnt_ws(true, true)
+    assert ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [LY_SESSIONS, a, LY_FILES]
+    let left: LyRect = pnt_rect(ws, LY_SESSIONS)
+    let right: LyRect = pnt_rect(ws, LY_FILES)
+    assert left.x == 0.0 && left.h == 700.0 && left.w > 200.0 && left.w < 260.0
+    assert std.f32.abs(right.x + right.w - 1200.0) < 1.0 && right.w > 250.0
+}
+
+test "any tile goes anywhere: the sessions and the files too" {
+    let (ws, a) = pnt_ws(true, true)
+    assert ly_move_pane(mut ws, LY_SESSIONS, LY_FILES, .Bottom)
+    assert ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [a, LY_FILES, LY_SESSIONS]
+    assert pnt_rect(ws, LY_SESSIONS).x == pnt_rect(ws, LY_FILES).x && pnt_rect(ws, LY_SESSIONS).y > 200.0
+    assert ly_move_pane(mut ws, LY_FILES, a, .Swap)
+    assert ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [LY_FILES, a, LY_SESSIONS]
+    assert ly_dock_edge(mut ws, LY_SESSIONS, .Top, 0.3) && pnt_rect(ws, LY_SESSIONS).w == 1200.0
+    assert ly_pane_count(ws.tabs[0u64]) == 1u64 && ly_tile_count(ws.tabs[0u64]) == 3u64
+}
+
+test "a panel that is hidden comes back to its place" {
+    let (ws, a) = pnt_ws(true, true)
+    assert ly_dock_edge(mut ws, LY_FILES, .Bottom, 0.3)
+    let was: LyRect = pnt_rect(ws, LY_FILES)
+    ws.shown = [true, false]
+    assert ly_sync_tiles(mut ws, 0u64, PNT_ROOM.w) && pnt_rect(ws, LY_FILES).w == 0.0
+    ws.shown = [true, true]
+    assert ly_sync_tiles(mut ws, 0u64, PNT_ROOM.w) && lyt_rect_approx(pnt_rect(ws, LY_FILES), was, 3.0)
+    // And after the terminal was split meanwhile.
+    ws.shown = [false, false]
+    let _ = ly_sync_tiles(mut ws, 0u64, PNT_ROOM.w)
+    let _ = ly_focus_pane(mut ws, a)
+    let b: PaneId = ly_split(mut ws, .Horizontal) ?? a
+    ws.shown = [true, true]
+    assert ly_sync_tiles(mut ws, 0u64, PNT_ROOM.w)
+    let below: LyRect = pnt_rect(ws, LY_FILES)
+    assert below.w == 1200.0 && below.y > 300.0 && pnt_rect(ws, LY_SESSIONS).x == 0.0 && pnt_rect(ws, b).w > 200.0
+    assert lyt_is_compact_tree(ws.tabs[0u64])
+}
+
+test "resetting puts the panels back at their sides" {
+    let (ws, a) = pnt_ws(true, true)
+    assert ly_move_pane(mut ws, LY_FILES, LY_SESSIONS, .Top)
+    ly_reset_tiles(mut ws, 0u64, PNT_ROOM.w)
+    assert ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [LY_SESSIONS, a, LY_FILES]
+}
+
+test "the lists keep their size when the window changes" {
+    let (ws, _a) = pnt_ws(true, true)
+    let was: LyRect = pnt_rect(ws, LY_SESSIONS)
+    let items: Vec<LyItem> = ly_flat(ws.tabs[0u64])
+    let wide: LyRect = LyRect { w: 1800.0, ..PNT_ROOM }
+    ly_keep_sizes(mut items, 0u64, PNT_ROOM, wide, 12.0)
+    ly_unflat(mut ws.tabs[0u64], items.view_of())
+    for one in ly_tiles(ws, wide, 12.0) { if one.pane == LY_SESSIONS { assert std.f32.abs(one.rect.w - was.w) < 2.0 } }
+}
+
+test "as columns, the panels go at either side" {
+    let (ws, _a) = pnt_ws(true, true)
+    let (room, columns, _lines) = ly_columns(ws, PNT_ROOM, 12.0)
+    assert columns[0u64].pane == LY_SESSIONS && columns[0u64].rect.x == 0.0 && columns[1u64].rect.x + columns[1u64].rect.w == 1200.0
+    assert room.x == columns[0u64].rect.w + 12.0 && room.x + room.w + 12.0 == columns[1u64].rect.x
+    ws.sides = [true, true, false]
+    let (_r, other, _l) = ly_columns(ws, PNT_ROOM, 12.0)
+    assert other[1u64].rect.x == 0.0 && other[0u64].rect.x + other[0u64].rect.w == 1200.0
     assert bt_letters_in(24u64, 210.0, 210.0) == 24u64 && bt_letters_in(24u64, 210.0, 276.0) == 34u64
-}
-
-test "the panels are apart from each other and from the window" {
-    let cfg: BtConfig = cfg_default()
-    let c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 12.0)
-    assert c.sessions_x == 58.0 && c.work_x == 270.0 && c.work_w == 406.0 && c.files_x == 688.0
-    // The whole gap is the edge, and its middle follows the pointer.
-    assert bt_edge_at(cfg, c, 259.0, 12.0) == .Some(BtPanel.Sessions) && bt_edge_at(cfg, c, 687.0, 12.0) == .Some(BtPanel.Files)
-    assert bt_edge_at(cfg, c, 250.0, 12.0).is_none() && bt_edge_at(cfg, c, 300.0, 12.0).is_none()
-    assert bt_edge_to(cfg, c, .Sessions, 264.0, 12.0) == 200.0 && bt_edge_to(cfg, c, .Files, 682.0, 12.0) == 300.0
-    // One that is not shown takes no gap.
-    let d = bt_columns_of(cfg, 1000.0, 0.0, 0.0, 0.0, 12.0)
-    assert d.work_x == 12.0 && d.work_w == 976.0
-}
-
-test "a panel is taken to the other side by its top" {
-    let cfg: BtConfig = cfg_default()
-    let c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
-    // The sidebar at the left, and the files at the right.
-    assert !bt_panel_to(cfg, c, .Sessions, 300.0).sidebar_right && bt_panel_to(cfg, c, .Sessions, 500.0).sidebar_right
-    assert !bt_panel_to(cfg, c, .Files, 600.0).files_left && bt_panel_to(cfg, c, .Files, 300.0).files_left
-    // At the same side, the one nearer the edge is the outer one.
-    cfg.sidebar_right = true
-    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
-    assert !bt_panel_to(cfg, c, .Sessions, 900.0).files_outer && bt_panel_to(cfg, c, .Sessions, 600.0).files_outer
-    assert bt_panel_to(cfg, c, .Files, 950.0).files_outer && !bt_panel_to(cfg, c, .Files, 600.0).files_outer
-    // And there it stays.
-    cfg.files_outer = true
-    c = bt_columns_of(cfg, 1000.0, 46.0, 200.0, 300.0, 0.0)
-    assert bt_panel_to(cfg, c, .Files, 950.0).files_outer && bt_panel_to(cfg, c, .Sessions, 600.0).files_outer
 }

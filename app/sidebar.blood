@@ -190,21 +190,7 @@ priv fn bt_session_rgb(n: i64) -> Option<u32> {
     }
 }
 
-priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
-    if !m.sidebar_open || m.is_quick || m.win_w <= BT_PANELS_MIN_PT || bt_alone(m) { return 0.0 }
-    let own: f32 = m.cfg.sidebar_width
-    if own != BT_SIDEBAR_W_PT { return if m.win_w > own * 2.0 { own } else { 0.0 } }
-    // The files take their part of it too.
-    let files: f32 = if m.panel_rows.is_empty() { 0.0 } else { m.cfg.files_width + bt_gap(m) }
-    let whole: f32 = m.win_w - bt_rail_width(m) - bt_gap(m) * 2.0
-    let work: f32 = if whole - files > 700.0 { whole - files } else { whole }
-    if work < whole { return std.f32.floor(ch_clamp_f32(work * BT_SIDE_SHARE, 200.0, own)) }
-    // Whole points: part of one would leave a line of the edge see-through.
-    std.f32.floor(ch_clamp_f32(work * BT_SIDE_SHARE, BT_SIDE_W_MIN, own))
-}
-
-/// What the rail and the sidebar take.
-priv fn bt_sidebar_width(m: BtWinModel) -> f32 { bt_rail_width(m) + bt_side_panel_width(m) }
+priv fn bt_side_panel_width(m: BtWinModel) -> f32 { bt_panel_rect(m, LY_SESSIONS).w }
 
 priv fn bt_window_side_rows(m: BtWinModel) -> Vec<BtSideRow> {
     if m.side_tab != BtSideTab.Sessions {
@@ -225,15 +211,8 @@ priv fn bt_live_panes(m: BtWinModel) -> Vec<u64> {
     out
 }
 
-/// The terminal that is in use: that of the tab in front when what has the focus is an editor, and none
-/// from the home.
-priv fn bt_live_front(m: BtWinModel) -> Option<PaneId> {
-    if m.overlay is .Home { .. } { return .None }
-    let .Some(front) = ly_active_pane(m.ws) else { return .None }
-    if !bt_is_editor(m, front) { return .Some(front) }
-    for one in ly_tab_panes(m.ws.tabs[m.ws.active]) { if !bt_is_editor(m, one) { return .Some(one) } }
-    .None
-}
+/// The terminal that is in use, and none from the home.
+priv fn bt_live_front(m: BtWinModel) -> Option<PaneId> { if m.overlay is .Home { .. } { .None } else { ly_terminal(m.ws) } }
 
 priv fn bt_side_row_height(row: BtSideRow) -> f32 {
     match row { .Heading(_, _) => 28.0, .Folder(_, _, _, _) => 26.0, .Session(_, _) => 32.0, .Empty => 60.0, .Panel(row) => bt_panel_row_height(row), _ => 30.0 }
@@ -269,8 +248,8 @@ priv fn bt_side_seen(m: BtWinModel, rows: [BtSideRow], height: f32) -> Vec<(u64,
 
 /// The row at a point of the window.
 priv fn bt_side_row_at(m: BtWinModel, x: f32, y: f32) -> Option<u64> {
-    if !bt_over_sessions(bt_columns(m), x) { return .None }
-    let room: LyRect = bt_ws_bounds(m)
+    let room: LyRect = bt_panel_rect(m, LY_SESSIONS)
+    if !ly_within(room, x, y) { return .None }
     let rows: Vec<BtSideRow> = bt_window_side_rows(m)
     for one in bt_side_seen(m, rows.view_of(), room.h) {
         if y >= room.y + one.1 && y < room.y + one.1 + bt_side_row_height(rows[one.0]) { return .Some(one.0) }
@@ -283,7 +262,7 @@ priv fn bt_sidebar_scroll(mut m: BtWinModel, moved: i32) {
     let rows: Vec<BtSideRow> = bt_window_side_rows(m)
     let left: i64 = bt_wheel_rows(mut m, moved, 31.0)
     if left < 0i64 { m.side_scroll = m.side_scroll.saturating_sub((0i64 - left).to_u64()) }
-    while left > 0i64 && m.side_scroll + bt_side_seen(m, rows.view_of(), bt_ws_bounds(m).h).len() < rows.len() {
+    while left > 0i64 && m.side_scroll + bt_side_seen(m, rows.view_of(), bt_panel_rect(m, LY_SESSIONS).h).len() < rows.len() {
         m.side_scroll += 1u64
         left -= 1i64
     }

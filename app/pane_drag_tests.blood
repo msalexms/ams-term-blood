@@ -14,72 +14,79 @@ priv fn btt_two() -> (LyWorkspace, PaneId, PaneId) {
     (move ws, a, b)
 }
 
-test "where a pane goes from each point" {
+/// Where it lands, without what is shown.
+priv fn btt_land(ws: LyWorkspace, held: PaneId, x: f32, y: f32) -> LyLand { ly_land_at(ly_tiles(ws, BTT_ROOM, 12.0).view_of(), BTT_ROOM, 12.0, .Some(held), x, y).0 }
+
+test "where a tile goes from each point" {
     let (ws, a, b) = btt_two()
-    let panes: Vec<LyPaneRect> = ly_compute_rects(ws, BTT_ROOM, 12.0).panes
-    // Over itself, also by its header at the very top, and far from the panes.
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 250.0, 55.0) == .Stay && ly_land_at(panes.view_of(), BTT_ROOM, a, 250.0, 300.0) == .Stay && ly_land_at(panes.view_of(), BTT_ROOM, a, 5.0, 300.0) == .Stay
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 700.0, 10.0) == .Stay && ly_land_at(panes.view_of(), BTT_ROOM, a, 1100.0, 300.0) == .Stay
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 760.0, 356.0) == .On(b, .Swap)
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 560.0, 356.0) == .On(b, .Left) && ly_land_at(panes.view_of(), BTT_ROOM, a, 940.0, 356.0) == .On(b, .Right)
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 760.0, 150.0) == .On(b, .Top) && ly_land_at(panes.view_of(), BTT_ROOM, a, 760.0, 600.0) == .On(b, .Bottom)
+    // Over itself, and far from the tiles.
+    assert btt_land(ws, a, 250.0, 300.0) == .Stay && btt_land(ws, a, 760.0, 10.0) == .Stay && btt_land(ws, a, 1100.0, 300.0) == .Stay
+    assert btt_land(ws, a, 760.0, 356.0) == .On(b, .Swap)
+    assert btt_land(ws, a, 560.0, 356.0) == .On(b, .Left) && btt_land(ws, a, 940.0, 356.0) == .On(b, .Right)
+    assert btt_land(ws, a, 760.0, 150.0) == .On(b, .Top) && btt_land(ws, a, 760.0, 600.0) == .On(b, .Bottom)
     // The edges of the room, also a little outside of it.
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 760.0, 60.0) == .Edge(.Top) && ly_land_at(panes.view_of(), BTT_ROOM, a, 760.0, 655.0) == .Edge(.Bottom)
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 1005.0, 356.0) == .Edge(.Right) && ly_land_at(panes.view_of(), BTT_ROOM, a, 1020.0, 356.0) == .Edge(.Right)
-    // Between two panes, the nearest one.
-    assert ly_land_at(panes.view_of(), BTT_ROOM, a, 509.0, 356.0) == .On(b, .Left) && ly_land_at(panes.view_of(), BTT_ROOM, a, 502.0, 356.0) == .Stay
+    assert btt_land(ws, a, 760.0, 60.0) == .Edge(.Top) && btt_land(ws, a, 760.0, 655.0) == .Edge(.Bottom)
+    assert btt_land(ws, a, 1005.0, 356.0) == .Edge(.Right) && btt_land(ws, a, 1018.0, 356.0) == .Edge(.Right) && btt_land(ws, a, 5.0, 300.0) == .Edge(.Left)
+    // Between two tiles, nowhere; and one alone has nowhere to go.
+    assert btt_land(ws, a, 506.0, 356.0) == .Stay
+    let (one, only) = ly_workspace_new()
+    assert btt_land(one, only, 5.0, 300.0) == .Stay
 }
 
-test "what is shown is where the pane ends up" {
-    let (ws, a, b) = btt_two()
-    let c: PaneId = ly_split(mut ws, .Vertical) ?? a
-    for to in [LyLand.On(c, .Left), LyLand.On(b, .Top), LyLand.On(c, .Swap), LyLand.Edge(.Top), LyLand.Edge(.Right), LyLand.Edge(.Bottom)] {
-        let shown: LyRect = ly_landed(ws, BTT_ROOM, 12.0, a, false, to) ?? LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-        let next: LyWorkspace = ly_copy(ws)
-        assert ly_land(mut next, a, false, to)
-        assert shown.w > 0.0 && ly_near_rect(shown, btt_rect(next, a))
-        assert lyt_is_compact_tree(next.tabs[0u64]) && ly_pane_count(next.tabs[0u64]) == 3u64 && ly_active_pane(next) == .Some(a)
+test "a tile lands where it says" {
+    for to in [0u64, 1u64, 2u64, 3u64, 4u64] {
+        let (ws, a, b) = btt_two()
+        let c: PaneId = ly_split(mut ws, .Vertical) ?? a
+        let land: LyLand = [LyLand.On(c, .Left), LyLand.On(b, .Top), LyLand.On(c, .Swap), LyLand.Edge(.Top), LyLand.Edge(.Right)][to]
+        assert ly_land(mut ws, a, false, land, 1012.0)
+        assert lyt_is_compact_tree(ws.tabs[0u64]) && ly_pane_count(ws.tabs[0u64]) == 3u64 && ly_active_pane(ws) == .Some(a)
+        let r: LyRect = btt_rect(ws, a)
+        assert match to {
+            0u64 => r.x == 0.0 && r.y > 300.0,
+            1u64 => r.x == 0.0 && r.y == 50.0,
+            2u64 => r.x > 500.0 && r.y > 300.0,
+            3u64 => r.y == 50.0 && r.w == 1012.0,
+            _ => std.f32.abs(r.x + r.w - 1012.0) < 1.0 && r.h == 612.0,
+        }
     }
-    // Looking doesn't move anything, and what would change nothing says so.
-    assert ly_tab_panes(ws.tabs[0u64]) == [a, b, c]
-    let (two, d, e) = btt_two()
-    assert ly_landed(two, BTT_ROOM, 12.0, d, false, .On(e, .Left)).is_none()
-    assert ly_landed(two, BTT_ROOM, 12.0, d, false, .Stay).is_none()
+    let (two, d, _e) = btt_two()
+    assert !ly_land(mut two, d, false, .Stay, 1012.0)
 }
 
 test "a pane takes a whole side" {
     for side in [LyDrop.Left, LyDrop.Right, LyDrop.Top, LyDrop.Bottom] {
         let (ws, a, b) = btt_two()
         let c: PaneId = ly_split(mut ws, .Vertical) ?? a
-        assert ly_dock_edge(mut ws, c, side) && lyt_is_compact_tree(ws.tabs[0u64])
+        assert ly_dock_edge(mut ws, c, side, 0.34) && lyt_is_compact_tree(ws.tabs[0u64])
         let r: LyRect = btt_rect(ws, c)
         assert match side {
-            .Left => r.x == 0.0 && r.h == 612.0 && std.f32.abs(r.w - 340.0) < 1.0,
-            .Right => std.f32.abs(r.x + r.w - 1012.0) < 1.0 && r.h == 612.0 && std.f32.abs(r.w - 340.0) < 1.0,
-            .Top => r.y == 50.0 && r.w == 1012.0 && std.f32.abs(r.h - 204.0) < 1.0,
+            .Left => r.x == 0.0 && r.h == 612.0 && std.f32.abs(r.w - 340.0) < 2.0,
+            .Right => std.f32.abs(r.x + r.w - 1012.0) < 1.0 && r.h == 612.0 && std.f32.abs(r.w - 340.0) < 2.0,
+            .Top => r.y == 50.0 && r.w == 1012.0 && std.f32.abs(r.h - 204.0) < 2.0,
             _ => std.f32.abs(r.y + r.h - 662.0) < 1.0 && r.w == 1012.0,
         }
         assert ly_pane_count(ws.tabs[0u64]) == 3u64 && ly_find_pane(ws, b).is_some()
     }
     let (one, only) = ly_workspace_new()
-    assert !ly_dock_edge(mut one, only, .Left)
+    assert !ly_dock_edge(mut one, only, .Left, 0.34)
 }
 
-test "a file goes out of its editor to a place, to another editor and to a tab" {
-    let (ws, shell, a) = btt_two()
+test "a file goes out of its editor to a place and to the other editor" {
+    let (ws, shell) = ly_workspace_new()
+    ws.wide = [240.0, 300.0]
+    let a: PaneId = ly_alloc_pane(mut ws)
     let b: PaneId = ly_alloc_pane(mut ws)
-    assert ly_pile(mut ws, a, b) && ly_shown(ws, a) == b
-    // Beside its own editor, which stays with the other file.
-    let own: LyWorkspace = ly_copy(ws)
-    assert ly_land(mut own, b, true, .On(b, .Bottom))
-    assert ly_tab_panes(own.tabs[0u64]) == [shell, a, b] && own.piles.is_empty()
-    let side: LyWorkspace = ly_copy(ws)
-    assert ly_land(mut side, b, true, .On(shell, .Left)) && ly_tab_panes(side.tabs[0u64]) == [b, shell, a]
-    assert ly_land(mut side, b, true, .Join(a)) && ly_tab_panes(side.tabs[0u64]) == [shell, b] && ly_pile_of(side, a) == [a, b]
-    let tab: LyWorkspace = ly_copy(ws)
-    assert ly_land(mut tab, b, true, .Tab) && tab.tabs.len() == 2u64 && ly_tab_panes(tab.tabs[0u64]) == [shell, a] && ly_tab_panes(tab.tabs[1u64]) == [b]
+    ly_doc_in(mut ws, 0u64, a)
+    ly_doc_in(mut ws, 0u64, b)
+    // Below its own editor, which stays with the other file.
+    assert ly_land(mut ws, b, true, .On(LY_EDITOR, .Bottom), 1012.0)
+    assert ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [shell, LY_EDITOR, LY_SIDE] && ly_pile_at(ws, b) == .Some(1u64)
+    assert btt_rect(ws, b).y > btt_rect(ws, a).y && btt_rect(ws, b).x == btt_rect(ws, a).x
+    assert ly_land(mut ws, b, true, .On(shell, .Left), 1012.0) && ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [LY_SIDE, shell, LY_EDITOR]
+    assert ly_land(mut ws, b, true, .Join(0u64), 1012.0) && ly_pile_of(ws, a) == [a, b] && ws.piles[1u64].is_empty()
     // By the header of the editor both go.
-    assert ly_land(mut ws, b, false, .Edge(.Left)) && ly_tab_panes(ws.tabs[0u64]) == [b, shell] && ly_pile_of(ws, a) == [a, b]
+    let _ = ly_sync_tiles(mut ws, 0u64, 1012.0)
+    assert ly_land(mut ws, LY_EDITOR, false, .Edge(.Left), 1012.0) && ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [LY_EDITOR, shell]
 }
 
 test "a line between panes doesn't jump when it is taken" {

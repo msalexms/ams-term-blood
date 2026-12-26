@@ -374,7 +374,11 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
 /// blanks asks for them first.
 priv fn bt_run_snippet(mut app: BtApp, win_id: u64, n: u64, all: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if n >= app.snippets.len() { return }
-    bt_leave_home(mut app, win_id)
+    let .Some(here) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[here].model.ws.tabs.is_empty() || app.wins[here].model.overlay is .Home { .. } {
+        bt_set_bad_toast(mut app, win_id, "Open a terminal tab first", now_ns)
+        return
+    }
     if !snippets.params(app.snippets[n].command).is_empty() {
         bt_ask_values(mut app, win_id, n, all)
         return

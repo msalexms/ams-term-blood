@@ -55,6 +55,22 @@ priv fn bt_pictures_turn(mut app: BtApp) needs { ui.WindowHost } {
     }
 }
 
+/// The wheel with Ctrl over a picture makes it bigger or smaller.
+priv fn bt_picture_wheel(mut win: BtWin, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool {
+    if ev.kind != ui.engine.EV_SCROLL || win.model.pictures.is_empty() || !win.has_ptr || ev.b == 0i32 { return false }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    if !mods.ctrl && !mods.super_key { return false }
+    for r in bt_cards(win.model).panes {
+        let .Some(n) = bt_picture_of(win.model, r.pane) else { continue }
+        let at: LyRect = bt_inside(win.model, r.pane, r.rect)
+        if !bt_in_rect(at, win.pointer_x, win.pointer_y) { continue }
+        bt_picture_do(mut win.model.pictures[n], if ev.b < 0i32 { .Smaller } else { .Bigger }, at.w, at.h)
+        win.model.dirty = true
+        return true
+    }
+    false
+}
+
 /// Whether `ev` was for a picture.
 priv fn bt_picture_event(mut win: BtWin, ev: ui.engine.HostEvent) -> bool {
     if win.model.pictures.is_empty() { return false }

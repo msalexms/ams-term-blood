@@ -1,7 +1,7 @@
 namespace amsterm
 
 priv fn art_rects(mut ws: LyWorkspace, shape: BtShape) -> str {
-    assert ly_arrange(mut ws, shape)
+    assert ly_arrange(mut ws, shape) && bt_shape_of(ws.tabs[ws.active]) == .Some(shape)
     assert lyt_is_compact_tree(ws.tabs[ws.active])
     let out: Vec<str> = []
     for p in ly_compute_rects(ws, LyRect { x: 0.0, y: 0.0, w: 600.0, h: 600.0 }, 0.0).panes {
@@ -10,26 +10,30 @@ priv fn art_rects(mut ws: LyWorkspace, shape: BtShape) -> str {
     std.text.join(out, " ")
 }
 
-test "the panes of a tab take a shape without losing any" {
+test "the terminals of a tab take a shape, the one in use first" {
     let (ws, _first): (LyWorkspace, PaneId) = ly_workspace_new()
-    assert !ly_arrange(mut ws, .Columns)
+    assert !ly_arrange(mut ws, .Columns) && bt_shape_of(ws.tabs[0u64]) == .Some(.Single)
     let _ = ly_split(mut ws, .Vertical)
     let a: str = art_rects(mut ws, .Columns)
-    assert a == "1:0,0 300x600 2:300,0 300x600"
+    assert a == "2:0,0 300x600 1:300,0 300x600"
+    let b: str = art_rects(mut ws, .Rows)
+    assert b == "2:0,0 600x300 1:0,300 600x300"
+    let _ = ly_split(mut ws, .Vertical)
+    assert !ly_arrange(mut ws, .Grid) && bt_shape_of(ws.tabs[0u64]).is_none()
     let _ = ly_split(mut ws, .Vertical)
     let kept: PaneId = ws.tabs[0u64].focused
-    let b: str = art_rects(mut ws, .Columns)
-    assert b == "1:0,0 200x600 2:200,0 200x600 3:400,0 200x600"
-    let c: str = art_rects(mut ws, .Rows)
-    assert c == "1:0,0 600x200 2:0,200 600x200 3:0,400 600x200"
-    let d: str = art_rects(mut ws, .Grid)
-    assert d == "1:0,0 300x300 2:0,300 300x300 3:300,0 300x600"
+    let c: str = art_rects(mut ws, .Grid)
+    assert c == "4:0,0 300x300 2:300,0 300x300 3:0,300 300x300 1:300,300 300x300"
     assert ws.tabs[0u64].focused == kept
 }
 
-test "how many go in each column" {
-    assert bt_shape_columns(.Grid, 4u64) == [2u64, 2u64]
-    assert bt_shape_columns(.Grid, 5u64) == [2u64, 2u64, 1u64]
-    assert bt_shape_columns(.Rows, 3u64) == [3u64]
-    assert bt_shape_columns(.Columns, 2u64) == [1u64, 1u64]
+test "the panels stay where they are around a shape" {
+    let (ws, _first): (LyWorkspace, PaneId) = ly_workspace_new()
+    ws.wide = [240.0, 300.0]
+    ws.shown = [true, true]
+    let _ = ly_split(mut ws, .Vertical)
+    assert ly_sync_tiles(mut ws, 0u64, 1200.0)
+    assert ly_arrange(mut ws, .Columns)
+    let leaves: Vec<PaneId> = ly_leaves(ly_flat(ws.tabs[0u64]).view_of())
+    assert leaves[0u64] == LY_SESSIONS && leaves[3u64] == LY_FILES && ly_pane_count(ws.tabs[0u64]) == 2u64
 }

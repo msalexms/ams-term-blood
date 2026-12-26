@@ -519,7 +519,7 @@ priv fn bt_ask_values(mut app: BtApp, win_id: u64, n: u64, all: bool) needs { ui
 /// Types a finished snippet in the terminal with the focus.
 priv fn bt_send_snippet(mut app: BtApp, win_id: u64, text: str, enter: bool, all: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(front) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(front) = ly_terminal(app.wins[wi].model.ws) else { return }
     // Typing in every pane counts too. The paste would go to the others by itself, but not the Enter.
     let shared: bool = app.wins[wi].model.broadcast
     let to: Vec<PaneId> = if all || shared { ly_tab_panes(app.wins[wi].model.ws.tabs[app.wins[wi].model.ws.active]) } else { [front] }
@@ -577,3 +577,6 @@ priv fn bt_choose_tunnel(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
         message: "",
     })
 }
+
+/// Whether the keys of the program work over the form: it isn't an answer that something waits for.
+priv fn bt_form_lets_keys(m: BtWinModel) -> bool { m.form.purpose is .Session { .. } | .SnippetEdit { .. } | .TabName { .. } | .File { .. } }

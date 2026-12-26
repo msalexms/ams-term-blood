@@ -111,7 +111,7 @@ priv fn bt_docs_wheel(mut m: BtWinModel, pane: PaneId, later: bool) {
     if docs.len() < 2u64 { return }
     let at: u64 = 0u64
     for i in 0u64..docs.len() { if docs[i].pane == pane { at = i } }
-    let several: bool = ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
+    let several: bool = bt_several(m)
     let room: f32 = bt_docs_room(docs.view_of(), docs[at], bt_pane_rect_for(m, pane).w, several)
     let first: u64 = bt_docs_first(m, docs.view_of(), at, room)
     let to: u64 = if later { std.num.min(first + 1u64, bt_last_first(docs.view_of(), room)) } else { first.saturating_sub(1u64) }

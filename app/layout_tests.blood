@@ -23,7 +23,7 @@ priv fn lyt_find_pane_rect(layout: LyLayoutResult, pane: PaneId) -> Option<LyRec
 }
 
 priv fn lyt_is_compact_tree(tab: LyTab) -> bool {
-    let count: u64 = ly_pane_count(tab)
+    let count: u64 = ly_tile_count(tab)
     if count == 0u64 {
         return false
     }
@@ -43,7 +43,7 @@ priv fn lyt_is_compact_tree(tab: LyTab) -> bool {
         }
         i += 1u64
     }
-    ly_tab_panes(tab).len() == count
+    ly_leaves(ly_flat(tab).view_of()).len() == count
 }
 
 priv fn lyt_find_split_ratio(tab: LyTab, split: SplitId) -> Option<f32> {
@@ -668,34 +668,53 @@ test "a dragged pane lands beside the other one or takes its place" {
     }
 }
 
-test "files share a place: one shows, and closing it shows another" {
+test "files are of the window: one shows in each editor, and closing it shows another" {
     let (ws, shell) = ly_workspace_new()
-    let a: PaneId = ly_split(mut ws, .Horizontal) ?? shell
+    ws.wide = [240.0, 300.0]
+    let a: PaneId = ly_alloc_pane(mut ws)
     let b: PaneId = ly_alloc_pane(mut ws)
     let c: PaneId = ly_alloc_pane(mut ws)
-    assert ly_pile(mut ws, a, b) && ly_pile(mut ws, a, c)
-    assert ly_pile_of(ws, a) == [a, c, b] && ly_tab_panes(ws.tabs[0u64]) == [shell, c]
-    assert ly_active_pane(ws) == .Some(c) && ly_shown(ws, a) == c
-    assert ly_focus_pane(mut ws, b) && ly_tab_panes(ws.tabs[0u64]) == [shell, b]
+    ly_doc_in(mut ws, 0u64, a)
+    ly_doc_in(mut ws, 0u64, b)
+    let _ = ly_focus_pane(mut ws, a)
+    ly_doc_in(mut ws, 0u64, c)
+    assert ly_pile_of(ws, a) == [a, c, b] && ly_tab_panes(ws.tabs[0u64]) == [shell] && ly_tile_count(ws.tabs[0u64]) == 2u64
+    assert ly_active_pane(ws) == .Some(c) && ly_shown(ws, a) == c && ly_terminal(ws) == .Some(shell)
+    assert ly_focus_pane(mut ws, b) && ly_active_pane(ws) == .Some(b)
     assert ly_sort_pile(mut ws, b, a) && ly_pile_of(ws, a) == [b, a, c]
     assert ly_sort_pile(mut ws, b, c) && ly_pile_of(ws, a) == [a, c, b]
+    // A new tab shows them too.
+    let _ = ly_new_tab(mut ws)
+    let _ = ly_sync_tiles(mut ws, 1u64, 1200.0)
+    assert ws.tabs[1u64].editor && ly_tile_count(ws.tabs[1u64]) == 2u64
     // One behind, and then the one in front.
-    assert ly_close_pane(mut ws, a) && ly_tab_panes(ws.tabs[0u64]) == [shell, b]
-    assert ly_close_pane(mut ws, b) && ly_tab_panes(ws.tabs[0u64]) == [shell, c]
-    assert ws.piles.is_empty() && ly_active_pane(ws) == .Some(c)
-    assert ly_close_pane(mut ws, c) && ly_tab_panes(ws.tabs[0u64]) == [shell]
+    assert ly_close_pane(mut ws, a) && ly_doc_front(ws, 0u64) == .Some(b)
+    assert ly_close_pane(mut ws, b) && ly_doc_front(ws, 0u64) == .Some(c)
+    assert ly_close_pane(mut ws, c) && !ly_editor_on(ws) && ly_active_pane(ws) == ly_terminal(ws)
+    assert ly_sync_tiles(mut ws, 1u64, 1200.0) && ly_tile_count(ws.tabs[1u64]) == 1u64
 }
 
-test "a file goes to a place beside, to another one and to a tab with those it is with" {
-    let (ws, a) = ly_workspace_new()
+test "a file goes to the other editor and back" {
+    let (ws, shell) = ly_workspace_new()
+    ws.wide = [240.0, 300.0]
+    let a: PaneId = ly_alloc_pane(mut ws)
     let b: PaneId = ly_alloc_pane(mut ws)
-    assert !ly_to_side(mut ws, a, .None)
-    assert ly_pile(mut ws, a, b) && ly_to_side(mut ws, b, .None)
-    assert ly_tab_panes(ws.tabs[0u64]) == [a, b] && ws.piles.is_empty()
-    assert ly_to_side(mut ws, b, .Some(a))
-    assert ly_tab_panes(ws.tabs[0u64]) == [b] && ly_pile_of(ws, a) == [a, b]
-    let shell: PaneId = ly_split(mut ws, .Horizontal) ?? a
-    assert ly_move_pane(mut ws, b, shell, .Right) && ly_tab_panes(ws.tabs[0u64]) == [shell, b]
-    assert ly_pane_to_tab(mut ws) && ws.tabs.len() == 2u64 && ly_pile_of(ws, b) == [a, b]
-    assert ly_close_tab(mut ws, 1u64) == [a, b] && ws.piles.is_empty()
+    assert !ly_to_side(mut ws, shell)
+    ly_doc_in(mut ws, 0u64, a)
+    // The only one stays.
+    assert !ly_to_side(mut ws, a)
+    ly_doc_in(mut ws, 0u64, b)
+    assert ly_to_side(mut ws, b) && ly_pile_at(ws, b) == .Some(1u64)
+    assert ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [shell, LY_EDITOR, LY_SIDE] && ly_active_pane(ws) == .Some(b)
+    // The main editor is never empty while the other isn't.
+    assert ly_close_pane(mut ws, a) && ly_pile_at(ws, b) == .Some(0u64)
+    ly_doc_in(mut ws, 0u64, a)
+    assert ly_to_side(mut ws, a) && ly_to_side(mut ws, a) && ly_pile_of(ws, a) == [b, a]
+    // At full width the terminals are behind, and choosing a tab brings them back.
+    ws.editor_split = false
+    assert ly_editor_whole(ws) && !ly_in_sight(ws, shell) && ly_select_tab(mut ws, 0u64) && ly_in_sight(ws, shell)
+    // Without tabs, the files stay in the window.
+    ws.editor_split = true
+    let _ = ly_focus_pane(mut ws, a)
+    assert ly_close_tab(mut ws, 0u64) == [shell] && ly_editor_whole(ws) && ly_active_pane(ws) == .Some(a)
 }

@@ -1,0 +1,547 @@
+/// The tiles of a tab: its terminals, the list of sessions, the files and the two editors share one
+/// tree of splits, so that any of them can be beside any other. Here the tree is a list of its nodes,
+/// each split right before its two parts; `ly_flat` and `ly_unflat` go from the one of the tab and back.
+namespace amsterm
+
+/// What isn't a terminal has a place of its own in the tree.
+priv const LY_SESSIONS: PaneId = PaneId { raw: 0xffff_ffff_ffff_fff1u64 }
+priv const LY_FILES: PaneId = PaneId { raw: 0xffff_ffff_ffff_fff2u64 }
+priv const LY_EDITOR: PaneId = PaneId { raw: 0xffff_ffff_ffff_fff3u64 }
+priv const LY_SIDE: PaneId = PaneId { raw: 0xffff_ffff_ffff_fff4u64 }
+
+/// The line beside the files when they are a column and not a tile.
+priv const LY_FILES_LINE: SplitId = SplitId { raw: 0xffff_ffff_ffff_fff2u64 }
+
+priv const LY_NO_MOST: f32 = 1.0e9
+
+@derive(Copy, Eq, Show)
+priv enum LyItem {
+    Leaf(PaneId),
+    Split { id: SplitId, dir: SplitDir, ratio: f32 },
+}
+
+/// Where hidden tiles were: beside which others, on which side and how big. Showing them again puts
+/// them around those same ones in the tree of now.
+priv struct LySlot {
+    kind: PaneId,
+    group: Vec<LyItem>,
+    split: LyItem,
+    first: bool,
+    beside: Vec<PaneId>,
+    /// Those that were hidden too, and may come back between them.
+    absent: Vec<PaneId>,
+}
+
+priv fn ly_is_special(pane: PaneId) -> bool { pane.raw >= LY_SESSIONS.raw }
+priv fn ly_is_list(pane: PaneId) -> bool { pane == LY_SESSIONS || pane == LY_FILES }
+priv fn ly_is_editor_tile(pane: PaneId) -> bool { pane == LY_EDITOR || pane == LY_SIDE }
+
+priv fn ly_tile_label(pane: PaneId) -> str {
+    if pane == LY_SESSIONS { "Sessions" } else if pane == LY_FILES { "Files" } else if pane == LY_EDITOR { "Editor" } else if pane == LY_SIDE { "Editor (side)" } else { "Terminal" }
+}
+
+priv fn ly_flat_from(nodes: [LyNode], at: u64, depth: u64, mut out: Vec<LyItem>) {
+    if at >= nodes.len() || depth > LY_MAX_PANES_PER_TAB + 8u64 { return }
+    match nodes[at] {
+        .Leaf { pane } => out.push(.Leaf(pane)),
+        .Split { id, dir, ratio, first, second } => {
+            out.push(.Split { id, dir, ratio })
+            ly_flat_from(nodes, first, depth + 1u64, mut out)
+            ly_flat_from(nodes, second, depth + 1u64, mut out)
+        }
+    }
+}
+
+priv fn ly_flat(tab: LyTab) -> Vec<LyItem> {
+    let out: Vec<LyItem> = []
+    ly_flat_from(tab.nodes.view_of(), tab.root, 0u64, mut out)
+    out
+}
+
+/// Where the part that starts at `at` ends.
+priv fn ly_end(items: [LyItem], at: u64) -> u64 {
+    let missing: u64 = 1u64
+    let i: u64 = at
+    while missing > 0u64 && i < items.len() {
+        if items[i] is .Split { .. } { missing += 1u64 } else { missing -= 1u64 }
+        i += 1u64
+    }
+    i
+}
+
+priv fn ly_unflat(mut tab: LyTab, items: [LyItem]) {
+    let nodes: Vec<LyNode> = []
+    for i in 0u64..items.len() {
+        nodes.push(match items[i] {
+            .Leaf(pane) => LyNode.Leaf { pane },
+            .Split { id, dir, ratio } => LyNode.Split { id, dir, ratio, first: i + 1u64, second: ly_end(items, i + 1u64) },
+        })
+    }
+    tab.nodes = move nodes
+    tab.root = 0u64
+}
+
+priv fn ly_part(items: [LyItem], from: u64, to: u64) -> Vec<LyItem> {
+    let out: Vec<LyItem> = []
+    for i in from..to { out.push(items[i]) }
+    out
+}
+
+/// `items` with those from `from` to `to` changed for `new`.
+priv fn ly_swap_part(items: [LyItem], from: u64, to: u64, new: [LyItem]) -> Vec<LyItem> {
+    let out: Vec<LyItem> = ly_part(items, 0u64, from)
+    for one in new { out.push(one) }
+    for i in to..items.len() { out.push(items[i]) }
+    out
+}
+
+priv fn ly_leaves(items: [LyItem]) -> Vec<PaneId> {
+    let out: Vec<PaneId> = []
+    for one in items { if one is .Leaf(pane) { out.push(pane) } }
+    out
+}
+
+priv fn ly_holds(items: [LyItem], pane: PaneId) -> bool {
+    for one in items { if one == LyItem.Leaf(pane) { return true } }
+    false
+}
+
+/// Whether all of `some` are in `items`.
+priv fn ly_holds_all(items: [LyItem], some: [PaneId]) -> bool {
+    for one in some { if !ly_holds(items, one) { return false } }
+    true
+}
+
+/// Two parts under one split.
+priv fn ly_pair(split: LyItem, first: [LyItem], second: [LyItem]) -> Vec<LyItem> {
+    let out: Vec<LyItem> = [split]
+    for one in first { out.push(one) }
+    for one in second { out.push(one) }
+    out
+}
+
+/// Only the tiles in `keep`; a split left with one side goes.
+priv fn ly_pruned(items: [LyItem], at: u64, keep: [PaneId]) -> Vec<LyItem> {
+    if at >= items.len() { return [] }
+    match items[at] {
+        .Leaf(pane) => {
+            for one in keep { if one == pane { return [items[at]] } }
+            []
+        }
+        .Split { .. } => {
+            let a: Vec<LyItem> = ly_pruned(items, at + 1u64, keep)
+            let b: Vec<LyItem> = ly_pruned(items, ly_end(items, at + 1u64), keep)
+            if a.is_empty() { b } else if b.is_empty() { a } else { ly_pair(items[at], a.view_of(), b.view_of()) }
+        }
+    }
+}
+
+priv fn ly_without(items: [LyItem], pane: PaneId) -> Vec<LyItem> {
+    let keep: Vec<PaneId> = []
+    for one in ly_leaves(items) { if one != pane { keep.push(one) } }
+    ly_pruned(items, 0u64, keep.view_of())
+}
+
+/// The smallest part that has all of `some`: where it starts.
+priv fn ly_around(items: [LyItem], some: [PaneId]) -> u64 {
+    let at: u64 = 0u64
+    while at < items.len() && items[at] is .Split { .. } {
+        let middle: u64 = ly_end(items, at + 1u64)
+        if ly_holds_all(ly_part(items, at + 1u64, middle).view_of(), some) { at += 1u64 } else if ly_holds_all(ly_part(items, middle, ly_end(items, middle)).view_of(), some) { at = middle } else { break }
+    }
+    at
+}
+
+priv fn ly_ratio_within(ratio: f32, least: f32, most: f32) -> f32 {
+    if !std.f32.is_finite(ratio) { LY_DEFAULT_RATIO } else { std.f32.max(least, std.f32.min(most, ratio)) }
+}
+
+/// Puts `added` beside the part of `items` that starts at `at`; `first` before it.
+priv fn ly_beside(mut ws: LyWorkspace, items: [LyItem], at: u64, dir: SplitDir, added: [LyItem], first: bool, ratio: f32) -> Vec<LyItem> {
+    let files: bool = added.len == 1u64 && added[0u64] == LyItem.Leaf(LY_FILES) && dir == SplitDir.Horizontal
+    let split: LyItem = .Split { id: ly_alloc_split(mut ws), dir, ratio: if files { ly_ratio_within(ratio, 0.01, 0.99) } else { ly_ratio_within(ratio, LY_MIN_RATIO, LY_MAX_RATIO) } }
+    let to: u64 = ly_end(items, at)
+    let old: Vec<LyItem> = ly_part(items, at, to)
+    let both: Vec<LyItem> = if first { ly_pair(split, added, old.view_of()) } else { ly_pair(split, old.view_of(), added) }
+    ly_swap_part(items, at, to, both.view_of())
+}
+
+priv fn ly_place(items: [LyItem], pane: PaneId) -> Option<u64> {
+    for i in 0u64..items.len() { if items[i] == LyItem.Leaf(pane) { return .Some(i) } }
+    .None
+}
+
+/// Takes `target` out, with the ones of `members` that share its part, and says where they were.
+/// `None` when they are all that there is.
+priv fn ly_take_group(items: [LyItem], target: PaneId, members: [PaneId], absent: [PaneId]) -> Option<(Vec<LyItem>, LySlot)> {
+    if !ly_holds(items, target) || ly_only(ly_leaves(items).view_of(), members) { return .None }
+    let at: u64 = 0u64
+    while at < items.len() && items[at] is .Split { .. } {
+        let middle: u64 = ly_end(items, at + 1u64)
+        let to: u64 = ly_end(items, middle)
+        let a: Vec<LyItem> = ly_part(items, at + 1u64, middle)
+        let b: Vec<LyItem> = ly_part(items, middle, to)
+        let first: bool = ly_holds(a.view_of(), target)
+        let group: Vec<LyItem> = if first { a.clone() } else { b.clone() }
+        let other: Vec<LyItem> = if first { b.clone() } else { a.clone() }
+        if ly_only(ly_leaves(group.view_of()).view_of(), members) {
+            let left: Vec<LyItem> = ly_swap_part(items, at, to, other.view_of())
+            let gone: Vec<PaneId> = []
+            for one in absent { gone.push(one) }
+            return .Some((move left, LySlot { kind: target, group: move group, split: items[at], first, beside: ly_leaves(other.view_of()), absent: move gone }))
+        }
+        at = if first { at + 1u64 } else { middle }
+    }
+    .None
+}
+
+priv fn ly_only(some: [PaneId], members: [PaneId]) -> bool {
+    for one in some {
+        let there: bool = false
+        for m in members { if m == one { there = true } }
+        if !there { return false }
+    }
+    true
+}
+
+/// Puts back what `ly_take_group` took. `None` when those that were beside it are gone.
+priv fn ly_put_group(items: [LyItem], slot: LySlot) -> Option<Vec<LyItem>> {
+    let new: Vec<PaneId> = []
+    for one in ly_leaves(slot.group.view_of()) { if !ly_holds(items, one) { new.push(one) } }
+    if new.is_empty() { return .None }
+    let group: Vec<LyItem> = ly_pruned(slot.group.view_of(), 0u64, new.view_of())
+    let anchors: Vec<PaneId> = []
+    for one in slot.beside { if ly_holds(items, one) { anchors.push(one) } }
+    if anchors.is_empty() { return .None }
+    let may: Vec<PaneId> = slot.beside.clone()
+    for one in slot.absent { may.push(one) }
+    // From the whole tree down to the smallest part with them, the first where there is nothing else.
+    let last: u64 = ly_around(items, anchors.view_of())
+    let at: u64 = 0u64
+    while at < last {
+        if ly_only(ly_leaves(ly_part(items, at, ly_end(items, at)).view_of()).view_of(), may.view_of()) { break }
+        let middle: u64 = ly_end(items, at + 1u64)
+        at = if last >= middle { middle } else { at + 1u64 }
+    }
+    let to: u64 = ly_end(items, at)
+    let old: Vec<LyItem> = ly_part(items, at, to)
+    let both: Vec<LyItem> = if slot.first { ly_pair(slot.split, group.view_of(), old.view_of()) } else { ly_pair(slot.split, old.view_of(), group.view_of()) }
+    .Some(ly_swap_part(items, at, to, both.view_of()))
+}
+
+/// The same tiles in the same places, whatever their sizes.
+priv fn ly_same_shape(a: [LyItem], b: [LyItem]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0u64..a.len {
+        match a[i] {
+            .Leaf(_) => if a[i] != b[i] { return false },
+            .Split { dir, .. } => {
+                let .Split { dir: other, .. } = b[i] else { return false }
+                if dir != other { return false }
+            }
+        }
+    }
+    true
+}
+
+/// Gives the splits that `whole` shares with `shown`, a part of it, the sizes that they have there.
+priv fn ly_take_ratios(mut whole: Vec<LyItem>, at: u64, shown: [LyItem], seen: u64) {
+    if at >= whole.len() || seen >= shown.len { return }
+    let .Split { id, dir, .. } = whole[at] else { return }
+    let middle: u64 = ly_end(whole.view_of(), at + 1u64)
+    let to: u64 = ly_end(whole.view_of(), middle)
+    let a: bool = false
+    let b: bool = false
+    for i in at + 1u64..to { if whole[i] is .Leaf(pane) { if ly_holds(shown, pane) { if i < middle { a = true } else { b = true } } } }
+    if a && b {
+        let .Split { ratio, .. } = shown[seen] else { return }
+        whole[at] = .Split { id, dir, ratio }
+        ly_take_ratios(mut whole, at + 1u64, shown, seen + 1u64)
+        ly_take_ratios(mut whole, middle, shown, ly_end(shown, seen + 1u64))
+    } else if a {
+        ly_take_ratios(mut whole, at + 1u64, shown, seen)
+    } else if b {
+        ly_take_ratios(mut whole, middle, shown, seen)
+    }
+}
+
+/// The least that a tile needs in a direction, and the most that is worth giving it.
+priv fn ly_least(pane: PaneId, dir: SplitDir) -> f32 {
+    let wide: bool = dir == SplitDir.Horizontal
+    if pane == LY_SESSIONS { if wide { 200.0 } else { 140.0 } } else if pane == LY_FILES { if wide { 190.0 } else { 160.0 } } else if ly_is_editor_tile(pane) { if wide { 320.0 } else { 140.0 } } else if wide { 200.0 } else { 96.0 }
+}
+
+priv fn ly_most(pane: PaneId, dir: SplitDir) -> f32 {
+    if dir != SplitDir.Horizontal { LY_NO_MOST } else if pane == LY_SESSIONS { 360.0 } else if pane == LY_FILES { 620.0 } else { LY_NO_MOST }
+}
+
+priv fn ly_extent(items: [LyItem], at: u64, dir: SplitDir, gap: f32, most: bool) -> f32 {
+    if at >= items.len { return 0.0 }
+    match items[at] {
+        .Leaf(pane) => if most { ly_most(pane, dir) } else { ly_least(pane, dir) },
+        .Split { dir: own, .. } => {
+            let a: f32 = ly_extent(items, at + 1u64, dir, gap, most)
+            let b: f32 = ly_extent(items, ly_end(items, at + 1u64), dir, gap, most)
+            if own == dir { a + gap + b } else { std.f32.max(a, b) }
+        }
+    }
+}
+
+/// How much of `avail` the first part of the split at `at` has.
+priv fn ly_first_size(items: [LyItem], at: u64, avail: f32, gap: f32) -> f32 {
+    let .Split { dir, ratio, .. } = items[at] else { return avail }
+    let middle: u64 = ly_end(items, at + 1u64)
+    let min1: f32 = ly_extent(items, at + 1u64, dir, gap, false)
+    let min2: f32 = ly_extent(items, middle, dir, gap, false)
+    let want: f32 = avail * (if std.f32.is_finite(ratio) { ratio } else { LY_DEFAULT_RATIO })
+    // Too little for both: each in proportion to what it needs.
+    if min1 + min2 > avail { return avail * min1 / (min1 + min2) }
+    let lo: f32 = std.f32.max(min1, avail - ly_extent(items, middle, dir, gap, true))
+    let hi: f32 = std.f32.min(avail - min2, ly_extent(items, at + 1u64, dir, gap, true))
+    if lo <= hi { ch_clamp_f32(want, lo, hi) } else { ch_clamp_f32(want, min1, avail - min2) }
+}
+
+priv fn ly_parts_of(r: LyRect, dir: SplitDir, first: f32, gap: f32) -> (LyRect, LyRect) {
+    if dir == SplitDir.Horizontal {
+        (LyRect { x: r.x, y: r.y, w: first, h: r.h }, LyRect { x: r.x + first + gap, y: r.y, w: std.f32.max(0.0, r.w - first - gap), h: r.h })
+    } else {
+        (LyRect { x: r.x, y: r.y, w: r.w, h: first }, LyRect { x: r.x, y: r.y + first + gap, w: r.w, h: std.f32.max(0.0, r.h - first - gap) })
+    }
+}
+
+priv fn ly_avail(r: LyRect, dir: SplitDir, gap: f32) -> f32 { std.f32.max(0.0, (if dir == SplitDir.Horizontal { r.w } else { r.h }) - gap) }
+
+priv fn ly_lay(items: [LyItem], at: u64, r: LyRect, gap: f32, mut tiles: Vec<LyPaneRect>, mut lines: Vec<LyDivider>) {
+    if at >= items.len { return }
+    match items[at] {
+        .Leaf(pane) => tiles.push(LyPaneRect { pane, rect: r }),
+        .Split { id, dir, .. } => {
+            let room: f32 = std.f32.min(gap, if dir == SplitDir.Horizontal { r.w } else { r.h })
+            let first: f32 = ly_first_size(items, at, ly_avail(r, dir, room), gap)
+            let parts: (LyRect, LyRect) = ly_parts_of(r, dir, first, room)
+            let wide: bool = dir == SplitDir.Horizontal
+            lines.push(LyDivider {
+                split: id, dir,
+                rect: if wide { LyRect { x: r.x + first, y: r.y, w: room, h: r.h } } else { LyRect { x: r.x, y: r.y + first, w: r.w, h: room } },
+                container_start: if wide { r.x } else { r.y },
+                container_span: if wide { r.w } else { r.h },
+            })
+            ly_lay(items, at + 1u64, parts.0, gap, mut tiles, mut lines)
+            ly_lay(items, ly_end(items, at + 1u64), parts.1, gap, mut tiles, mut lines)
+        }
+    }
+}
+
+priv fn ly_list_at(items: [LyItem], at: u64) -> bool { at < items.len && items[at] is .Leaf(pane) && ly_is_list(pane) }
+
+/// The room changed from `old` to `new`: the lists stay as they are and the rest takes the difference.
+priv fn ly_keep_sizes(mut items: Vec<LyItem>, at: u64, old: LyRect, new: LyRect, gap: f32) {
+    if at >= items.len() { return }
+    let .Split { id, dir, .. } = items[at] else { return }
+    let middle: u64 = ly_end(items.view_of(), at + 1u64)
+    let was: f32 = ly_avail(old, dir, gap)
+    let now: f32 = std.f32.max(1.0, ly_avail(new, dir, gap))
+    let first: f32 = ly_first_size(items.view_of(), at, was, gap)
+    if std.f32.abs(was - now) > 0.5 {
+        let a: bool = ly_list_at(items.view_of(), at + 1u64)
+        let b: bool = ly_list_at(items.view_of(), middle)
+        if a != b { items[at] = .Split { id, dir, ratio: ly_ratio_within((if a { first } else { now - (was - first) }) / now, 0.01, 0.99) } }
+    }
+    let next: f32 = ly_first_size(items.view_of(), at, now, gap)
+    let from: (LyRect, LyRect) = ly_parts_of(old, dir, first, gap)
+    let to: (LyRect, LyRect) = ly_parts_of(new, dir, next, gap)
+    ly_keep_sizes(mut items, at + 1u64, from.0, to.0, gap)
+    ly_keep_sizes(mut items, middle, from.1, to.1, gap)
+}
+
+/// How much `pane` takes dropped beside `target`: a list, a thin strip next to what isn't one.
+priv fn ly_drop_ratio(pane: PaneId, target: PaneId, dir: SplitDir, first: bool) -> f32 {
+    let a: bool = ly_is_list(pane)
+    let b: bool = ly_is_list(target)
+    let share: f32 = if a == b { 0.5 } else if dir == SplitDir.Horizontal { if a { 0.28 } else { 0.72 } } else if a { 0.4 } else { 0.6 }
+    if first { share } else { 1.0 - share }
+}
+
+/// The tree with the hidden tiles in it, while what is in sight keeps its shape. Empty when it doesn't.
+priv fn ly_memory(tab: LyTab) -> Vec<LyItem> {
+    if tab.memory.is_empty() { return [] }
+    let shown: Vec<LyItem> = ly_flat(tab)
+    if !ly_same_shape(ly_pruned(tab.memory.view_of(), 0u64, ly_leaves(shown.view_of()).view_of()).view_of(), shown.view_of()) { return [] }
+    let out: Vec<LyItem> = tab.memory.clone()
+    ly_take_ratios(mut out, 0u64, shown.view_of(), 0u64)
+    out
+}
+
+/// Takes `kind` out of the layout, remembering its place. The main editor takes the other with it
+/// when they are together.
+priv fn ly_hide_tile(mut tab: LyTab, kind: PaneId) {
+    let items: Vec<LyItem> = ly_flat(tab)
+    if !ly_holds(items.view_of(), kind) { return }
+    let known: Vec<LyItem> = ly_memory(tab)
+    tab.memory = if known.is_empty() { items.clone() } else { move known }
+    let hidden: Vec<LySlot> = std.mem.replace(mut tab.hidden, [])
+    let left: Vec<LySlot> = []
+    let absent: Vec<PaneId> = []
+    for one in hidden {
+        if one.kind == kind || ly_holds(items.view_of(), one.kind) { continue }
+        absent.push(one.kind)
+        left.push(ly_slot_copy(one))
+    }
+    let members: Vec<PaneId> = if kind == LY_EDITOR { [LY_EDITOR, LY_SIDE] } else { [kind] }
+    if ly_take_group(items.view_of(), kind, members.view_of(), absent.view_of()) is .Some(done) {
+        ly_unflat(mut tab, done.0.view_of())
+        left.push(ly_slot_copy(done.1))
+    }
+    tab.hidden = move left
+}
+
+priv fn ly_slot_copy(s: LySlot) -> LySlot { LySlot { kind: s.kind, group: s.group.clone(), split: s.split, first: s.first, beside: s.beside.clone(), absent: s.absent.clone() } }
+
+/// Puts a hidden tile where it was. False when there is no such place.
+priv fn ly_show_tile(mut tab: LyTab, kind: PaneId) -> bool {
+    let slot: Option<LySlot> = .None
+    for i in 0u64..tab.hidden.len() {
+        if tab.hidden[i].kind != kind { continue }
+        slot = tab.hidden.try_remove(i)
+        break
+    }
+    let items: Vec<LyItem> = ly_flat(tab)
+    let whole: Vec<LyItem> = ly_memory(tab)
+    if ly_holds(whole.view_of(), kind) {
+        let keep: Vec<PaneId> = ly_leaves(items.view_of())
+        keep.push(kind)
+        if kind == LY_EDITOR { keep.push(LY_SIDE) }
+        ly_unflat(mut tab, ly_pruned(whole.view_of(), 0u64, keep.view_of()).view_of())
+        return true
+    }
+    let .Some(place) = slot else { return false }
+    let .Some(next) = ly_put_group(items.view_of(), place) else { return false }
+    ly_unflat(mut tab, next.view_of())
+    true
+}
+
+/// The layout with every hidden tile in its place, and which are those: what is kept from one run to
+/// the next.
+priv fn ly_whole(tab: LyTab) -> (Vec<LyItem>, Vec<PaneId>) {
+    let shown: Vec<LyItem> = ly_flat(tab)
+    let whole: Vec<LyItem> = ly_memory(tab)
+    let hidden: Vec<PaneId> = []
+    if !whole.is_empty() {
+        let keep: Vec<PaneId> = []
+        for one in ly_leaves(whole.view_of()) {
+            if ly_holds(shown.view_of(), one) { keep.push(one) } else if ly_is_special(one) {
+                keep.push(one)
+                hidden.push(one)
+            }
+        }
+        return (ly_pruned(whole.view_of(), 0u64, keep.view_of()), move hidden)
+    }
+    let out: Vec<LyItem> = shown
+    let i: u64 = tab.hidden.len()
+    while i > 0u64 {
+        i -= 1u64
+        if ly_holds(out.view_of(), tab.hidden[i].kind) { continue }
+        if ly_put_group(out.view_of(), tab.hidden[i]) is .Some(next) {
+            out = next.clone()
+            hidden.push(tab.hidden[i].kind)
+        }
+    }
+    (move out, move hidden)
+}
+
+/// Shows and hides tiles of the tab `t` so that they are those that should be, in a room `room` wide.
+/// Whether any changed.
+priv fn ly_sync_tiles(mut ws: LyWorkspace, t: u64, room: f32) -> bool {
+    if t >= ws.tabs.len() { return false }
+    let editor: bool = ws.editor_split && ws.tabs[t].editor && !ws.piles[0u64].is_empty()
+    let changed: bool = false
+    let wide: f32 = std.f32.max(600.0, room)
+    for want in [(LY_SESSIONS, ws.shown[0u64]), (LY_FILES, ws.shown[1u64]), (LY_EDITOR, editor), (LY_SIDE, editor && !ws.piles[1u64].is_empty())] {
+        let items: Vec<LyItem> = ly_flat(ws.tabs[t])
+        if want.1 == ly_holds(items.view_of(), want.0) { continue }
+        changed = true
+        if !want.1 {
+            ly_hide_tile(mut ws.tabs[t], want.0)
+            continue
+        }
+        if ly_show_tile(mut ws.tabs[t], want.0) { continue }
+        let one: Vec<LyItem> = [LyItem.Leaf(want.0)]
+        let next: Vec<LyItem> = if want.0 == LY_SESSIONS {
+            let share: f32 = ch_clamp_f32(ws.wide[0u64] / wide, 0.16, 0.22)
+            ly_beside(mut ws, items.view_of(), 0u64, .Horizontal, one.view_of(), !ws.sides[0u64], if ws.sides[0u64] { 1.0 - share } else { share })
+        } else if want.0 == LY_FILES {
+            let share: f32 = ch_clamp_f32(ws.wide[1u64] / wide, 0.01, 0.38)
+            ly_beside(mut ws, items.view_of(), 0u64, .Horizontal, one.view_of(), ws.sides[1u64], if ws.sides[1u64] { share } else { 1.0 - share })
+        } else if want.0 == LY_EDITOR {
+            ly_beside(mut ws, items.view_of(), ly_around(items.view_of(), ly_tab_panes(ws.tabs[t]).view_of()), .Horizontal, one.view_of(), false, LY_DEFAULT_RATIO)
+        } else {
+            ly_beside(mut ws, items.view_of(), ly_place(items.view_of(), LY_EDITOR) ?? 0u64, .Horizontal, one.view_of(), false, LY_DEFAULT_RATIO)
+        }
+        ly_unflat(mut ws.tabs[t], next.view_of())
+    }
+    if !ly_holds(ly_flat(ws.tabs[t]).view_of(), ws.tabs[t].tile) { ws.tabs[t].tile = ws.tabs[t].focused }
+    changed
+}
+
+/// Everything back to where it is at first, with the same sizes.
+priv fn ly_reset_tiles(mut ws: LyWorkspace, t: u64, room: f32) {
+    if t >= ws.tabs.len() { return }
+    let only: Vec<LyItem> = ly_pruned(ly_flat(ws.tabs[t]).view_of(), 0u64, ly_tab_panes(ws.tabs[t]).view_of())
+    ly_unflat(mut ws.tabs[t], only.view_of())
+    ws.tabs[t].hidden = []
+    ws.tabs[t].memory = []
+    ws.tabs[t].zoomed = .None
+    let _ = ly_sync_tiles(mut ws, t, room)
+    let _ = ly_equalize(mut ws)
+}
+
+/// The panels as columns, with the rest of `area` between them: how they are beside the editor at full
+/// width and in the first page.
+priv fn ly_columns(ws: LyWorkspace, area: LyRect, gap: f32) -> (LyRect, Vec<LyPaneRect>, Vec<LyDivider>) {
+    let room: LyRect = area
+    let out: Vec<LyPaneRect> = []
+    let lines: Vec<LyDivider> = []
+    let most: f32 = std.f32.max(200.0, area.w * 0.3)
+    let order: [PaneId; 2] = if ws.sides[2u64] { [LY_FILES, LY_SESSIONS] } else { [LY_SESSIONS, LY_FILES] }
+    for pane in order {
+        let files: bool = pane == LY_FILES
+        if !ws.shown[if files { 1u64 } else { 0u64 }] || room.w <= (if files { 600.0 } else { 700.0 }) { continue }
+        let w: f32 = std.f32.floor(ch_clamp_f32(ws.wide[if files { 1u64 } else { 0u64 }], ly_least(pane, .Horizontal), most))
+        let right: bool = if files { !ws.sides[1u64] } else { ws.sides[0u64] }
+        let at: LyRect = LyRect { x: if right { room.x + room.w - w } else { room.x }, y: room.y, w, h: room.h }
+        out.push(LyPaneRect { pane, rect: at })
+        if files { lines.push(LyDivider { split: LY_FILES_LINE, dir: .Horizontal, rect: LyRect { x: if right { at.x - gap } else { at.x + w }, y: room.y, w: gap, h: room.h }, container_start: if right { at.x + w } else { at.x }, container_span: if right { -1.0 } else { 1.0 } }) }
+        room = LyRect { x: if right { room.x } else { room.x + w + gap }, y: room.y, w: room.w - w - gap, h: room.h }
+    }
+    (room, move out, move lines)
+}
+
+/// The nearest tile in a direction, as the eye goes: how far it is and how much out of line.
+priv fn ly_neighbour(tiles: [LyPaneRect], from: PaneId, dir: NavDir) -> Option<PaneId> {
+    let src: Option<LyRect> = .None
+    for one in tiles { if one.pane == from { src = .Some(one.rect) } }
+    let .Some(s) = src else { return .None }
+    let sx: f32 = s.x + s.w * 0.5
+    let sy: f32 = s.y + s.h * 0.5
+    let best: f32 = std.f32.MAX
+    let out: Option<PaneId> = .None
+    for one in tiles {
+        if one.pane == from { continue }
+        let r: LyRect = one.rect
+        let cx: f32 = r.x + r.w * 0.5
+        let cy: f32 = r.y + r.h * 0.5
+        let there: bool = match dir { .Left => cx < sx - 4.0, .Right => cx > sx + 4.0, .Up => cy < sy - 4.0, .Down => cy > sy + 4.0 }
+        if !there { continue }
+        let far: f32 = match dir {
+            .Left => std.f32.max(0.0, s.x - r.x - r.w) + std.f32.abs(cy - sy) * 0.45,
+            .Right => std.f32.max(0.0, r.x - s.x - s.w) + std.f32.abs(cy - sy) * 0.45,
+            .Up => std.f32.max(0.0, s.y - r.y - r.h) + std.f32.abs(cx - sx) * 0.45,
+            .Down => std.f32.max(0.0, r.y - s.y - s.h) + std.f32.abs(cx - sx) * 0.45,
+        }
+        if far < best {
+            best = far
+            out = .Some(one.pane)
+        }
+    }
+    out
+}

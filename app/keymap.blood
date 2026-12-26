@@ -454,14 +454,12 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Cmd+Down", platform, .JumpNextPrompt)
             km_set_default(mut bindings, "Cmd+K", platform, .ClearScrollback)
         },
-        // Those of the Rust ams-term first, then the ones that Ghostty has besides.
+        // Those of the Rust ams-term and no more: the others are for the programs.
         .Other => {
             km_set_default(mut bindings, "Ctrl+T", platform, .NewTab)
             km_set_default(mut bindings, "Ctrl+Shift+T", platform, .DuplicateTab)
             km_set_default(mut bindings, "Ctrl+Shift+R", platform, .Reconnect)
             km_set_default(mut bindings, "Ctrl+W", platform, .ClosePane)
-            km_set_default(mut bindings, "Ctrl+Shift+W", platform, .ClosePane)
-            km_set_default(mut bindings, "Ctrl+Shift+Q", platform, .QuitApp)
             km_set_default(mut bindings, "Ctrl+Tab", platform, .NextTab)
             km_set_default(mut bindings, "Ctrl+Shift+Tab", platform, .PrevTab)
             km_set_default(mut bindings, "Alt+1", platform, .SelectTab(0u64))
@@ -475,24 +473,19 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Alt+9", platform, .SelectTab(8u64))
             km_set_default(mut bindings, "Ctrl+Shift+H", platform, .Home)
             km_set_default(mut bindings, "Ctrl+Shift+D", platform, .SplitRight)
-            km_set_default(mut bindings, "Ctrl+Shift+O", platform, .SplitRight)
             km_set_default(mut bindings, "Ctrl+Shift+E", platform, .SplitDown)
             km_set_default(mut bindings, "Ctrl+Alt+Left", platform, .FocusLeft)
             km_set_default(mut bindings, "Ctrl+Alt+Right", platform, .FocusRight)
             km_set_default(mut bindings, "Ctrl+Alt+Up", platform, .FocusUp)
             km_set_default(mut bindings, "Ctrl+Alt+Down", platform, .FocusDown)
-            km_set_default(mut bindings, "Ctrl+Shift+Left", platform, .FocusLeft)
-            km_set_default(mut bindings, "Ctrl+Shift+Right", platform, .FocusRight)
             km_set_default(mut bindings, "Ctrl+Alt+Shift+Left", platform, .SwapPane(.Left))
             km_set_default(mut bindings, "Ctrl+Alt+Shift+Right", platform, .SwapPane(.Right))
             km_set_default(mut bindings, "Ctrl+Alt+Shift+Up", platform, .SwapPane(.Up))
             km_set_default(mut bindings, "Ctrl+Alt+Shift+Down", platform, .SwapPane(.Down))
             km_set_default(mut bindings, "Ctrl+Shift+M", platform, .ToggleZoom)
-            km_set_default(mut bindings, "Ctrl+Shift+Z", platform, .ToggleZoom)
             km_set_default(mut bindings, "Ctrl+Shift+N", platform, .PaneToTab)
             km_set_default(mut bindings, "Ctrl+Shift+I", platform, .Broadcast)
             km_set_default(mut bindings, "Ctrl+B", platform, .ToggleSidebar)
-            km_set_default(mut bindings, "Ctrl+Shift+B", platform, .ToggleSidebar)
             km_set_default(mut bindings, "Ctrl+Shift+J", platform, .CycleDock)
             km_set_default(mut bindings, "Ctrl+Shift+S", platform, .ManageSnippets)
             km_set_default(mut bindings, "Ctrl+Shift+U", platform, .TunnelsPanel)
@@ -503,23 +496,16 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "F7", platform, .EditBeside)
             km_set_default(mut bindings, "F6", platform, .EditorSwitch)
             km_set_default(mut bindings, "F9", platform, .EditorSide)
-            km_set_default(mut bindings, "Ctrl+Alt+N", platform, .NewWindow)
             km_set_default(mut bindings, "Ctrl+,", platform, .OpenSettings)
             km_set_default(mut bindings, "Ctrl+K", platform, .OpenPalette)
-            km_set_default(mut bindings, "Ctrl+Shift+P", platform, .OpenPalette)
             km_set_default(mut bindings, "Ctrl+F", platform, .OpenFind)
-            km_set_default(mut bindings, "Ctrl+Shift+F", platform, .OpenFind)
             km_set_default(mut bindings, "Ctrl+Shift+C", platform, .Copy)
             km_set_default(mut bindings, "Ctrl+Shift+V", platform, .Paste)
             km_set_default(mut bindings, "Ctrl+V", platform, .Paste)
             km_set_default(mut bindings, "Ctrl+=", platform, .FontIncrease)
-            km_set_default(mut bindings, "Ctrl+Shift+=", platform, .FontIncrease)
+            km_set_default(mut bindings, "Ctrl++", platform, .FontIncrease)
             km_set_default(mut bindings, "Ctrl+-", platform, .FontDecrease)
             km_set_default(mut bindings, "Ctrl+0", platform, .FontReset)
-            km_set_default(mut bindings, "Ctrl+Shift+,", platform, .ReloadConfig)
-            km_set_default(mut bindings, "Ctrl+Shift+Up", platform, .JumpPrevPrompt)
-            km_set_default(mut bindings, "Ctrl+Shift+Down", platform, .JumpNextPrompt)
-            km_set_default(mut bindings, "Ctrl+Shift+K", platform, .ClearScrollback)
         },
     }
     BtKeymap { bindings, send_texts }
@@ -1217,10 +1203,10 @@ priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
 
 /// The keys that the editor needs for itself among those that this program has by default.
 priv fn km_for_editor(chord: BtChord) -> bool {
-    if chord.alt || chord.super_key { return false }
-    if chord.key == ui.engine.HOST_KEY_F7 || chord.key == ui.engine.HOST_KEY_F8 { return !chord.ctrl }
-    // Ctrl with f, t or w: find, follow and close.
-    chord.ctrl && !chord.shift && (chord.key == 102i32 || chord.key == 116i32 || chord.key == 119i32)
+    if chord.alt || chord.super_key || !chord.ctrl || chord.shift { return false }
+    // Close, find, save, replace, go to, duplicate and comment.
+    for key in std.bytes.of_str("wfshgd/") { if chord.key == key.to_i32() { return true } }
+    false
 }
 
 /// The byte the editor takes for keys that a terminal doesn't tell apart: Ctrl+Shift+Z does again

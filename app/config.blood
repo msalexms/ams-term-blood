@@ -63,7 +63,7 @@ priv struct BtConfig {
     option_as_alt: vt.OptionAsAlt = .None,
     scrollback_lines: u64 = 10000u64,
     shell_integration: bool = true,
-    confirm_close: bool = true,
+    confirm_close: bool = false,
     copy_on_select: bool = false,
     /// The right button of the mouse pastes, or copies what is selected.
     right_click_paste: bool = true,
@@ -319,7 +319,7 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
             .Str(v) => cfg.font_family = v.clone(),
             _ => warnings.push("invalid value for font_family: expected string"),
         },
-        "font_size" => if cfg_parse_toml_f32(val, key, 6.0, 72.0, mut warnings) is .Some(v) {
+        "font_size" => if cfg_parse_toml_f32(val, key, BT_FONT_MIN.to_f64(), BT_FONT_MAX.to_f64(), mut warnings) is .Some(v) {
             cfg.font_size = v
         },
         "line_height" => if cfg_parse_toml_f32(val, key, 0.8, 2.5, mut warnings) is .Some(v) {
@@ -791,7 +791,7 @@ priv fn cfg_apply_ghostty_entry(
         "font-family" => if cfg.font_family.len() == 0u64 {
             cfg.font_family = val
         },
-        "font-size" => if cfg_parse_ghostty_f32(val, key, 6.0, 72.0, mut warnings) is .Some(v) {
+        "font-size" => if cfg_parse_ghostty_f32(val, key, BT_FONT_MIN.to_f64(), BT_FONT_MAX.to_f64(), mut warnings) is .Some(v) {
             cfg.font_size = v
         },
         "macos-option-as-alt" => match cfg_parse_option_as_alt(val) {

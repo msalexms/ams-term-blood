@@ -145,7 +145,7 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
     if !at_home && !(app.wins[wi].model.overlay is .None) { return }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
     if bt_over_dock(app.wins[wi].model, x, y) { return }
-    if !at_home && y >= bar_h && !bt_over_side(app.wins[wi].model, x) && !bt_over_foot(app.wins[wi].model, y) {
+    if !at_home && y >= bar_h && !bt_over_side(app.wins[wi].model, x, y) && !bt_over_foot(app.wins[wi].model, y) {
         bt_clicked_pane(mut app, win_id, click, x, y, mux, now_ns)
         return
     }
@@ -155,7 +155,7 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         if !right {
             bt_handle_msg(mut app, win_id, BtMsg.CloseTab(i), mux, now_ns)
         } else if i < app.wins[wi].model.ws.tabs.len() {
-            let rows: Vec<BtMenuRow> = bt_file_menu_of(app, wi, i) ?? bt_tab_menu(i, bt_tab_own_name(app.wins[wi].model, i))
+            let rows: Vec<BtMenuRow> = bt_tab_menu(i, bt_tab_own_name(app.wins[wi].model, i))
             bt_menu_show(mut app.wins[wi].model, x, y, move rows)
         }
         return
@@ -192,7 +192,7 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         bt_menu_show(mut app.wins[wi].model, x, y, bt_shell_menu(i))
         return
     }
-    if bt_over_files(bt_columns(app.wins[wi].model), x) && !app.browsers.is_empty() {
+    if bt_panel_at(app.wins[wi].model, x, y) == .Some(LY_FILES) && !app.browsers.is_empty() {
         if bt_files_right(app.browsers[0u64], msg) is .Some(act) { bt_handle_msg(mut app, win_id, BtMsg.Files(act), mux, now_ns) }
     }
 }

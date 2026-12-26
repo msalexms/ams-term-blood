@@ -1,31 +1,9 @@
-/// The menu of a tab with a file in the editor, with the same things as in the Rust ams-term.
+/// Files that are in two editors, and what a file has to do with its server.
 namespace amsterm
 
-/// What the menu needs to know about the tab. `single` when it can't be shown twice: a
-/// picture, or what already shows another editor.
-@derive(Copy)
-priv struct BtFileTab { tabs: u64, panes: u64, single: bool, server: bool }
-
-priv fn bt_file_tab_menu(i: u64, t: BtFileTab) -> Vec<BtMenuRow> {
-    let out: Vec<BtMenuRow> = [BtMenuRow { keys: "Ctrl+W", ..bt_menu_row("Close", .CloseTab(i)) }]
-    if t.tabs > 1u64 { out.push(bt_menu_row("Close others", .TabDo(i, .CloseOtherTabs))) }
-    if i + 1u64 < t.tabs { out.push(bt_menu_row("Close to the right", .TabRest(i))) }
-    if t.panes > 1u64 {
-        out.push(BtMenuRow { apart: true, ..bt_menu_row("Move to a tab of its own", .TabDo(i, .PaneToTab)) })
-    } else if i > 0u64 {
-        out.push(BtMenuRow { apart: true, ..bt_menu_row("Put beside the previous tab", .TabDo(i, .JoinPreviousTab)) })
-    }
-    if !t.single { out.push(BtMenuRow { apart: t.panes < 2u64 && i == 0u64, ..bt_menu_row("Show it twice, side by side", .TabTwin(i)) }) }
-    out.push(BtMenuRow { apart: true, ..bt_menu_row("Copy path", .TabPath(i)) })
-    if t.server { out.push(bt_menu_row("Go to its terminal", .TabServer(i))) }
-    out.push(BtMenuRow { apart: true, ..bt_menu_row("Rename tab\u{2026}", .TabName(i)) })
-    out
-}
-
-/// The file in the editor that has the focus in tab `i`.
-priv fn bt_tab_file(m: BtWinModel, i: u64) -> Option<str> {
-    if i >= m.ws.tabs.len() { return .None }
-    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), m.ws.tabs[i].focused) else { return .None }
+/// The file in the editor `pane`.
+priv fn bt_doc_file(m: BtWinModel, pane: PaneId) -> Option<str> {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return .None }
     let .Some(shell) = m.panes[pi].launch else { return .None }
     if shell.id != "edit" || shell.args.is_empty() || m.panes[pi].exited_banner { .None } else { .Some(shell.args[shell.args.len() - 1u64].clone()) }
 }
@@ -38,14 +16,6 @@ priv fn bt_file_edit(app: BtApp, local: str) -> Option<(u64, u64)> {
     .None
 }
 
-/// The menu for tab `i`, when it has a file.
-priv fn bt_file_menu_of(app: BtApp, wi: u64, i: u64) -> Option<Vec<BtMenuRow>> {
-    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return .None }
-    .Some(bt_file_tab_menu(i, BtFileTab {
-        tabs: app.wins[wi].model.ws.tabs.len(), panes: ly_pane_count(app.wins[wi].model.ws.tabs[i]), single: bt_is_shown(path) || bt_tab_option(app.wins[wi].model, i, BT_VIEW).is_some(), server: bt_file_edit(app, path).is_some(),
-    }))
-}
-
 /// A file that is in two editors, or drawn as it looks.
 priv struct BtMirror {
     /// Where one leaves the text for the other.
@@ -54,10 +24,9 @@ priv struct BtMirror {
     viewed: bool,
 }
 
-/// The value of the option that starts with `name`, for the pane with the focus in tab `i`.
-priv fn bt_tab_option(m: BtWinModel, i: u64, name: str) -> Option<str> {
-    if i >= m.ws.tabs.len() { return .None }
-    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), m.ws.tabs[i].focused) else { return .None }
+/// The value of the option that starts with `name`, for the editor `pane`.
+priv fn bt_doc_option(m: BtWinModel, pane: PaneId, name: str) -> Option<str> {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return .None }
     let .Some(shell) = m.panes[pi].launch else { return .None }
     bt_shell_option(shell, name)
 }
@@ -83,30 +52,19 @@ priv fn bt_view_args(args: [str], file: str) -> Vec<str> {
     out
 }
 
-/// What is in the editor of tab `i`, in another at its side: goes to it when it is there already.
-priv fn bt_tab_twin(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+/// What is in the editor `pane`, in the other one too: goes to it when it is there already.
+priv fn bt_doc_twin(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
-    let .Some(file) = bt_tab_option(app.wins[wi].model, i, BT_MIRROR) else { return }
-    if bt_editor_with(app, BT_VIEW, file) is .Some((there, pane)) {
-        if there == win_id { bt_go_pane(mut app, win_id, pane, mux, now_ns) }
+    let .Some(path) = bt_doc_file(app.wins[wi].model, pane) else { return }
+    let .Some(file) = bt_doc_option(app.wins[wi].model, pane, BT_MIRROR) else { return }
+    if bt_editor_with(app, BT_VIEW, file) is .Some((there, twin)) {
+        if there == win_id { bt_go_pane(mut app, win_id, twin, mux, now_ns) }
         return
     }
-    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), app.wins[wi].model.ws.tabs[i].focused) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
     let .Some(shell) = app.wins[wi].model.panes[pi].launch else { return }
     let one: winshells.Shell = winshells.Shell { id: "edit", label: "${bt_short_path(path, 22u64)} \u{b7} view", program: shell.program.clone(), args: bt_view_args(shell.args.view_of(), file) }
-    bt_leave_home(mut app, win_id)
-    if ly_select_tab(mut app.wins[wi].model.ws, i) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
-    // In the other editor, when there is one.
-    let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    match bt_other_editor(app.wins[w].model, app.wins[w].model.ws.active, ly_active_pane(app.wins[w].model.ws)) {
-        .Some(other) => {
-            app.shells.push(one.clone())
-            let _ = bt_pile_with(mut app, win_id, other, app.shells.len() - 1u64, mux, now_ns)
-            try { let _ = app.shells.pop()? } catch { _ => {} }
-        }
-        .None => bt_run_editor(mut app, win_id, one, true, mux, now_ns),
-    }
+    bt_run_editor(mut app, win_id, one, .Some(1u64 - (ly_pile_at(app.wins[wi].model.ws, pane) ?? 0u64)), mux, now_ns)
     let known: bool = false
     for n in 0u64..app.mirrors.len() {
         if app.mirrors[n].file == file {
@@ -132,27 +90,18 @@ priv fn bt_mirrors_turn(mut app: BtApp) needs { std.sys.Fs } {
     }
 }
 
-/// Of a file of the server, its path there.
-priv fn bt_tab_path(mut app: BtApp, win_id: u64, i: u64, now_ns: u64) needs { ui.WindowHost } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
-    if bt_file_edit(app, path) is .Some(n) { path = app.browsers[n.0].edits[n.1].remote.clone() }
-    let _ = app.wins[wi].sh.clipboard_write(path)
-    bt_set_toast(mut app, win_id, "Path copied", now_ns)
-}
-
 /// Goes to a terminal of the server that the file is of, or opens one.
-priv fn bt_tab_server(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+priv fn bt_doc_server(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(path) = bt_tab_file(app.wins[wi].model, i) else { return }
+    let .Some(path) = bt_doc_file(app.wins[wi].model, pane) else { return }
     let .Some(edit) = bt_file_edit(app, path) else { return }
     let session: str = app.browsers[edit.0].session.clone()
     let there: Option<PaneId> = .None
     for p in app.wins[wi].model.panes {
         if p.running && (bt_pane_files(p) ?? "") == session { there = .Some(p.id) }
     }
-    if there is .Some(pane) {
-        bt_go_pane(mut app, win_id, pane, mux, now_ns)
+    if there is .Some(term) {
+        bt_go_pane(mut app, win_id, term, mux, now_ns)
         return
     }
     for n in 0u64..app.shells.len() {

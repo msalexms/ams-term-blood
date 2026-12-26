@@ -13,7 +13,7 @@ priv fn bt_files_of(shell: winshells.Shell) -> Option<str> {
 
 /// What to ask for the files of the terminal in front.
 priv fn bt_front_files(m: BtWinModel) -> Option<str> {
-    let .Some(pid) = ly_active_pane(m.ws) else { return .None }
+    let .Some(pid) = ly_terminal(m.ws) else { return .None }
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return .None }
     if !m.panes[pi].running { return .None }
     bt_pane_files(m.panes[pi])

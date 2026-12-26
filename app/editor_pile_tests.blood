@@ -8,10 +8,9 @@ priv fn ept_has(rows: [BtMenuRow], text: str) -> bool {
 }
 
 test "the files of one place are kept with the one in front" {
-    assert bt_pile_text(["/a b"], 0u64) == "/a b"
     let one: (Vec<str>, u64) = bt_pile_files("/a b")
     assert one.0 == ["/a b"] && one.1 == 0u64
-    let three: (Vec<str>, u64) = bt_pile_files(bt_pile_text(["/a", "C:\\b|c", "/d"], 1u64))
+    let three: (Vec<str>, u64) = bt_pile_files("/a\u{1f}C:\\b|c\u{1f}/d\u{1f}1")
     assert three.0 == ["/a", "C:\\b|c", "/d"] && three.1 == 1u64
     assert bt_pile_files("/a\u{1f}/b\u{1f}9").1 == 1u64
 }

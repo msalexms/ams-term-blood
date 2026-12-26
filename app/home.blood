@@ -157,7 +157,7 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
     })
     let fg: ui.Color = ui.terminal.srgb_to_ui(pal.fg, 1.0)
     let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
-    let room: LyRect = bt_ws_bounds(m)
+    let room: LyRect = if flat { bt_ws_bounds(m) } else { bt_home_columns(m).0 }
     let width: f32 = std.f32.max(280.0, std.f32.min(BT_HOME_W_PT, room.w - 64.0))
     let side: f32 = std.f32.max(12.0, (room.w - width) / 2.0)
     let rows: Vec<BtHomeRow> = bt_home_rows(m.side_titles.view_of(), m.saved.view_of(), query)

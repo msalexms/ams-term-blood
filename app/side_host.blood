@@ -40,6 +40,11 @@ priv fn bt_note_used(mut app: BtApp, shell: u64) needs { std.sys.Env, std.sys.Fs
 priv fn bt_go_pane(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     bt_leave_home(mut app, win_id)
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if ly_pile_at(app.wins[wi].model.ws, pane).is_some() {
+        let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        return
+    }
     for i in 0u64..app.wins[wi].model.ws.tabs.len() {
         if !ly_tab_panes(app.wins[wi].model.ws.tabs[i]).contains(pane) { continue }
         let _ = ly_select_tab(mut app.wins[wi].model.ws, i)
@@ -54,7 +59,10 @@ priv fn bt_go_pane(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, n
 priv fn bt_side_open(mut app: BtApp, win_id: u64, shell: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if shell >= app.shells.len() { return }
-    let again: bool = app.wins[wi].model.press_ctrl
+    // Pressed twice, it opens once more, but only once: the first press may have opened it already.
+    let twice: bool = app.last_side is .Some(last) && last.0 == shell && now_ns.saturating_sub(last.1) < BT_TWICE_NS
+    app.last_side = if twice { .None } else { .Some((shell, now_ns)) }
+    let again: bool = app.wins[wi].model.press_ctrl || twice
     app.wins[wi].model.press_ctrl = false
     if app.last_dial is .Some(last) && last.0 == shell && now_ns.saturating_sub(last.1) < BT_DIAL_AGAIN_NS { return }
     app.last_dial = .None

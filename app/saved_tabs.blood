@@ -3,7 +3,9 @@
 ///
 /// One tab in each line, with its fields separated by tabs: `1` for the tab in front, the place of
 /// the pane with the focus, the name of the tab, and then the splits before what they contain, as
-/// `h:500` or `v:500` (thousandths for the first half) and `p:shell|folder`, with the path of the file for `edit`, or of several and which is in front, separated by U+001F.
+/// `h:500` or `v:500` (thousandths for the first half) and `p:shell|folder`. What isn't a terminal is
+/// there too, as `p:@files|`. The files in the editor have a line each: `d`, 0 for the main editor or 1
+/// for the one to the side, `1` for the one in front, and the path.
 namespace amsterm
 
 @derive(std.Eq)
@@ -19,6 +21,27 @@ priv struct BtSavedTab {
     nodes: Vec<BtSavedNode>,
     /// Whether the sidebar and the file panel were open.
     panels: Option<(bool, bool)> = .None,
+    /// Whether the files showed in it.
+    editor: bool = false,
+}
+
+/// A file that was in the editor.
+priv struct BtSavedDoc { side: bool, front: bool, path: str }
+
+priv fn bt_saved_tile(pane: PaneId) -> str { if pane == LY_SESSIONS { "@sessions" } else if pane == LY_FILES { "@files" } else if pane == LY_EDITOR { "@editor" } else { "@side" } }
+
+priv fn bt_tile_saved(name: str) -> Option<PaneId> {
+    for one in [LY_SESSIONS, LY_FILES, LY_EDITOR, LY_SIDE] { if bt_saved_tile(one) == name { return .Some(one) } }
+    .None
+}
+
+/// Whether a node is a terminal. Before 0.7.5 the files were there too.
+priv fn bt_saved_term(node: BtSavedNode) -> bool { node is .Pane { shell, .. } && shell != "edit" && !shell.starts_with("@") }
+
+/// The first terminal.
+priv fn bt_first_saved(nodes: [BtSavedNode]) -> Option<(str, str)> {
+    for n in nodes { if bt_saved_term(n) && n is .Pane { shell, cwd } { return .Some((shell.clone(), cwd.clone())) } }
+    .None
 }
 
 /// Without what separates the fields of a line.
@@ -65,8 +88,7 @@ priv fn bt_wsl_args_in(args: [str], folder: str) -> Vec<str> {
 
 /// The folder to start shell `idx` in, when it is of this computer; one that is not there waits in
 /// `back_to` for the terminal.
-priv fn bt_saved_start(mut app: BtApp, shell: str, idx: Option<u64>, cwd: str) -> str needs { std.sys.Fs } {
-    if shell == "edit" { return "" }
+priv fn bt_saved_start(mut app: BtApp, idx: Option<u64>, cwd: str) -> str needs { std.sys.Fs } {
     if idx is .Some(i) { if bt_far_files(app.shells[i]).is_some() {
         app.back_to = cwd.clone()
         return ""
@@ -81,8 +103,7 @@ priv fn bt_first_start(app: BtApp) -> Option<(Option<u64>, str)> needs { std.sys
     let text: str = try { std.sys.Fs.read_text(bt_workspace_file())? } catch { _ => return .None }
     for line in text.split("\n") {
         let .Some(tab) = bt_read_saved(line) else { continue }
-        let .Pane { shell, cwd } = bt_first_saved(tab.nodes.view_of(), 0u64) else { return .None }
-        if shell == "edit" { return .None }
+        let .Some((shell, cwd)) = bt_first_saved(tab.nodes.view_of()) else { continue }
         let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
         if idx is .Some(i) { if bt_far_files(app.shells[i]).is_some() { return .None } } else if !shell.is_empty() { return .None }
         return .Some((idx, bt_real_folder(cwd)))
@@ -125,19 +146,21 @@ priv fn bt_server_copy(path: str) -> bool {
     parts[parts.len() - 4u64] == "ams-term-blood" && bt_number(parts[parts.len() - 2u64]) is .Some(_)
 }
 
-/// The nodes from `idx` on. A split that loses one side is left as the other.
-priv fn bt_saved_nodes(m: BtWinModel, tab: LyTab, idx: u64, depth: u64) -> Vec<BtSavedNode> {
-    if depth > LY_MAX_PANES_PER_TAB || idx >= tab.nodes.len() { return [] }
-    match tab.nodes[idx] {
-        LyNode.Leaf { pane } => {
-            if bt_saved_place(m, pane) is .Some(node) { [node.clone()] } else { [] }
+/// The layout from `at` on, with the hidden tiles too. A split that loses one side is left as the other.
+priv fn bt_saved_nodes(m: BtWinModel, items: [LyItem], at: u64) -> Vec<BtSavedNode> {
+    if at >= items.len { return [] }
+    match items[at] {
+        .Leaf(pane) => {
+            if ly_is_special(pane) { return [BtSavedNode.Pane { shell: bt_saved_tile(pane), cwd: "" }] }
+            let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return [] }
+            if bt_saved_pane(m.panes[pi]) is .Some(node) { [node.clone()] } else { [] }
         }
-        LyNode.Split { dir, ratio, first, second, .. } => {
-            let a: Vec<BtSavedNode> = bt_saved_nodes(m, tab, first, depth + 1u64)
-            let b: Vec<BtSavedNode> = bt_saved_nodes(m, tab, second, depth + 1u64)
+        .Split { dir, ratio, .. } => {
+            let a: Vec<BtSavedNode> = bt_saved_nodes(m, items, at + 1u64)
+            let b: Vec<BtSavedNode> = bt_saved_nodes(m, items, ly_end(items, at + 1u64))
             if a.is_empty() { return b }
             if b.is_empty() { return a }
-            let out: Vec<BtSavedNode> = [BtSavedNode.Split { dir, parts: (ly_clamp_ratio(ratio) * 1000.0 + 0.5).to_u64() }]
+            let out: Vec<BtSavedNode> = [BtSavedNode.Split { dir, parts: (ly_ratio_within(ratio, 0.01, 0.99) * 1000.0 + 0.5).to_u64() }]
             for n in a { out.push(n.clone()) }
             for n in b { out.push(n.clone()) }
             out
@@ -145,8 +168,33 @@ priv fn bt_saved_nodes(m: BtWinModel, tab: LyTab, idx: u64, depth: u64) -> Vec<B
     }
 }
 
+/// The tree that `nodes` say, with the ids of its terminals in order; without one, it isn't there.
+priv fn bt_saved_items(mut ws: LyWorkspace, nodes: [BtSavedNode], panes: [Option<PaneId>]) -> Vec<LyItem> {
+    let seen: u64 = 0u64
+    let out: Vec<LyItem> = []
+    let keep: Vec<PaneId> = []
+    for n in nodes {
+        let leaf: Option<PaneId> = match n {
+            .Split { dir, parts } => {
+                out.push(.Split { id: ly_alloc_split(mut ws), dir, ratio: ly_ratio_within(parts.to_f32() / 1000.0, 0.01, 0.99) })
+                continue
+            }
+            .Pane { shell, .. } => if bt_saved_term(n) {
+                seen += 1u64
+                if seen <= panes.len { panes[seen - 1u64] } else { .None }
+            } else { bt_tile_saved(shell) },
+        }
+        if leaf is .Some(pane) && !keep.contains(pane) {
+            keep.push(pane)
+            out.push(.Leaf(pane))
+        } else { out.push(.Leaf(PaneId { raw: 0u64 })) }
+    }
+    ly_pruned(out.view_of(), 0u64, keep.view_of())
+}
+
 priv fn bt_saved_line(t: BtSavedTab) -> str {
     let panels: str = match t.panels { .Some(had) => "${if had.0 { "s" } else { "-" }}${if had.1 { "f" } else { "-" }}", .None => "" }
+    if t.editor && t.panels.is_some() { panels = "${panels}e" }
     let out: str = "${if t.front { "1" } else { "0" }}$panels\t${t.focus}\t${bt_plain_field(t.title)}"
     for n in t.nodes {
         match n {
@@ -169,9 +217,10 @@ priv fn bt_saved_end(nodes: [BtSavedNode], at: u64) -> Option<u64> {
     .Some(i)
 }
 
-/// What follows the first letter: `s` when the sidebar was open and `f` when the files were.
+/// What follows the first letter: `s` when the sidebar was open, `f` when the files were, and `e` when
+/// the editor was.
 priv fn bt_read_panels(field: str) -> Option<(bool, bool)> {
-    if field.len() == 3u64 { .Some((field.byte(1u64) == 's', field.byte(2u64) == 'f')) } else { .None }
+    if field.len() == 3u64 || field.len() == 4u64 { .Some((field.byte(1u64) == 's', field.byte(2u64) == 'f')) } else { .None }
 }
 
 priv fn bt_read_saved(line: str) -> Option<BtSavedTab> {
@@ -193,8 +242,40 @@ priv fn bt_read_saved(line: str) -> Option<BtSavedTab> {
             return .None
         }
     }
-    if nodes.len() > LY_MAX_PANES_PER_TAB * 2u64 || bt_saved_end(nodes.view_of(), 0u64) != .Some(nodes.len()) { return .None }
-    .Some(BtSavedTab { front: fields[0u64].starts_with("1"), panels: bt_read_panels(fields[0u64]), focus: (bt_number(fields[1u64]) ?? 0i64).to_u64(), title: fields[2u64].clone(), nodes })
+    if nodes.len() > LY_MAX_PANES_PER_TAB * 2u64 + 8u64 || bt_saved_end(nodes.view_of(), 0u64) != .Some(nodes.len()) { return .None }
+    .Some(BtSavedTab { front: fields[0u64].starts_with("1"), panels: bt_read_panels(fields[0u64]), editor: fields[0u64].ends_with("e"), focus: (bt_number(fields[1u64]) ?? 0i64).to_u64(), title: fields[2u64].clone(), nodes })
+}
+
+/// The file of a line, and those of a tab from before they had their own.
+priv fn bt_read_doc(line: str) -> Option<BtSavedDoc> {
+    let fields: Vec<str> = []
+    for f in line.split("\t") { fields.push(f.clone()) }
+    if fields.len() != 4u64 || fields[0u64] != "d" || fields[3u64].is_empty() { return .None }
+    .Some(BtSavedDoc { side: fields[1u64] == "1", front: fields[2u64] == "1", path: fields[3u64].clone() })
+}
+
+priv fn bt_old_docs(nodes: [BtSavedNode]) -> Vec<BtSavedDoc> {
+    let out: Vec<BtSavedDoc> = []
+    for n in nodes {
+        let .Pane { shell, cwd } = n else { continue }
+        if shell != "edit" { continue }
+        let (files, front) = bt_pile_files(cwd)
+        for i in 0u64..files.len() { out.push(BtSavedDoc { side: false, front: i == front, path: files[i].clone() }) }
+    }
+    out
+}
+
+/// The files in the editors of a window, and whether they were at full width.
+priv fn bt_saved_docs(m: BtWinModel) -> str {
+    let out: str = ""
+    for g in 0u64..2u64 {
+        for pane in m.ws.piles[g] {
+            let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { continue }
+            if bt_saved_pane(m.panes[pi]) is .Some(.Pane { shell, cwd }) && shell == "edit" { out.push("d\t$g\t${if ly_doc_front(m.ws, g) == .Some(pane) { "1" } else { "0" }}\t${bt_plain_field(cwd)}\n") }
+        }
+    }
+    if !out.is_empty() && !m.ws.editor_split { out.push("w\n") }
+    out
 }
 
 /// The tabs open now, a line for each.
@@ -203,19 +284,21 @@ priv fn bt_workspace_text(app: BtApp) -> str {
     for w in app.wins {
         if w.model.is_quick { continue }
         for t in 0u64..w.model.ws.tabs.len() {
-            let nodes: Vec<BtSavedNode> = bt_saved_nodes(w.model, w.model.ws.tabs[t], w.model.ws.tabs[t].root, 0u64)
-            if nodes.is_empty() { continue }
+            let nodes: Vec<BtSavedNode> = bt_saved_nodes(w.model, ly_whole(w.model.ws.tabs[t]).0.view_of(), 0u64)
+            if bt_first_saved(nodes.view_of()).is_none() { continue }
             let focus: u64 = 0u64
             let seen: u64 = 0u64
             for pid in ly_tab_panes(w.model.ws.tabs[t]) {
-                if bt_saved_place(w.model, pid).is_none() { continue }
+                let .Some(pi) = bt_find_pane_idx(w.model.panes.view_of(), pid) else { continue }
+                if bt_saved_pane(w.model.panes[pi]).is_none() { continue }
                 if pid == w.model.ws.tabs[t].focused { focus = seen }
                 seen += 1u64
             }
             let name: str = if w.model.ws.tabs[t].title is .Some(own) { own.clone() } else { "" }
-            let line: str = bt_saved_line(BtSavedTab { front: t == w.model.ws.active, focus, title: name, nodes, panels: bt_panels_of(w.tab_panels.view_of(), w.model.ws.tabs[t].id) })
+            let line: str = bt_saved_line(BtSavedTab { front: t == w.model.ws.active, focus, title: name, nodes, panels: bt_panels_of(w.tab_panels.view_of(), w.model.ws.tabs[t].id), editor: w.model.ws.tabs[t].editor })
             out.push("$line\n")
         }
+        out.push(bt_saved_docs(w.model))
     }
     out.push(bt_saved_far(app))
     out
@@ -246,42 +329,63 @@ priv fn bt_shell_by_id(shells: [winshells.Shell], id: str) -> Option<u64> {
     .None
 }
 
-/// The shell to open again for what was saved, if it still can be. A file gets an entry of its own
-/// at the end of the list, that `bt_restored` takes away.
-priv fn bt_saved_shell(mut app: BtApp, win_id: u64, shell: str, cwd: str) -> Option<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    if shell == "edit" {
-        let (files, front) = bt_pile_files(cwd)
-        let first: str = ""
-        let rest: Vec<str> = []
-        for one in files {
-            if bt_real_folder(one).is_empty() { continue }
-            if first.is_empty() { first = one.clone() } else { rest.push(one.clone()) }
-        }
-        if first.is_empty() { return .None }
-        let .Some(one) = bt_editor_shell(app, win_id, first, 0u64) else { return .None }
-        app.shells.push(one.clone())
-        if !rest.is_empty() { app.piles.push((first.clone(), move rest, files[front].clone())) }
-        return .Some(app.shells.len() - 1u64)
-    }
+/// The shell to open again for what was saved, if it still can be.
+priv fn bt_saved_shell(mut app: BtApp, shell: str) -> Option<u64> {
     // The list of distributions comes later.
     if shell.starts_with("wsl:") { bt_add_distro(mut app.shells, shell[4u64..shell.len()].clone()) }
     bt_shell_by_id(app.shells.view_of(), shell)
 }
 
-/// Everything is open again: the pictures are shown, and the entries for the files go.
-priv fn bt_restored(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let i: u64 = app.shells.len()
-    while i > 0u64 {
-        i -= 1u64
-        if app.shells[i].id == "edit" { let _ = app.shells.try_remove(i) }
+/// Opens again the files that were in the editors, beside the tab in front.
+priv fn bt_restore_docs(mut app: BtApp, win_id: u64, docs: [BtSavedDoc], mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    for d in docs {
+        if bt_real_folder(d.path).is_empty() { continue }
+        let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        if bt_pane_with(app.wins[wi].model, d.path).is_some() { continue }
+        let .Some(one) = bt_editor_shell(app, win_id, d.path, 0u64) else { continue }
+        // Each after the last one, and not after the one in front.
+        let g: u64 = if d.side { 1u64 } else { 0u64 }
+        if !app.wins[wi].model.ws.piles[g].is_empty() { app.wins[wi].model.ws.fronts[g] = .Some(app.wins[wi].model.ws.piles[g][app.wins[wi].model.ws.piles[g].len() - 1u64]) }
+        bt_run_editor(mut app, win_id, one, .Some(g), mux, now_ns)
+        let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        if bt_is_picture(d.path) && bt_pane_with(app.wins[w].model, d.path) is .Some(pane) && bt_picture_of(app.wins[w].model, pane).is_none() { bt_picture_open(mut app.wins[w], pane, d.path) }
     }
-    let piles: Vec<(str, Vec<str>, str)> = std.mem.replace(mut app.piles, [])
-    for one in piles { bt_pile_again(mut app, win_id, one.0, one.1.view_of(), one.2, mux, now_ns) }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    for n in 0u64..app.wins[wi].model.panes.len() {
-        let pane: PaneId = app.wins[wi].model.panes[n].id
-        let file: str = ""
-        if app.wins[wi].model.panes[n].launch is .Some(shell) { if shell.id == "edit" && !shell.args.is_empty() { file = shell.args[shell.args.len() - 1u64].clone() } }
-        if !file.is_empty() && bt_is_picture(file) && bt_picture_of(app.wins[wi].model, pane).is_none() { bt_picture_open(mut app.wins[wi], pane, file) }
+    for d in docs { if d.front && bt_pane_with(app.wins[wi].model, d.path) is .Some(pane) { ly_show(mut app.wins[wi].model.ws, pane) } }
+}
+
+/// Puts the tab in front, that has its first terminal, as it was, and opens the others in their places.
+priv fn bt_restore_tiles(mut app: BtApp, win_id: u64, nodes: [BtSavedNode], mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let at: u64 = app.wins[wi].model.ws.active
+    if at >= app.wins[wi].model.ws.tabs.len() { return }
+    let panes: Vec<Option<PaneId>> = []
+    let shells: Vec<(PaneId, Option<u64>, str)> = []
+    for n in nodes {
+        if !bt_saved_term(n) { continue }
+        if panes.is_empty() {
+            panes.push(.Some(app.wins[wi].model.ws.tabs[at].focused))
+            continue
+        }
+        let .Pane { shell, cwd } = n else { continue }
+        let idx: Option<u64> = bt_saved_shell(mut app, shell)
+        if idx.is_none() && !shell.is_empty() { panes.push(.None); continue }
+        let id: PaneId = ly_alloc_pane(mut app.wins[wi].model.ws)
+        panes.push(.Some(id))
+        shells.push((id, idx, cwd.clone()))
     }
+    let items: Vec<LyItem> = bt_saved_items(mut app.wins[wi].model.ws, nodes, panes.view_of())
+    ly_unflat(mut app.wins[wi].model.ws.tabs[at], items.view_of())
+    // The tiles that don't show now are hidden from there, and so they keep their places.
+    bt_tiles_turn(mut app.wins[wi].model)
+    for one in shells {
+        let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        let rect: LyRect = bt_pane_rect_for(app.wins[w].model, one.0)
+        let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[w].sh, app.cfg, false, app.wins[w].reg_face, app.is_headless)
+        let start: str = bt_saved_start(mut app, one.1, one.2)
+        if !bt_spawn_pane(mut app, win_id, one.0, metrics.grid_for(rect.w, rect.h), start, "", true, one.1, mux, now_ns) {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w2) { let _ = ly_close_pane(mut app.wins[w2].model.ws, one.0) }
+        }
+    }
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
 }

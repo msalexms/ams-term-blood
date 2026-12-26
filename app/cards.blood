@@ -89,7 +89,6 @@ priv const BT_LOW_EDGE_PT: f32 = 8.0
 /// What there is between two terminals.
 priv fn bt_split_gap(m: BtWinModel) -> f32 { if m.is_quick { BT_DIVIDER_PT } else { bt_gap(m) } }
 
-/// The room for the terminals.
 /// Between the bar at the top and the cards.
 priv fn bt_bar_foot(m: BtWinModel) -> f32 { if m.is_quick { 0.0 } else { 6.0 } }
 
@@ -100,38 +99,34 @@ priv fn bt_low_edge(m: BtWinModel) -> f32 { bt_dock_height(m) + if m.is_quick { 
 priv fn bt_terminals(m: BtWinModel, i: u64) -> u64 {
     if i >= m.ws.tabs.len() { return 0u64 }
     let n: u64 = ly_pane_count(m.ws.tabs[i])
-    if n < 2u64 { return n }
-    let out: u64 = 0u64
-    for one in ly_tab_panes(m.ws.tabs[i]) {
-        let doc: bool = match bt_find_pane_idx(m.panes.view_of(), one) { .Some(p) => bt_runs_editor(m.panes[p]), .None => false }
-        if !doc { out += 1u64 }
-    }
-    std.num.max(1u64, out)
+    n
 }
 
+/// The room for all of the tiles.
 priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
     let gap: f32 = bt_gap(m)
     let bar: f32 = bt_chrome_bar_height(m)
     let top: f32 = if bar > 0.0 { bar + bt_bar_foot(m) } else { gap }
     let low: f32 = bt_low_edge(m)
     let win_h: f32 = if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }
-    let c: BtColumns = bt_columns(m)
-    LyRect { x: c.work_x, y: top, w: c.work_w, h: std.f32.max(1.0, win_h - top - low) }
+    let left: f32 = bt_rail_width(m) + gap
+    let win_w: f32 = if std.f32.is_finite(m.win_w) { m.win_w } else { 1.0 }
+    LyRect { x: left, y: top, w: std.f32.max(1.0, win_w - left - gap), h: std.f32.max(1.0, win_h - top - low) }
 }
 
-/// Where the card of each terminal is.
+/// Where the card of each tile is.
 priv fn bt_cards(m: BtWinModel) -> LyLayoutResult { ly_compute_rects(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }
 
 /// Whether the terminal's card has a header. A terminal alone in the window has none, since its tab
 /// already says all of it, unless it is being recorded or is an editor.
 priv fn bt_has_head(m: BtWinModel, pane: PaneId, card_h: f32) -> bool {
-    if m.is_quick || card_h <= BT_HEAD_MIN_CARD_PT || m.ws.active >= m.ws.tabs.len() { return false }
-    if ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 || bt_beside(m) { return true }
+    if m.is_quick || card_h <= BT_HEAD_MIN_CARD_PT { return false }
+    if bt_several(m) { return true }
     match bt_find_pane_idx(m.panes.view_of(), pane) { .Some(i) => m.panes[i].recording || bt_runs_editor(m.panes[i]), .None => false }
 }
 
-/// Whether a panel is beside the terminals.
-priv fn bt_beside(m: BtWinModel) -> bool { bt_side_panel_width(m) > 0.0 || bt_files_width(m) > 0.0 }
+/// Whether there is more than one tile, so that they can be moved.
+priv fn bt_several(m: BtWinModel) -> bool { !ly_editor_whole(m.ws) && m.ws.active < m.ws.tabs.len() && ly_tile_count(m.ws.tabs[m.ws.active]) > 1u64 }
 
 /// What is left between the header of a terminal and its first line, when it is alone.
 priv fn bt_air(m: BtWinModel, pi: u64) -> f32 { if bt_runs_editor(m.panes[pi]) || bt_terminals(m, m.ws.active) > 1u64 { 0.0 } else { 4.0 } }
@@ -182,12 +177,13 @@ priv struct BtHeadButton { icon: icons.Icon, label: str, act: BtAction }
 /// The buttons of a header, from left to right.
 priv fn bt_head_buttons(m: BtWinModel) -> Vec<BtHeadButton> {
     let out: Vec<BtHeadButton> = []
-    if m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 {
+    if bt_several(m) {
         let zoomed: bool = m.ws.tabs[m.ws.active].zoomed is .Some(_)
-        out.push(BtHeadButton { icon: .Pane, label: if zoomed { "Back to all the panes" } else { "Only this pane" }, act: .ToggleZoom })
+        let keys: str = bt_menu_act("", .ToggleZoom, m.palette_entries.view_of()).keys
+        out.push(BtHeadButton { icon: .Pane, label: "${if zoomed { "Restore layout" } else { "Maximize pane" }}${if keys.is_empty() { "" } else { " \u{b7} $keys" }}", act: .ToggleZoom })
     }
-    out.push(BtHeadButton { icon: .SplitRight, label: "Split right", act: .SplitRight })
-    out.push(BtHeadButton { icon: .SplitDown, label: "Split down", act: .SplitDown })
+    out.push(BtHeadButton { icon: .SplitRight, label: "Split Right", act: .SplitRight })
+    out.push(BtHeadButton { icon: .SplitDown, label: "Split Down", act: .SplitDown })
     out.push(BtHeadButton { icon: .Close, label: "Close pane", act: .ClosePane })
     out
 }
@@ -215,7 +211,7 @@ priv fn bt_panel_style(mut v: ui.View<BtMsg>, pal: ChPalette) -> ui.StyleId {
 /// The card of terminal `pi`, `w` x `h`, with its header.
 priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut v: ui.View<BtMsg>) {
     let pane: PaneId = m.panes[pi].id
-    let several: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
+    let several: bool = bt_several(m)
     let front: bool = ly_active_pane(m.ws) == .Some(pane)
     let lit: bool = bt_terminals(m, m.ws.active) > 1u64
     let typing: bool = m.broadcast && lit && !m.panes[pi].skips_typing && !bt_runs_editor(m.panes[pi])

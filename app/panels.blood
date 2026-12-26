@@ -1,84 +1,38 @@
-/// Where the sidebar and the file panel are: at either side of the terminals, as wide as they were
-/// left by dragging their edge.
+/// Where the list of sessions and the files are. In a tab they are tiles like the terminals; in the
+/// first page, and beside files that take the whole room, columns at the sides.
 namespace amsterm
 
-/// How far from its edge a panel can be taken, in points.
-priv const BT_EDGE_PT: f32 = 4.0
+priv fn bt_on_home(m: BtWinModel) -> bool { m.overlay is .Home { .. } || (m.ws.tabs.is_empty() && !ly_editor_whole(m.ws)) }
 
-@derive(Copy, Eq, Show)
-priv enum BtPanel { Sessions, Files }
+/// The room for the panels and the lines between them, and what they leave.
+priv fn bt_home_columns(m: BtWinModel) -> (LyRect, Vec<LyPaneRect>, Vec<LyDivider>) { ly_columns(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }
 
-/// The columns of a window from left to right, in points. A panel that isn't shown is 0 wide.
-@derive(Copy, Eq, Show)
-priv struct BtColumns {
-    sessions_x: f32,
-    sessions_w: f32,
-    files_x: f32,
-    files_w: f32,
-    work_x: f32,
-    work_w: f32,
+priv fn bt_panels(m: BtWinModel) -> Vec<LyPaneRect> {
+    if m.is_quick { return [] }
+    if bt_on_home(m) { bt_home_columns(m).1 } else { bt_cards(m).panels }
 }
 
-/// The columns of a window `win_w` wide whose rail takes `rail`; panels of `sessions` and `files`,
-/// with `gap` around each.
-priv fn bt_columns_of(cfg: BtConfig, win_w: f32, rail: f32, sessions: f32, files: f32, gap: f32) -> BtColumns {
-    let left: f32 = rail + gap
-    let right: f32 = win_w - gap
-    let files_step: f32 = if files > 0.0 { files + gap } else { 0.0 }
-    let sessions_step: f32 = if sessions > 0.0 { sessions + gap } else { 0.0 }
-    let sessions_x: f32 = 0.0
-    let files_x: f32 = 0.0
-    // From the edges inwards.
-    for turn in 0u64..2u64 {
-        if (turn == 0u64) == cfg.files_outer {
-            files_x = if cfg.files_left { left } else { right - files }
-            if cfg.files_left { left += files_step } else { right -= files_step }
-        } else {
-            sessions_x = if cfg.sidebar_right { right - sessions } else { left }
-            if cfg.sidebar_right { right -= sessions_step } else { left += sessions_step }
-        }
-    }
-    BtColumns { sessions_x, sessions_w: sessions, files_x, files_w: files, work_x: left, work_w: std.f32.max(1.0, right - left) }
+/// Where a panel is; 0 wide when it isn't in sight.
+priv fn bt_panel_rect(m: BtWinModel, panel: PaneId) -> LyRect {
+    for one in bt_panels(m) { if one.pane == panel { return one.rect } }
+    LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
 }
 
-priv fn bt_columns(m: BtWinModel) -> BtColumns {
-    bt_columns_of(m.cfg, m.win_w, bt_rail_width(m), bt_side_panel_width(m), if bt_alone(m) { 0.0 } else { bt_files_width(m) }, bt_gap(m))
-}
+priv fn ly_within(r: LyRect, x: f32, y: f32) -> bool { r.w > 0.0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
-/// Whether a pane takes the place of the others, and those of the panels with it.
-priv fn bt_alone(m: BtWinModel) -> bool {
-    if m.ws.active >= m.ws.tabs.len() || m.overlay is .Home { .. } { return false }
-    m.ws.tabs[m.ws.active].zoomed is .Some(z) && ly_find_pane_in_tab(m.ws.tabs[m.ws.active], z).is_some()
-}
-
-priv fn bt_over_sessions(c: BtColumns, x: f32) -> bool { c.sessions_w > 0.0 && x >= c.sessions_x && x < c.sessions_x + c.sessions_w }
-priv fn bt_over_files(c: BtColumns, x: f32) -> bool { c.files_w > 0.0 && x >= c.files_x && x < c.files_x + c.files_w }
-
-/// Whether `px` is over the sidebar, the rail or the file panel rather than the terminals.
-priv fn bt_over_side(m: BtWinModel, px: f32) -> bool {
-    let c: BtColumns = bt_columns(m)
-    px < c.work_x || px >= c.work_x + c.work_w
-}
-
-/// The panel whose inner edge is at `x`: anywhere in the gap beside it.
-priv fn bt_edge_at(cfg: BtConfig, c: BtColumns, x: f32, gap: f32) -> Option<BtPanel> {
-    let near: f32 = std.f32.max(BT_EDGE_PT, gap / 2.0 + 1.0)
-    let half: f32 = gap / 2.0
-    if c.files_w > 0.0 && std.f32.abs(x - if cfg.files_left { c.files_x + c.files_w + half } else { c.files_x - half }) <= near { return .Some(.Files) }
-    if c.sessions_w > 0.0 && std.f32.abs(x - if cfg.sidebar_right { c.sessions_x - half } else { c.sessions_x + c.sessions_w + half }) <= near { return .Some(.Sessions) }
+/// The panel at a point.
+priv fn bt_panel_at(m: BtWinModel, x: f32, y: f32) -> Option<PaneId> {
+    for one in bt_panels(m) { if ly_within(one.rect, x, y) { return .Some(one.pane) } }
     .None
 }
 
-/// How wide a panel is with the middle of the gap beside it taken to `x`.
-priv fn bt_edge_to(cfg: BtConfig, c: BtColumns, panel: BtPanel, x: f32, gap: f32) -> f32 {
-    let wide: f32 = -gap / 2.0 + match panel {
-        .Files => if cfg.files_left { x - c.files_x } else { c.files_x + c.files_w - x },
-        .Sessions => if cfg.sidebar_right { c.sessions_x + c.sessions_w - x } else { x - c.sessions_x },
-    }
-    std.f32.floor(match panel {
-        .Files => ch_clamp_f32(wide, BT_FILES_W_MIN, BT_FILES_W_MAX),
-        .Sessions => ch_clamp_f32(wide, BT_SIDE_W_MIN, BT_SIDE_W_MAX),
-    } + 0.5)
+/// Whether a point is over a panel or the rail rather than the terminals.
+priv fn bt_over_side(m: BtWinModel, x: f32, y: f32) -> bool { x < bt_rail_width(m) || bt_panel_at(m, x, y).is_some() }
+
+/// Whether a tile takes the place of the others.
+priv fn bt_alone(m: BtWinModel) -> bool {
+    if m.ws.active >= m.ws.tabs.len() || m.overlay is .Home { .. } || ly_editor_whole(m.ws) { return false }
+    m.ws.tabs[m.ws.active].zoomed is .Some(z) && ly_find_pane_in_tab(m.ws.tabs[m.ws.active], z).is_some()
 }
 
 /// What a row can say depends on the width: `usual` letters in `was` points.
@@ -89,45 +43,66 @@ priv fn bt_letters_in(usual: u64, was: f32, now: f32) -> u64 {
 /// The part of a panel by which it is taken, in points from its top.
 priv const BT_GRIP_PT: f32 = 13.0
 
-/// A panel being taken, and where it was pressed.
-@derive(Copy)
-priv struct BtPanelGrab { panel: BtPanel, x: f32, y: f32, moving: bool = false }
-
-/// The panel whose top is at `x`, `y`. That of the files is also taken by its title.
-priv fn bt_grip_at(m: BtWinModel, x: f32, y: f32) -> Option<BtPanel> {
-    let c: BtColumns = bt_columns(m)
-    let down: f32 = y - bt_ws_bounds(m).y
-    if down < 0.0 { return .None }
-    if bt_over_sessions(c, x) && down < (if x < c.sessions_x + c.sessions_w - 68.0 { BT_GRIP_PT + BT_SIDE_ROW_PT } else { BT_GRIP_PT }) { return .Some(.Sessions) }
-    if bt_over_files(c, x) && down < (if x < c.files_x + c.files_w - 40.0 { BT_GRIP_PT + BT_SIDE_ROW_PT } else { BT_GRIP_PT }) { return .Some(.Files) }
-    .None
-}
-
-/// The sides with `panel` taken to `x`: past the middle of the terminals it changes side, and past
-/// the middle of the other panel their order.
-priv fn bt_panel_to(cfg: BtConfig, c: BtColumns, panel: BtPanel, x: f32) -> BtConfig {
-    let out: BtConfig = cfg_clone(cfg)
-    let right: bool = x >= c.work_x + c.work_w / 2.0
-    if panel == BtPanel.Files { out.files_left = !right } else { out.sidebar_right = right }
-    if c.files_w > 0.0 && c.sessions_w > 0.0 && out.files_left != out.sidebar_right {
-        let other: f32 = if panel == BtPanel.Files { c.sessions_x + c.sessions_w / 2.0 } else { c.files_x + c.files_w / 2.0 }
-        // The other one may be still at the other side.
-        let there: bool = if panel == BtPanel.Files { cfg.sidebar_right == right } else { cfg.files_left != right }
-        if there {
-            let outer: bool = if right { x > other } else { x < other }
-            out.files_outer = outer == (panel == BtPanel.Files)
-        }
-    }
-    out
+/// The panel whose top is at `x`, `y`, but for the buttons that are there.
+priv fn bt_grip_at(m: BtWinModel, x: f32, y: f32) -> Option<PaneId> {
+    let .Some(panel) = bt_panel_at(m, x, y) else { return .None }
+    let r: LyRect = bt_panel_rect(m, panel)
+    let title: bool = x < r.x + r.w - if panel == LY_SESSIONS { 68.0 } else { 40.0 }
+    if y - r.y < BT_GRIP_PT + (if title { BT_SIDE_ROW_PT } else { 0.0 }) { .Some(panel) } else { .None }
 }
 
 /// The small bar at the top of a panel `w` wide, over it.
-priv fn bt_draw_grip(pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_grip(pal: ChPalette, w: f32, held: bool, mut v: ui.View<BtMsg>) {
     let top: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 16.0, right: 0.0, bottom: 0.0 } })
     v.col("grip_at", ui.Box { style: top, w: .Fixed { pt: w }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Start }) { mut v =>
         v.decorative()
-        let bar: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.14)), radius: 2.0 })
+        let bar: ui.StyleId = v.style(ui.Style { bg: .Some(if held { ch_accent(pal, 0.95) } else { ch_fg(pal, 0.14) }), radius: 2.0 })
         v.rect("grip", ui.Box { style: bar, w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 4.0 } })
         v.decorative()
     }
+}
+
+/// A panel in its place.
+priv fn bt_draw_panel(m: BtWinModel, pal: ChPalette, panel: PaneId, r: LyRect, mut v: ui.View<BtMsg>) {
+    v.stack("panel_at", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } }) { mut v =>
+        if panel == LY_FILES { bt_draw_files(m, pal, r.h, mut v) } else { bt_draw_sidebar(m, pal, r.h, mut v) }
+        bt_draw_grip(pal, r.w, m.head_over == .Some(panel), mut v)
+    }
+}
+
+priv fn bt_files_shown(m: BtWinModel) -> bool { !m.panel_rows.is_empty() }
+
+/// How wide the sides are the first time.
+priv fn bt_first_wide(cfg: BtConfig) -> [f32; 2] { [cfg.sidebar_width, cfg.files_width] }
+
+/// Tells the layout which panels are open, and puts each tile that is missing in its place.
+priv fn bt_tiles_turn(mut m: BtWinModel) {
+    if m.ws.wide[0u64] <= 0.0 { m.ws.wide = bt_first_wide(m.cfg) }
+    m.ws.shown = [m.sidebar_open && !m.is_quick, bt_files_shown(m) && !m.is_quick]
+    m.ws.sides = [m.cfg.sidebar_right, m.cfg.files_left, m.cfg.files_outer]
+    let t: u64 = m.ws.active
+    if t >= m.ws.tabs.len() { return }
+    let room: LyRect = bt_ws_bounds(m)
+    let gap: f32 = bt_split_gap(m)
+    let _ = ly_sync_tiles(mut m.ws, t, room.w)
+    if m.ws.tabs[t].area is .Some(old) && (std.f32.abs(old.w - room.w) > 0.5 || std.f32.abs(old.h - room.h) > 0.5) {
+        let items: Vec<LyItem> = ly_flat(m.ws.tabs[t])
+        ly_keep_sizes(mut items, 0u64, old, room, gap)
+        ly_unflat(mut m.ws.tabs[t], items.view_of())
+    }
+    m.ws.tabs[t].area = .Some(room)
+    if m.ws.tabs[t].zoomed is .Some(z) && ly_find_pane_in_tab(m.ws.tabs[t], z).is_none() { m.ws.tabs[t].zoomed = .None }
+    if bt_on_home(m) || bt_alone(m) || ly_editor_whole(m.ws) { return }
+    // A tab that is opened now has them as wide.
+    for one in bt_cards(m).panels { m.ws.wide[if one.pane == LY_FILES { 1u64 } else { 0u64 }] = one.rect.w }
+}
+
+/// Whether what the layout knows of the panels is old.
+priv fn bt_tiles_late(m: BtWinModel) -> bool { m.ws.shown[0u64] != (m.sidebar_open && !m.is_quick) || m.ws.shown[1u64] != (bt_files_shown(m) && !m.is_quick) }
+
+/// The line of a column is taken to `at`.
+priv fn bt_column_to(mut ws: LyWorkspace, line: LyDivider, off: f32, at: f32, most: f32) {
+    let edge: f32 = at - off
+    let w: f32 = if line.container_span > 0.0 { edge - line.container_start } else { line.container_start - edge - line.rect.w }
+    ws.wide[1u64] = ch_clamp_f32(w, ly_least(LY_FILES, .Horizontal), std.f32.max(200.0, most))
 }

@@ -6,8 +6,6 @@ namespace amsterm
 @derive(Copy)
 priv struct BtTabPanels { tab: TabId, sidebar: bool, files: bool }
 
-priv fn bt_files_shown(m: BtWinModel) -> bool { !m.panel_rows.is_empty() }
-
 /// Takes the file panel away from a window. Its connection goes on.
 priv fn bt_files_hide(mut m: BtWinModel) {
     m.panel_rows = []
@@ -71,7 +69,7 @@ priv fn bt_tab_panels_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs {
         let at: u64 = app.wins[wi].model.ws.active
         if at >= app.wins[wi].model.ws.tabs.len() { continue }
         let tab: TabId = app.wins[wi].model.ws.tabs[at].id
-        let front: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
+        let front: Option<PaneId> = ly_terminal(app.wins[wi].model.ws)
         let win_id: u64 = app.wins[wi].model.win_id
         let moved: bool = false
         let open: bool = false
@@ -91,7 +89,7 @@ priv fn bt_tab_panels_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs {
                 open = r.files && !bt_files_shown(app.wins[wi].model)
             }
         }
-        if moved {
+        if moved || bt_tiles_late(app.wins[wi].model) {
             app.wins[wi].model.dirty = true
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
         }
