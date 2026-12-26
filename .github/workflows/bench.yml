@@ -24,7 +24,8 @@ jobs:
         shell: pwsh
         run: |
           curl.exe -fsSLo rust-setup.exe "https://github.com/msalexms/ams-term/releases/download/v$env:RUST_VERSION/ams-term-setup-$env:RUST_VERSION-x64.exe"
-          curl.exe -fsSLo blood-setup.exe "https://github.com/msalexms/ams-term-blood/releases/download/v$env:BLOOD_VERSION/ams-term-blood-$env:BLOOD_VERSION-setup-x64.exe"
+          foreach ($r in 'ams-term-blood', 'ams-term-blood-releases') { curl.exe -fsSLo blood-setup.exe "https://github.com/msalexms/$r/releases/download/v$env:BLOOD_VERSION/ams-term-blood-$env:BLOOD_VERSION-setup-x64.exe"; if ($LASTEXITCODE -eq 0) { break } }
+          $global:LASTEXITCODE = 0
           foreach ($n in 'rust', 'blood') { Start-Process -Wait ".\$n-setup.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\$n" }
           foreach ($n in 'rust', 'blood') { "SIZE $n-setup $((Get-Item "$n-setup.exe").Length)"; Get-ChildItem "C:\$n\*.exe" | ForEach-Object { "SIZE $n $($_.Name) $($_.Length)" } }
           Get-CimInstance Win32_Processor | ForEach-Object { "CPU $($_.Name) $($_.NumberOfLogicalProcessors)" }; Get-CimInstance Win32_VideoController | ForEach-Object { "GPU $($_.Name)" }
