@@ -67,6 +67,7 @@ def licenses(folder):
                          (os.path.join(blood, "THIRD-PARTY-NOTICES.md"), "blood-THIRD-PARTY-NOTICES.md"),
                          (os.path.join(blood, "UNICODE-LICENSE.txt"), "UNICODE-LICENSE.txt"),
                          (os.path.join(HERE, "licenses", "OpenMono-OFL.txt"), "OpenMono-OFL.txt"),
+                         (os.path.join(HERE, "licenses", "ams-term-Oblique.txt"), "ams-term-Oblique.txt"),
                          (os.path.join(HERE, "licenses", "ams-term-MIT.txt"), "ams-term-MIT.txt")]:
         shutil.copyfile(source, os.path.join(folder, name))
     if not WINDOWS:

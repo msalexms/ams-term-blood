@@ -51,7 +51,7 @@ try {
     Start-Sleep 1; Keys 'cd \{ENTER}'; Start-Sleep 1; Keys 'cls{ENTER}'; Start-Sleep 1
     Keys 'echo keep gone > $env:USERPROFILE\er.txt'
     $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
-    [void][Win]::SetCursorPos($r.L + [int](515 * $k), $r.T + [int](93 * $k)); Start-Sleep -Milliseconds 700
+    [void][Win]::SetCursorPos($r.L + [int](463 * $k), $r.T + [int](97 * $k)); Start-Sleep -Milliseconds 700
     foreach ($i in 1, 2) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
     Start-Sleep -Milliseconds 400; Shot 'files-word'
     Keys '{BACKSPACE}'; Start-Sleep -Milliseconds 500; Shot 'files-erased'; Keys '{ENTER}'

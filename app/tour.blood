@@ -80,12 +80,12 @@ priv fn bt_tour_points(page: u64) -> Vec<str> {
 
 /// What is new in this version: icon, title and what it does.
 priv const BT_NEWS: [(icons.Icon, str, str); 6] = [
-    (icons.Icon.Play, "A guided tour", "Ten short scenes with everything the app can do. It stays in Settings \u{2192} About."),
-    (icons.Icon.Settings, "Bars at your size", "Bigger, clearer icons. Set the size of the dock and of the top bar in Settings \u{2192} Appearance."),
-    (icons.Icon.Star, "New light themes", "All six redone, now light in the terminal too, with colours that read well."),
-    (icons.Icon.Server, "Simpler session dialog", "Only what a session needs. Paste user@host:port and the fields fill in."),
-    (icons.Icon.PowerShell, "It remembers your commands", "Start typing one you used before and the rest shows in grey: Tab writes it."),
-    (icons.Icon.Robot, "Agents under control", "The AI Hub shows each request and its answer, and you choose which tools they get."),
+    (icons.Icon.Pane, "Panes where you want them", "Drag one by its header: its place is marked before you let it go. Sides and tabs too."),
+    (icons.Icon.FileCode, "The editor beside you", "Files open in a card of their own next to the terminal, with the search over the text."),
+    (icons.Icon.Star, "A red backdrop", "Yours is kept. This one and the others are in Settings \u{2192} Appearance."),
+    (icons.Icon.Settings, "Settings you can find", "The same pages and cards as the Rust app, and a field that finds any of them."),
+    (icons.Icon.PowerShell, "Easier to read, lighter", "Clearer letters, and only the part of the window that changes is drawn again."),
+    (icons.Icon.Server, "Open source", "The code and the downloads are at github.com/msalexms/ams-term-blood."),
 ]
 
 /// The tour or the note that is open.

@@ -53,7 +53,7 @@ ams-term-blood-*/install.sh        # for your user; --uninstall removes it
 `SHA256SUMS` is next to the files of each version: `sha256sum --check --ignore-missing SHA256SUMS`.
 
 It lives beside the Rust version without touching it, and starts with its sessions, snippets and settings.
-When it starts it asks GitHub whether there is a newer version, and sends nothing about you; Settings, Behavior turns that off.
+When it starts it asks GitHub whether there is a newer version, and sends nothing about you; Settings, About turns that off.
 
 ## Build
 

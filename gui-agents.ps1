@@ -39,46 +39,46 @@ try {
     [void](Ask 'run_command' @{ session_id = $id; command = 'echo one' })
     [void](Ask 'close_session' @{ session_id = 't999'; password = 'hidden-word' })
     Start-Sleep 1; Shot 'hub'
-    Press 150 150; Start-Sleep 1; Set-Clipboard '-'; Press 892 259; Start-Sleep 1; Shot 'call'
+    Press 150 178; Start-Sleep 1; Set-Clipboard '-'; Press 951 256; Start-Sleep 1; Shot 'call'
     $sent = "$(Get-Clipboard -Raw)"; Keys '{ESC}'
     Check 'a call opens with what was asked, and copies it' { $sent -match '"session_id": "t999"' }
     Check 'its password is not shown' { $sent -match 'password' -and $sent -notmatch 'hidden-word' }
-    Press 235 89; Start-Sleep 1; Press 150 190; Start-Sleep 1; Shot 'issues'
-    Set-Clipboard '-'; Press 892 259; Start-Sleep 1; $sent = "$(Get-Clipboard -Raw)"; Keys '{ESC}'
+    Press 282 104; Start-Sleep 1; Press 150 218; Start-Sleep 1; Shot 'issues'
+    Set-Clipboard '-'; Press 951 256; Start-Sleep 1; $sent = "$(Get-Clipboard -Raw)"; Keys '{ESC}'
     Check 'the issues leave out what went well' { $sent -eq '-' }
-    Press 235 89
+    Press 282 104
 
     Palette 'Settings: What Agents'; Start-Sleep 1; Shot 'page'
-    Press 875 410; Start-Sleep 1
+    Press 963 317; Start-Sleep 1
     Check 'paused, everything is refused' { (Ask 'list_sessions') -match '"isError":true|^4' }
-    Press 798 410; Start-Sleep 1
+    Press 898 317; Start-Sleep 1
     Check 'read only, they look and change nothing' { (Ask 'list_sessions') -match '"isError":false' -and (Ask 'open_local_session') -match '"isError":true|^4' }
-    Press 730 410; Start-Sleep 1
+    Press 838 317; Start-Sleep 1
     Check 'and works again with full access' { (Ask 'list_sessions') -match '"isError":false' }
-    Set-Clipboard '-'; Press 861 523; Start-Sleep 1
+    Set-Clipboard '-'; Press 948 428; Start-Sleep 1
     Check 'the token is copied' { "$(Get-Clipboard -Raw)".Trim() -eq $key }
     Check 'the MCP server wants the token' { (Ask 'list_sessions' @{} '') -eq '401' }
-    Press 884 470; Start-Sleep 1
+    Press 975 383; Start-Sleep 1
     Check 'the token can be left out, as in the Rust program' { [IO.File]::ReadAllText("$config\settings.toml") -match 'agent_require_token = false' -and (Ask 'list_sessions' @{} '') -match '"isError":false' }
-    Press 884 470; Start-Sleep 1
-    Press 884 258; Start-Sleep 1
+    Press 975 383; Start-Sleep 1
+    Press 975 155; Start-Sleep 1
     Check 'the server can be turned off' { (Ask 'list_sessions') -eq '0' }
-    Press 884 258; Start-Sleep 1
+    Press 975 155; Start-Sleep 1
     Check 'and on' { (Ask 'list_sessions') -match '"isError":false' }
     $r = New-Object Win+RECT; [void][Win]::GetClientRect($app.MainWindowHandle, [ref]$r)
-    Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -12; Start-Sleep 1
-    Press 533 314; Press 892 314; Start-Sleep 1
+    Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -3; Start-Sleep 1; Shot 'clients'
+    Press 563 404; Press 974 445; Start-Sleep 1
     Check 'the setup of an assistant is copied' { $e = (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'; $e.url -eq "http://127.0.0.1:$port/mcp" -and $e.headers.Authorization -eq "Bearer $key" }
-    Press 456 314; Start-Sleep 1; Press 796 557; Start-Sleep 1; Shot 'tools'
+    Press 492 404; Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -9; Start-Sleep 1; Shot 'groups'; Press 975 309; Start-Sleep 1; Shot 'tools'
     Check 'a group of tools can be turned off' { (Ask 'list_sessions') -match '"isError":true|"error"' }
-    Press 796 557; Start-Sleep 1
+    Press 975 309; Start-Sleep 1
     Check 'and on again' { (Ask 'list_sessions') -match '"isError":false' }
     Keys '{ESC}'
 
     $job = (Said 'exec_command' @{ session_id = $id; command = 'echo first; ping -n 90 127.0.0.1'; timeout_ms = 1500 } | ConvertFrom-Json).job_id
     Check 'a long command goes on as a job' { $job }
     Start-Sleep 1; Shot 'job'
-    Press 150 150; Start-Sleep 1; Shot 'job-open'; Press 806 443; Start-Sleep 1
+    Press 150 178; Start-Sleep 1; Shot 'job-open'; Press 854 460; Start-Sleep 1
     Check 'and is stopped from its window' { (Said 'read_job' @{ job_id = $job }) -match 'stopped|cancel|killed' }
     Keys '{ESC}'
 }

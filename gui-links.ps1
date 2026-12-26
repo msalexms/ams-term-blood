@@ -30,7 +30,7 @@ try {
     Keys '{ESC}'; Keys '{ESC}'
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     # Clicks the first line of the terminal with Ctrl held.
-    function Follow { Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (322 * $s) (60 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }; Start-Sleep -Seconds 1 }
+    function Follow { Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (370 * $s) (97 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }; Start-Sleep -Seconds 1 }
     function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'") }
 
     Palette 'New Tab: Command'; Start-Sleep -Seconds 1
@@ -41,7 +41,7 @@ try {
     Keys 'x'; Keys '^s'
     if ($Shots) { Shot 'link-editor' }
     Check 'and typing goes to that line' { (Text "$root\home\notes.txt") -eq "one`ntwo`nxthree`nfour`n" }
-    Click (736 * $s) (89 * $s); Keys 'y'; Keys '^s'
+    Click (846 * $s) (97 * $s); Keys 'y'; Keys '^s'
     Check 'the mouse places the cursor in the editor' { (Text "$root\home\notes.txt") -eq "yone`ntwo`nxthree`nfour`n" }
     Keys '^q'
     Check 'closing it goes back to the terminal' { @(Editors).Count -eq 0 }

@@ -1,0 +1,3 @@
+ams-term Oblique (ams-term-oblique.ttf) is OpenMono Regular, slanted. It is a modified version, with a
+name of its own, under the same licence as the original: the SIL Open Font License 1.1, whose whole text
+and copyright notice are in OpenMono-OFL.txt.

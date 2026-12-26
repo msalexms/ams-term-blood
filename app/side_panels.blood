@@ -545,7 +545,7 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
             .Requests(count) => {
                 v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: inside }) { mut v =>
                     v.text_box("head", "REQUESTS  $count", .Fill, .Hug, bt_panel_text(pal, 10.0, ui.FACE_SEMIBOLD, 0.45, mut v))
-                    if !m.hub.calls.is_empty() { v.button_box("clear", "Clear", .Fixed { pt: 34.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), hover_color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap }), BtMsg.Side(.ClearCalls))
+                    if !m.hub.calls.is_empty() { v.button_box("clear", "Clear", .Fixed { pt: 44.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), hover_color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap }), BtMsg.Side(.ClearCalls))
                         v.describe(0u8, "Forget the requests listed here") }
                 }
             }

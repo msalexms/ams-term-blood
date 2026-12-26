@@ -41,10 +41,10 @@ try {
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
     Focus; Keys '{ESC}'
-    # A shell more or less in this computer moves the rows by 29.
-    $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; $top = 178 + 29 * $(if (Test-Path "$env:ProgramFiles\Git\bin\bash.exe") { 4 } else { 3 })
+    # A shell more or less in this computer moves the rows by 31.
+    $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; $top = 223 + 31 * $(if (Test-Path "$env:ProgramFiles\Git\bin\bash.exe") { 4 } else { 3 })
     if ($Shots) { Shot 'folders' }
-    Drag ([int](140 * $k)) ([int](($top + 57) * $k)) ([int](140 * $k)) ([int]($top * $k))
+    Drag ([int](140 * $k)) ([int](($top + 59) * $k)) ([int](140 * $k)) ([int]($top * $k))
     Check 'a session is dragged to an empty folder' { (Of 'db') -match 'folder = "Attic"' }
     if ($Shots) { Shot 'folders-moved' }
     At 120 $top
@@ -52,7 +52,7 @@ try {
     if ($Shots) { Shot 'folders-folded' }
     At 120 $top
     Check 'and opened again' { [IO.File]::ReadAllText("$state\folded.txt") -eq '' }
-    At 252 $top
+    At 295 $top
     Keys 'eva{@}new.invalid:2222'; if ($Shots) { Shot 'form' }
     Keys '{TAB}'; if ($Shots) { Shot 'form-split' }
     Keys '^{ENTER}'
@@ -65,7 +65,7 @@ try {
     # Nobody answers at port 1.
     Palette 'New Session'; Keys 'eva{@}127.0.0.1:1'; Keys '{ENTER}'; Start-Sleep -Seconds 5
     if ($Shots) { Shot 'failed' }
-    Press 675 556; if ($Shots) { Shot 'failed-edit' }
+    Press 762 579; if ($Shots) { Shot 'failed-edit' }
     Keys '+{TAB 3}'; Fill "$port"; Keys '{ENTER}'
     Check 'a session that could not connect is edited, and it tries again' { Dialed }
     Check 'its change is saved' { (Of 'eva@127.0.0.1') -match "port = $port" }
