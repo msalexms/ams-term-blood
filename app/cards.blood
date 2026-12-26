@@ -200,6 +200,8 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
     let head: bool = bt_has_head(m, pane, h)
     let pad: ui.Insets = ui.Insets { left: 0.0, top: if head { 0.0 } else { BT_CARD_PAD_PT }, right: 0.0, bottom: if head && bt_runs_editor(m.panes[pi]) { 0.0 } else { BT_CARD_PAD_PT } }
     let card: ui.StyleId = ch_card_style(mut v, pal, pal.screen, edge, if typing { 2.0 } else { 1.0 }, pad)
+    // The bar to look for text goes over its header too.
+    v.stack("pane", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
     v.col("card", ui.Box { style: card, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
         if head && bt_runs_editor(m.panes[pi]) { bt_draw_editor_head(m, pal, pi, w, front, several, mut v) } else if head { bt_draw_head(m, pal, pi, w, front, several, mut v) }
         let doc: bool = head && bt_runs_editor(m.panes[pi])
@@ -210,11 +212,12 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
             let sh: f32 = h - pad.top - pad.bottom - (if head { bt_head_whole(m, pi) } else { 0.0 }) - (if doc { BT_DOC_FOOT_PT } else { 0.0 })
             v.stack("over", ui.Box.fill()) { mut v =>
                 bt_draw_screen(m, pal, pi, sw, sh, mut v)
-                if bt_finds(m.panes[pi]) { bt_draw_find(m, pal, pi, sw, mut v) }
                 if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
             }
         }
         if doc { bt_draw_doc_foot(m, pal, pi, w, mut v) }
+    }
+    if bt_finds(m.panes[pi]) { bt_draw_find(m, pal, pi, w, mut v) }
     }
 }
 

@@ -321,6 +321,10 @@ priv struct BtWinModel {
     /// What is looked for in Settings, and whether the keyboard writes it.
     set_search: str = "",
     set_writing: bool = false,
+    /// Where the page of Settings is, and how far it goes.
+    set_bar: [f32; 2] = [0.0; 2],
+    /// Whether the field of the shortcuts was pressed.
+    key_writing: bool = false,
     /// When the setting that was looked for was lit, and whether the page went to it.
     mark_ns: u64 = 0u64,
     mark_seen: bool = false,

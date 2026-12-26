@@ -58,20 +58,7 @@ priv fn bt_draw_find(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.V
 }
 
 priv fn bt_draw_find_button(pal: ChPalette, key: str, text: str, what: str, w: f32, on: bool, msg: BtMsg, mut v: ui.View<BtMsg>) {
-    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
-    let accent: ui.Color = ui.terminal.srgb_to_ui(pal.accent, 1.0)
-    let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if on { ui.Color.over_srgb(ground, accent, 0.22) } else { ui.Color.clear() }),
-        hover_bg: .Some(if on { ui.Color.over_srgb(ground, accent, 0.30) } else { ui.terminal.srgb_to_ui(pal.hover, 1.0) }),
-        radius: 7.0,
-        color: .Some(if on { accent } else { ui.terminal.srgb_to_ui(pal.muted, 1.0) }),
-        hover_color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)),
-        font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center),
-        text_align: .Some(.Center),
-        text_trim: .Cap,
-    })
-    v.button_box(key, text, .Fixed { pt: w }, .Fixed { pt: 26.0 }, st, msg)
-    v.describe(0u8, what)
+    st_button(key, text, what, w, on, true, pal, msg, mut v)
 }
 
 priv fn bt_find_do(mut p: BtPaneEntry, act: BtFind) {

@@ -2,8 +2,10 @@
 /// step, some choices, a slider or a button. They measure the same as in the Rust ams-term.
 namespace amsterm
 
-/// The window, its list of pages and the room of a page, in points.
+/// What the window is made for, its list of pages and the room of a page, in points. The window itself
+/// is wider by `BT_SET_MORE_PT`, for the bar at the right.
 priv const BT_SET_W_PT: f32 = 840.0
+priv const BT_SET_MORE_PT: f32 = 9.0
 priv const BT_SET_BODY_PT: f32 = 500.0
 priv const BT_SET_NAV_PT: f32 = 204.0
 /// How long the setting that was looked for is lit.
@@ -20,11 +22,11 @@ priv fn bt_set_room(m: BtWinModel) -> f32 { bt_set_w(m) - BT_SET_NAV_PT - 1.0 - 
 
 /// What a slider changes.
 @derive(Copy, Eq, Show)
-priv enum BtSlide { Dim, Tint, Motion, Glow(u64) }
+priv enum BtSlide { Dim, Tint, Motion, Glow(u64), Page }
 
 /// Its least and its most.
 priv fn BtSlide.ends(what: BtSlide) -> (f32, f32) {
-    match what { .Dim => (0.05, 0.6), .Tint => (0.2, 1.0), .Motion => (0.0, 1.0), .Glow(_) => (0.15, 0.9) }
+    match what { .Dim => (0.05, 0.6), .Tint => (0.2, 1.0), .Motion | .Page => (0.0, 1.0), .Glow(_) => (0.15, 0.9) }
 }
 
 /// The value where `x`, from 0 to 1 along the slider, was pressed.
@@ -32,6 +34,23 @@ priv fn bt_slide_at(what: BtSlide, x: f32) -> f32 {
     let (least, most): (f32, f32) = what.ends()
     let along: f32 = ch_clamp_f32((x * BT_SLIDE_PT - BT_SLIDE_KNOB_PT / 2.0) / (BT_SLIDE_PT - BT_SLIDE_KNOB_PT), 0.0, 1.0)
     bt_round_two(least + (most - least) * along)
+}
+
+/// How much of a page of Settings is seen at once, and the least that the thumb of its bar is.
+priv fn bt_set_view_h(m: BtWinModel) -> f32 { bt_set_body_h(m) - 80.0 }
+priv const BT_SET_THUMB_PT: f32 = 28.0
+
+/// Where the thumb starts and how tall it is; nothing where all of the page is seen.
+priv fn bt_set_thumb(view: f32, at: f32, most: f32) -> Option<(f32, f32)> {
+    if most < 1.0 || view <= BT_SET_THUMB_PT { return .None }
+    let tall: f32 = std.f32.max(BT_SET_THUMB_PT, view * view / (view + most))
+    .Some((ch_clamp_f32(at / most, 0.0, 1.0) * (view - tall), tall))
+}
+
+/// Where the page goes when its bar is held at `y`, from 0 to 1 along it.
+priv fn bt_set_thumb_to(view: f32, most: f32, y: f32) -> f32 {
+    let .Some((_, tall)) = bt_set_thumb(view, 0.0, most) else { return 0.0 }
+    ch_clamp_f32((y * view - tall / 2.0) / (view - tall), 0.0, 1.0) * most
 }
 
 priv fn bt_round_two(v: f32) -> f32 { (v * 100.0 + 0.5).to_u32().to_f32() / 100.0 }
@@ -52,10 +71,10 @@ priv fn st_lit(mut v: ui.View<BtMsg>, pal: ChPalette, radius: f32) -> ui.StyleId
 
 /// A card of the page, the `n`th one, under its title.
 priv fn st_card(n: u64, title: str, pal: ChPalette, mut v: ui.View<BtMsg>, body: |mut ui.View<BtMsg>| -> ()) {
-    v.col_at("card", n, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+    v.col_at("card", n, ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v =>
         let lit: bool = bt_is_marked(pal.mark, title)
         let name: ui.StyleId = if lit { st_lit(mut v, pal, 6.0) } else { ui.StyleId.none() }
-        v.row(if lit { "marked" } else { "title" }, ui.Box { style: name, w: .Hug, h: .Hug, pad: ui.Insets.xy(2.0, 1.0) }) { mut v =>
+        v.row(if lit { "marked" } else { "title" }, ui.Box { style: name, w: .Hug, h: .Fixed { pt: 15.0 }, align: .Center }) { mut v =>
             v.text("text", title, st_text(mut v, 11.5, st_ink(pal.muted)))
         }
         let frame: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.bg)), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 11.0, pad: ui.Insets.xy(14.0, 8.0) })
@@ -66,7 +85,7 @@ priv fn st_card(n: u64, title: str, pal: ChPalette, mut v: ui.View<BtMsg>, body:
 /// The line between two rows.
 priv fn st_line(key: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let ink: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.line, 0.7)) })
-    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 9.0 }, justify: .Center }) { mut v => v.rect("ink", ui.Box { style: ink, w: .Fill, h: .Fixed { pt: 1.0 } }) }
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 13.0 }, justify: .Center }) { mut v => v.rect("ink", ui.Box { style: ink, w: .Fill, h: .Fixed { pt: 1.0 } }) }
 }
 
 /// A row: what the setting is, what it does, and at its right what changes it.
@@ -233,7 +252,7 @@ priv fn st_chip(key: str, text: str, on: bool, pal: ChPalette, msg: BtMsg, mut v
 
 /// A field to write in: `hint` while it is empty, and the caret when the keyboard is for it.
 priv fn st_field(key: str, text: str, hint: str, wide: ui.Sizing, tall: f32, mono: bool, writing: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
-    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.back)), border: .Some(if writing { ch_accent(pal, 1.0) } else { st_ink(pal.line) }), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
+    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.surface)), border: .Some(if writing { ch_accent(pal, 1.0) } else { st_mix(pal, 0.28) }), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
     v.row(key, ui.Box { style: frame, w: wide, h: .Fixed { pt: tall }, align: .Center }) { mut v =>
         v.on_click(msg)
         v.describe(0u8, if text.is_empty() { hint } else { text })

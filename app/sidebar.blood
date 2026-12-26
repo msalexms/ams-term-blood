@@ -308,7 +308,7 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
         v.spacer("over", .Fill, .Fixed { pt: if bt_side_has_field(m) { 3.0 } else { 5.0 } })
         if bt_side_has_field(m) {
             bt_draw_side_field(m, pal, width, sessions, mut v)
-            v.spacer("under", .Fill, .Fixed { pt: 9.0 })
+            v.spacer("under", .Fill, .Fixed { pt: if m.side_tab == .Snippets { 6.0 } else { 9.0 } })
         }
         for one in bt_side_seen(m, rows.view_of(), height) {
             let free: f32 = if one.0 > m.side_scroll { bt_side_gap(rows.view_of(), one.0) } else { 0.0 }
@@ -331,6 +331,13 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
 
 /// The field over the rows, and the buttons beside it.
 priv fn bt_draw_side_field(m: BtWinModel, pal: ChPalette, width: f32, sessions: bool, mut v: ui.View<BtMsg>) {
+    if m.side_tab == .Snippets {
+        v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: 29.0 }, gap: 6.0, align: .Center }) { mut v =>
+            st_field("field", m.side_filter, "Filter snippets\u{2026}", .Fill, 29.0, false, m.typing == .Side, pal, BtMsg.SideFind, mut v)
+            bt_tool_icon(m, "new", .Plus, "New Snippet / Macro", 24.0, 15.0, true, BtMsg.Side(.New), pal, mut v)
+        }
+        return
+    }
     v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_FIELD_PT }, gap: 6.0, align: .Center }) { mut v =>
         let typing: bool = m.typing == BtTyping.Side
         let hub: bool = m.side_tab == BtSideTab.Agents

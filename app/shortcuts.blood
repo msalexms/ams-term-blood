@@ -169,18 +169,68 @@ priv fn km_chords_of(km: BtKeymap, action: BtAction) -> Vec<BtChord> {
 }
 
 /// The commands that can have keys, in the order of the palette, then the tabs by number.
+/// The commands that the Rust ams-term has too, with its words, its groups and its order.
+priv const KM_THEIRS: [(str, str, BtAction); 34] = [
+    ("Next tab", "Tabs", .NextTab),
+    ("Previous tab", "Tabs", .PrevTab),
+    ("New tab", "Tabs", .NewTab),
+    ("Duplicate tab", "Tabs", .DuplicateTab),
+    ("Reconnect SSH session", "Tabs", .Reconnect),
+    ("Close terminal", "Tabs", .ClosePane),
+    ("Home screen", "Tabs", .Home),
+    ("Split pane right", "Panes", .SplitRight),
+    ("Split pane down", "Panes", .SplitDown),
+    ("Focus tile left", "Panes", .FocusLeft),
+    ("Focus tile right", "Panes", .FocusRight),
+    ("Focus tile up", "Panes", .FocusUp),
+    ("Focus tile down", "Panes", .FocusDown),
+    ("Swap tile left", "Panes", .SwapPane(.Left)),
+    ("Swap tile right", "Panes", .SwapPane(.Right)),
+    ("Swap tile up", "Panes", .SwapPane(.Up)),
+    ("Swap tile down", "Panes", .SwapPane(.Down)),
+    ("Broadcast typing to all panes", "Panes", .Broadcast),
+    ("Maximize / restore the focused tile", "Panes", .ToggleZoom),
+    ("Move the terminal to a new tab", "Panes", .PaneToTab),
+    ("Cycle dock position (floating, tab bar, rail, hidden)", "View", .CycleDock),
+    ("Command palette", "View", .OpenPalette),
+    ("Show / hide sidebar", "Panels", .ToggleSidebar),
+    ("Sessions & hosts", "Panels", .SessionsPanel),
+    ("Snippets & macros", "Panels", .ManageSnippets),
+    ("SSH tunnels", "Panels", .TunnelsPanel),
+    ("AI Hub & MCP", "Panels", .AiHub),
+    ("Files panel (server files)", "Panels", .FilesHere),
+    ("Find in terminal", "View", .OpenFind),
+    ("Open settings", "View", .OpenSettings),
+    ("Open a local file in the editor", "Editor", .EditFile),
+    ("Switch editor \u{2194} terminal", "Editor", .EditorSwitch),
+    ("Terminal and editor side by side", "Editor", .EditBeside),
+    ("Open file to the side / back to the main editor", "Editor", .EditorSide),
+]
+
+/// A title such as `Move Tab Left` as in the page of shortcuts: `Move tab left`.
+priv fn km_sentence(title: str) -> str {
+    let words = Vec.new<str>()
+    for one in title.split(" ") {
+        let w: str = one.clone()
+        let tail: str = if w.len() > 1u64 { w[1u64..w.len()].clone() } else { "A" }
+        words.push(if !words.is_empty() && tail == tail.ascii_lower_str() { w.ascii_lower_str() } else { w })
+    }
+    std.text.join(words, " ")
+}
+
 priv fn km_rows(platform: ui.terminal.HostPlatform, km: BtKeymap) -> Vec<BtKeyRow> {
     let base: BtKeymap = km_default(platform)
     let out: Vec<BtKeyRow> = []
     let add = Vec.new<(str, str, BtAction)>()
+    for n in 0u64..9u64 { add.push((if n == 8u64 { "Go to last tab" } else { "Go to tab ${n + 1u64}" }, "Tabs", .SelectTab(n))) }
+    for (title, group, action) in KM_THEIRS { add.push((title.clone(), group.clone(), action)) }
     for e in km_palette_entries(platform) {
+        if (KM_THEIRS.any { one => one.2 == e.action }) { continue }
         // The place of the buttons and the icons are chosen, not switched to with keys.
-        if e.theme_idx is .None && !(e.action is .Dock(_) || e.action is .Icons(_)) { add.push((e.title.clone(), e.category.clone(), e.action)) }
+        if e.theme_idx is .None && !(e.action is .Dock(_) || e.action is .Icons(_)) { add.push((km_sentence(e.title), if e.category == "Edit" { "Editor" } else { e.category.clone() }, e.action)) }
     }
-    add.push(("Command Palette", "View", .OpenPalette))
-    for n in 0u64..9u64 { add.push(("Go to Tab ${n + 1u64}", "Tabs", .SelectTab(n))) }
     for (title, way) in [("Left", BtAction.ResizeLeft), ("Right", BtAction.ResizeRight), ("Up", BtAction.ResizeUp), ("Down", BtAction.ResizeDown)] {
-        add.push(("Resize Pane $title", "Panes", way))
+        add.push(("Resize pane ${std.text.ascii_lower_str(title)}", "Panes", way))
     }
     for n in 0u64..km.snippet_ids.len() { add.push((km.snippet_titles[n].clone(), "Snippets", .Snippet(n))) }
     for (title, group, action) in add {

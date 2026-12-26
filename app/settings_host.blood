@@ -88,6 +88,16 @@ priv fn bt_glow_do(mut app: BtApp, win_id: u64, what: BtGlowDo, mux: view BtMux,
 
 /// A slider was dragged to `x`. The file is written when it is let go.
 priv fn bt_slide(mut app: BtApp, win_id: u64, what: BtSlide, kind: ui.DragKind, x: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
+    if what == .Page {
+        let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        if bt_set_range(app.wins[wi]) is .Some(range) {
+            let to: f32 = bt_set_thumb_to(bt_set_view_h(app.wins[wi].model), range.most, x)
+            let id: ui.Id = ui.Id { bits: range.key }
+            let _ = app.wins[wi].scene.eph.scroll_by(id, to - app.wins[wi].scene.scroll_of(id), range.most, now_ns)
+            app.wins[wi].model.dirty = true
+        }
+        return
+    }
     let to: f32 = bt_slide_at(what, x)
     let done: bool = kind is .End | .Cancel
     match what {
@@ -99,6 +109,7 @@ priv fn bt_slide(mut app: BtApp, win_id: u64, what: BtSlide, kind: ui.DragKind, 
             if !(kind is .Cancel) { app.cfg.background_opacity = to }
             if done { bt_persist_field(mut app, win_id, "background_opacity", bt_fmt_f32_toml(app.cfg.background_opacity), false, now_ns) }
         }
+        .Page => {}
         .Motion | .Glow(_) => {
             if !(kind is .Cancel) && bt_glow_slid(app.cfg.backdrop, what, to) is .Some(text) { app.cfg.backdrop = text }
             if done {
@@ -165,6 +176,11 @@ priv fn bt_settings_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost } {
     for i in 0u64..app.wins.len() {
         let .Settings { tab } = app.wins[i].model.overlay else { continue }
         if tab == .Appearance && app.wins[i].model.pack_art.is_empty() { bt_pack_art(mut app.wins[i]) }
+        let bar: [f32; 2] = match bt_set_range(app.wins[i]) { .Some(range) => [app.wins[i].scene.scroll_of(ui.Id { bits: range.key }), range.most], .None => [0.0; 2] }
+        if std.f32.abs(bar[0u64] - app.wins[i].model.set_bar[0u64]) > 0.4 || std.f32.abs(bar[1u64] - app.wins[i].model.set_bar[1u64]) > 0.4 {
+            app.wins[i].model.set_bar = bar
+            app.wins[i].model.dirty = true
+        }
         if !bt_settings_moves(app.wins[i].model) { continue }
         app.wins[i].model.dirty = true
         if app.wins[i].model.setting_mark == 0u64 { continue }
@@ -173,15 +189,17 @@ priv fn bt_settings_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost } {
     }
 }
 
+/// How far the page of Settings goes, once it has been laid out.
+priv fn bt_set_range(win: BtWin) -> Option<ui.engine.ScrollRange> { win.scene.scroll_range(win.model.win_w / 2.0 + BT_SET_NAV_PT / 2.0, win.model.win_h / 2.0) }
+
 /// Takes the page to the setting that was looked for, once it has been laid out.
 priv fn bt_mark_reach(mut win: BtWin, tab: BtSettingsTab, now_ns: u64) {
-    let x: f32 = win.model.win_w / 2.0 + BT_SET_NAV_PT / 2.0
     let y: f32 = win.model.win_h / 2.0
     for n in 0u64..12u64 {
         for id in bt_mark_places(tab, n) {
             let .Some(at) = win.scene.rect_of(id) else { continue }
             win.model.mark_seen = true
-            if win.scene.scroll_range(x, y) is .Some(range) {
+            if bt_set_range(win) is .Some(range) {
                 let _ = win.scene.eph.scroll_by(ui.Id { bits: range.key }, at.y + at.h / 2.0 - y, range.most, now_ns)
             }
             return

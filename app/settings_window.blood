@@ -21,7 +21,7 @@ priv fn st_page_icon(tab: BtSettingsTab) -> icons.Icon {
 }
 
 priv fn bt_draw_settings(m: BtWinModel, pal: ChPalette, tab: BtSettingsTab, mut v: ui.View<BtMsg>) {
-    let scrim: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
+    let scrim: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
     v.stack("bt_set_overlay", ui.Box { style: scrim, w: .Fill, h: .Fill }) { mut v =>
         let clear: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
         v.rect("backdrop", ui.Box { style: clear, w: .Fill, h: .Fill })
@@ -33,42 +33,48 @@ priv fn bt_draw_settings(m: BtWinModel, pal: ChPalette, tab: BtSettingsTab, mut 
                 shadow_blur: 44.0, shadow_dy: 18.0, shadow_alpha: if pal.is_dark { 0.57 } else { 0.2 },
             })
             let split: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.line)) })
-            v.col("window", ui.Box { style: card, w: .Fixed { pt: bt_set_w(m) }, h: .Hug }) { mut v =>
+            v.col("window", ui.Box { style: card, w: .Fixed { pt: bt_set_w(m) + BT_SET_MORE_PT }, h: .Hug }) { mut v =>
                 v.describe_dialog()
                 v.describe(0u8, "Settings")
-                v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(22.0, 15.0) }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 78.0 }, gap: 12.0, align: .Start, pad: ui.Insets { left: 22.0, top: 18.0, right: 30.0, bottom: 0.0 } }) { mut v =>
                     bt_draw_icon(m, mut v, "icon", .Settings, 22.0, ch_accent(pal, 1.0))
                     v.col("names", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                        v.text("title", "Settings", st_text(mut v, 17.0, st_ink(pal.fg)))
-                        v.text("about", "Appearance, behaviour, editor and shortcuts", st_text(mut v, 11.0, st_ink(pal.muted)))
+                        v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v => v.text("text", "Settings", st_text(mut v, 17.0, st_ink(pal.fg))) }
+                        v.row("about", ui.Box { w: .Fill, h: .Fixed { pt: 15.0 }, align: .Center }) { mut v => v.text("text", "Appearance, behaviour, editor and shortcuts", st_text(mut v, 11.0, st_ink(pal.muted))) }
                     }
-                    bt_tool_icon(m, "close", .Close, "Close settings", 24.0, 13.0, true, BtMsg.CloseOverlay, pal, mut v)
+                    v.col("out", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v => bt_tool_icon(m, "close", .Close, "Close settings", 24.0, 13.0, true, BtMsg.CloseOverlay, pal, mut v) }
                 }
                 v.rect("under_head", ui.Box { style: split, w: .Fill, h: .Fixed { pt: 1.0 } })
+                v.spacer("over_split", .Fill, .Fixed { pt: 8.0 })
                 v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: bt_set_body_h(m) } }) { mut v =>
                     st_draw_nav(m, tab, pal, mut v)
                     v.rect("between", ui.Box { style: split, w: .Fixed { pt: 1.0 }, h: .Fill })
-                    v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 24.0, top: 16.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                    v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 24.0, top: 16.0, right: 26.0, bottom: 18.0 } }) { mut v =>
                         v.text("title", bt_tab_word(tab), st_text(mut v, 16.0, st_ink(pal.fg)))
                         v.text("blurb", bt_tab_blurb(tab), st_text(mut v, 11.0, st_ink(pal.muted)))
                         v.spacer("room", .Fill, .Fixed { pt: 10.0 })
                         // Each page keeps its own place.
-                        v.scroll(bt_page_key(tab), ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 32.0, bottom: 16.0 } }) { mut v =>
-                            match tab {
-                                .Appearance => bt_settings_appearance(m, pal, mut v),
-                                .Terminal => bt_settings_terminal(m, pal, mut v),
-                                .Editor => bt_settings_editor(m, pal, mut v),
-                                .Shortcuts => bt_settings_keybindings(m, pal, mut v),
-                                .Sessions => bt_settings_sessions(m, pal, mut v),
-                                .Agents => bt_settings_agents(m, pal, mut v),
-                                .About => bt_settings_about(m, pal, mut v),
+                        v.stack("place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.scroll(bt_page_key(tab), ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 21.0, bottom: 0.0 } }) { mut v =>
+                                match tab {
+                                    .Appearance => bt_settings_appearance(m, pal, mut v),
+                                    .Terminal => bt_settings_terminal(m, pal, mut v),
+                                    .Editor => bt_settings_editor(m, pal, mut v),
+                                    .Shortcuts => bt_settings_keybindings(m, pal, mut v),
+                                    .Sessions => bt_settings_sessions(m, pal, mut v),
+                                    .Agents => bt_settings_agents(m, pal, mut v),
+                                    .About => bt_settings_about(m, pal, mut v),
+                                }
                             }
+                            st_draw_bar(m, pal, mut v)
                         }
                     }
                 }
+                v.spacer("under_split", .Fill, .Fixed { pt: 9.0 })
                 v.rect("over_foot", ui.Box { style: split, w: .Fill, h: .Fixed { pt: 1.0 } })
+                v.spacer("before_foot", .Fill, .Fixed { pt: 8.0 })
                 let foot: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.bg)), radii: .Some(ui.CornerRadii { tl: 0.0, tr: 0.0, br: 16.0, bl: 16.0 }) })
-                v.row("foot", ui.Box { style: foot, w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.xy(22.0, 12.0) }) { mut v =>
+                v.row("foot", ui.Box { style: foot, w: .Fill, h: .Fixed { pt: 55.0 }, align: .Center, pad: ui.Insets { left: 22.0, top: 0.0, right: 22.0, bottom: 1.0 } }) { mut v =>
                     v.text_box("note", "Changes are saved automatically", .Fill, .Hug, st_text(mut v, 10.5, st_ink(pal.muted)))
                     let done: ui.StyleId = v.style(ui.Style {
                         bg: .Some(ch_accent(pal, 1.0)), hover_bg: .Some(ui.Color.over_srgb(st_ink(pal.bg), ch_accent(pal, 1.0), 0.92)), pressed_bg: .Some(ui.Color.over_srgb(st_ink(pal.bg), ch_accent(pal, 1.0), 0.84)), radius: 8.0, pad: ui.Insets.zero(),
@@ -81,20 +87,37 @@ priv fn bt_draw_settings(m: BtWinModel, pal: ChPalette, tab: BtSettingsTab, mut 
     }
 }
 
+/// The bar at the right of a page that doesn't fit: it is dragged, or pressed where to go.
+priv fn st_draw_bar(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let .Some((top, tall)) = bt_set_thumb(bt_set_view_h(m), m.set_bar[0u64], m.set_bar[1u64]) else { return }
+    v.row("bar", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+        let hot: bool = v.hover_within(v.id_at("track", 0u64))
+        v.stack_at("track", 0u64, ui.Box { w: .Fixed { pt: 7.0 }, h: .Fill }) { mut v =>
+            v.col("paint", ui.Box.fill()) { mut v =>
+                v.decorative()
+                st_paint(0.0, top, 7.0, tall, ui.terminal.srgb_to_ui(pal.muted, if hot { 1.0 } else { 0.55 }), 2.0, mut v)
+            }
+            let clear: ui.StyleId = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+            v.button_box("grab", "Scroll the page", .Fill, .Fill, clear, BtMsg.Noop)
+            v.on_drag(|ev: ui.DragEvent| -> Option<BtMsg> { .Some(BtMsg.Slide(.Page, ev.kind, ev.ratio_y())) })
+        }
+    }
+}
+
 priv fn bt_page_key(tab: BtSettingsTab) -> str { "page ${bt_tab_word(tab)}" }
 
 /// Where the setting that was looked for may be in the scene: in the `n`th card, as a row or as the
 /// name of the card.
 priv fn bt_mark_places(tab: BtSettingsTab, n: u64) -> [ui.Id; 2] {
-    let card: ui.Id = ui.Id.root().child("bt_root").child("bt_set_overlay").child("anchor").child("window").child("split").child("content").child(bt_page_key(tab)).child("card").index(n)
+    let card: ui.Id = ui.Id.root().child("bt_root").child("bt_set_overlay").child("anchor").child("window").child("split").child("content").child("place").child(bt_page_key(tab)).child("card").index(n)
     [card.child("in").child("marked"), card.child("marked")]
 }
 
 priv fn st_draw_nav(m: BtWinModel, tab: BtSettingsTab, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let ground: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 0.6)) })
     v.col("nav", ui.Box { style: ground, w: .Fixed { pt: BT_SET_NAV_PT }, h: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 12.0) }) { mut v =>
-        st_field("search", m.set_search, "Search settings\u{2026}", .Fill, 28.0, false, m.set_writing, pal, BtMsg.SettingsWrite, mut v)
-        v.spacer("room", .Fill, .Fixed { pt: 6.0 })
+        st_field("search", m.set_search, "Search settings\u{2026}", .Fill, 27.0, false, m.set_writing, pal, BtMsg.SettingsWrite, mut v)
+        v.spacer("room", .Fill, .Fixed { pt: 2.0 })
         if !m.set_search.trim().is_empty() {
             let hits: Vec<u64> = bt_settings_found(m.set_search)
             if hits.is_empty() { v.text("none", "  Nothing found", st_text(mut v, 11.5, st_ink(pal.muted))) }

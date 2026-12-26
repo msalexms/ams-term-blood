@@ -13,12 +13,12 @@ test "the snippets go by group, whatever the capitals, and can be filtered, chos
     let snips: Vec<BtSnip> = some_snips()
     assert bt_snip_groups(snips.view_of()) == ["docker", "General", "System"]
     let all: Vec<BtPanelRow> = bt_snip_rows(snips.view_of(), "", [], "", 500.0)
-    assert all == [.Pills([0u64, 1u64, 2u64, 3u64]), .Group("docker", 1u64, true), .Snip(1u64), .Group("General", 1u64, true), .Snip(3u64), .Group("System", 2u64, true), .Snip(0u64), .Snip(2u64)]
+    assert all == [.Pills([0u64, 1u64, 2u64, 3u64]), .PillsEnd, .Group("docker", 1u64, true), .Snip(1u64, 1u64), .Group("General", 1u64, true), .Snip(3u64, 1u64), .Group("System", 2u64, true), .Snip(0u64, 1u64), .Snip(2u64, 1u64)]
     let one: Vec<BtPanelRow> = bt_snip_rows(snips.view_of(), "System", ["System"], "", 500.0)
-    assert one.len() == 2u64 && one[1u64] == .Group("System", 2u64, false)
+    assert one.len() == 3u64 && one[2u64] == .Group("System", 2u64, false)
     let found: Vec<BtPanelRow> = bt_snip_rows(snips.view_of(), "", [], "CONTAIN", 500.0)
-    assert found.len() == 3u64 && found[2u64] == .Snip(1u64)
-    assert bt_snip_rows(snips.view_of(), "", [], "nothing", 500.0)[1u64] is .Note(_)
+    assert found.len() == 4u64 && found[3u64] == .Snip(1u64, 1u64)
+    assert bt_snip_rows(snips.view_of(), "", [], "nothing", 500.0)[2u64] is .Note(_)
 }
 
 test "the buttons of the groups take the lines they need" {
@@ -37,4 +37,10 @@ test "a tunnel says what it has carried" {
 
 test "only the start of the token is ever in the window" {
     assert bt_token_hint("0123456789abcdef") == "01234567" && bt_token_hint("ab") == "ab"
+}
+
+test "the command of a snippet goes in the lines it needs, as in the Rust ams-term" {
+    assert bt_snip_lines("docker ps --format \"table {{.Names}}\\t{{.Status}}\\t{{.Ports}}\"", 34u64) == ["docker ps --format \"table", "{{.Names}}\\t{{.Status}}\\t{{.Ports}", "}\""]
+    assert bt_snip_lines("git status -sb && git log -n 5 --oneline", 34u64) == ["git status -sb && git log -n 5", "--oneline"]
+    assert bt_snip_lines("a\nb", 34u64) == ["a", "b"] && bt_snip_lines("", 34u64) == [""]
 }

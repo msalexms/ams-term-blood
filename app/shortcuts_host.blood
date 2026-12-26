@@ -9,6 +9,7 @@ priv fn bt_on_shortcuts(m: BtWinModel) -> bool { m.overlay == .Settings { tab: .
 priv fn bt_open_shortcuts(mut app: BtApp, wi: u64) {
     app.wins[wi].model.key_rows = km_rows(app.platform, app.keymap)
     app.wins[wi].model.key_query = ""
+    app.wins[wi].model.key_writing = false
     app.wins[wi].model.key_asking = .None
     app.wins[wi].model.key_message = ""
 }

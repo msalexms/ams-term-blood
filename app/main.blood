@@ -4533,10 +4533,10 @@ priv fn bt_exec_action(
         .SelectTab(idx) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 let n: u64 = app.wins[wi].model.ws.tabs.len()
-                let target: u64 = if idx < n {
-                    idx
-                } else if idx == 8u64 && n > 0u64 {
+                let target: u64 = if idx == 8u64 && n > 0u64 {
                     n - 1u64
+                } else if idx < n {
+                    idx
                 } else {
                     n
                 }
@@ -5112,7 +5112,10 @@ priv fn bt_handle_msg(
             }
         }
         .SettingsWrite => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_settings_write(mut app.wins[wi].model, true) },
-        .SettingsFilter => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_settings_write(mut app.wins[wi].model, false) },
+        .SettingsFilter => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            bt_settings_write(mut app.wins[wi].model, false)
+            app.wins[wi].model.key_writing = true
+        },
         .FoundSetting(n) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_settings_show(mut app, wi, n, now_ns) },
         .SettingsTab(tab) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {

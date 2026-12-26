@@ -78,7 +78,7 @@ priv fn bt_msg_session(app: BtApp, wi: u64, msg: BtMsg) -> Option<u64> {
 priv fn bt_snip_at(m: BtWinModel, x: f32, y: f32) -> Option<u64> {
     if m.side_tab != .Snippets { return .None }
     let .Some(n) = bt_side_row_at(m, x, y) else { return .None }
-    match bt_window_side_rows(m)[n] { .Panel(.Snip(i)) => .Some(i), _ => .None }
+    match bt_window_side_rows(m)[n] { .Panel(.Snip(i, _)) => .Some(i), _ => .None }
 }
 
 priv fn bt_menu_show(mut m: BtWinModel, x: f32, y: f32, move rows: Vec<BtMenuRow>) {
