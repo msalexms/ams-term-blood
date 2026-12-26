@@ -80,6 +80,14 @@ priv fn bt_menu_show(mut m: BtWinModel, x: f32, y: f32, move rows: Vec<BtMenuRow
     m.dirty = true
 }
 
+/// Under the button with the pointer over it, that ends `end` points from the top.
+priv fn bt_menu_under(mut win: BtWin, end: f32, move rows: Vec<BtMenuRow>) {
+    let x: f32 = win.pointer_x
+    // Its left side is that of the button.
+    let half: f32 = BT_BAR_BTN_PT * bt_bar_k(win.model) / 2.0
+    bt_menu_show(mut win.model, std.f32.max(4.0, x - half), end, move rows)
+}
+
 priv fn bt_menu_hide(mut m: BtWinModel) {
     if m.menu is .None { return }
     m.menu = .None
@@ -114,7 +122,7 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         if !right {
             bt_handle_msg(mut app, win_id, BtMsg.CloseTab(i), mux, now_ns)
         } else if i < app.wins[wi].model.ws.tabs.len() {
-            let rows: Vec<BtMenuRow> = bt_file_menu_of(app, wi, i) ?? bt_tab_menu(i, app.wins[wi].model.ws.tabs.len(), app.wins[wi].model.ws.tabs[i].title is .Some(_))
+            let rows: Vec<BtMenuRow> = bt_file_menu_of(app, wi, i) ?? bt_tab_menu(i, app.wins[wi].model.ws.tabs[i].title is .Some(_))
             bt_menu_show(mut app.wins[wi].model, x, y, move rows)
         }
         return

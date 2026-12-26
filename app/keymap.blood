@@ -37,6 +37,8 @@ priv enum BtAction {
     FocusDown,
     EqualizeSplits,
     Arrange(BtShape),
+    /// Every pane and panel with the size that it has at first.
+    ResetLayout,
     ToggleZoom,
     /// What is typed goes to every pane of the tab.
     Broadcast,
@@ -632,6 +634,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .SplitDown
         | .EqualizeSplits
         | .Arrange(_)
+        | .ResetLayout
         | .ToggleZoom
         | .Broadcast
         | .BroadcastSkip
@@ -876,9 +879,11 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Move Pane to a New Tab", "Panes", .PaneToTab, "", "Ctrl+Shift+N")
     km_push_palette_cmd(mut out, is_mac, "Join with the Previous Tab", "Panes", .JoinPreviousTab, "", "")
     km_push_palette_cmd(mut out, is_mac, "Equalize Splits", "Panes", .EqualizeSplits, "⌘⇧E", "")
+    km_push_palette_cmd(mut out, is_mac, "Layout: One Pane", "Panes", .Arrange(.Single), "", "")
     km_push_palette_cmd(mut out, is_mac, "Layout: Two Columns", "Panes", .Arrange(.Columns), "", "")
     km_push_palette_cmd(mut out, is_mac, "Layout: Two Rows", "Panes", .Arrange(.Rows), "", "")
     km_push_palette_cmd(mut out, is_mac, "Layout: Grid of Four", "Panes", .Arrange(.Grid), "", "")
+    km_push_palette_cmd(mut out, is_mac, "Reset the Layout", "Panes", .ResetLayout, "", "")
     km_push_palette_cmd(mut out, is_mac, "Toggle Split Zoom", "Panes", .ToggleZoom, "⌘⇧↩", "Ctrl+Shift+M")
     km_push_palette_cmd(mut out, is_mac, "Type in All Panes of the Tab", "Panes", .Broadcast, "", "Ctrl+Shift+I")
     km_push_palette_cmd(mut out, is_mac, "Leave This Pane Out of Typing in All", "Panes", .BroadcastSkip, "", "")

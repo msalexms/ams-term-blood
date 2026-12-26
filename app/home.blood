@@ -17,6 +17,9 @@ priv struct BtHomeRow {
     meta: str,
     /// Listed with the hosts; otherwise with the local shells.
     remote: bool,
+    /// Which of the saved sessions it is, and whether it is pinned.
+    saved: Option<u64> = .None,
+    starred: bool = false,
 }
 
 /// What `user@host:port` or `ssh user@host -p port` in the field asks for, or `.None` for a search.
@@ -104,7 +107,7 @@ priv fn bt_home_rows(titles: [str], saved: [BtSaved], query: str) -> Vec<BtHomeR
     let hosts: u64 = 0u64
     for n in bt_home_hosts(saved, query) {
         if hosts >= BT_HOME_HOSTS || n >= place.len() { continue }
-        out.push(BtHomeRow { hit: .Shell(place[n]), name: saved[n].name.clone(), meta: saved[n].meta.clone(), remote: true })
+        out.push(BtHomeRow { hit: .Shell(place[n]), name: saved[n].name.clone(), meta: saved[n].meta.clone(), remote: true, saved: .Some(n), starred: saved[n].starred })
         hosts += 1u64
     }
     for i in 0u64..titles.len() {
@@ -117,6 +120,25 @@ priv fn bt_home_rows(titles: [str], saved: [BtSaved], query: str) -> Vec<BtHomeR
         }
     }
     out
+}
+
+/// What a shell is, said at the end of its row.
+priv fn bt_shell_kind(icon: icons.Icon, name: str) -> str {
+    match icon {
+        .PowerShell => if name.contains("Windows") { "powershell" } else { "pwsh" },
+        .Bash => "bash",
+        .Wsl => "wsl",
+        .Server => "ssh",
+        _ => if name.contains("Command") { "cmd" } else { "shell" },
+    }
+}
+
+priv const BT_HOME_W_PT: f32 = 700.0
+priv const BT_HOME_ROW_PT: f32 = 36.0
+
+/// A text of the page: `face` is of the letters for headings or for everything else.
+priv fn bt_home_text(size: f32, face: u8, ink: ui.Color, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face), text_trim: .Cap })
 }
 
 priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, mut v: ui.View<BtMsg>) {
@@ -132,103 +154,204 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
         shadow_dy: 10.0,
         shadow_alpha: if flat { 0.0 } else if pal.is_dark { 0.65 } else { 0.2 },
     })
-    let title_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.96)),
-        font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD),
-        text_trim: .Cap,
-    })
-    let term_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.45)),
-        font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD),
-        text_trim: .Cap,
-    })
-    let dim_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.45)),
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR),
-        text_trim: .Cap,
-    })
-    let head_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.45)),
-        font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD),
-        text_trim: .Cap,
-    })
-    let field_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_surface(pal, 0.05, 1.0)),
-        border: .Some(ch_fg(pal, 0.16)),
-        border_w: 1.0,
-        radius: 12.0,
-        pad: ui.Insets.xy(16.0, 0.0),
-        clip_children: true,
-    })
-    let input_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, if query.is_empty() { 0.38 } else { 0.96 })),
-        font: ui.Font.sized(14.0, ui.FACE_REGULAR),
-        text_trim: .Cap,
-    })
-    let row_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(ch_fg(pal, 0.07)),
-        pressed_bg: .Some(ch_fg(pal, 0.12)),
-        radius: 8.0,
-        pad: ui.Insets.xy(10.0, 0.0),
-        clip_children: true,
-    })
-    let sel_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_accent(pal, 0.18)),
-        border: .Some(ch_accent(pal, 0.45)),
-        border_w: 1.0,
-        radius: 8.0,
-        pad: ui.Insets.xy(10.0, 0.0),
-        clip_children: true,
-    })
-    let text_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.88)), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap,
-    })
-    let sel_text_st: ui.StyleId = v.style(ui.Style {
-        color: .Some(ch_fg(pal, 0.98)), font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Left), text_align: .Some(.Left), text_trim: .Cap,
-    })
+    let fg: ui.Color = ui.terminal.srgb_to_ui(pal.fg, 1.0)
+    let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
+    let room: LyRect = bt_ws_bounds(m)
+    let width: f32 = std.f32.max(280.0, std.f32.min(BT_HOME_W_PT, room.w - 64.0))
+    let side: f32 = std.f32.max(12.0, (room.w - width) / 2.0)
     let rows: Vec<BtHomeRow> = bt_home_rows(m.side_titles.view_of(), m.saved.view_of(), query)
-    let width: f32 = std.f32.max(240.0, std.f32.min(700.0, m.win_w - bt_sidebar_width(m) - 48.0))
-    let column: f32 = (width - 24.0) / 2.0
-    v.col("bt_home", ui.Box { style: page_st, w: .Fill, h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(24.0, 24.0) }) { mut v =>
-        v.row("brand", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, align: .Center, gap: 8.0 }) { mut v =>
+    v.scroll("bt_home", ui.Box { style: page_st, w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets { left: side, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.spacer("top", .Fixed { pt: 1.0 }, .Fixed { pt: std.num.clamp(room.h * 0.10, 18.0, 80.0) })
+        v.row("brand", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 38.0 }, align: .Center, gap: 14.0 }) { mut v =>
             if m.logo is .Some(logo) { v.image("logo", ui.Size { w: 38.0, h: 38.0 }, logo) }
-            v.text("title", "ams", title_st)
-            v.text("term", "\u{00B7}term", term_st)
-        }
-        v.text("tagline", "Connect anywhere in two keystrokes.", dim_st)
-        v.row("field", ui.Box { style: field_st, w: .Fixed { pt: width }, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
-            let shown: str = if query.is_empty() { "name, user@host or ssh user@host -p 2222" } else { "${query}|" }
-            v.text("input", shown, input_st)
-        }
-        v.row("lists", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 24.0 }) { mut v =>
-            for side in 0u64..2u64 {
-                let remote: bool = side == 0u64
-                v.col_ix(side, ui.Box { w: .Fixed { pt: column }, h: .Fill, gap: 4.0 }) { mut v =>
-                    v.text("head", if remote { bt_home_hosts_title(m.saved.view_of(), query) } else { "LOCAL SHELLS" }, head_st)
-                    let any: bool = false
-                    for i in 0u64..rows.len() {
-                        if rows[i].remote != remote {
-                            continue
-                        }
-                        any = true
-                        let label: str = if rows[i].meta.is_empty() {
-                            ch_truncate_utf8(rows[i].name, 36u64)
-                        } else {
-                            "${ch_truncate_utf8(rows[i].name, 22u64)}   ${ch_truncate_utf8(rows[i].meta, 20u64)}"
-                        }
-                        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }) { mut v =>
-                            let icon: icons.Icon = match rows[i].hit { .Shell(n) => bt_launch_icon(m, n), .Address(_) => .Bolt }
-                            let chosen: bool = i == selected
-                            bt_icon_button(m, mut v, "row", icon, bt_ink(pal, if chosen { 0.98 } else { 0.62 }), label, if chosen { sel_st } else { row_st }, if chosen { sel_text_st } else { text_st }, BtMsg.HomePick(i))
-                        }
-                    }
-                    if !any {
-                        v.text("none", if remote { "No saved hosts match." } else { "No shell matches." }, dim_st)
-                    }
-                }
+            v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 1.0, align: .Center }) { mut v =>
+                v.text("title", "ams", bt_home_text(30.0, ui.FACE_LIGHT, fg, mut v))
+                v.text("term", "\u{00B7}term", bt_home_text(30.0, ui.FACE_LIGHT, muted, mut v))
             }
         }
-        v.text("keys", "Enter connect  \u{00B7}  Esc terminal  \u{00B7}  Ctrl+K commands", dim_st)
+        v.spacer("s1", .Fixed { pt: 1.0 }, .Fixed { pt: 12.0 })
+        v.text("tagline", "Connect anywhere in two keystrokes.", bt_home_text(13.0, ui.FACE_REGULAR, muted, mut v))
+        v.spacer("s2", .Fixed { pt: 1.0 }, .Fixed { pt: 28.0 })
+        bt_draw_home_field(pal, query, selected, width, mut v)
+        v.spacer("s3", .Fixed { pt: 1.0 }, .Fixed { pt: 11.0 })
+        bt_draw_home_links(m, pal, width, mut v)
+        v.spacer("s4", .Fixed { pt: 1.0 }, .Fixed { pt: 29.0 })
+        // One under the other where there isn't room for both.
+        if width >= 560.0 {
+            let column: f32 = (width - 36.0) / 2.0
+            v.row("lists", ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 36.0 }) { mut v =>
+                bt_draw_home_list(m, pal, rows.view_of(), true, query, selected, column, mut v)
+                bt_draw_home_list(m, pal, rows.view_of(), false, query, selected, column, mut v)
+            }
+        } else {
+            bt_draw_home_list(m, pal, rows.view_of(), true, query, selected, width, mut v)
+            v.spacer("s5", .Fixed { pt: 1.0 }, .Fixed { pt: 21.0 })
+            bt_draw_home_list(m, pal, rows.view_of(), false, query, selected, width, mut v)
+        }
+        v.spacer("s6", .Fixed { pt: 1.0 }, .Fixed { pt: 33.0 })
+        bt_draw_home_foot(m, pal, width, mut v)
+        v.spacer("s7", .Fixed { pt: 1.0 }, .Fixed { pt: 24.0 })
     }
+}
+
+/// The field to write in, with its button.
+priv fn bt_draw_home_field(pal: ChPalette, query: str, selected: u64, width: f32, mut v: ui.View<BtMsg>) {
+    let accent: ui.Color = ui.terminal.srgb_to_ui(pal.accent, 1.0)
+    let field_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(ch_bg(pal, 1.0)),
+        border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)),
+        border_w: 1.0,
+        radius: 15.0,
+        pad: ui.Insets { left: 16.0, top: 8.0, right: 8.0, bottom: 8.0 },
+    })
+    v.row("field", ui.Box { style: field_st, w: .Fixed { pt: width }, h: .Fixed { pt: 54.0 }, align: .Center, gap: 10.0 }) { mut v =>
+        v.canvas_static("prompt", ui.Size { w: 18.0, h: 18.0 }, { (mut c: ui.canvas.Ctx) -> () =>
+            let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 2.0, ink: accent, caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(3.6, 4.3), ui.canvas.Pt.new(8.7, 9.0), pen)
+            c.line(ui.canvas.Pt.new(8.7, 9.0), ui.canvas.Pt.new(3.6, 13.7), pen)
+            c.line(ui.canvas.Pt.new(9.4, 13.7), ui.canvas.Pt.new(15.5, 13.7), pen)
+        })
+        v.decorative()
+        let inside: ui.StyleId = v.style(ui.Style { clip_children: true })
+        let caret: ui.StyleId = v.style(ui.Style { bg: .Some(accent), radius: 1.0 })
+        v.row("write", ui.Box { style: inside, w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            if !query.is_empty() { v.text("input", query, bt_home_text(13.5, ui.FACE_MONO, ui.terminal.srgb_to_ui(pal.fg, 1.0), mut v)) }
+            v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 17.0 } })
+            v.decorative()
+            if query.is_empty() { v.text("hint", "name, user@host or ssh user@host -p 2222", bt_home_text(13.5, ui.FACE_MONO, ui.Color.over_srgb(ch_bg(pal, 1.0), ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.85), mut v)) }
+        }
+        let go: ui.StyleId = v.style(ui.Style {
+            bg: .Some(accent),
+            hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), accent, 0.92)),
+            pressed_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), accent, 0.82)),
+            radius: 10.0,
+            color: .Some(ui.terminal.srgb_to_ui(pal.on_accent, 1.0)),
+            font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center),
+            text_align: .Some(.Center),
+            text_trim: .Cap,
+        })
+        v.button_box("go", "Connect  \u{21B5}", .Fixed { pt: 118.0 }, .Fixed { pt: 36.0 }, go, if query.trim().is_empty() { BtMsg.Noop } else { BtMsg.HomePick(selected) })
+    }
+}
+
+priv fn bt_draw_home_links(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let clip: ui.StyleId = v.style(ui.Style { clip_children: true })
+    v.row("links", ui.Box { style: clip, w: .Fixed { pt: width }, h: .Fixed { pt: 24.0 }, gap: 18.0, align: .Center }) { mut v =>
+        let all: [(icons.Icon, str, BtAction); 5] = [
+            (.Plus, "New SSH session", .SaveSession),
+            (.Download, "Import sessions", .ImportSessions),
+            (.Upload, "Export sessions", .ExportSessions),
+            (.Key, "Import ~/.ssh/config", .ImportSshConfig),
+            (.Snippets, "Snippets", .ManageSnippets),
+        ]
+        for n in 0u64..5u64 {
+            let over: bool = v.hover_within(v.id_at("link", n))
+            let ink: ui.Color = ui.terminal.srgb_to_ui(if over { pal.fg } else { pal.muted }, 1.0)
+            v.row_at("link", n, ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                v.on_click(BtMsg.Act(all[n].2))
+                v.describe(0u8, all[n].1)
+                bt_draw_icon(m, mut v, "icon", all[n].0, 14.0, ink)
+                v.text("text", all[n].1, bt_home_text(12.0, ui.FACE_REGULAR, ink, mut v))
+            }
+        }
+    }
+}
+
+/// The hosts, or the shells of this computer.
+priv fn bt_draw_home_list(m: BtWinModel, pal: ChPalette, rows: [BtHomeRow], remote: bool, query: str, selected: u64, width: f32, mut v: ui.View<BtMsg>) {
+    let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
+    v.col(if remote { "hosts" } else { "shells" }, ui.Box { w: .Fixed { pt: width }, h: .Hug }) { mut v =>
+        v.text("head", if remote { bt_home_hosts_title(m.saved.view_of(), query) } else { "LOCAL SHELLS" }, bt_home_text(10.5, ui.FACE_LIGHT, muted, mut v))
+        v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 12.0 })
+        let any: bool = false
+        for i in 0u64..rows.len {
+            // An address that was typed has no row: Enter opens it.
+            if rows[i].remote != remote || rows[i].hit is .Address(_) { continue }
+            any = true
+            bt_draw_home_row(m, pal, rows[i], i, !query.trim().is_empty() && i == selected, width, mut v)
+        }
+        if !any {
+            v.spacer("low", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
+            let none: str = if !remote { "No shell matches." } else if query.trim().is_empty() { "No saved hosts yet. Type user@host above and press Enter." } else { "No saved match. Press Enter to try it as a host." }
+            v.text("none", none, bt_home_text(12.0, ui.FACE_REGULAR, muted, mut v))
+        }
+    }
+}
+
+priv fn bt_draw_home_row(m: BtWinModel, pal: ChPalette, row: BtHomeRow, i: u64, chosen: bool, width: f32, mut v: ui.View<BtMsg>) {
+    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.screen, 1.0)
+    let fg: ui.Color = ui.terminal.srgb_to_ui(pal.fg, 1.0)
+    let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
+    let over: bool = m.menu.is_none() && v.hover_within(v.id_at("row", i))
+    let row_st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if chosen { ui.Color.over_srgb(ground, fg, 0.08) } else if over { ui.Color.over_srgb(ground, fg, 0.05) } else { ui.Color.clear() }),
+        radius: 8.0,
+        pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 },
+        clip_children: true,
+    })
+    v.row_at("row", i, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: BT_HOME_ROW_PT }, gap: 10.0, align: .Center }) { mut v =>
+        v.on_click(BtMsg.HomePick(i))
+        v.describe(0u8, row.name)
+        if chosen {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 8.0, 2.0, BT_HOME_ROW_PT - 16.0), fill: ui.terminal.srgb_to_ui(pal.accent, 1.0), radius: 1.0 })
+        } else if !over {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0, BT_HOME_ROW_PT - 1.0, width - 8.0, 1.0), fill: ui.Color.over_srgb(ground, ui.terminal.srgb_to_ui(pal.line, 1.0), 0.7), radius: 0.0 })
+        }
+        let icon: icons.Icon = match row.hit { .Shell(n) => bt_launch_icon(m, n), .Address(_) => .Bolt }
+        bt_draw_icon(m, mut v, "icon", icon, 16.0, if chosen || over { fg } else { muted })
+        let acts: bool = over && row.saved.is_some()
+        let meta: str = if row.saved.is_some() { row.meta.clone() } else { bt_shell_kind(icon, row.name) }
+        let mono: ui.Font = ui.Font.sized(10.5, ui.FACE_MONO)
+        let end: f32 = if acts { 52.0 } else { std.f32.min(v.measure_text(meta, mono), width * 0.45) }
+        let name: ui.Font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+        let free: f32 = std.f32.max(40.0, width - 66.0 - end - if row.starred { 16.0 } else { 0.0 })
+        v.text("name", bt_elided(row.name, name, free, false, mut v), v.style(ui.Style { color: .Some(fg), font: name, text_trim: .Cap }))
+        if row.starred { bt_draw_icon(m, mut v, "star", .StarFilled, 11.0, muted) }
+        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+        if acts && row.saved is .Some(n) {
+            v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                bt_tool_icon(m, "edit", .Edit, "Edit session", 24.0, 13.0, true, BtMsg.Saved(n, .Edit), pal, mut v)
+                bt_tool_icon(m, "delete", .Trash, "Delete session", 24.0, 13.0, true, BtMsg.Saved(n, .Delete), pal, mut v)
+            }
+        } else {
+            v.text("meta", bt_elided(meta, mono, end + 0.5, false, mut v), v.style(ui.Style { color: .Some(ui.Color.over_srgb(ground, muted, 0.9)), font: mono, text_trim: .Cap }))
+        }
+    }
+}
+
+/// What agents may do, and the keys to know.
+priv fn bt_draw_home_foot(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
+    let clip: ui.StyleId = v.style(ui.Style { clip_children: true })
+    v.row("foot", ui.Box { style: clip, w: .Fixed { pt: width }, h: .Fixed { pt: 20.0 }, gap: 8.0, align: .Center }) { mut v =>
+        let state: (str, ui.terminal.Srgb) = if m.agent_mode == 2u8 { ("Full access", pal.ok) } else if m.agent_mode == 1u8 { ("Read only", pal.warn) } else { ("Paused", pal.danger) }
+        v.row("agents", ui.Box { w: .Hug, h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            v.on_click(BtMsg.Act(.AiHub))
+            v.describe(0u8, "AI Hub")
+            v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(state.1, 1.0)), radius: 3.0 }), w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
+            v.decorative()
+            v.text("text", if m.hub.port == 0u16 { "Agents \u{00B7} MCP off" } else { "Agents \u{00B7} MCP :${m.hub.port} \u{00B7} ${state.0}" }, bt_home_text(11.5, ui.FACE_REGULAR, muted, mut v))
+        }
+        v.spacer("apart", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
+        let chip: ui.StyleId = v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(6.0, 0.0) })
+        let n: u64 = 0u64
+        for one in [(BtAction.OpenPalette, "palette"), (.NewTab, "new shell"), (.SplitRight, "split"), (.OpenFind, "find")] {
+            let keys: str = bt_home_keys(m, one.0)
+            n += 1u64
+            if keys.is_empty() { continue }
+            v.row_ix(n, ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.row("chip", ui.Box { style: chip, w: .Hug, h: .Fill, align: .Center }) { mut v => v.text("keys", keys, bt_home_text(10.0, ui.FACE_MONO, muted, mut v)) }
+                v.text("what", one.1, bt_home_text(11.0, ui.FACE_REGULAR, muted, mut v))
+            }
+        }
+    }
+}
+
+/// The keys that `act` has now, without the plus signs.
+priv fn bt_home_keys(m: BtWinModel, act: BtAction) -> str {
+    for r in m.key_rows {
+        if r.action != act { continue }
+        for one in r.keys.split("  ") { return one.replace("+", " ") }
+    }
+    ""
 }

@@ -20,7 +20,7 @@ $useClip = $clip -or -not [Windows.Forms.Clipboard]::GetDataObject().GetFormats(
 $old = @{ APPDATA = $env:APPDATA; USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA; SHELL = $env:SHELL }
 
 # A row of an open menu, counted from 0: `$lines` is how many lines there are over it.
-function Pick([int]$row, [int]$lines) { Click ($script:mx + 60 * $s) ($script:my + (6 + 13 + 26 * $row + 9 * $lines) * $s) }
+function Pick([int]$row, [int]$lines) { Click ($script:mx + 60 * $s) ($script:my + (6 + 13 + 26 * $row + 7 * $lines) * $s) }
 function Menu([double]$x, [double]$y, [string]$name) {
     $script:mx = [int]($x * $s); $script:my = [int]($y * $s) + $top
     Click $script:mx $script:my 'right'

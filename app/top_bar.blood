@@ -355,28 +355,31 @@ priv fn bt_draw_tab_line(key: str, color: ui.Color, wide: f32, thick: f32, foot:
     }
 }
 
+/// Where the buttons of the bar end, from the top.
+priv fn bt_bar_end_y(m: BtWinModel) -> f32 { (bt_chrome_bar_height(m) + BT_BAR_BTN_PT * bt_bar_k(m)) / 2.0 + 2.0 }
+
+priv fn bt_mark_at(marks: [icons.Icon], i: u64) -> icons.Icon { if i < marks.len { marks[i] } else { .Console } }
+
 /// The menu of the new tab button: a tab with each shell, or a new session.
-priv fn bt_new_tab_menu(titles: [str], admin: bool) -> Vec<BtMenuRow> {
-    let out: Vec<BtMenuRow> = []
-    for i in 0u64..titles.len { if titles[i].starts_with("New Tab: ") { out.push(bt_menu_row(titles[i][9u64..titles[i].len()].clone(), .SideShell(i))) } }
-    if admin && !out.is_empty() { out.push(BtMenuRow { keys: "\u{203A}", ..bt_menu_row("Open as administrator", .AdminMenu) }) }
-    out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("New SSH session...", .Act(.SaveSession)) })
+priv fn bt_new_tab_menu(titles: [str], marks: [icons.Icon], admin: bool) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [bt_menu_title("New tab")]
+    for i in 0u64..titles.len { if titles[i].starts_with("New Tab: ") { out.push(BtMenuRow { icon: .Some(bt_mark_at(marks, i)), ..bt_menu_row(titles[i][9u64..titles[i].len()].clone(), .SideShell(i)) }) } }
+    if admin && out.len() > 1u64 { out.push(BtMenuRow { more: true, ..bt_menu_row("Open as administrator", .AdminMenu) }) }
+    out.push(BtMenuRow { apart: true, icon: .Some(.Server), ..bt_menu_row("SSH Session\u{2026}", .Act(.SaveSession)) })
     out
 }
 
-/// The menu of the layout button.
-priv fn bt_layout_menu(panes: u64, zoomed: bool, broadcast: bool, entries: [BtPaletteEntry]) -> Vec<BtMenuRow> {
-    let out: Vec<BtMenuRow> = [
-        bt_menu_act("Two columns", .Arrange(.Columns), entries),
-        bt_menu_act("Two rows", .Arrange(.Rows), entries),
-        bt_menu_act("Grid of four", .Arrange(.Grid), entries),
-        BtMenuRow { apart: true, ..bt_menu_act("Split right", .SplitRight, entries) },
-        bt_menu_act("Split down", .SplitDown, entries),
-    ]
-    if panes > 1u64 {
-        out.push(BtMenuRow { apart: true, ..bt_menu_act(if zoomed { "Back to all the panes" } else { "Only this pane" }, .ToggleZoom, entries) })
-        out.push(bt_menu_act("All of the same size", .EqualizeSplits, entries))
-        out.push(BtMenuRow { apart: true, ticked: broadcast, ..bt_menu_act("Type in every pane", .Broadcast, entries) })
+/// The menu of the layout button; `now` is the shape that the tab in front has.
+priv fn bt_layout_menu(now: Option<BtShape>, zoomed: bool, broadcast: bool, entries: [BtPaletteEntry]) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [bt_menu_title("Layout")]
+    for one in [(BtShape.Single, icons.Icon.Pane, "Single pane"), (.Columns, .SplitRight, "Two columns"), (.Rows, .SplitDown, "Two rows"), (.Grid, .Grid, "Four-pane grid")] {
+        out.push(BtMenuRow { icon: .Some(one.1), ticked: now == .Some(one.0), ..bt_menu_act(one.2, .Arrange(one.0), entries) })
     }
+    out.push(BtMenuRow { apart: true, icon: .Some(.SplitRight), ..bt_menu_act("Split right", .SplitRight, entries) })
+    out.push(BtMenuRow { icon: .Some(.SplitDown), ..bt_menu_act("Split down", .SplitDown, entries) })
+    out.push(BtMenuRow { apart: true, icon: .Some(.Pane), ..bt_menu_act(if zoomed { "Restore tiles" } else { "Maximize focused tile" }, .ToggleZoom, entries) })
+    out.push(BtMenuRow { icon: .Some(.Grid), ..bt_menu_act("Equalize tile sizes", .EqualizeSplits, entries) })
+    out.push(BtMenuRow { icon: .Some(.Pane), ..bt_menu_act("Reset tiling layout", .ResetLayout, entries) })
+    out.push(BtMenuRow { apart: true, icon: .Some(.Broadcast), ticked: broadcast, ..bt_menu_act("Broadcast to all panes", .Broadcast, entries) })
     out
 }

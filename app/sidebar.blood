@@ -268,11 +268,9 @@ priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
 /// The menu to bring sessions in and take them out.
 priv fn bt_exchange_menu() -> Vec<BtMenuRow> {
     [
-        bt_menu_title("AMS Term JSON or MobaXterm bookmarks"),
-        bt_menu_row("Import sessions from file\u{2026}", .Act(.ImportSessions)),
-        bt_menu_row("Import from ~/.ssh/config", .Act(.ImportSshConfig)),
-        BtMenuRow { apart: true, ..bt_menu_row("Export all sessions", .Act(.ExportSessions)) },
-        bt_menu_title("Passwords are not in the file"),
+        BtMenuRow { under: "AMS Term JSON or MobaXterm SSH bookmarks", ..bt_menu_row("Import sessions from file\u{2026}", .Act(.ImportSessions)) },
+        BtMenuRow { under: "Add the hosts of your OpenSSH config", ..bt_menu_row("Import from ~/.ssh/config", .Act(.ImportSshConfig)) },
+        BtMenuRow { apart: true, under: "Save them to a .json (passwords are not included)", ..bt_menu_row("Export all sessions\u{2026}", .Act(.ExportSessions)) },
     ]
 }
 

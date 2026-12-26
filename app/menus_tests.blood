@@ -12,7 +12,7 @@ test "the menu of a terminal has more when there are several, and says their key
         BtPaletteEntry { title: "Theme: Nord", category: "Theme", shortcut: "", action: .Unbound, theme_idx: .Some(1u64) },
     ]
     let alone: Vec<BtMenuRow> = bt_pane_menu(false, false, true, entries.view_of())
-    assert mn_texts(alone.view_of()) == ["Copy", "Paste", "Find in terminal", "Clear screen", "Split right", "Split down", "Save output to a file...", "Record to a file as it runs"]
+    assert mn_texts(alone.view_of()) == ["Copy", "Paste", "Find in terminal", "Clear screen", "Split right", "Split down", "Save output to a file\u{2026}", "Record to a file as it runs"]
     assert alone[1u64].keys == "Ctrl+Shift+V" && alone[1u64].msg == BtMsg.Act(.Paste) && alone[0u64].keys == ""
     assert alone[7u64].ticked && alone[6u64].apart
     let several: Vec<BtMenuRow> = bt_pane_menu(true, true, false, entries.view_of())
@@ -20,9 +20,9 @@ test "the menu of a terminal has more when there are several, and says their key
 }
 
 test "the menu of a tab is about that tab" {
-    let one: Vec<BtMenuRow> = bt_tab_menu(0u64, 1u64, false)
-    assert mn_texts(one.view_of()) == ["Duplicate tab", "Rename tab...", "Split right", "Split down", "Close tab"]
-    let third: Vec<BtMenuRow> = bt_tab_menu(2u64, 3u64, true)
+    let one: Vec<BtMenuRow> = bt_tab_menu(0u64, false)
+    assert mn_texts(one.view_of()) == ["Duplicate tab", "Rename tab\u{2026}", "Split right", "Split down", "Close other tabs", "Close tab"]
+    let third: Vec<BtMenuRow> = bt_tab_menu(2u64, true)
     assert third.len() == 7u64 && third[2u64].msg == BtMsg.TabNoName(2u64) && third[5u64].msg == BtMsg.TabDo(2u64, .CloseOtherTabs)
     assert third[6u64].msg == BtMsg.CloseTab(2u64) && third[6u64].danger
 }

@@ -261,7 +261,7 @@ priv fn dm_measure_metrics(sh: ui.Window, defaults: ui.terminal.CellMetrics, is_
         .Some(fm) => {
             if fm.valid() {
                 let raw_h: f32 = fm.line_h()
-                let cell_h: f32 = if raw_h >= 8.0 { raw_h * 1.12 } else { defaults.cell_h }
+                let cell_h: f32 = if raw_h >= 8.0 { raw_h } else { defaults.cell_h }
                 ui.terminal.CellMetrics {
                     cell_w,
                     cell_h,
@@ -2319,7 +2319,7 @@ priv fn bt_measure_metrics(
         .Some(fm) => {
             if fm.valid() {
                 let raw_h: f32 = fm.line_h()
-                let base_h: f32 = if raw_h >= 6.0 { raw_h * 1.12 } else { defaults.cell_h * size_ratio }
+                let base_h: f32 = if raw_h >= 6.0 { raw_h } else { defaults.cell_h * size_ratio }
                 let cell_h: f32 = std.f32.max(4.0, base_h * lh_mult)
                 ui.terminal.CellMetrics {
                     cell_w,
@@ -4599,6 +4599,32 @@ priv fn bt_exec_action(
                 bt_set_toast(mut app, win_id, "This terminal is not an SSH session", now_ns)
             }
         }
+        .Arrange(.Single) => {
+            // The others are closed, and what has something to lose asks first.
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            let at: u64 = app.wins[wi].model.ws.active
+            if at >= app.wins[wi].model.ws.tabs.len() { return }
+            let stays: PaneId = app.wins[wi].model.ws.tabs[at].focused
+            for pane in ly_tab_panes(app.wins[wi].model.ws.tabs[at]) {
+                if pane == stays { continue }
+                bt_request_close_pane(mut app, win_id, pane, mux, now_ns)
+                let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+                if !(app.wins[w].model.overlay is .None) { return }
+            }
+        }
+        .ResetLayout => {
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            let _ = ly_equalize(mut app.wins[wi].model.ws)
+            let at: u64 = app.wins[wi].model.ws.active
+            if at < app.wins[wi].model.ws.tabs.len() { app.wins[wi].model.ws.tabs[at].zoomed = .None }
+            app.cfg.sidebar_width = BT_SIDEBAR_W_PT
+            app.cfg.files_width = BT_FILES_W_PT
+            bt_persist_field(mut app, win_id, "sidebar_width", bt_fmt_f32_toml(app.cfg.sidebar_width), false, now_ns)
+            bt_persist_field(mut app, win_id, "files_width", bt_fmt_f32_toml(app.cfg.files_width), false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+            bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+            bt_set_toast(mut app, win_id, "Layout reset", now_ns)
+        }
         .Arrange(shape) => {
             // The terminals that are missing are opened first.
             loop {
@@ -4903,7 +4929,7 @@ priv fn bt_handle_msg(
         .SideShell(idx) => bt_side_open(mut app, win_id, idx, mux, now_ns),
         .AdminShell(idx) => bt_open_admin(mut app, win_id, idx, mux, now_ns),
         .AdminMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-            let rows: Vec<BtMenuRow> = bt_admin_menu(app.wins[wi].model.side_titles.view_of())
+            let rows: Vec<BtMenuRow> = bt_admin_menu(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.side_icons.view_of())
             bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
         },
         .SideFind => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -4919,7 +4945,7 @@ priv fn bt_handle_msg(
         },
         .SideUnfolder(g) => bt_side_unfolder(mut app, win_id, g, now_ns),
         .SideExchange => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, bt_exchange_menu())
+            bt_menu_under(mut app.wins[wi], app.wins[wi].pointer_y + 14.0, bt_exchange_menu())
         },
         .EndedEdit(pane) => bt_edit_ended(mut app, win_id, pane, now_ns),
         .TakeControl(pane) => bt_take_control(mut app, win_id, pane, mux, now_ns),
@@ -4982,8 +5008,9 @@ priv fn bt_handle_msg(
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
         .TabName(i) => bt_tab_name(mut app, win_id, i),
         .NewTabMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-            let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of(), bt_windows())
-            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
+            let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.side_icons.view_of(), bt_windows())
+            let end: f32 = bt_bar_end_y(app.wins[wi].model)
+            bt_menu_under(mut app.wins[wi], end, move rows)
         },
         .TabRest(i) => bt_close_tabs(mut app, win_id, i, true, mux, now_ns),
         .TabTwin(i) => bt_tab_twin(mut app, win_id, i, mux, now_ns),
@@ -4999,10 +5026,11 @@ priv fn bt_handle_msg(
         .LayoutMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let at: u64 = app.wins[wi].model.ws.active
             let some: bool = at < app.wins[wi].model.ws.tabs.len()
-            let panes: u64 = if some { ly_pane_count(app.wins[wi].model.ws.tabs[at]) } else { 0u64 }
+            let now: Option<BtShape> = if some { .Some(bt_shape_of(app.wins[wi].model.ws.tabs[at])) } else { .None }
             let zoomed: bool = some && (app.wins[wi].model.ws.tabs[at].zoomed is .Some(_))
-            let rows: Vec<BtMenuRow> = bt_layout_menu(panes, zoomed, app.wins[wi].model.broadcast, app.wins[wi].model.palette_entries.view_of())
-            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
+            let rows: Vec<BtMenuRow> = bt_layout_menu(now, zoomed, app.wins[wi].model.broadcast, app.wins[wi].model.palette_entries.view_of())
+            let end: f32 = bt_bar_end_y(app.wins[wi].model)
+            bt_menu_under(mut app.wins[wi], end, move rows)
         },
         .PaneDo(pane, act) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             app.wins[wi].model.head_open = .None

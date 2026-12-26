@@ -18,7 +18,7 @@ priv fn bt_file_tab_menu(i: u64, t: BtFileTab) -> Vec<BtMenuRow> {
     if !t.single { out.push(BtMenuRow { apart: t.panes < 2u64 && i == 0u64, ..bt_menu_row("Show it twice, side by side", .TabTwin(i)) }) }
     out.push(BtMenuRow { apart: true, ..bt_menu_row("Copy path", .TabPath(i)) })
     if t.server { out.push(bt_menu_row("Go to its terminal", .TabServer(i))) }
-    out.push(BtMenuRow { apart: true, ..bt_menu_row("Rename tab...", .TabName(i)) })
+    out.push(BtMenuRow { apart: true, ..bt_menu_row("Rename tab\u{2026}", .TabName(i)) })
     out
 }
 

@@ -138,6 +138,7 @@ PATCHES = {
 """, """        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_REGULAR,
         DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_BOLD
 """),
+        ('init_default_slot(t, UI_FACE_LIGHT, L"Segoe UI", L"Arial", DWRITE_FONT_WEIGHT_LIGHT);', 'init_default_slot(t, UI_FACE_LIGHT, L"Bahnschrift", L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR);'),
         ("    init_default_slot(t, UI_FACE_ICON,", """    // OpenMono comes beside the program.
     WCHAR own[MAX_PATH + 32];
     DWORD own_n = GetModuleFileNameW(NULL, own, MAX_PATH);

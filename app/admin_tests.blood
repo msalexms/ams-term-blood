@@ -11,7 +11,7 @@ test "administrator terminals are only of local shells, and agents don't know of
     // Its files are those of this computer, with the rights of the person.
     assert bt_files_of(admin) == .Some(BT_PC)
     assert bt_agent_blind(.Some(admin))
-    let rows: Vec<BtMenuRow> = bt_admin_menu(["New Tab: Bash", "SSH: web"])
+    let rows: Vec<BtMenuRow> = bt_admin_menu(["New Tab: Bash", "SSH: web"], [])
     assert rows.len() == 2u64 && rows[1u64].msg == BtMsg.AdminShell(0u64)
     assert bt_shell_menu(3u64)[1u64].msg == BtMsg.AdminShell(3u64)
 }
