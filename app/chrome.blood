@@ -3,7 +3,7 @@
 /// Kept free of `WindowHost` and I/O calls so all UI state stays declarative over `ui.View<BtMsg>`.
 namespace amsterm
 
-priv const BT_TABBAR_H_PT: f32 = 38.0
+priv const BT_TABBAR_H_PT: f32 = 36.0
 priv const BT_DIVIDER_PT: f32 = 1.0
 priv const BT_DIVIDER_HIT_SLOP_PT: f32 = 4.0
 
@@ -311,6 +311,8 @@ priv struct BtWinModel {
     /// When the frame being drawn started: the scene of `ui` has no clock of its own here.
     frame_ns: u64 = 0u64,
     logo: Option<ui.ImageId> = .None,
+    /// The same as Home has it.
+    home_logo: Option<ui.ImageId> = .None,
     glows: BtGlowArt = BtGlowArt {},
     /// The setting that was looked for, plus one; 0 for none.
     setting_mark: u64 = 0u64,
@@ -2051,7 +2053,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             let body_st: ui.StyleId = v.style(ui.Style {
                 pad: ui.Insets {
                     left: if bt_rail_width(m) > 0.0 { 0.0 } else { gap },
-                    top: if bar_h > 0.0 { 0.0 } else { gap },
+                    top: if bar_h > 0.0 { bt_bar_foot(m) } else { gap },
                     right: gap,
                     bottom: if bt_dock_height(m) > 0.0 { 0.0 } else { gap },
                 },

@@ -245,6 +245,15 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
         .Run(i) => bt_run_snippet(mut app, win_id, i, false, mux, now_ns),
         .RunAll(i) => bt_run_snippet(mut app, win_id, i, true, mux, now_ns),
         .Edit(i) => bt_edit_snippet(mut app, win_id, .Some(i)),
+        .SnipMenu(i) => if i < app.snippets.len() {
+            let x: f32 = app.wins[wi].pointer_x
+            let y: f32 = app.wins[wi].pointer_y
+            bt_menu_show(mut app.wins[wi].model, x, y, bt_snip_menu(i))
+        },
+        .CopySnip(i) => if i < app.snippets.len() {
+            let _ = app.wins[wi].sh.clipboard_write(app.snippets[i].command)
+            bt_set_toast(mut app, win_id, "Copied the command", now_ns)
+        },
         .Delete(i) => {
             if i >= app.snippets.len() { return }
             bt_drop_browser(mut app)

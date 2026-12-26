@@ -27,6 +27,26 @@ priv fn bt_seen_write(tour: str) needs { std.sys.Env, std.sys.Fs } {
     } catch { _ => {} }
 }
 
+/// Until this version the red backdrop was not the one of the program. Who comes from before gets it
+/// once; the one they had is kept in a file.
+priv const BT_RED_SINCE: str = "0.7.3"
+
+priv fn bt_is_before_red(seen: str) -> bool {
+    let last: str = seen.replace("ams-term (Blood) ", "")
+    update.parse_version(last).is_some() && update.is_newer(BT_RED_SINCE, last)
+}
+
+priv fn bt_red_once(mut cfg: BtConfig, mut store: BtConfigStore) needs { std.sys.Env, std.sys.Fs } {
+    if cfg.backdrop == "blood" || !bt_is_before_red(bt_seen_read().0) { return }
+    let kept: str = bt_under(bt_own_dir(), "backdrop-before-$BT_RED_SINCE.txt")
+    try {
+        if std.sys.Fs.exists(kept)? { return }
+        std.sys.Fs.write(kept, std.bytes.of_str("backdrop = \"${cfg.backdrop}\"\n"))?
+    } catch { _ => return }
+    cfg.backdrop = "blood"
+    let _ = cio_save_field(mut store, cfg, "backdrop", "blood", true)
+}
+
 /// Which one to show as the program opens: the tour until it is accepted, and then the news once
 /// in each version.
 priv fn bt_guide_due(seen: (str, str)) -> Option<BtGuideDo> {
@@ -49,16 +69,18 @@ priv fn bt_guide_open(mut app: BtApp, win_id: u64, what: BtGuideDo, first: bool,
     }
     for one in BT_KEEP { guide.keep.push(km_find_action_shortcut(app.keymap, one.0, app.platform)) }
     app.wins[wi].model.guide = move guide
-    if app.wins[wi].model.logo.is_none() { app.wins[wi].model.logo = bt_logo_upload(mut app.wins[wi]) }
+    if app.wins[wi].model.logo.is_none() { app.wins[wi].model.logo = bt_logo_upload(mut app.wins[wi], 0.0) }
     app.wins[wi].model.overlay = if what == BtGuideDo.Tour { BtOverlay.Tour } else { BtOverlay.News }
     app.wins[wi].model.dirty = true
 }
 
-/// Gives the logo to the screen.
-priv fn bt_logo_upload(mut win: BtWin) -> Option<ui.ImageId> needs { ui.WindowHost } {
+/// Gives the logo to the screen, `side` pixels wide or as it is with 0.
+priv fn bt_logo_upload(mut win: BtWin, side: f32) -> Option<ui.ImageId> needs { ui.WindowHost } {
     let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(BT_LOGO), .Standard) ?? []
     try {
         let one: image.Image = image.decode(bytes.view_of(), image.Caps.default())?
+        // The screen would lose lines of it.
+        if side >= 1.0 && side < one.w.to_f32() { one = image.resize(one, side.to_u32(), side.to_u32())? }
         let id: ui.ImageId = win.sh.upload_image(one.pixels.view_of(), one.w.to_u64(), one.h.to_u64())
         if id.is_none() { .None } else { .Some(id) }
     } catch { _ => .None }

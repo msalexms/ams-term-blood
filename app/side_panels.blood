@@ -47,6 +47,9 @@ priv enum BtSideDo {
     New,
     Run(u64),
     RunAll(u64),
+    /// Its menu, and copying its command.
+    SnipMenu(u64),
+    CopySnip(u64),
     Edit(u64),
     Delete(u64),
     Tunnel,
@@ -101,11 +104,12 @@ priv fn bt_panel_row_height(row: BtPanelRow) -> f32 {
         .Heading(_) => 24.0,
         .Note(_) => 64.0,
         .Pills(_) | .Group(_, _, _) => 26.0,
-        .Snip(_) | .Tunnel(_) => 50.0,
-        .NewTunnel => 30.0,
+        .Snip(_) => 57.0,
+        .Tunnel(_) => 50.0,
+        .NewTunnel => 34.0,
         .Notice(_, _) | .Jobs(_) | .Requests(_) => 24.0,
         .Call(_) | .Job(_) => 40.0,
-        .Quiet => 190.0,
+        .Quiet => 300.0,
     }
 }
 
@@ -269,6 +273,63 @@ priv fn bt_panel_button(key: str, text: str, label: str, on: bool, tone: ui.term
     v.describe(0u8, label)
 }
 
+/// The button of what a panel is there for, as wide as what it says.
+priv fn bt_main_button(key: str, text: str, label: str, plus: bool, pal: ChPalette, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let ink: ui.Color = ui.terminal.srgb_to_ui(pal.on_accent, 1.0)
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 1.0)), hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_accent(pal, 1.0), 0.88)), pressed_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_accent(pal, 1.0), 0.78)), radius: 8.0, pad: ui.Insets { left: if plus { 8.0 } else { 10.0 }, top: 0.0, right: 10.0, bottom: 0.0 } })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        if plus {
+            v.canvas_static("plus", ui.Size { w: 14.0, h: 14.0 }, { (mut c: ui.canvas.Ctx) -> () =>
+                let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.7, ink }
+                c.line(ui.canvas.Pt.new(2.0, 7.0), ui.canvas.Pt.new(12.0, 7.0), pen)
+                c.line(ui.canvas.Pt.new(7.0, 2.0), ui.canvas.Pt.new(7.0, 12.0), pen)
+            })
+            v.decorative()
+        }
+        v.text("text", text, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap }))
+    }
+}
+
+/// A panel with nothing in it: what it is for, and how to start.
+priv fn bt_draw_nothing(m: BtWinModel, icon: icons.Icon, title: str, about: str, button: str, label: str, plus: bool, pal: ChPalette, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    v.col("nothing", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+        bt_draw_icon(m, mut v, "icon", icon, 30.0, bt_ink(pal, 0.42))
+        v.spacer("a", .Fill, .Fixed { pt: 13.0 })
+        v.text("title", title, v.style(ui.Style { color: .Some(ch_fg(pal, 1.0)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }))
+        v.spacer("b", .Fill, .Fixed { pt: 6.0 })
+        v.text_box("about", about, .Fill, .Hug, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(11.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center) }))
+        if !button.is_empty() {
+            v.spacer("c", .Fill, .Fixed { pt: 15.0 })
+            bt_main_button("start", button, label, plus, pal, msg, mut v)
+        }
+    }
+}
+
+/// Three dots that open a menu.
+priv fn bt_more_button(key: str, label: str, pal: ChPalette, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.terminal.srgb_to_ui(pal.hover, 1.0)), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 8.0 })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, gap: 1.7, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), radius: 1.4 })
+        for i in 0u64..3u64 {
+            v.rect("dot$i", ui.Box { style: dot, w: .Fixed { pt: 2.8 }, h: .Fixed { pt: 2.8 } })
+            v.decorative()
+        }
+    }
+}
+
+priv fn bt_snip_menu(i: u64) -> Vec<BtMenuRow> {
+    [
+        BtMenuRow { icon: .Some(.Broadcast), ..bt_menu_row("Run in all visible panes", .Side(.RunAll(i))) },
+        BtMenuRow { icon: .Some(.Edit), ..bt_menu_row("Edit\u{2026}", .Side(.Edit(i))) },
+        BtMenuRow { icon: .Some(.Copy), ..bt_menu_row("Copy command", .Side(.CopySnip(i))) },
+        BtMenuRow { icon: .Some(.Trash), apart: true, danger: true, ..bt_menu_row("Delete", .Side(.Delete(i))) },
+    ]
+}
+
 /// What a snippet says while the pointer rests on it: what it is for, and the whole command.
 priv fn bt_snip_about(s: BtSnip) -> str {
     let about: str = s.about.trim().clone()
@@ -314,20 +375,22 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                 }
             }
             .Snip(i) => {
-                let card: ui.StyleId = bt_panel_card(pal, mut v)
-                v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 47.0 }, gap: 4.0, justify: .Center }) { mut v =>
-                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 1.0, align: .Center }) { mut v =>
-                        v.text_box("name", ch_truncate_utf8(m.snips[i].name, bt_letters_in(14u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, strong)
-                        bt_files_button(m, "run", .Play, "Run in the terminal in front", 20.0, true, BtMsg.Side(.Run(i)), pal, mut v)
-                        bt_files_button(m, "all", .Broadcast, "Run in all the visible panes", 20.0, true, BtMsg.Side(.RunAll(i)), pal, mut v)
-                        bt_files_button(m, "edit", .Edit, "Edit snippet", 20.0, true, BtMsg.Side(.Edit(i)), pal, mut v)
-                        bt_files_button(m, "kill", .Trash, "Delete snippet", 20.0, true, BtMsg.Side(.Delete(i)), pal, mut v)
+                let card: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.surface, 1.0)), border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 10.0, pad: ui.Insets { left: 10.0, top: 5.0, right: 6.0, bottom: 7.0 }, clip_children: true })
+                v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 54.0 }, gap: 2.0 }) { mut v =>
+                    let room: f32 = width - BT_PANEL_PAD_PT * 2.0 - 18.0
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 2.0, align: .Center }) { mut v =>
+                        let font: ui.Font = ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left)
+                        v.text_box("name", bt_elided(m.snips[i].name, font, room - 54.0, false, mut v), .Fill, .Hug, bt_panel_text(pal, 12.5, ui.FACE_REGULAR, 1.0, mut v))
+                        bt_tool_icon(m, "run", .Play, "Run in active terminal", 24.0, 16.0, true, BtMsg.Side(.Run(i)), pal, mut v)
+                        bt_more_button("more", "More about ${m.snips[i].name}", pal, BtMsg.Side(.SnipMenu(i)), mut v)
                     }
-                    v.text("command", ch_truncate_utf8(m.snips[i].command.replace("\n", " "), bt_letters_in(28u64, BT_SIDE_WAS_PT, width)), mono)
+                    let small: ui.Font = ui.Font.aligned(10.5, ui.FACE_MONO, .Left)
+                    let command: str = ch_truncate_utf8(m.snips[i].command.replace("\n", " "), 64u64)
+                    v.text("command", bt_elided(command, small, room, false, mut v), bt_panel_text(pal, 10.5, ui.FACE_MONO, 0.6, mut v))
                 }
                 v.describe(0u8, bt_tip(bt_snip_about(m.snips[i])))
             }
-            .NewTunnel => bt_panel_button("new", "New local forward (-L)\u{2026}", "Opens a tunnel through a saved session", true, pal.accent, .Fill, pal, BtMsg.Side(.Tunnel), mut v),
+            .NewTunnel => bt_main_button("new", "New local forward (-L)\u{2026}", "Opens a tunnel through a saved session", true, pal, BtMsg.Side(.Tunnel), mut v),
             .Tunnel(i) => {
                 let card: ui.StyleId = bt_panel_card(pal, mut v)
                 let label: str = match m.panes[i].launch { .Some(shell) => shell.label.replace("Tunnel ", "").replace(" > ", " \u{2192} "), .None => "" }
@@ -358,11 +421,8 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                 }
             }
             .Quiet => {
-                v.col("in", ui.Box { w: .Fill, h: .Fill, gap: 9.0, align: .Center, justify: .End, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                    bt_draw_icon(m, mut v, "icon", .Robot, 28.0, bt_ink(pal, 0.55))
-                    v.text("none", "No requests yet", v.style(ui.Style { color: .Some(ch_fg(pal, 0.94)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
-                    v.text_box("about", "What your AI agents ask for shows here, with the answer they get.", .Fill, .Hug, v.style(ui.Style { color: .Some(ch_fg(pal, 0.55)), font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center) }))
-                    bt_panel_button("connect", "Connect an agent\u{2026}", "How to connect Claude Code, Cursor or OpenCode", true, pal.accent, .Fixed { pt: 130.0 }, pal, BtMsg.Side(.AgentPage), mut v)
+                v.col("in", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                    bt_draw_nothing(m, .Robot, "No requests yet", "What your AI agents ask for shows here, with the answer they get.", "Connect an agent\u{2026}", "How to connect Claude Code, Cursor or OpenCode", false, pal, BtMsg.Side(.AgentPage), mut v)
                 }
             }
             .Job(i) => {

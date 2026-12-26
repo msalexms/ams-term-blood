@@ -45,3 +45,7 @@ test "the card of the tour fits in the window" {
     }
     assert bt_ease(0.0, 1.0, 2.0) == 0.0 && bt_ease(3.0, 1.0, 2.0) == 1.0
 }
+
+test "who comes from before the red backdrop gets it" {
+    assert bt_is_before_red("ams-term (Blood) 0.7.2") && !bt_is_before_red("ams-term (Blood) 0.7.3") && !bt_is_before_red("9.9.9") && !bt_is_before_red("")
+}

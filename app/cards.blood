@@ -82,11 +82,14 @@ priv fn bt_gap_of(cfg: BtConfig) -> f32 { ch_clamp_f32(cfg.island_gap, BT_GAP_MI
 priv fn bt_split_gap(m: BtWinModel) -> f32 { if m.is_quick { BT_DIVIDER_PT } else { bt_gap(m) } }
 
 /// The room for the terminals.
+/// Between the bar at the top and the cards.
+priv fn bt_bar_foot(m: BtWinModel) -> f32 { if m.is_quick { 0.0 } else { 6.0 } }
+
 priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
     let gap: f32 = bt_gap(m)
     let bar: f32 = bt_chrome_bar_height(m)
     let dock: f32 = bt_dock_height(m)
-    let top: f32 = if bar > 0.0 { bar } else { gap }
+    let top: f32 = if bar > 0.0 { bar + bt_bar_foot(m) } else { gap }
     let low: f32 = if dock > 0.0 { dock } else { gap }
     let win_h: f32 = if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }
     let c: BtColumns = bt_columns(m)

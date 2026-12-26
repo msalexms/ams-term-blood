@@ -17,15 +17,29 @@ priv fn bt_tab_bar_height(cfg: BtConfig) -> f32 {
 
 priv const BT_BAR_BTN_PT: f32 = 28.0
 priv const BT_BAR_GAP_PT: f32 = 6.0
+/// Home and the tabs are as tall, with their line this far below.
+priv const BT_TAB_H_PT: f32 = 26.0
+priv const BT_TAB_LINE_PT: f32 = 4.0
+priv const BT_HOME_PILL_PT: f32 = 36.0
+/// The layout button, and the search of a narrow window.
+priv const BT_BAR_BIG_PT: f32 = 32.0
 priv const BT_TAB_GAP_PT: f32 = 4.0
-priv const BT_TAB_MAX_PT: f32 = 220.0
 priv const BT_TAB_MIN_PT: f32 = 46.0
-/// What a tab has besides the letters of its name, and what each letter takes.
-priv const BT_TAB_REST_PT: f32 = 72.0
-priv const BT_TAB_LETTER_PT: f32 = 6.8
+/// What a tab has besides its name, how wide that is, and with how many letters.
+priv const BT_TAB_REST_PT: f32 = 58.0
+priv const BT_TAB_NAME_MIN_PT: f32 = 22.0
+priv const BT_TAB_NAME_MAX_PT: f32 = 152.0
+priv const BT_TAB_NAME_MOST: u64 = 26u64
+/// What the letters from the space to `~` take in the font of the window, in thousandths of its size:
+/// the pointer looks for a tab without a view that could measure them.
+priv const BT_LETTER_W: [u16; 95] = [
+    274, 284, 392, 591, 539, 818, 800, 230, 302, 302, 417, 684, 217, 400, 217, 390, 539, 539, 539, 539, 539, 539, 539, 539, 539, 539, 217, 217, 684, 684, 684, 448,
+    955, 645, 573, 619, 701, 506, 488, 686, 710, 266, 357, 580, 471, 898, 748, 754, 560, 754, 598, 531, 524, 687, 621, 934, 590, 553, 570, 302, 379, 302, 684, 415,
+    268, 509, 588, 462, 589, 523, 313, 589, 566, 242, 242, 497, 242, 861, 566, 586, 588, 589, 348, 424, 339, 566, 479, 723, 459, 484, 452, 302, 239, 302, 684,
+]
 /// The search with its words, in a window with room for it.
-priv const BT_SEARCH_PT: f32 = 190.0
-priv const BT_WIDE_BAR_PT: f32 = 860.0
+priv const BT_SEARCH_PT: f32 = 232.0
+priv const BT_WIDE_BAR_PT: f32 = 780.0
 
 /// Where a dragged tab would go: before the tab with that number, or into it.
 @derive(Copy, Eq, Show)
@@ -34,10 +48,30 @@ priv enum BtTabDrop { Before(u64), Into(u64) }
 /// The buttons of a window without a title bar.
 priv const BT_WINDOW_BTN_PT: f32 = 46.0
 
-priv fn bt_wide_bar(m: BtWinModel) -> bool { !m.is_quick && m.win_w >= BT_WIDE_BAR_PT + if m.bare { 60.0 } else { 0.0 } }
+priv fn bt_wide_bar(m: BtWinModel) -> bool { !m.is_quick && m.win_w >= BT_WIDE_BAR_PT + if m.bare { 134.0 } else { 0.0 } }
 
 /// What is at the right end of the bar: those buttons, that reach the edge, or a margin.
 priv fn bt_bar_end(m: BtWinModel) -> f32 { if m.bare { BT_WINDOW_BTN_PT * bt_bar_k(m) * 3.0 + BT_BAR_GAP_PT } else { CH_BAR_PAD_PT } }
+
+/// How wide `text` is at `size`. One that isn't of the English alphabet counts as a wide one.
+priv fn bt_text_width(text: str, size: f32) -> f32 {
+    let sum: u64 = 0u64
+    for i in 0u64..text.len() {
+        let b: u8 = text.byte(i)
+        if b >= 32u8 && b < 127u8 { sum += BT_LETTER_W[(b - 32u8).to_u64()].to_u64() } else if b & 0xC0u8 != 0x80u8 { sum += 600u64 }
+    }
+    sum.to_f32() * size / 1000.0
+}
+
+/// What a tab with that name and number of panes takes, before the size of the bar.
+priv fn bt_tab_needs(name: str, panes: u64) -> f32 {
+    let more: f32 = if panes > 1u64 { 5.0 + bt_tab_badge(panes) } else { 0.0 }
+    BT_TAB_REST_PT + ch_clamp_f32(bt_text_width(name, 12.0) + 0.5, BT_TAB_NAME_MIN_PT, BT_TAB_NAME_MAX_PT) + more
+}
+
+priv fn bt_tab_badge(panes: u64) -> f32 { bt_text_width("${panes}x", 9.5) + 9.0 }
+
+priv fn bt_tab_short(m: BtWinModel, i: u64) -> str { ch_truncate_utf8(bt_tab_label(m, m.ws.tabs[i], i), BT_TAB_NAME_MOST) }
 
 /// Where the tabs and the button after them end.
 priv fn bt_tabs_end(m: BtWinModel) -> f32 {
@@ -72,21 +106,24 @@ priv fn bt_load_width(m: BtWinModel) -> f32 { bt_letters(m.load_text).to_f32() *
 priv fn bt_bar_left(m: BtWinModel) -> f32 {
     let k: f32 = bt_bar_k(m)
     if m.top_inset > 0.0 && !m.is_quick { return dm_MAC_TRAFFIC_LIGHT_PAD_PT }
-    if bt_rail_width(m) > 0.0 { std.f32.max(2.0, (bt_rail_width(m) - BT_BAR_BTN_PT * k) / 2.0) } else { CH_BAR_PAD_PT }
+    if bt_rail_width(m) > 0.0 { std.f32.max(2.0, (bt_rail_width(m) - BT_HOME_PILL_PT * k) / 2.0) } else { CH_BAR_PAD_PT }
 }
 
 priv fn bt_tabs_left(m: BtWinModel) -> f32 {
     let k: f32 = bt_bar_k(m)
-    if m.is_quick { CH_BAR_PAD_PT } else { std.f32.max(BT_RAIL_W_PT, bt_bar_left(m) + BT_BAR_BTN_PT * k + BT_BAR_GAP_PT) }
+    if m.is_quick { return CH_BAR_PAD_PT }
+    let after: f32 = bt_bar_left(m) + BT_HOME_PILL_PT * k
+    // Over the islands, if there is a rail.
+    if bt_rail_width(m) > 0.0 { std.f32.max(bt_rail_width(m) + bt_gap(m), after + 4.0) } else { after + 8.0 }
 }
 
 /// What the right side of the bar takes, with its margin.
 priv fn bt_bar_right(m: BtWinModel) -> f32 {
     let k: f32 = bt_bar_k(m)
     if m.is_quick { return CH_BAR_PAD_PT }
-    let wide: f32 = bt_bar_end(m) + (if bt_wide_bar(m) { BT_SEARCH_PT * k } else { BT_BAR_BTN_PT * k }) + (BT_BAR_GAP_PT + BT_BAR_BTN_PT * k)
+    let wide: f32 = bt_bar_end(m) + (if bt_wide_bar(m) { BT_SEARCH_PT * k } else { BT_BAR_BIG_PT * k }) + (BT_BAR_GAP_PT + BT_BAR_BIG_PT * k)
     if bt_load_in_bar(m) { wide += BT_BAR_GAP_PT + bt_load_width(m) * k }
-    if m.cfg.dock == .Hidden { wide += BT_BAR_GAP_PT + BT_BAR_BTN_PT * k }
+    if m.cfg.dock == .Hidden { wide += BT_BAR_GAP_PT + BT_BAR_BIG_PT * k }
     if bt_dock_bar_width(m) > 0.0 { wide += BT_BAR_GAP_PT + bt_dock_bar_width(m) }
     wide
 }
@@ -94,22 +131,21 @@ priv fn bt_bar_right(m: BtWinModel) -> f32 {
 /// Where each tab is, and how wide: what its name needs while there is room for all of them.
 priv fn bt_tab_spans(m: BtWinModel) -> Vec<(f32, f32)> {
     let k: f32 = bt_bar_k(m)
-    let names: Vec<u64> = []
-    for i in 0u64..m.ws.tabs.len() { names.push(bt_letters(bt_tab_label(m, m.ws.tabs[i], i)) + if ly_pane_count(m.ws.tabs[i]) > 1u64 { 4u64 } else { 0u64 }) }
+    let need: Vec<f32> = []
+    for i in 0u64..m.ws.tabs.len() { need.push(bt_tab_needs(bt_tab_short(m, i), ly_pane_count(m.ws.tabs[i]))) }
     let left: f32 = bt_tabs_left(m)
-    bt_spans_of(names.view_of(), left, m.win_w - left - bt_bar_right(m) - BT_BAR_BTN_PT * k - BT_BAR_GAP_PT * 2.0, k)
+    bt_spans_of(need.view_of(), left, m.win_w - left - bt_bar_right(m) - BT_BAR_BTN_PT * k - BT_BAR_GAP_PT * 2.0, k)
 }
 
-priv fn bt_spans_of(letters: [u64], left: f32, room: f32, k: f32) -> Vec<(f32, f32)> {
+priv fn bt_spans_of(need: [f32], left: f32, room: f32, k: f32) -> Vec<(f32, f32)> {
     let wide: Vec<f32> = []
     let all: f32 = 0.0
-    for n in letters {
-        let one: f32 = std.f32.min(BT_TAB_MAX_PT * k, (BT_TAB_REST_PT + n.to_f32() * BT_TAB_LETTER_PT) * k)
-        wide.push(one)
-        all += one + BT_TAB_GAP_PT
+    for one in need {
+        wide.push(one * k)
+        all += one * k + BT_TAB_GAP_PT
     }
     // Without room for that, all of them take the same.
-    let most: f32 = if all <= room || letters.len == 0u64 { BT_TAB_MAX_PT * k } else { std.f32.max(BT_TAB_MIN_PT * k, room / letters.len.to_f32() - BT_TAB_GAP_PT) }
+    let most: f32 = if need.len == 0u64 { 0.0 } else { std.f32.max(BT_TAB_MIN_PT * k, room / need.len.to_f32() - BT_TAB_GAP_PT) }
     let out: Vec<(f32, f32)> = []
     let x: f32 = left
     for one in wide {
@@ -161,12 +197,12 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
     })
     v.row("bt_bar", ui.Box { style: bar_st, w: .Fill, h: .Fixed { pt: bar_h }, gap: BT_BAR_GAP_PT, align: .Center }) { mut v =>
         if !m.is_quick {
-            bt_bar_button(m, pal, "home", .Home, "Home", m.overlay is .Home { .. }, BtMsg.Act(.Home), mut v)
-            let apart: f32 = bt_tabs_left(m) - bt_bar_left(m) - BT_BAR_BTN_PT * k - BT_BAR_GAP_PT * 2.0
+            bt_draw_home_pill(m, pal, bar_h, mut v)
+            let apart: f32 = bt_tabs_left(m) - bt_bar_left(m) - BT_HOME_PILL_PT * k - BT_BAR_GAP_PT * 2.0
             if apart > 0.0 { v.spacer("apart", .Fixed { pt: apart }, .Fixed { pt: 1.0 }) }
         }
         bt_draw_tabs(m, pal, bar_h, mut v)
-        bt_bar_button(m, pal, "new_tab", .Plus, "New tab", false, if m.is_quick { BtMsg.NewTab } else { BtMsg.NewTabMenu }, mut v)
+        bt_bar_button(m, pal, "new_tab", .Plus, "New tab", false, false, if m.is_quick { BtMsg.NewTab } else { BtMsg.NewTabMenu }, mut v)
         if bt_wide_bar(m) {
             let before: f32 = bt_search_left(m) - bt_tabs_end(m) - BT_BAR_GAP_PT * 2.0
             v.spacer("before", .Fixed { pt: std.f32.max(0.0, before) }, .Fixed { pt: 1.0 })
@@ -177,24 +213,26 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
             if bt_load_in_bar(m) { bt_draw_load(m, pal, mut v) }
             if bt_dock_bar_width(m) > 0.0 { bt_draw_dock_row(m, pal, BT_DOCK_SMALL_PT * bt_bar_scale(m.cfg.dock_scale), mut v) }
             let several: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
-            bt_bar_button(m, pal, "layout", .Grid, "Layout of the panes", several, BtMsg.LayoutMenu, mut v)
+            bt_bar_button(m, pal, "layout", .Grid, "Layout of the panes", true, several, BtMsg.LayoutMenu, mut v)
             // Otherwise it is with the buttons of the panels.
-            if m.cfg.dock == .Hidden { bt_bar_button(m, pal, "settings", .Settings, "Settings", false, BtMsg.OpenSettings, mut v) }
-            if !bt_wide_bar(m) { bt_bar_button(m, pal, "search", .Search, "Search or run a command", false, BtMsg.OpenPalette, mut v) }
+            if m.cfg.dock == .Hidden { bt_bar_button(m, pal, "settings", .Settings, "Settings", true, false, BtMsg.OpenSettings, mut v) }
+            if !bt_wide_bar(m) { bt_bar_button(m, pal, "search", .Search, "Search or run a command", true, false, BtMsg.OpenPalette, mut v) }
             if m.bare { bt_draw_window_buttons(m, pal, bar_h, mut v) }
         }
     }
 }
 
-priv fn bt_bar_button(m: BtWinModel, pal: ChPalette, key: str, icon: icons.Icon, label: str, on: bool, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+priv fn bt_bar_button(m: BtWinModel, pal: ChPalette, key: str, icon: icons.Icon, label: str, big: bool, on: bool, move msg: BtMsg, mut v: ui.View<BtMsg>) {
     let k: f32 = bt_bar_k(m)
+    let side: f32 = (if big { BT_BAR_BIG_PT } else { BT_BAR_BTN_PT }) * k
     let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if on { ch_fg(pal, 0.10) } else { ui.Color.clear() }), hover_bg: .Some(ch_fg(pal, 0.12)), pressed_bg: .Some(ch_fg(pal, 0.18)), radius: 8.0,
+        bg: .Some(if on { ch_accent(pal, 0.22) } else { ui.Color.clear() }), hover_bg: .Some(if on { ch_accent(pal, 0.28) } else { ui.terminal.srgb_to_ui(pal.hover, 1.0) }), pressed_bg: .Some(ch_fg(pal, 0.18)), radius: 9.0,
+        border: .Some(if on { ch_accent(pal, 0.45) } else { ui.Color.clear() }), border_w: 1.0,
     })
-    v.row(key, ui.Box { style: st, w: .Fixed { pt: BT_BAR_BTN_PT * k }, h: .Fixed { pt: BT_BAR_BTN_PT * k }, align: .Center, justify: .Center }) { mut v =>
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
         v.on_click(msg)
         v.describe(0u8, label)
-        bt_draw_icon(m, mut v, "icon", icon, 16.0 * k, bt_ink(pal, if on { 0.95 } else { 0.66 }))
+        bt_draw_icon(m, mut v, "icon", icon, (if big { 17.0 } else { 15.0 }) * k, if on { ch_accent(pal, 1.0) } else { bt_ink(pal, 0.76) })
     }
 }
 
@@ -236,7 +274,7 @@ priv fn bt_draw_window_mark(what: BtWindowDo, maximized: bool, ink: ui.Color, mu
 priv fn bt_draw_load(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let k: f32 = bt_bar_k(m)
     let ink: ui.terminal.Srgb = if m.load_warn { pal.warn } else { pal.ok }
-    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), radius: 9.0, pad: ui.Insets.xy(9.0, 0.0) })
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.05)), radius: 7.0, pad: ui.Insets.xy(9.0, 0.0) })
     v.row("load", ui.Box { style: st, w: .Fixed { pt: bt_load_width(m) * k }, h: .Fixed { pt: 22.0 * k }, gap: 6.0, align: .Center }) { mut v =>
         let dot: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), radius: 2.5 })
         v.rect("dot", ui.Box { style: dot, w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 } })
@@ -250,23 +288,23 @@ priv fn bt_draw_load(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 priv fn bt_draw_search(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let k: f32 = bt_bar_k(m)
     let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), hover_bg: .Some(ch_surface(pal, 0.06, 1.0)), pressed_bg: .Some(ch_surface(pal, 0.10, 1.0)),
-        border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 9.0, pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 },
+        bg: .Some(ui.terminal.srgb_to_ui(pal.surface, 1.0)), hover_bg: .Some(ui.terminal.srgb_to_ui(pal.hover, 1.0)), pressed_bg: .Some(ui.terminal.srgb_to_ui(pal.hover, 1.0)),
+        border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 9.0, pad: ui.Insets { left: 11.0, top: 0.0, right: 8.0, bottom: 0.0 },
     })
-    v.row("search", ui.Box { style: st, w: .Fixed { pt: BT_SEARCH_PT * k }, h: .Fixed { pt: BT_BAR_BTN_PT * k }, gap: 8.0, align: .Center }) { mut v =>
+    v.row("search", ui.Box { style: st, w: .Fixed { pt: BT_SEARCH_PT * k }, h: .Fixed { pt: BT_TAB_H_PT * k }, gap: 8.0, align: .Center }) { mut v =>
         v.on_click(BtMsg.OpenPalette)
         v.describe(0u8, "Search or run a command")
-        bt_draw_icon(m, mut v, "icon", .Search, 14.0 * k, bt_ink(pal, 0.6))
-        let hint: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.55)), font: ui.Font.aligned(12.0 * k, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
-        v.text_box("hint", "Search...", .Fill, .Hug, hint)
+        bt_draw_icon(m, mut v, "icon", .Search, 15.0 * k, bt_ink(pal, 0.6))
+        let hint: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(12.5 * k, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+        v.text_box("hint", "Search\u{2026}", .Fill, .Hug, hint)
         let key: ui.StyleId = v.style(ui.Style {
-            bg: .Some(ui.terminal.srgb_to_ui(pal.back, 1.0)), border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(6.0, 3.0),
-            color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(10.0 * k, ui.FACE_MONO), text_trim: .Cap,
+            bg: .Some(ui.terminal.srgb_to_ui(pal.screen, 1.0)), radius: 6.0, pad: ui.Insets.xy(5.0, 0.0),
+            color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(10.0 * k, ui.FACE_MONO, .Center), text_align: .Some(.Center), text_trim: .Cap,
         })
         // Not when it was given other keys.
         let changed: bool = false
         for one in m.cfg.keys { if one.action == "toggle_command_palette" { changed = true } }
-        if !changed { v.text("keys", if m.platform is ui.terminal.HostPlatform.MacOs { "\u{2318}K" } else { "Ctrl K" }, key) }
+        if !changed { v.text_box("keys", if m.platform is ui.terminal.HostPlatform.MacOs { "\u{2318}K" } else { "Ctrl K" }, .Hug, .Fixed { pt: 17.0 * k }, key) }
     }
 }
 
@@ -278,11 +316,37 @@ priv fn bt_draw_tabs(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<B
     let room: f32 = std.f32.max(1.0, m.win_w - bt_tabs_left(m) - bt_bar_right(m) - BT_BAR_BTN_PT * k - BT_BAR_GAP_PT * 2.0)
     let strip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
     v.row("bt_tabs", ui.Box { style: strip_st, w: .Fixed { pt: std.f32.max(1.0, std.f32.min(room, wide - BT_TAB_GAP_PT)) }, h: .Fixed { pt: bar_h }, gap: BT_TAB_GAP_PT, align: .Center }) { mut v =>
-        for i in 0u64..m.ws.tabs.len() { bt_draw_tab(m, pal, i, spans[i].1, mut v) }
+        for i in 0u64..m.ws.tabs.len() { bt_draw_tab(m, pal, i, spans[i].1, bar_h, mut v) }
     }
 }
 
-priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, mut v: ui.View<BtMsg>) {
+/// Home, that has the look of a tab.
+priv fn bt_draw_home_pill(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
+    let k: f32 = bt_bar_k(m)
+    let on: bool = m.overlay is .Home { .. }
+    v.col("home_place", ui.Box { w: .Fixed { pt: BT_HOME_PILL_PT * k }, h: .Fixed { pt: bar_h } }) { mut v =>
+        v.spacer("over", .Fill, .Fixed { pt: (bar_h - BT_TAB_H_PT * k) / 2.0 })
+        let st: ui.StyleId = v.style(ui.Style { bg: .Some(if on { ui.terminal.srgb_to_ui(pal.bg, 1.0) } else { ui.Color.clear() }), hover_bg: .Some(ui.terminal.srgb_to_ui(if on { pal.bg } else { pal.hover }, 1.0)), radius: 9.0 })
+        v.row("home", ui.Box { style: st, w: .Fill, h: .Fixed { pt: BT_TAB_H_PT * k }, align: .Center, justify: .Center }) { mut v =>
+            v.on_click(BtMsg.Act(.Home))
+            v.describe(0u8, "Home")
+            bt_draw_icon(m, mut v, "icon", .Home, 15.0 * k, if on { ch_accent(pal, 1.0) } else { bt_ink(pal, 0.6) })
+        }
+        if on { bt_draw_foot_line(pal, (BT_HOME_PILL_PT - 20.0) * k, k, mut v) }
+    }
+}
+
+/// The line below what is in front.
+priv fn bt_draw_foot_line(pal: ChPalette, wide: f32, k: f32, mut v: ui.View<BtMsg>) {
+    v.spacer("under", .Fill, .Fixed { pt: BT_TAB_LINE_PT * k - 1.0 })
+    v.row("front", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, justify: .Center }) { mut v =>
+        let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 1.0)), radius: 1.0 })
+        v.rect("line", ui.Box { style: st, w: .Fixed { pt: std.f32.max(4.0, wide) }, h: .Fixed { pt: 2.0 } })
+        v.decorative()
+    }
+}
+
+priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, bar_h: f32, mut v: ui.View<BtMsg>) {
     let k: f32 = bt_bar_k(m)
     let front: bool = i == m.ws.active && !(m.overlay is .Home { .. })
     let clear: ui.Color = ui.Color.clear()
@@ -294,58 +358,66 @@ priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, mut v: ui.
     let panes: u64 = ly_pane_count(m.ws.tabs[i])
     let tab_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if into { ch_accent(pal, 0.18) } else if front { ui.terminal.srgb_to_ui(pal.bg, 1.0) } else { clear }),
-        hover_bg: .Some(if front { ch_surface(pal, 0.05, 1.0) } else { ch_fg(pal, 0.08) }),
-        border: .Some(if into { ch_accent(pal, 0.9) } else if front { ui.terminal.srgb_to_ui(pal.line, 1.0) } else { clear }),
-        border_w: 1.0,
+        hover_bg: .Some(if into { ch_accent(pal, 0.18) } else { ui.terminal.srgb_to_ui(if front { pal.bg } else { pal.hover }, 1.0) }),
+        border: .Some(if into { ch_accent(pal, 0.9) } else { clear }),
+        border_w: if into { 1.0 } else { 0.0 },
         radius: 9.0,
         clip_children: true,
     })
-    v.stack("tab${i}", ui.Box { style: tab_st, w: .Fixed { pt: wide }, h: .Fixed { pt: BT_BAR_BTN_PT * k + 2.0 } }) { mut v =>
-        v.on_click(BtMsg.SelectTab(i))
-        v.describe(0u8, label)
-        let line_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0 }, clip_children: true })
-        v.row("line", ui.Box { style: line_st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            if m.ws.tabs[i].unread && !front {
-                let dot_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 0.95)), radius: 3.0 })
-                v.rect("dot", ui.Box { style: dot_st, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
-                v.decorative()
+    v.col("place${i}", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: bar_h } }) { mut v =>
+        v.spacer("over", .Fill, .Fixed { pt: (bar_h - BT_TAB_H_PT * k) / 2.0 })
+        v.stack("tab${i}", ui.Box { style: tab_st, w: .Fill, h: .Fixed { pt: BT_TAB_H_PT * k } }) { mut v =>
+            v.on_click(BtMsg.SelectTab(i))
+            v.describe(0u8, label)
+            let line_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0 * k, top: 0.0, right: 4.0 * k, bottom: 0.0 }, clip_children: true })
+            v.row("line", ui.Box { style: line_st, w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                let ink: ui.Color = match session { .Some(n) => bt_session_ink(m, n), .None => bt_ink(pal, if front { 1.0 } else { 0.6 }) }
+                v.stack("tab_icon", ui.Box { w: .Fixed { pt: 15.0 * k }, h: .Fixed { pt: 19.0 * k }, align: .Center, justify: .Center }) { mut v =>
+                    bt_draw_icon(m, mut v, "icon", bt_tab_icon(m, m.ws.tabs[i]), 15.0 * k, ink)
+                    if m.ws.tabs[i].unread && !front {
+                        // Over the corner of the icon, apart from it.
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(10.5 * k, -2.0 * k, 9.0 * k, 9.0 * k), fill: ui.terminal.srgb_to_ui(pal.back, 1.0), radius: 4.5 * k })
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(12.0 * k, -0.5 * k, 6.0 * k, 6.0 * k), fill: ch_accent(pal, 1.0), radius: 3.0 * k })
+                    }
+                }
+                v.spacer("after_icon", .Fixed { pt: 7.0 * k }, .Fill)
+                let badge_w: f32 = if panes > 1u64 { 5.0 + bt_tab_badge(panes) } else { 0.0 }
+                let shows_badge: bool = panes > 1u64 && wide > 100.0 * k
+                let room: f32 = wide - (BT_TAB_REST_PT + if shows_badge { badge_w } else { 0.0 }) * k
+                let font: ui.Font = ui.Font.aligned(12.0 * k, ui.FACE_REGULAR, .Left)
+                let name_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(if front { pal.fg } else { pal.muted }, 1.0)), font, text_align: .Some(.Left), text_trim: .Cap })
+                v.text_box("tab_lbl", if room < 8.0 { "" } else { bt_elided(ch_truncate_utf8(label, BT_TAB_NAME_MOST), font, room + 1.0, false, mut v) }, .Fill, .Hug, name_st)
+                if shows_badge {
+                    let badge: ui.StyleId = v.style(ui.Style {
+                        bg: .Some(ui.terminal.srgb_to_ui(pal.muted, 0.16)), radius: 6.0, color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(9.5 * k, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+                    })
+                    v.spacer("before_badge", .Fixed { pt: 5.0 * k }, .Fill)
+                    v.text_box("panes", "${panes}\u{00D7}", .Fixed { pt: bt_tab_badge(panes) * k }, .Fixed { pt: 14.0 * k }, badge)
+                }
+                v.spacer("before_close", .Fixed { pt: 4.0 * k }, .Fill)
+                let close_st: ui.StyleId = v.style(ui.Style { bg: .Some(clear), hover_bg: .Some(ch_fg(pal, 0.14)), pressed_bg: .Some(ch_fg(pal, 0.2)), radius: 6.0 })
+                v.row("tab_close", ui.Box { style: close_st, w: .Fixed { pt: 18.0 * k }, h: .Fixed { pt: 18.0 * k }, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(BtMsg.CloseTab(i))
+                    v.describe(0u8, "Close Tab")
+                    bt_draw_icon(m, mut v, "icon", .Close, 11.0 * k, bt_ink(pal, 0.6))
+                }
             }
-            let ink: ui.Color = match session { .Some(n) => bt_session_ink(m, n), .None => bt_ink(pal, if front { 0.95 } else { 0.56 }) }
-            bt_draw_icon(m, mut v, "tab_icon", bt_tab_icon(m, m.ws.tabs[i]), 14.0 * k, ink)
-            let name_st: ui.StyleId = v.style(ui.Style {
-                color: .Some(ch_fg(pal, if front { 0.95 } else { 0.6 })), font: ui.Font.aligned(12.0 * k, if front { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Left),
-                text_align: .Some(.Left), text_trim: .Cap,
-            })
-            let fits: f32 = (wide - 58.0 * k - (if panes > 1u64 { 27.0 * k } else { 0.0 }) - (if m.ws.tabs[i].unread && !front { 13.0 } else { 0.0 })) / (BT_TAB_LETTER_PT * k) + 1.0
-            v.text_box("tab_lbl", if fits < 2.0 { "" } else { ch_truncate_utf8(label, fits.to_u32().to_u64()) }, .Fill, .Hug, name_st)
-            if panes > 1u64 && wide > 100.0 * k {
-                let badge: ui.StyleId = v.style(ui.Style {
-                    bg: .Some(ch_fg(pal, 0.10)), radius: 5.0, pad: ui.Insets.xy(4.0, 3.0), color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(9.5 * k, ui.FACE_MEDIUM), text_trim: .Cap,
-                })
-                v.text("panes", "${panes}\u{00D7}", badge)
-            }
-            let close_st: ui.StyleId = v.style(ui.Style { bg: .Some(clear), hover_bg: .Some(ch_fg(pal, 0.14)), pressed_bg: .Some(ch_fg(pal, 0.2)), radius: 5.0 })
-            v.row("tab_close", ui.Box { style: close_st, w: .Fixed { pt: 17.0 * k }, h: .Fixed { pt: 17.0 * k }, align: .Center, justify: .Center }) { mut v =>
-                v.on_click(BtMsg.CloseTab(i))
-                v.describe(0u8, "Close Tab")
-                bt_draw_icon(m, mut v, "icon", .Close, 10.0 * k, bt_ink(pal, if front { 0.7 } else { 0.42 }))
+            if mark is .Some(color) { bt_draw_tab_line("mark", color, wide - 16.0, 2.5, false, mut v) }
+            if before {
+                let last: bool = m.tab_drop == .Some(.Before(i + 1u64))
+                v.row("before", ui.Box { w: .Fill, h: .Fill, justify: if last { .End } else { .Start } }) { mut v =>
+                    v.decorative()
+                    let bar: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 1.0)), radius: 1.0 })
+                    v.rect("bar", ui.Box { style: bar, w: .Fixed { pt: 3.0 }, h: .Fill })
+                    v.decorative()
+                }
             }
         }
-        if mark is .Some(color) { bt_draw_tab_line("mark", color, wide - 16.0, 2.5, false, mut v) }
-        if front { bt_draw_tab_line("front", ch_accent(pal, 1.0), wide - 24.0, 2.0, true, mut v) }
-        if before {
-            let last: bool = m.tab_drop == .Some(.Before(i + 1u64))
-            v.row("before", ui.Box { w: .Fill, h: .Fill, justify: if last { .End } else { .Start } }) { mut v =>
-                v.decorative()
-                let bar: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 1.0)), radius: 1.0 })
-                v.rect("bar", ui.Box { style: bar, w: .Fixed { pt: 3.0 }, h: .Fill })
-                v.decorative()
-            }
-        }
+        if front { bt_draw_foot_line(pal, wide - 24.0 * k, k, mut v) }
     }
 }
 
-/// A line along the top of a tab, or along its foot.
+/// A line along the top of a tab.
 priv fn bt_draw_tab_line(key: str, color: ui.Color, wide: f32, thick: f32, foot: bool, mut v: ui.View<BtMsg>) {
     v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if foot { .End } else { .Start } }) { mut v =>
         v.decorative()

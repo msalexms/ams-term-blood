@@ -74,6 +74,13 @@ priv fn bt_msg_session(app: BtApp, wi: u64, msg: BtMsg) -> Option<u64> {
     }
 }
 
+/// The snippet whose card is there.
+priv fn bt_snip_at(m: BtWinModel, x: f32, y: f32) -> Option<u64> {
+    if m.side_tab != .Snippets { return .None }
+    let .Some(n) = bt_side_row_at(m, x, y) else { return .None }
+    match bt_window_side_rows(m)[n] { .Panel(.Snip(i)) => .Some(i), _ => .None }
+}
+
 priv fn bt_menu_show(mut m: BtWinModel, x: f32, y: f32, move rows: Vec<BtMenuRow>) {
     m.menu = .Some(BtMenu { x, y, rows })
     m.menu_at = .None
@@ -128,6 +135,11 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         return
     }
     if !right { return }
+    let snippet: Option<u64> = match msg { .Side(.Run(i)) | .Side(.SnipMenu(i)) => .Some(i), _ => bt_snip_at(app.wins[wi].model, x, y) }
+    if snippet is .Some(i) {
+        bt_menu_show(mut app.wins[wi].model, x, y, bt_snip_menu(i))
+        return
+    }
     if msg is .SideFold(g) {
         let groups: Vec<str> = bt_side_groups(app.wins[wi].model.saved.view_of(), app.folders.view_of())
         if g < groups.len() && !groups[g].is_empty() { bt_menu_show(mut app.wins[wi].model, x, y, bt_group_menu(g)) }

@@ -159,7 +159,7 @@ priv fn bt_draw_float_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n:
             if item.active { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(btn / 2.0 - 2.0, btn - 5.5, 4.0, 4.0), fill: ch_accent(pal, 1.0), radius: 2.0 }) }
         }
     }
-    let size: f32 = 20.0 * k * (1.0 + 0.38 * swell)
+    let size: f32 = bt_dock_icon(m.cfg, 20.0 * k) * (1.0 + 0.38 * swell)
     let y: f32 = top + btn / 2.0 - 7.0 * swell - 3.0 * hover
     let icon_at: ui.StyleId = bt_at(mut v, middle - size / 2.0, y - size / 2.0)
     if hover > 0.01 {
@@ -171,7 +171,7 @@ priv fn bt_draw_float_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n:
     }
     v.col("icon${n}", ui.Box { style: icon_at, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
         v.decorative()
-        bt_draw_icon(m, mut v, "icon", item.icon, size, bt_ink(pal, if item.active { 0.98 } else { 0.62 + 0.36 * hover }))
+        bt_draw_icon(m, mut v, "icon", item.icon, size, bt_ink(pal, if item.active { 1.0 } else { 0.6 + 0.4 * hover }))
     }
 }
 

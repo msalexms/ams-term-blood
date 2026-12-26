@@ -74,11 +74,15 @@ priv fn bt_rust_backdrop(theirs: settings.Settings) -> str {
     // The one that nobody chose there gives way to the one of this program.
     if style == "midnight" { return "blood" }
     if style != "custom" { return if backdrop.preset(style) is .Some(_) { style } else { "midnight" } }
-    let own: settings.Backdrop = theirs.custom_backdrop
+    let text: str = bt_glows_text(theirs.custom_backdrop)
+    if text == bt_glows_text(settings.parse("").custom_backdrop) || backdrop.parse(text).is_none() { "blood" } else { text }
+}
+
+priv fn bt_glows_text(own: settings.Backdrop) -> str {
     let text: str = own.base.hex()
     for g in own.glows { text.push(" ${g.color.hex()}@${bt_percent_of(g.x)},${bt_percent_of(g.y)},${bt_percent_of(g.size)}") }
     if own.motion > 0.0 { text.push(" motion=${bt_percent_of(own.motion)}") }
-    if backdrop.parse(text) is .Some(_) { text } else { "midnight" }
+    text
 }
 
 priv fn bt_percent_of(part: f32) -> u64 { (ch_clamp_f32(part, 0.0, 1.0) * 100.0 + 0.5).to_u32().to_u64() }

@@ -46,7 +46,7 @@ test "the sizes of the bars go in tenths and are kept to what fits" {
     match cfg_parse_toml("dock_scale = 1.2\ntop_bar_scale = 9\n") {
         .Ok(load) => {
             assert load.config.dock_scale == 1.2 && load.config.top_bar_scale == 1.6
-            assert bt_tab_bar_height(BtConfig { dock: .Top, ..load.config }) == 38.0 * load.config.top_bar_scale
+            assert bt_tab_bar_height(BtConfig { dock: .Top, ..load.config }) == BT_TABBAR_H_PT * load.config.top_bar_scale
         }
         .Err(_) => assert false,
     }

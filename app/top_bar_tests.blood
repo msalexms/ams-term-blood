@@ -1,12 +1,13 @@
 namespace amsterm
 
 test "tabs take what their names need, or all the same without room" {
-    let free = bt_spans_of([5u64, 100u64], 40.0, 600.0, 1.0)
-    assert free[0u64] == (40.0, BT_TAB_REST_PT + 5.0 * BT_TAB_LETTER_PT)
-    assert free[1u64].0 == 40.0 + free[0u64].1 + BT_TAB_GAP_PT && free[1u64].1 == BT_TAB_MAX_PT
-    let tight = bt_spans_of([5u64, 100u64, 3u64], 40.0, 300.0, 1.0)
+    assert bt_tab_needs("a", 1u64) == BT_TAB_REST_PT + BT_TAB_NAME_MIN_PT && bt_tab_needs("a", 2u64) > bt_tab_needs("a", 1u64)
+    assert bt_tab_needs("one whose name is a very long one", 1u64) == BT_TAB_REST_PT + BT_TAB_NAME_MAX_PT
+    let free = bt_spans_of([100.0, 210.0], 40.0, 600.0, 1.0)
+    assert free[0u64] == (40.0, 100.0) && free[1u64] == (40.0 + 100.0 + BT_TAB_GAP_PT, 210.0)
+    let tight = bt_spans_of([92.0, 210.0, 90.0], 40.0, 300.0, 1.0)
     assert tight[0u64].1 == 96.0 && tight[1u64] == (140.0, 96.0) && tight[2u64] == (240.0, 96.0)
-    assert bt_spans_of([], 40.0, 300.0, 1.0).is_empty() && bt_spans_of([1u64, 1u64], 0.0, 10.0, 1.0)[1u64].1 == BT_TAB_MIN_PT
+    assert bt_spans_of([], 40.0, 300.0, 1.0).is_empty() && bt_spans_of([80.0, 80.0], 0.0, 10.0, 1.0)[1u64].1 == BT_TAB_MIN_PT
 }
 
 test "where a dragged tab goes" {

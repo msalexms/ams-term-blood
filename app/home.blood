@@ -133,6 +133,7 @@ priv fn bt_shell_kind(icon: icons.Icon, name: str) -> str {
     }
 }
 
+priv const BT_HOME_LOGO_PT: f32 = 38.0
 priv const BT_HOME_W_PT: f32 = 700.0
 priv const BT_HOME_ROW_PT: f32 = 36.0
 
@@ -163,7 +164,7 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
     v.scroll("bt_home", ui.Box { style: page_st, w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets { left: side, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.spacer("top", .Fixed { pt: 1.0 }, .Fixed { pt: std.num.clamp(room.h * 0.10, 18.0, 80.0) })
         v.row("brand", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 38.0 }, align: .Center, gap: 14.0 }) { mut v =>
-            if m.logo is .Some(logo) { v.image("logo", ui.Size { w: 38.0, h: 38.0 }, logo) }
+            if m.home_logo is .Some(logo) { v.image("logo", ui.Size { w: BT_HOME_LOGO_PT, h: BT_HOME_LOGO_PT }, logo) }
             v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 1.0, align: .Center }) { mut v =>
                 v.text("title", "ams", bt_home_text(30.0, ui.FACE_LIGHT, fg, mut v))
                 v.text("term", "\u{00B7}term", bt_home_text(30.0, ui.FACE_LIGHT, muted, mut v))
@@ -218,7 +219,7 @@ priv fn bt_draw_home_field(pal: ChPalette, query: str, selected: u64, width: f32
             if !query.is_empty() { v.text("input", query, bt_home_text(13.5, ui.FACE_MONO, ui.terminal.srgb_to_ui(pal.fg, 1.0), mut v)) }
             v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 17.0 } })
             v.decorative()
-            if query.is_empty() { v.text("hint", "name, user@host or ssh user@host -p 2222", bt_home_text(13.5, ui.FACE_MONO, ui.Color.over_srgb(ch_bg(pal, 1.0), ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.85), mut v)) }
+            if query.is_empty() { v.text("hint", "name, user@host or ssh user@host -p 2222", bt_home_text(13.0, ui.FACE_REGULAR, ui.Color.over_srgb(ch_bg(pal, 1.0), ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.85), mut v)) }
         }
         let go: ui.StyleId = v.style(ui.Style {
             bg: .Some(accent),

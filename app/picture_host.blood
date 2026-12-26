@@ -39,8 +39,8 @@ priv fn bt_picture_upload(mut win: BtWin, one: image.Image) -> ui.ImageId needs 
 /// Lets go of the pictures whose terminal was closed.
 priv fn bt_pictures_turn(mut app: BtApp) needs { ui.WindowHost } {
     for wi in 0u64..app.wins.len() {
-        if app.wins[wi].model.logo.is_none() && app.wins[wi].model.overlay is BtOverlay.Home { .. } {
-            app.wins[wi].model.logo = bt_logo_upload(mut app.wins[wi])
+        if app.wins[wi].model.home_logo.is_none() && app.wins[wi].model.overlay is BtOverlay.Home { .. } {
+            app.wins[wi].model.home_logo = bt_logo_upload(mut app.wins[wi], std.f32.floor(BT_HOME_LOGO_PT * bt_pixels(app.wins[wi].model) + 0.5))
             app.wins[wi].model.dirty = true
         }
         let i: u64 = app.wins[wi].model.pictures.len()

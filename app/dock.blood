@@ -15,6 +15,7 @@ priv fn bt_float_strip(cfg: BtConfig) -> f32 { BT_FLOAT_H_PT + BT_FLOAT_BTN_PT *
 priv const BT_DOCK_BTN_PT: f32 = 36.0
 /// The buttons in the tab bar.
 priv const BT_DOCK_SMALL_PT: f32 = 26.0
+priv const BT_DOCK_SMALL_W_PT: f32 = 28.0
 
 priv struct BtDockItem {
     icon: icons.Icon,
@@ -62,7 +63,7 @@ priv fn bt_dock_height(m: BtWinModel) -> f32 {
 /// What the buttons take in the tab bar.
 priv fn bt_dock_bar_width(m: BtWinModel) -> f32 {
     if m.cfg.dock != .Top || m.is_quick || m.win_w <= BT_PANELS_MIN_PT { return 0.0 }
-    bt_dock_items(m).len().to_f32() * (BT_DOCK_SMALL_PT * bt_dock_k(m.cfg) + 2.0) + 12.0
+    bt_dock_items(m).len().to_f32() * (BT_DOCK_SMALL_W_PT * bt_dock_k(m.cfg) + 2.0) + 12.0
 }
 
 /// The colour of the text for an icon. Lines cross each other, so it can't let anything through.
@@ -204,37 +205,42 @@ priv fn bt_icon_button(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, icon: ico
     }
 }
 
-priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, side: f32, rail: bool, mut v: ui.View<BtMsg>) {
+/// The side of an icon of the dock. Those made of lines leave a margin around, so they go bigger to
+/// look as big as the others.
+priv fn bt_dock_icon(cfg: BtConfig, size: f32) -> f32 { if cfg.icons.lines() == .Some(icons.Style.Signal) { size * 1.2 } else { size } }
+
+priv fn bt_draw_dock_button(m: BtWinModel, pal: ChPalette, item: BtDockItem, n: u64, wide: f32, tall: f32, rail: bool, mut v: ui.View<BtMsg>) {
+    let over: bool = v.hover_within(v.id_at("dock", n))
+    let k: f32 = bt_dock_k(m.cfg)
     let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if item.active { ch_fg(pal, 0.10) } else { ui.Color.clear() }),
-        hover_bg: .Some(ch_fg(pal, if item.active { 0.15 } else { 0.10 })),
+        bg: .Some(if item.active { ch_fg(pal, 0.11) } else if over { ch_fg(pal, 0.06) } else { ui.Color.clear() }),
         pressed_bg: .Some(ch_fg(pal, 0.16)),
-        radius: 7.0,
+        radius: 8.0,
     })
-    v.stack_ix(n, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side } }) { mut v =>
+    v.row_at("dock", n, ui.Box { w: .Hug, h: .Hug }) { mut v => v.stack("b", ui.Box { style: st, w: .Fixed { pt: wide }, h: .Fixed { pt: tall } }) { mut v =>
         v.on_click(BtMsg.Act(item.act))
         v.describe(0u8, item.label)
         // A dot beside what is open: at its left in the rail, under it in the tab bar.
-        if item.active { let _ = v.paint_rect(ui.PaintRect { at: if rail { ui.Rect.new(0.2, side / 2.0 - 1.8, 3.6, 3.6) } else { ui.Rect.new(side / 2.0 - 1.8, side - 3.8, 3.6, 3.6) }, fill: ch_accent(pal, 1.0), radius: 1.8 }) }
+        if item.active { let _ = v.paint_rect(ui.PaintRect { at: if rail { ui.Rect.new(0.2, tall / 2.0 - 1.8, 3.6, 3.6) } else { ui.Rect.new(wide / 2.0 - 1.8, tall - 3.8, 3.6, 3.6) }, fill: ch_accent(pal, 1.0), radius: 1.8 }) }
         v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            bt_draw_icon(m, mut v, "icon", item.icon, side * if rail { 0.556 } else { 0.65 }, bt_ink(pal, if item.active { 0.98 } else { 0.66 }))
+            bt_draw_icon(m, mut v, "icon", item.icon, std.f32.floor(bt_dock_icon(m.cfg, (if rail { 20.0 } else { 17.0 }) * k) + 0.5), bt_ink(pal, if item.active || over { 1.0 } else { 0.76 }))
         }
-    }
+    } }
 }
 
 priv fn bt_draw_rail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let st: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(5.0, 8.0) })
+    let st: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(5.0, 2.0) })
     v.col("bt_rail", ui.Box { style: st, w: .Fixed { pt: bt_rail_width(m) }, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
         let n: u64 = 0u64
         for item in bt_dock_items(m) {
             if item.apart {
                 let line: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.18)) })
-                v.row("apart", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 5.0 }, align: .Center }) { mut v =>
+                v.row("apart", ui.Box { w: .Fixed { pt: 18.0 * bt_dock_k(m.cfg) }, h: .Fixed { pt: 5.0 }, align: .Center }) { mut v =>
                     v.rect("line", ui.Box { style: line, w: .Fill, h: .Fixed { pt: 1.0 } })
                 }
             }
-            bt_draw_dock_button(m, pal, item, n, BT_DOCK_BTN_PT * bt_dock_k(m.cfg), true, mut v)
+            bt_draw_dock_button(m, pal, item, n, BT_DOCK_BTN_PT * bt_dock_k(m.cfg), BT_DOCK_BTN_PT * bt_dock_k(m.cfg), true, mut v)
             n += 1u64
         }
     }
@@ -247,7 +253,7 @@ priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.Vie
         let n: u64 = 0u64
         for item in bt_dock_items(m) {
             if item.apart { v.rect("apart", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: side * 0.6 } }) }
-            bt_draw_dock_button(m, pal, item, n, side, false, mut v)
+            bt_draw_dock_button(m, pal, item, n, side * BT_DOCK_SMALL_W_PT / BT_DOCK_SMALL_PT, side, false, mut v)
             n += 1u64
         }
     }

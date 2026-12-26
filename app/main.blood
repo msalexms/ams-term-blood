@@ -7601,6 +7601,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     if cfg_store.status is BtConfigStatus.Default && !is_demo {
         bt_import_rust_settings(mut cfg, platform)
     }
+    if !is_demo && parsed.config_path.is_none() { bt_red_once(mut cfg, mut cfg_store) }
     let theme_override: Option<ui.terminal.ThemeKind> = if parsed.theme_override {
         .Some(parsed.theme)
     } else {
