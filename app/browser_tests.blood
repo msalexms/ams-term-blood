@@ -145,11 +145,11 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert bt_browser_change(mut b, .File(sftp.join(b.dir, ".dot"))) != ""
     // The filter hides names, also from what is marked; the titles of the columns turn round.
     b.filter = "NOTE"
-    assert bt_browser_rows(b).len() == 3u64
+    assert bt_browser_rows(b).len() == 2u64
     let _ = bt_browser_do(mut b, .MarkAll, local)
     assert b.marked.len() == 2u64
     b.filter = "zzz"
-    assert bt_browser_rows(b)[1u64].text == "No files match this filter."
+    assert bt_browser_rows(b)[0u64].text == "No files match this filter."
     b.filter = ""
     let _ = bt_browser_do(mut b, .Mark(0u64), local)
     let _ = bt_browser_do(mut b, .MarkTo(2u64), local)

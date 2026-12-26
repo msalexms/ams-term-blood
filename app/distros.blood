@@ -51,5 +51,8 @@ priv fn bt_distros_turn(mut app: BtApp) needs { sftp.WinPipeSys } {
     proc.close()
     app.distros.truncate(0u64)
     for name in winshells.parse_wsl_distros(app.distros_said.view_of()) { bt_add_distro(mut app.shells, name) }
+    // The plain one is only for the sessions that ask for it: each distribution has its own row, and
+    // without any there is nothing to open.
+    if bt_shell_by_id(app.shells.view_of(), "wsl") is .Some(at) { app.shells[at].label = "" }
     bt_refresh_targets(mut app)
 }

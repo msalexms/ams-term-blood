@@ -1086,8 +1086,9 @@ priv fn km_palette_entries_for(
         }
         try { entries.insert(1u64 + f, move entry)? } catch { _ => {} }
     }
-    let s: u64 = 0u64
-    while s < km.shell_titles.len() {
+    let place: u64 = 1u64
+    for s in 0u64..km.shell_titles.len() {
+        if km.shell_titles[s].is_empty() { continue }
         // Right under "New Tab", in detection order.
         let entry = BtPaletteEntry {
             title: km_shell_name(km.shell_titles[s]),
@@ -1098,8 +1099,8 @@ priv fn km_palette_entries_for(
             also: km.shell_titles[s].clone(),
         }
         // The index is always in range: the core entries come first.
-        try { entries.insert(1u64 + s, move entry)? } catch { _ => {} }
-        s += 1u64
+        try { entries.insert(place, move entry)? } catch { _ => {} }
+        place += 1u64
     }
     let i: u64 = 0u64
     let n: u64 = entries.len()

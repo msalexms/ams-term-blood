@@ -3294,6 +3294,7 @@ priv fn bt_open_window(
         agent_mode: app.agent_mode,
         side_titles: bt_copy_titles(app.keymap.shell_titles.view_of()),
         side_icons: bt_launch_icons(app.shells.view_of()),
+        key_rows: km_rows(app.platform, app.keymap),
         side_scroll: 0u64,
         is_quick,
         is_focused: !is_quick,
@@ -7781,7 +7782,8 @@ priv fn bt_shell_titles(shells: [winshells.Shell]) -> Vec<str> {
         if shell.id.starts_with("ssh:") {
             out.push("SSH: ${shell.label}")
         } else {
-            out.push("New Tab: ${shell.label}")
+            // Without a name it is there for the sessions that need it, and isn't listed.
+            out.push(if shell.label.is_empty() { "" } else { "New Tab: ${shell.label}" })
         }
     }
     out

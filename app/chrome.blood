@@ -1117,6 +1117,19 @@ priv fn bt_draw_panels(m: BtWinModel, pal: ChPalette, height: f32, left: bool, m
     if files && sessions && c.files_x > c.sessions_x { v.stack("files_at", ui.Box { w: .Fixed { pt: c.files_w }, h: .Fill }) { mut v => bt_draw_files(m, pal, height, mut v); bt_draw_grip(pal, c.files_w, mut v) } }
 }
 
+/// The backdrop is darker under the top bar, down to `solid`, and little by little less after it: there
+/// are no cards there whose shadows do it.
+priv fn bt_draw_shade(w: f32, solid: f32, alpha: f32, mut v: ui.View<BtMsg>) {
+    v.stack("bt_shade", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: solid + 24.0 } }) { mut v =>
+        v.decorative()
+        let dark: f32 = 0.36 * alpha
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h: solid }, fill: ui.Color.srgb(0u8, 0u8, 0u8, dark) })
+        for i in 0u64..12u64 {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: solid + i.to_f32() * 2.0, w, h: 2.0 }, fill: ui.Color.srgb(0u8, 0u8, 0u8, dark * (1.0 - (i.to_f32() + 0.5) / 12.0)) })
+        }
+    }
+}
+
 priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
     let pal: ChPalette = bt_palette_of(m)
     let bar_h: f32 = bt_chrome_bar_height(m)
@@ -1133,6 +1146,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
         if glows.is_some() && m.glows.image is .Some(art) {
             v.image("bt_glows", ui.Size { w: avail_w, h: std.f32.max(1.0, m.win_h) }, art)
             v.decorative()
+            if pal.is_dark && !(m.overlay is .Home { .. }) { bt_draw_shade(avail_w, bar_h + 18.0, root_alpha, mut v) }
         }
         v.col("bt_main", ui.Box.fill()) { mut v =>
             if bar_h > 0.0 {
