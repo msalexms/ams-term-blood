@@ -17,7 +17,7 @@ function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($a
 function Text([string]$name) { [IO.File]::ReadAllText("$kinds\$name") }
 # The list opens under its button. Its rows are counted from 0, and end in a cross.
 function Open-List { Press 1084 64 }
-function Row([int]$n) { 98 + 42 * $n + 21 }
+function Row([int]$n) { 105 + 42 * $n + 21 }
 
 try {
     $env:APPDATA = "$root\appdata"; $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\local"; $env:SHELL = $null
@@ -33,15 +33,15 @@ try {
     Press 720 (Row 1); Start-Sleep -Milliseconds 400; Keys 'x^s'
     Check 'a file of the list comes to the front' { (Text 'main.rs').StartsWith('x') }
     $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    Open-List; Hover ([int](944 * $k)) ([int]((Row 0) * $k)); if ($Shots) { Shot 'docs-cross' }
-    Press 944 (Row 0)
+    Open-List; Hover ([int](1082 * $k)) ([int]((Row 0) * $k)); if ($Shots) { Shot 'docs-cross' }
+    Press 1082 (Row 0)
     Check 'its cross closes one' { (Editors) -eq 3 }
     if ($Shots) { Shot 'docs-closed' }
     Click ([int](720 * $k)) ([int]((Row 1) * $k)) middle
     Check 'and so does the middle button, with the list still open' { (Editors) -eq 2 }
     Keys '{ESC}'; Keys 'y'; Start-Sleep -Milliseconds 400
-    Press 896 57; if ($Shots) { Shot 'docs-unsaved' }
-    Press 894 (Row 0); if ($Shots) { Shot 'docs-asks' }
+    Press 1034 64; if ($Shots) { Shot 'docs-unsaved' }
+    Press 1032 (Row 0); if ($Shots) { Shot 'docs-asks' }
     Check 'one with changes is not closed without asking' { (Editors) -eq 2 }
     Keys '{ENTER}'
     Check 'and closes when it is accepted' { (Editors) -eq 1 -and -not (Text 'main.rs').Contains('y') }

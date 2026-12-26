@@ -34,7 +34,11 @@ priv fn st_draw_workspace(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) 
     let s: f32 = w / 1440.0
     let gap: f32 = std.f32.max(bt_gap_of(m.cfg) * s * 1.6, 1.5)
     let round: f32 = std.f32.max(2.0, std.f32.floor(16.0 * s * 1.4 + 0.5))
-    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(if m.cfg.glass { ui.Color.srgb(70u8, 80u8, 96u8, 1.0) } else { st_ink(pal.back) }), radius: 10.0, clip_children: true })
+    let glows: bool = bt_backdrop(m.cfg.backdrop).is_some() && m.glows.image.is_some()
+    // The desktop behind, of a plain grey, seen as much as the frosted glass lets.
+    let desk: ui.Color = ui.Color.srgb(70u8, 80u8, 96u8, 1.0)
+    let ground: ui.Color = if !m.cfg.glass { st_ink(pal.back) } else if glows { desk } else { ui.Color.over_srgb(desk, st_ink(pal.back), ch_clamp_f32(m.cfg.background_opacity, 0.2, 1.0)) }
+    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(ground), radius: 10.0, clip_children: true })
     v.row("window", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
         v.stack("frame", ui.Box { style: frame, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
             v.decorative()

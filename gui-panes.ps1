@@ -47,7 +47,7 @@ try {
     Palette 'Keyboard Shortcuts'
     Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
     if ($Shots) { Shot 'shortcuts' }
-    Press 878 293; Keys '^%b'
+    Press 878 232; Keys '^%b'
     Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
     if ($Shots) { Shot 'shortcuts-set' }
     Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'

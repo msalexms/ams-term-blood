@@ -41,7 +41,7 @@ priv fn bt_dock_items(m: BtWinModel) -> Vec<BtDockItem> {
     out.push(BtDockItem { icon: .Tunnel, label: "SSH tunnels", act: .TunnelsPanel, active: bt_side_shows(m, .Tunnels) })
     out.push(BtDockItem { icon: .Robot, label: "AI Hub", act: .AiHub, active: bt_side_shows(m, .Agents) })
     let panes: u64 = bt_terminals(m, m.ws.active)
-    let apart: bool = panes > 1u64 || m.broadcast
+    let apart: bool = m.broadcast || (panes > 1u64 && !(m.overlay is .Home { .. }))
     if apart {
         out.push(BtDockItem { icon: .Broadcast, label: "Type in every pane", act: .Broadcast, active: m.broadcast, apart: true })
     }

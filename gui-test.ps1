@@ -132,9 +132,9 @@ try {
     Check 'Esc saves nothing' { (Read-Config 'sessions.toml') -notmatch 'given\.up' }
 
     # "Demo db" is not a favorite, so it is listed after the renamed one.
-    Palette 'Manage Saved'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{ENTER}'; Keys '{ESC}'
-    Check 'deleting and answering No keeps the session' { (Read-Config 'sessions.toml') -match 'db\.invalid' }
-    Palette 'Manage Saved'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Palette 'Manage Saved'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
+    Check 'deleting and cancelling keeps the session' { (Read-Config 'sessions.toml') -match 'db\.invalid' }
+    Palette 'Manage Saved'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{ENTER}'
     Check 'delete with confirmation' { (Read-Config 'sessions.toml') -notmatch 'db\.invalid' }
     Check 'a backup of sessions.toml is kept' { Test-Path "$config\sessions.toml.bak" }
 

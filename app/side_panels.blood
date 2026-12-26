@@ -393,7 +393,7 @@ priv fn bt_draw_nothing(m: BtWinModel, icon: icons.Icon, title: str, about: str,
         v.spacer("b", .Fill, .Fixed { pt: 4.0 })
         let font: ui.Font = ui.Font.sized(11.5, ui.FACE_REGULAR)
         let told: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font, text_trim: .Cap })
-        let lines: Vec<str> = bt_lines_in(about, font, bt_side_panel_width(m) - BT_PANEL_PAD_PT * 2.0 - 8.0, mut v)
+        let lines: Vec<str> = bt_lines_in(about, font, (if icon == .RemoteFolder { bt_files_width(m) } else { bt_side_panel_width(m) }) - BT_PANEL_PAD_PT * 2.0 - 8.0, mut v)
         for n in 0u64..lines.len() { v.row_at("about", n, ui.Box { w: .Hug, h: .Fixed { pt: 15.0 }, align: .Center }) { mut v => v.text("text", lines[n], told) } }
         if !button.is_empty() {
             v.spacer("c", .Fill, .Fixed { pt: 12.0 })

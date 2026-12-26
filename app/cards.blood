@@ -162,7 +162,14 @@ priv fn bt_pane_rect_for(m: BtWinModel, pane: PaneId) -> LyRect {
 priv fn bt_head_at(m: BtWinModel, x: f32, y: f32) -> Option<(PaneId, bool)> {
     for pr in bt_cards(m).panes {
         let r: LyRect = pr.rect
-        if x < r.x || x > r.x + r.w || y < r.y || y >= r.y + BT_HEAD_PT || !bt_has_head(m, pr.pane, r.h) || bt_is_editor(m, pr.pane) { continue }
+        if x < r.x || x > r.x + r.w || y < r.y || y >= r.y + r.h || !bt_has_head(m, pr.pane, r.h) { continue }
+        let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pr.pane) else { continue }
+        // An editor has buttons in the bar under its header and at its foot too.
+        if bt_runs_editor(m.panes[pi]) {
+            if y < r.y + bt_head_whole(m, pi) || y >= r.y + r.h - BT_DOC_FOOT_PT { return .Some((pr.pane, false)) }
+            continue
+        }
+        if y >= r.y + BT_HEAD_PT { continue }
         let shown: u64 = if m.head_open == .Some(pr.pane) { bt_head_buttons(m).len() } else { 1u64 }
         let from: f32 = r.x + r.w - BT_HEAD_SIDE_PT - shown.to_f32() * BT_HEAD_BTN_STEP - 4.0
         return .Some((pr.pane, x >= from))

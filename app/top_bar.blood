@@ -212,7 +212,7 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
         if !m.is_quick {
             if bt_load_in_bar(m) { bt_draw_load(m, pal, mut v) }
             if bt_dock_bar_width(m) > 0.0 { bt_draw_dock_row(m, pal, BT_DOCK_SMALL_PT * bt_bar_scale(m.cfg.dock_scale), mut v) }
-            let several: bool = m.broadcast || bt_terminals(m, m.ws.active) > 1u64
+            let several: bool = m.broadcast || (bt_terminals(m, m.ws.active) > 1u64 && !(m.overlay is .Home { .. }))
             bt_bar_button(m, pal, "layout", .Grid, "Layout of the panes", true, several, BtMsg.LayoutMenu, mut v)
             // Otherwise it is with the buttons of the panels.
             if m.cfg.dock == .Hidden { bt_bar_button(m, pal, "settings", .Settings, "Settings", true, false, BtMsg.OpenSettings, mut v) }

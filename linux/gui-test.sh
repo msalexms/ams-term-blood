@@ -179,7 +179,7 @@ fi
 palette 'Files: Real'; sleep 2; shot files
 # The first line of the menu of the button New. The folder is made where the server starts: the real home of this user.
 made=$(getent passwd "$(id -u)" | cut -d: -f6)/ams-term-gui-$$
-over 1096 145 click 1; sleep .6; keys Down Return; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
+over 1076 135 click 1; sleep .6; keys Down Return; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
 check 'the file panel makes a folder on the server' test -d "$made"
 rmdir "$made" 2>/dev/null
 check 'it is still running' kill -0 $app

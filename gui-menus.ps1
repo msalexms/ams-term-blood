@@ -130,7 +130,7 @@ try {
     if ($Shots) { Shot 'glows' }
     Drag ([int](548 * $s)) ([int](441 * $s)) ([int](722 * $s)) ([int](500 * $s))
     Check 'a glow of the backdrop is dragged' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #[0-9a-f]{6}@(49|50|51),(49|50|51),' }
-    Wheel ([int](600 * $s)) ([int](460 * $s)) -3; if ($Shots) { Shot 'glows-lower' }; Press 466 516; Wheel ([int](600 * $s)) ([int](460 * $s)) -2; if ($Shots) { Shot 'glows-inks' }; Press 460 485
+    Wheel ([int](600 * $s)) ([int](460 * $s)) -3; if ($Shots) { Shot 'glows-lower' }; Press 466 516; Wheel ([int](600 * $s)) ([int](460 * $s)) -2; if ($Shots) { Shot 'glows-inks' }; Press 458 470
     Check 'and its colour is picked' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #f[0-9a-f]{5}@' }
     if ($Shots) { Shot 'glows-changed' }
     Keys '{ESC}'

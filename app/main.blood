@@ -6303,7 +6303,7 @@ priv fn bt_handle_host_event(
             let .Some(wi2) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
             if head {
                 // By its header a pane is taken to another place.
-                if res.panes.len() > 1u64 { app.wins[wi2].moving = .Some(BtPaneGrab { pane: pr.pane, x: px, y: py }) }
+                if res.panes.len() > 1u64 && py < pr.rect.y + BT_DOC_HEAD_PT { app.wins[wi2].moving = .Some(BtPaneGrab { pane: pr.pane, x: px, y: py }) }
                 return true
             }
             if bt_md_pressed(mut app, win_id, wi2, px, py, now_ns) { return true }

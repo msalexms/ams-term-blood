@@ -90,11 +90,11 @@ try {
     Hover ([int](953 * $s)) ([int](175 * $s)); if ($Shots) { Shot 'link' }
     At 953 175; Start-Sleep -Milliseconds 500; if ($Shots) { Shot 'end' }
     Keys '{HOME}'; Keys '{PGDN}'; Start-Sleep 1; if ($Shots) { Shot 'page-2' }
-    Keys '{HOME}'; Wheel ([int](1000 * $s)) ([int](300 * $s)) -10
-    Hover ([int](900 * $s)) ([int](140 * $s)); if ($Shots) { Shot 'code' }
-    Set-Clipboard 'none'; At 1200 136
+    Keys '{HOME}'; Wheel ([int](1000 * $s)) ([int](300 * $s)) -5
+    Hover ([int](900 * $s)) ([int](186 * $s)); if ($Shots) { Shot 'code' }
+    Set-Clipboard 'none'; At 1200 182
     Check 'the button of a piece of code copies it' { (Get-Clipboard -Raw) -match '^/// Says hello\.\r?\nfn main' }
-    At 894 197; if ($Shots) { Start-Sleep 1; Shot 'unfolded' }
+    At 894 243; if ($Shots) { Start-Sleep 1; Shot 'unfolded' }
     # The text, at the same place, and back.
     Keys '^+v'; if ($Shots) { Start-Sleep 1; Shot 'text' }
     Keys '^{HOME}'; Keys 'x'; Keys '^+v'; Start-Sleep 1; if ($Shots) { Shot 'unsaved' }

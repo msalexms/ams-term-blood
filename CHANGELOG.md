@@ -14,6 +14,11 @@
 - A bar at the right of a terminal says how much is above, and is dragged.
 - A colour or a folder for a session, and the shells as administrator, are in menus that open beside their row.
 - The panel of the tunnels opens one by itself, with the server in front.
+- The editor has a card of its own beside the terminals, with its search bar over the text and the place, the language and the encoding at its foot.
+- What was done, or went wrong, is said for a moment at the bottom right.
+- Only the part of the window that changes is drawn again, and a program that prints a lot takes less of the processor.
+- What is typed in all the panes at once no longer goes to the editors.
+- Fixed: editing or opening something whose name has letters out of ASCII could end the program.
 - A new icon, to tell it apart from the Rust program.
 - The code is now public, with the downloads, at github.com/msalexms/ams-term-blood. Updates are looked for there.
 
