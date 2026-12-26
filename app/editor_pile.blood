@@ -40,7 +40,7 @@ priv fn bt_pile_with(mut app: BtApp, win_id: u64, onto: PaneId, shell: u64, mux:
     let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, true, app.wins[wi].reg_face, app.is_headless)
     if !bt_spawn_pane(mut app, win_id, pane, metrics.grid_for(rect.w, rect.h), "", "", true, .Some(shell), mux, now_ns) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { let _ = ly_close_pane(mut app.wins[w].model.ws, pane) }
-        bt_set_toast(mut app, win_id, "Failed to start the editor", now_ns)
+        bt_set_bad_toast(mut app, win_id, "Failed to start the editor", now_ns)
         return false
     }
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)

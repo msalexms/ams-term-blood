@@ -37,3 +37,14 @@ test "only a Windows path in SHELL replaces the default shell" {
     assert !dm_windows_shell_override("  ")
     assert !dm_windows_shell_override("")
 }
+
+test "a title in any language is cut between its letters" {
+    assert bt_tab_title("C:\\Users\\Jos\u{e9} N\u{fa}\u{f1}ez\\\u{65e5}\u{672c}") == "C:\\Users\\Jos\u{e9} N\u{fa}\u{f1}ez\\\u{65e5}\u{672c}"
+    assert bt_tab_title("C:\\Jos\u{e9}\\cmd.exe - ping \u{f1}") == "ping \u{f1}"
+    for name in ["\u{25cf} nota.txt", "\u{25cf}", "a\u{f1}o.txt", "\u{e2}\u{20ac}\u{2026}", ""] {
+        let (whole, none): (str, str) = bt_foot_split(name)
+        assert whole == name && none == ""
+        let (title, foot): (str, str) = bt_foot_split("$name${BT_FOOT_PART}L1${BT_FOOT_PART}")
+        assert title == name && foot == "L1${BT_FOOT_PART}"
+    }
+}

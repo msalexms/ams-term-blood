@@ -16,7 +16,7 @@ foreach ($name in $open + '.gitignore', 'Dockerfile', 'README.md', 'a.csv', 'a.p
 function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count }
 function Text([string]$name) { [IO.File]::ReadAllText("$kinds\$name") }
 # The list opens under its button. Its rows are counted from 0, and end in a cross.
-function Open-List { Press 946 57 }
+function Open-List { Press 1084 64 }
 function Row([int]$n) { 98 + 42 * $n + 21 }
 
 try {

@@ -21,12 +21,14 @@ priv struct BtAsk { kind: u8, typed: str, more: str = "", exact: bool = false }
 
 priv struct BtFoot { left: Vec<BtFootBit> = [], right: Vec<BtFootBit> = [], ask: Option<BtAsk> = .None }
 
+/// Whether it asks what to look for or to replace.
+priv fn bt_foot_searches(f: BtFoot) -> bool { match f.ask { .Some(a) => a.kind == 'F' || a.kind == 'R' || a.kind == 'W' || a.kind == 'A', .None => false } }
+
 /// The title of the terminal of an editor, and what comes after it for the foot.
 priv fn bt_foot_split(title: str) -> (str, str) {
     for i in 0u64..title.len() {
-        if title[i..title.len()].starts_with(BT_FOOT_PART) { return (title[0u64..i].clone(), title[i + BT_FOOT_PART.len()..title.len()].clone()) }
-        // Its first byte is that of a character: the others are not at the start of one.
-        if title.byte(i) == 0xE2u8 { continue }
+        // Its first byte, that no byte in the middle of a letter is: a text is only cut between letters.
+        if title.byte(i) == 0xE2u8 && title[i..title.len()].starts_with(BT_FOOT_PART) { return (title[0u64..i].clone(), title[i + BT_FOOT_PART.len()..title.len()].clone()) }
     }
     (title.clone(), "")
 }
@@ -202,6 +204,7 @@ priv fn bt_foot_is_bad(text: str) -> bool {
 /// A field of the bar: what is typed, and the caret when it has the keyboard.
 priv fn bt_draw_ask_field(key: str, typed: str, hint: str, on: bool, wide: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let font: ui.Font = ui.Font.sized(12.5, ui.FACE_MONO)
+    let plain: ui.Font = ui.Font.sized(12.5, ui.FACE_REGULAR)
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), border: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { ch_fg(pal, 0.14) }), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(7.0, 0.0), clip_children: true })
     v.row(key, ui.Box { style: st, w: .Fixed { pt: wide }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
         v.describe(0u8, hint)
@@ -210,7 +213,7 @@ priv fn bt_draw_ask_field(key: str, typed: str, hint: str, on: bool, wide: f32, 
             v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.accent, 1.0)) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 15.0 } })
             v.decorative()
         }
-        if typed.is_empty() { v.text("hint", bt_elided(hint, font, std.f32.max(10.0, wide - 20.0), false, mut v), v.style(ui.Style { color: .Some(bt_ink(pal, 0.4)), font, text_trim: .Cap })) }
+        if typed.is_empty() { v.text("hint", bt_elided(hint, plain, std.f32.max(10.0, wide - 20.0), false, mut v), v.style(ui.Style { color: .Some(bt_ink(pal, 0.4)), font: plain, text_trim: .Cap })) }
     }
 }
 
@@ -287,14 +290,12 @@ priv fn bt_draw_ask(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.Vi
                 _ => ("Save with", a.more),
             }
             v.text("label", label, quiet)
-            let used: f32 = v.measure_text(label, ui.Font.sized(11.5, ui.FACE_REGULAR)) + bt_ask_chip_width("OK", mut v) + 26.0 + 20.0 + (if a.kind == 'O' || a.kind == 'S' { 64.0 } else { 0.0 })
-            bt_draw_ask_field("field", a.typed, hint, true, ch_clamp_f32(room - used, 60.0, 260.0), pal, mut v)
+            let used: f32 = v.measure_text(label, ui.Font.sized(11.5, ui.FACE_REGULAR)) + 12.0 + (if a.kind == 'O' || a.kind == 'S' { 64.0 } else { 0.0 })
+            bt_draw_ask_field("field", a.typed, hint, true, ch_clamp_f32(room - used, 60.0, 238.0), pal, mut v)
             if a.kind == 'O' || a.kind == 'S' {
                 bt_draw_ask_chip(pane, "back", "\u{2191}", "The encoding before \u{b7} Up", false, .AskBack, pal, mut v)
                 bt_draw_ask_chip(pane, "next", "\u{2193}", "The next encoding \u{b7} Down", false, .AskNext, pal, mut v)
             }
-            bt_draw_ask_chip(pane, "ok", "OK", "Enter", false, .AskEnter, pal, mut v)
-            bt_draw_ask_chip(pane, "close", "\u{00d7}", "Close \u{b7} Esc", false, .AskClose, pal, mut v)
         }
         ch_hairline_h(mut v, "under", pal, 0.10)
     }

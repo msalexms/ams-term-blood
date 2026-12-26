@@ -53,7 +53,14 @@ priv fn bt_tab_released(mut win: BtWin, ev: ui.engine.HostEvent) -> bool {
     let _ = bt_scene_input(mut win, ui.engine.HostEvent { a: -1600i32, b: -1600i32, ..ev }, -100.0, -100.0)
     let .Some(one) = from else { return true }
     match drop {
-        .Some(.Into(to)) => { let _ = ly_join_tabs(mut win.model.ws, one.0, to) }
+        .Some(.Into(to)) => {
+            let came: u64 = if one.0 < win.model.ws.tabs.len() { ly_pane_count(win.model.ws.tabs[one.0]) } else { 0u64 }
+            if ly_join_tabs(mut win.model.ws, one.0, to) {
+                win.model.toast = "Joined ${bt_count_of(came, "terminal")} into this tab \u{2014} drag a pane header out to rearrange"
+                win.model.toast_bad = false
+                win.toast_until_ns = 0u64
+            }
+        }
         .Some(.Before(to)) => { let _ = ly_move_tab(mut win.model.ws, one.0, if to > one.0 { to - 1u64 } else { to }) }
         .None => {}
     }

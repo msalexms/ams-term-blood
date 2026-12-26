@@ -119,7 +119,7 @@ priv fn bt_tab_title(title: str) -> str {
         return title[cut..title.len() - 4u64].clone()
     }
     for i in 0u64..title.len() {
-        if i + 7u64 <= title.len() && title[i..i + 7u64] == ".exe - " {
+        if title.byte(i) == '.' && title[i..title.len()].starts_with(".exe - ") {
             return title[i + 7u64..title.len()].clone()
         }
     }

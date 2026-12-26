@@ -47,7 +47,7 @@ try {
     Palette 'Keyboard Shortcuts'
     Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
     if ($Shots) { Shot 'shortcuts' }
-    Click 826 245; Keys '^%b'
+    Press 878 293; Keys '^%b'
     Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
     if ($Shots) { Shot 'shortcuts-set' }
     Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'
@@ -71,7 +71,7 @@ try {
         if ($Shots) { Shot 'dock-dragged' }
         $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
         Wheel ([int](($r.R - $r.L) - 80 * $k)) ([int](($r.B - $r.T) - 16 * $k)) 1
-        Check 'the wheel over the size at the foot changes that of the terminals' { (Read-Config 'config.toml') -match '(?m)^font_size = 14' }
+        Check 'the wheel over the size at the foot changes that of the terminals' { (Read-Config 'config.toml') -match '(?m)^font_size = 15' }
         if ($Shots) { Shot 'letters-foot' }
         Check 'the floating bar is dragged and its place kept' { $t = Read-Config 'config.toml'; $t -match '(?m)^dock_y = 0\.[456]' -and $t -match '(?m)^dock_x = 0\.4' -and $t -notmatch '(?m)^sidebar = false' }
         Click ($middle - 160 * $k) ($low - 250 * $k)

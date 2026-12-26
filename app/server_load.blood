@@ -140,5 +140,5 @@ priv fn bt_files_here(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64)
         return
     }
     if bt_files_beside(app.wins[wi].model) is .Some(session) { if bt_open_files_of(mut app, win_id, session, mux, now_ns) { return } }
-    bt_set_toast(mut app, win_id, "Save this SSH session to see its files", now_ns)
+    bt_set_bad_toast(mut app, win_id, "Save this SSH session to see its files", now_ns)
 }

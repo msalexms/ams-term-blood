@@ -105,7 +105,7 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
             app.browsers[0u64].view = .Listing
             bt_fill_files(mut app, wi, "")
             let said: str = bt_pc_open(mut app, win_id, path, line, act == BtFileAct.OpenWith, mux, now_ns)
-            if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+            if !said.is_empty() { bt_set_bad_toast(mut app, win_id, said, now_ns) }
             return
         },
         .EditWhole => {
@@ -139,6 +139,7 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
         _ => {
             notice = bt_browser_do(mut app.browsers[0u64], act, bt_downloads_dir())
             if act is .Star | .StarThis | .StarPlace(_) | .StarRecent(_) | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_keep_places(mut app) }
+            if act is .Follow { bt_show_toast(mut app, win_id, if app.browsers[0u64].options.follow { "Files now follows the terminal's folder" } else { "Files no longer follows the terminal's folder" }, false, 0u64) }
         },
     }
     // Marking and ticking don't move what is under the mouse.
@@ -156,7 +157,7 @@ priv fn bt_ask_files(mut app: BtApp, win_id: u64, title: str, folder: bool, now_
             title: .Some(title.clone()), can_choose_files: !folder, can_choose_directories: folder, allows_multiple: !folder,
         })? ?? []
     } catch { _ => {
-        bt_set_toast(mut app, win_id, "The window to choose files could not open", now_ns)
+        bt_set_bad_toast(mut app, win_id, "The window to choose files could not open", now_ns)
         []
     } }
 }

@@ -42,6 +42,7 @@ priv fn km_palette_group(entry: BtPaletteEntry) -> u64 {
         .EditFile | .EditBeside | .EditorSwitch | .EditorSide => 6u64,
         .Setting(_) => 9u64,
         .Icons(_) | .RandomBackdrop => 8u64,
+        .CloseTab | .NextTab | .PrevTab | .MoveTabLeft | .MoveTabRight | .DuplicateTab | .CloseOtherTabs => 7u64,
         _ => if entry.category == "Tabs" { 1u64 } else if entry.category == "Panes" { 4u64 } else { 7u64 },
     }
 }
@@ -81,7 +82,8 @@ priv fn km_palette_score(entry: BtPaletteEntry, query: str) -> i64 {
     let best: i64 = km_says(query, entry.title.ascii_lower_str())
     let kind: i64 = km_says(query, BT_PALETTE_GROUPS[km_palette_group(entry)].ascii_lower_str()) - 120i64
     let also: i64 = km_says(query, entry.also.ascii_lower_str()) - 200i64
-    std.num.max(best, std.num.max(kind, also))
+    // A server is entered before its files are looked at.
+    std.num.max(best, std.num.max(kind, also)) - (if entry.action is .Files(_) { 300i64 } else { 0i64 })
 }
 
 /// Puts the rows of `hits` with more points first, and leaves in their order those with the same.

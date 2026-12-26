@@ -36,7 +36,7 @@ test "a tunnel says what it has carried" {
 }
 
 test "only the start of the token is ever in the window" {
-    assert bt_token_hint("0123456789abcdef") == "01234567" && bt_token_hint("ab") == "ab"
+    assert bt_token_hint("0123456789abcdef") == "01234567" && bt_token_hint("ab") == "ab" && bt_token_hint("1234567\u{f1}") == "1234567"
 }
 
 test "the command of a snippet goes in the lines it needs, as in the Rust ams-term" {

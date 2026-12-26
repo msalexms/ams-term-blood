@@ -94,7 +94,7 @@ priv fn bt_trusted_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost, sftp
     bt_drop_browser(mut app)
     let list: Vec<(str, str)> = bt_trusted_list()
     if list.is_empty() {
-        bt_show_notice(mut app, win_id, "No servers yet. The first connection to each one asks about its key, and it is remembered here")
+        bt_show_notice(mut app, win_id, .Ok("No servers yet. The first connection to each one asks about its key, and it is remembered here"))
         return
     }
     let rows: Vec<str> = ["Choose a server to forget its key"]
@@ -121,7 +121,7 @@ priv fn bt_trusted_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowH
     if row != 2u64 { return }
     let name: str = app.trusted_pick.clone()
     let done: bool = bt_ssh_says(["trusted", "forget", name.clone()], "").trim() == "yes"
-    bt_show_notice(mut app, win_id, if done { "Forgot $name. Its next connection asks about its key" } else { "The trusted servers could not be changed" })
+    bt_show_notice(mut app, win_id, if done { .Ok("Forgot $name. Its next connection asks about its key") } else { .Err("Could not update the trusted servers") })
 }
 
 /// Asks for the file of field `i` with the window of the system.
@@ -197,7 +197,7 @@ priv fn bt_edit_ended(mut app: BtApp, win_id: u64, pane: PaneId, now_ns: u64) ne
             return
         }
     }
-    bt_set_toast(mut app, win_id, "This saved session no longer exists", now_ns)
+    bt_set_bad_toast(mut app, win_id, "This saved session no longer exists", now_ns)
 }
 
 /// What the form for session `id` says, checked. As an error, what is wrong.
@@ -544,7 +544,7 @@ priv fn bt_choose_tunnel(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
     let options: Vec<(str, str)> = []
     for s in app.sessions { if s.protocol == "ssh" { options.push((s.id.clone(), s.name.clone())) } }
     if options.is_empty() {
-        bt_show_notice(mut app, win_id, "Save an SSH session first")
+        bt_show_notice(mut app, win_id, .Err("Save an SSH session first"))
         return
     }
     let clip: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].sh.clipboard_read() ?? "" } else { "" }

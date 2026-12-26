@@ -410,16 +410,16 @@ priv fn bt_saved_do(mut app: BtApp, win_id: u64, i: u64, what: BtSavedDo, mux: v
         .Edit => bt_edit_session(mut app, win_id, .Some(i), ""),
         .Star => {
             let why: str = bt_change_session(bt_config_file("sessions.toml"), app.sessions[i].id, .Favorite(!app.sessions[i].favorite))
-            bt_saved_done(mut app, win_id, why, now_ns)
+            bt_saved_done(mut app, win_id, why, if app.sessions[i].favorite { "Removed from Favorites" } else { "Pinned to Favorites" }, now_ns)
         }
         .Copy => {
             let why: str = bt_copy_session(app.sessions[i])
-            bt_saved_done(mut app, win_id, why, now_ns)
+            bt_saved_done(mut app, win_id, why, "Session duplicated", now_ns)
         }
         .Color(n) => {
             let s: sessions.Session = app.sessions[i].clone()
             s.color = n
-            bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), now_ns)
+            bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), "", now_ns)
         }
         .Folder(n) => {
             let names: Vec<str> = bt_folder_names(bt_known_folders(app).view_of())
@@ -435,7 +435,9 @@ priv fn bt_saved_do(mut app: BtApp, win_id: u64, i: u64, what: BtSavedDo, mux: v
     }
 }
 
-/// Shows the sessions as they are now, or why they didn't change.
-priv fn bt_saved_done(mut app: BtApp, win_id: u64, why: str, now_ns: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
-    if why.is_empty() { bt_reload_sessions(mut app) } else { bt_set_toast(mut app, win_id, why, now_ns) }
+/// Shows the sessions as they are now and says `done`, or why they didn't change.
+priv fn bt_saved_done(mut app: BtApp, win_id: u64, why: str, done: str, now_ns: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
+    if !why.is_empty() { bt_set_bad_toast(mut app, win_id, why, now_ns); return }
+    bt_reload_sessions(mut app)
+    if !done.is_empty() { bt_set_toast(mut app, win_id, done, now_ns) }
 }

@@ -329,7 +329,7 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
                 bt_draw_head_pill("fits", if fits { "Fit" } else { "${((match bt_picture_of(m, pane) { .Some(n) => m.pictures[n].zoom, .None => 1.0 }) * 100.0 + 0.5).to_u32()}%" }, if fits { "See it at its own size" } else { "Fit it in the room there is" }, pal.fg, BT_ZOOM_FIT_PT, .File(pane, .Fits), pal, mut v)
                 bt_draw_head_pill("bigger", "+", "Bigger", pal.fg, BT_ZOOM_BTN_PT, .File(pane, .Bigger), pal, mut v)
             }
-            if text { bt_draw_find_icon(m, pal, bt_foot_read(m.panes[bt_find_pane_idx(m.panes.view_of(), pane) ?? 0u64].foot).ask is .Some(_), "Find & Replace \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
+            if text { bt_draw_find_icon(m, pal, bt_foot_searches(bt_foot_read(m.panes[bt_find_pane_idx(m.panes.view_of(), pane) ?? 0u64].foot)), "Find & Replace \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
             let more_st: ui.StyleId = bt_head_icon_style(pal, mut v)
             v.row("more", ui.Box { style: more_st, w: .Fixed { pt: BT_DOC_BTN_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(BtMsg.File(pane, .More))

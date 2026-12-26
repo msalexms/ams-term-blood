@@ -113,7 +113,7 @@ priv fn bt_wanted_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.
         said = "That session is no longer saved"
     }
     let _ = app.wanted.try_remove(0u64)
-    if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+    if !said.is_empty() { bt_set_bad_toast(mut app, win_id, said, now_ns) }
 }
 
 /// A folder, or a file that isn't text, is shown in the system's file manager and never run.

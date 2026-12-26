@@ -47,7 +47,7 @@ priv fn bt_open_files(mut app: BtApp, win_id: u64, session: str, title: str, mux
     }
     let notice: str = bt_connect_browser(mut app, session, win_id)
     if !notice.is_empty() {
-        bt_show_notice(mut app, win_id, notice)
+        bt_show_notice(mut app, win_id, .Err(notice))
     } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         app.wins[wi].model.panel_title = title.clone()
         app.wins[wi].model.panel_rows = [bt_quiet_row(BT_FILES_WAIT)]

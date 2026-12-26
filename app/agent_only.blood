@@ -81,7 +81,7 @@ priv fn bt_take_control(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtM
     let .Some(old) = move entry else { return }
     if !started {
         app.wins[wi].model.panes.push(move old)
-        bt_set_toast(mut app, win_id, "Failed to start shell", now_ns)
+        bt_set_bad_toast(mut app, win_id, "Failed to start shell", now_ns)
         return
     }
     app.mcp.views.retain { one => one.mux_id != mux_id }

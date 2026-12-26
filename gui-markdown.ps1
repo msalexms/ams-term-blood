@@ -75,35 +75,36 @@ try {
     Check 'the file is open' { (Editors) -eq 1 }
     if ($Shots) { Shot 'rendered' }
     # The box is ticked in the editor too, where it can be undone.
-    At 730 104; Start-Sleep -Milliseconds 700; if ($Shots) { Shot 'ticked' }
+    At 840 120; Start-Sleep -Milliseconds 700; if ($Shots) { Shot 'ticked' }
     Keys '^s'
     Check 'a click ticks the box in the file' { (Text $readme) -match '^- \[x\] Tick this box\n- \[x\] And' }
     Keys '^z'; Start-Sleep -Milliseconds 400; Keys '^s'
     Check 'and Ctrl+Z clears it' { (Text $readme) -match '^- \[ \] Tick this box\n- \[x\] And' }
     # Selecting, with the mouse and the keys.
-    Set-Clipboard 'none'; Double ([int](780 * $s)) ([int](128 * $s)); Keys '^c'
+    Set-Clipboard 'none'; Double ([int](894 * $s)) ([int](144 * $s)); Keys '^c'
     Check 'two clicks take a word' { (Get-Clipboard) -eq 'this' }
-    Drag ([int](741 * $s)) ([int](104 * $s)) ([int](790 * $s)) ([int](128 * $s)); if ($Shots) { Shot 'selected' }; Keys '^c'
+    Drag ([int](851 * $s)) ([int](120 * $s)) ([int](902 * $s)) ([int](144 * $s)); if ($Shots) { Shot 'selected' }; Keys '^c'
     Check 'dragging selects from one paragraph to another' { (Get-Clipboard -Raw) -match '^Tick this box\r?\nAnd this$' }
     Keys '^a'; Keys '^c'
     Check 'Ctrl+A takes all of it' { (Get-Clipboard -Raw) -match '^Tick this box' -and (Get-Clipboard -Raw) -match 'That was all\.$' }
-    Hover ([int](843 * $s)) ([int](160 * $s)); if ($Shots) { Shot 'link' }
-    At 843 160; Start-Sleep -Milliseconds 500; if ($Shots) { Shot 'end' }
+    Hover ([int](953 * $s)) ([int](175 * $s)); if ($Shots) { Shot 'link' }
+    At 953 175; Start-Sleep -Milliseconds 500; if ($Shots) { Shot 'end' }
     Keys '{HOME}'; Keys '{PGDN}'; Start-Sleep 1; if ($Shots) { Shot 'page-2' }
-    Hover ([int](800 * $s)) ([int](90 * $s)); if ($Shots) { Shot 'code' }
-    Set-Clipboard 'none'; At 1030 91
+    Keys '{HOME}'; Wheel ([int](1000 * $s)) ([int](300 * $s)) -10
+    Hover ([int](900 * $s)) ([int](140 * $s)); if ($Shots) { Shot 'code' }
+    Set-Clipboard 'none'; At 1200 136
     Check 'the button of a piece of code copies it' { (Get-Clipboard -Raw) -match '^/// Says hello\.\r?\nfn main' }
-    At 780 151; if ($Shots) { Start-Sleep 1; Shot 'unfolded' }
+    At 894 197; if ($Shots) { Start-Sleep 1; Shot 'unfolded' }
     # The text, at the same place, and back.
     Keys '^+v'; if ($Shots) { Start-Sleep 1; Shot 'text' }
     Keys '^{HOME}'; Keys 'x'; Keys '^+v'; Start-Sleep 1; if ($Shots) { Shot 'unsaved' }
     Check 'what is not saved is rendered as well' { ((Get-ChildItem "$root\local\ams-term-blood" -Filter 'mirror-*' | ForEach-Object { Text $_.FullName }) -join '') -match '^\d+\nx- \[ \] Tick' }
     Keys '^z'; Start-Sleep -Milliseconds 500; Keys '{HOME}'
-    At 751 160; Start-Sleep -Seconds 2; if ($Shots) { Shot 'other' }
+    At 861 175; Start-Sleep -Seconds 2; if ($Shots) { Shot 'other' }
     Check 'a link opens the file beside it' { (Editors) -eq 2 }
     Keys '^w'; Start-Sleep 1
     # The text and how it looks, side by side.
-    At 1037 55; if ($Shots) { Shot 'menu' }; Keys '{DOWN 2}{ENTER}'; Start-Sleep -Seconds 2
+    At 1195 64; if ($Shots) { Shot 'menu' }; Keys '{DOWN 2}{ENTER}'; Start-Sleep -Seconds 2
     Check 'the text and its look go side by side' { (Editors) -eq 2 }
     Palette 'Focus Left'; Keys '^{HOME}'; Keys 'Live '; Start-Sleep -Milliseconds 600; if ($Shots) { Shot 'side' }
     Keys '^z'

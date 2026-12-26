@@ -255,14 +255,13 @@ priv fn bt_side_unfolder(mut app: BtApp, win_id: u64, g: u64, now_ns: u64) needs
         sessions.Invalid { message } => message.clone(),
         _ => "sessions.toml could not be read or written",
     }
-    bt_saved_done(mut app, win_id, why, now_ns)
-    if why.is_empty() { bt_set_toast(mut app, win_id, "Folder $name removed", now_ns) }
+    bt_saved_done(mut app, win_id, why, "Folder $name removed", now_ns)
 }
 
 priv fn bt_session_to_folder(mut app: BtApp, win_id: u64, n: u64, folder: str, now_ns: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process } {
     let s: sessions.Session = app.sessions[n].clone()
     s.folder = folder.clone()
-    bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), now_ns)
+    bt_saved_done(mut app, win_id, bt_put_session(bt_config_file("sessions.toml"), s), "${s.name} moved to ${if folder.is_empty() { "Saved sessions" } else { folder }}", now_ns)
 }
 
 /// The left button went down: the session under it may be going to be dragged.

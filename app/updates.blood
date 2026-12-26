@@ -101,7 +101,7 @@ priv fn bt_update_ask(mut app: BtApp, win_id: u64, asked: bool, now_ns: u64) nee
         let proc: sftp.Process = sftp.Process.spawn(std.sys.Process.self_path()?, ["--check-update"])?
         app.update_check.push(BtUpdateCheck { proc, asked, said: std.bytes.Bytes.new() })
         if asked { bt_set_toast(mut app, win_id, "Looking for a new version...", now_ns) }
-    } catch { _ => if asked { bt_set_toast(mut app, win_id, "The check could not start", now_ns) } }
+    } catch { _ => if asked { bt_set_bad_toast(mut app, win_id, "The check could not start", now_ns) } }
 }
 
 /// Reads what the check says and tells it once it ends.
@@ -124,10 +124,10 @@ priv fn bt_update_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, sftp.
     app.update_check.truncate(0u64)
     let win_id: u64 = app.focused_win_id
     match said {
-        .Latest => if asked { bt_set_toast(mut app, win_id, "You have the latest version, $VERSION_TRIPLE", now_ns) },
-        .Failed(why) => if asked { bt_set_toast(mut app, win_id, "Could not check: $why", now_ns) },
+        .Latest => if asked { bt_set_toast(mut app, win_id, "You have the latest version", now_ns) },
+        .Failed(why) => if asked { bt_set_bad_toast(mut app, win_id, "Couldn't check for updates: $why", now_ns) },
         .New(found) => {
-            let news: str = "Version ${found.version} is available: Ctrl+K, Check for Updates"
+            let news: str = "Version ${found.version} is available \u{2014} Settings \u{2192} About"
             app.new_version = .Some(found)
             if asked { bt_update_show(mut app, win_id) } else { bt_set_toast(mut app, win_id, news, now_ns) }
         }
@@ -160,5 +160,5 @@ priv fn bt_update_row(mut app: BtApp, win_id: u64, row: u64, now_ns: u64) needs 
     let .Some(found) = app.new_version else { return }
     let url: str = bt_update_target(found, row)
     if url.is_empty() { return }
-    try { ui.desktop.open_url(url)? } catch { _ => bt_set_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
+    try { ui.desktop.open_url(url)? } catch { _ => bt_set_bad_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
 }

@@ -158,5 +158,5 @@ priv fn bt_history_clear(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.s
         if !app.history_file.is_empty() && std.sys.Fs.exists(app.history_file)? { std.sys.Fs.remove(app.history_file)? }
         true
     } catch { _ => false }
-    bt_set_toast(mut app, win_id, if gone { "The remembered commands were deleted" } else { "The file of the remembered commands could not be deleted" }, now_ns)
+    if gone { bt_set_toast(mut app, win_id, "Remembered commands deleted", now_ns) } else { bt_set_bad_toast(mut app, win_id, "Could not delete the remembered commands", now_ns) }
 }

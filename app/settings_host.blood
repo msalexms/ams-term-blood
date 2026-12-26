@@ -144,6 +144,7 @@ priv fn bt_follow_switch(mut app: BtApp, win_id: u64) needs { std.sys.Env, std.s
     }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         app.wins[wi].model.set_follow = on
+        bt_show_toast(mut app, win_id, if on { "Files now follows the terminal's folder" } else { "Files no longer follows the terminal's folder" }, false, 0u64)
         app.wins[wi].model.dirty = true
     }
 }

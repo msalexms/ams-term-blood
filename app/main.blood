@@ -1681,7 +1681,9 @@ priv const bt_UI_EV_REOPEN: u32 = ui.EV_REOPEN
 priv const bt_QUICK_HOTKEY_ID: u64 = 1u64
 priv const bt_CONFIG_POLL_NS: u64 = 500_000_000u64
 priv const bt_BELL_FLASH_NS: u64 = 140_000_000u64
-priv const bt_TOAST_NS: u64 = 2_800_000_000u64
+/// How long a message stays, and one that says that something went wrong.
+priv const bt_TOAST_NS: u64 = 3_200_000_000u64
+priv const BT_BAD_TOAST_NS: u64 = 9_000_000_000u64
 priv const bt_FACE_REG_CUSTOM: u8 = ui.FACE_USER + 3u8
 priv const bt_RESIZE_FLUSH_NS: u64 = 100_000_000u64
 priv const bt_IDLE_POLL_MS: u64 = 250u64
@@ -2300,6 +2302,7 @@ priv fn bt_bind_window_fonts(mut win: BtWin, cfg: BtConfig, now_ns: u64) -> bool
         }
         if rejected_count > 0u64 && raw_changed {
             win.model.toast = "Ignored invalid font feature(s)"
+            win.model.toast_bad = false
             win.toast_until_ns = now_ns.saturating_add(bt_TOAST_NS)
             win.model.dirty = true
         }
@@ -2729,16 +2732,19 @@ priv fn bt_find_pane_by_mux(wins: [BtWin], mux_id: u64) -> Option<(u64, PaneId)>
     .None
 }
 
-priv fn bt_set_toast(mut app: BtApp, win_id: u64, msg: str, now_ns: u64) {
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        app.wins[wi].model.toast = msg.clone()
-        app.wins[wi].toast_until_ns = now_ns.saturating_add(bt_TOAST_NS)
-        app.wins[wi].model.dirty = true
-    } else if app.wins.len() > 0u64 {
-        app.wins[0u64].model.toast = msg.clone()
-        app.wins[0u64].toast_until_ns = now_ns.saturating_add(bt_TOAST_NS)
-        app.wins[0u64].model.dirty = true
-    }
+priv fn bt_set_toast(mut app: BtApp, win_id: u64, msg: str, now_ns: u64) { bt_show_toast(mut app, win_id, msg, false, now_ns.saturating_add(bt_TOAST_NS)) }
+
+/// The same for what went wrong: it has a mark of its own and stays longer.
+priv fn bt_set_bad_toast(mut app: BtApp, win_id: u64, msg: str, now_ns: u64) { bt_show_toast(mut app, win_id, msg, true, now_ns.saturating_add(BT_BAD_TOAST_NS)) }
+
+/// `until_ns` 0 is for who doesn't know the time: it is counted from the next turn.
+priv fn bt_show_toast(mut app: BtApp, win_id: u64, msg: str, bad: bool, until_ns: u64) {
+    if app.wins.is_empty() { return }
+    let wi: u64 = bt_find_win_idx(app.wins.view_of(), win_id) ?? 0u64
+    app.wins[wi].model.toast = msg.clone()
+    app.wins[wi].model.toast_bad = bad
+    app.wins[wi].toast_until_ns = until_ns
+    app.wins[wi].model.dirty = true
 }
 
 priv fn bt_sync_config_meta_win(mut win: BtWin, store: BtConfigStore) {
@@ -3348,6 +3354,7 @@ priv fn bt_open_window(
         config_path: app.cfg_store.path.clone(),
         has_ghostty: app.cfg_store.ghostty_path is .Some(_),
         toast: "",
+        toast_bad: false,
         glow_pick: 0u64,
         bell_flash: false,
         native_title: dm_DEFAULT_TITLE.clone(),
@@ -3891,7 +3898,7 @@ priv fn bt_sync_hotkey(
         return
     }
     let .Some((vk, mods)) = km_to_macos_hotkey(want) else {
-        bt_set_toast(mut app, app.focused_win_id, "Could not register global hotkey", now_ns)
+        bt_set_bad_toast(mut app, app.focused_win_id, "Could not register global hotkey", now_ns)
         bt_check_resident_liveness(mut app)
         return
     }
@@ -3944,7 +3951,7 @@ priv fn bt_sync_hotkey(
                 app.hotkey_needs_sync = false
             }
             if app.wins.len() > 0u64 {
-                bt_set_toast(mut app, app.focused_win_id, "Could not register global hotkey", now_ns)
+                bt_set_bad_toast(mut app, app.focused_win_id, "Could not register global hotkey", now_ns)
             }
         }
     }
@@ -4031,7 +4038,7 @@ priv fn bt_persist_field(
         .Ok(()) => {}
         .Err(msg) => {
             std.Log.log(.Warn, "bterm", "failed to save config", [.Str("error", msg)])
-            bt_set_toast(mut app, win_id, msg, now_ns)
+            bt_set_bad_toast(mut app, win_id, msg, now_ns)
         }
     }
     bt_sync_config_meta(mut app)
@@ -4093,7 +4100,7 @@ priv fn bt_reload_config(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if app.cfg_store.path.is_empty() {
         if show_feedback {
-            bt_set_toast(mut app, win_id, "No config file configured", now_ns)
+            bt_set_bad_toast(mut app, win_id, "No config file configured", now_ns)
         }
         return
     }
@@ -4132,7 +4139,7 @@ priv fn bt_reload_config(
                 false
             }
             if !keep_warn {
-                bt_set_toast(mut app, win_id, "Reloaded config", now_ns)
+                bt_set_toast(mut app, win_id, "Reloaded settings, ${bt_count_of(app.sessions.len(), "session")} and ${bt_count_of(app.snippets.len(), "snippet")}", now_ns)
             }
         }
     } else {
@@ -4145,7 +4152,7 @@ priv fn bt_reload_config(
             bt_sync_config_meta(mut app)
             if show_feedback {
                 if cur_err.len() > 0u64 {
-                    bt_set_toast(mut app, win_id, cur_err, now_ns)
+                    bt_set_bad_toast(mut app, win_id, cur_err, now_ns)
                 } else {
                     bt_set_toast(mut app, win_id, "Config up to date", now_ns)
                 }
@@ -4297,7 +4304,7 @@ priv fn bt_open_tab_in(
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
             let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
         }
-        bt_set_toast(mut app, win_id, "Failed to start shell", now_ns)
+        bt_set_bad_toast(mut app, win_id, "Failed to start shell", now_ns)
         return false
     }
     // A tab opened from the list keeps the name picked there.
@@ -4356,7 +4363,7 @@ priv fn bt_split_with(
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
             let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
         }
-        bt_set_toast(mut app, win_id, "Failed to start shell", now_ns)
+        bt_set_bad_toast(mut app, win_id, "Failed to start shell", now_ns)
         return false
     }
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -4499,12 +4506,13 @@ priv fn bt_exec_action(
             app.cfg.dock = way
             bt_persist_field(mut app, win_id, "dock", cfg_dock_str(way), true, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
-            bt_set_toast(mut app, win_id, "Buttons: ${bt_dock_label(way)}", now_ns)
+            bt_set_toast(mut app, win_id, "Dock: ${bt_dock_label(way)}", now_ns)
         }
         .Icons(set) => {
             app.cfg.icons = set
             bt_persist_field(mut app, win_id, "icons", set.name(), true, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
+            bt_set_toast(mut app, win_id, "Icons: ${set.label()}", now_ns)
         }
         .NewShell(idx) => bt_exec_new_tab(mut app, win_id, .Some(idx), mux, now_ns),
         .CloseTab => {
@@ -4613,6 +4621,9 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if ly_pane_to_tab(mut app.wins[wi].model.ws) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+                    bt_set_toast(mut app, win_id, "Moved to a new tab \u{2014} drop its tab on another to join them again", now_ns)
+                } else {
+                    bt_set_toast(mut app, win_id, "This terminal is already alone in its tab", now_ns)
                 }
             }
         }
@@ -4634,7 +4645,8 @@ priv fn bt_exec_action(
             app.cfg.dock = bt_dock_next(app.cfg.dock)
             bt_persist_field(mut app, win_id, "dock", cfg_dock_str(app.cfg.dock), true, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
-            bt_set_toast(mut app, win_id, "Buttons: ${bt_dock_label(app.cfg.dock)}", now_ns)
+            let keys: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_act("", .CycleDock, app.wins[wi].model.palette_entries.view_of()).keys } else { "" }
+            bt_set_toast(mut app, win_id, "Dock: ${bt_dock_label(app.cfg.dock)}${if keys.is_empty() { "" } else { " \u{b7} $keys to cycle" }}", now_ns)
         }
         .FilesHere => bt_files_here(mut app, win_id, mux, now_ns),
         .CloseOtherTabs => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_close_tabs(mut app, win_id, app.wins[wi].model.ws.active, false, mux, now_ns) },
@@ -4646,7 +4658,7 @@ priv fn bt_exec_action(
                 app.wins[wi].model.panes[pi].tries = 0u64
                 bt_reopen_pane(mut app, win_id, pid, mux, now_ns)
             } else {
-                bt_set_toast(mut app, win_id, "This terminal is not an SSH session", now_ns)
+                bt_set_bad_toast(mut app, win_id, "This terminal is not an SSH session", now_ns)
             }
         }
         .Arrange(.Single) => {
@@ -4689,9 +4701,8 @@ priv fn bt_exec_action(
         }
         .EqualizeSplits => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                if ly_equalize(mut app.wins[wi].model.ws) {
-                    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
-                }
+                if ly_equalize(mut app.wins[wi].model.ws) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
+                bt_set_toast(mut app, win_id, "Tiles resized equally", now_ns)
             }
         }
         .ToggleZoom => {
@@ -4748,7 +4759,7 @@ priv fn bt_exec_action(
                     bt_step_present_window(mut app.wins[nwi], now_ns, false, true)
                 }
             } else {
-                bt_set_toast(mut app, win_id, "Failed to open window", now_ns)
+                bt_set_bad_toast(mut app, win_id, "Failed to open window", now_ns)
             }
         }
         .ToggleQuickTerminal => bt_toggle_quick_terminal(mut app, mux, now_ns),
@@ -4825,7 +4836,7 @@ priv fn bt_exec_action(
                     return
                 }
             }
-            bt_set_toast(mut app, win_id, "The snippet of these keys is not there any more", now_ns)
+            bt_set_bad_toast(mut app, win_id, "The snippet of these keys is not there any more", now_ns)
         }
         .Files(idx) => {
             if idx < app.sessions.len() {
@@ -4909,10 +4920,9 @@ priv fn bt_exec_action(
                     ],
                 })
             }
-            let notice: str = if found.is_empty() {
-                "No hosts found in ~/.ssh/config"
-            } else {
-                bt_merge_sessions(bt_config_file("sessions.toml"), found.view_of(), std.sys.Clock.now())
+            let notice: std.Result<str, str> = match bt_merge_count(bt_config_file("sessions.toml"), found.view_of(), std.sys.Clock.now()) {
+                .Ok(added) => .Ok("Imported $added new host(s) (${found.len()} in ~/.ssh/config)"),
+                .Err(why) => .Err("Import save failed: $why"),
             }
             bt_reload_sessions(mut app)
             bt_show_notice(mut app, win_id, notice)
@@ -4933,7 +4943,7 @@ priv fn bt_exec_action(
         }
         .ExportSessions => {
             bt_drop_browser(mut app)
-            let notice: str = bt_export_sessions(bt_downloads_dir(), app.sessions.view_of())
+            let notice: std.Result<str, str> = bt_export_sessions(bt_downloads_dir(), app.sessions.view_of())
             bt_show_notice(mut app, win_id, notice)
         }
         .SendText(idx) => {
@@ -5436,7 +5446,7 @@ priv fn bt_handle_msg(
                         }
                     } else {
                         bt_sync_config_meta(mut app)
-                        bt_set_toast(mut app, win_id, err_msg, now_ns)
+                        bt_set_bad_toast(mut app, win_id, err_msg, now_ns)
                     }
                 }
             }
@@ -5444,7 +5454,7 @@ priv fn bt_handle_msg(
         .RevealConfig => {
             let path: str = app.cfg_store.path.clone()
             if path.is_empty() {
-                bt_set_toast(mut app, win_id, "No config file configured", now_ns)
+                bt_set_bad_toast(mut app, win_id, "No config file configured", now_ns)
                 return
             }
             if cio_stat_checked(path) is .Missing {
@@ -5461,7 +5471,7 @@ priv fn bt_handle_msg(
                 ui.desktop.Error.Failed { message } => .Some(message),
             }
             if err_opt is .Some(err_msg) {
-                bt_set_toast(mut app, win_id, err_msg, now_ns)
+                bt_set_bad_toast(mut app, win_id, err_msg, now_ns)
             }
         }
         .ReloadConfig => bt_reload_config(mut app, win_id, mux, now_ns, true),
@@ -5535,12 +5545,11 @@ priv fn bt_handle_msg(
                             }
                             .Err(err_msg) => {
                                 bt_sync_config_meta(mut app)
-                                bt_set_toast(mut app, win_id, err_msg, now_ns)
+                                bt_set_bad_toast(mut app, win_id, err_msg, now_ns)
                             }
                         }
                     }
                     .DeleteSession(n) => bt_delete_session(mut app, win_id, n),
-                    .DeleteSnippet(n) => bt_delete_snippet(mut app, win_id, n),
                     .Dropped => bt_drop_upload(mut app, win_id, mux, now_ns),
                     .Facts => {}
                     .ClipboardWrite => {
@@ -5565,7 +5574,7 @@ priv fn bt_handle_msg(
                             app.wins[wi].pending_clipboard = ""
                         }
                         .Dropped => { app.dropped = [] }
-                        .ClosePane(_) | .CloseFile(_) | .CloseTab(_) | .CloseWindow | .QuitApp | .DeleteSession(_) | .DeleteSnippet(_) | .Facts => {}
+                        .ClosePane(_) | .CloseFile(_) | .CloseTab(_) | .CloseWindow | .QuitApp | .DeleteSession(_) | .Facts => {}
                     }
                 }
                 app.wins[wi].model.dirty = true
@@ -6871,7 +6880,10 @@ priv fn bt_tick_windows(
             app.wins[wi].model.bell_flash = false
             app.wins[wi].model.dirty = true
         }
-        if app.wins[wi].model.toast.len() > 0u64 && app.wins[wi].toast_until_ns > 0u64 && now_ns >= app.wins[wi].toast_until_ns {
+        if app.wins[wi].model.toast.len() > 0u64 && app.wins[wi].toast_until_ns == 0u64 {
+            app.wins[wi].toast_until_ns = now_ns.saturating_add(if app.wins[wi].model.toast_bad { BT_BAD_TOAST_NS } else { bt_TOAST_NS })
+        }
+        if app.wins[wi].model.toast.len() > 0u64 && now_ns >= app.wins[wi].toast_until_ns {
             app.wins[wi].model.toast = ""
             app.wins[wi].toast_until_ns = 0u64
             app.wins[wi].model.dirty = true
@@ -6991,7 +7003,7 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     }
     if !started {
         bt_close_pane_force(mut app, win_id, pane_id, mux, now_ns)
-        bt_set_toast(mut app, win_id, "Failed to start it again", now_ns)
+        bt_set_bad_toast(mut app, win_id, "Failed to start it again", now_ns)
         return
     }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
@@ -7167,7 +7179,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
     if w.model.bell_flash {
         wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.bell_until_ns))
     }
-    if w.model.toast.len() > 0u64 && w.toast_until_ns > 0u64 {
+    if w.model.toast.len() > 0u64 {
         wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.toast_until_ns))
     }
     let pane_dirty: bool = false
@@ -7527,7 +7539,7 @@ priv fn bt_run_app_inner(
         bt_mirrors_turn(mut app)
         bt_lists_turn(mut app, mux, post_ns)
         if !app.open_outside.is_empty() {
-            if !bt_open_outside(app.open_outside) { bt_set_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
+            if !bt_open_outside(app.open_outside) { bt_set_bad_toast(mut app, app.focused_win_id, "No program opens that file", post_ns) }
             app.open_outside = ""
         }
         bt_wanted_turn(mut app, mux, post_ns)
@@ -8119,14 +8131,14 @@ priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std
     }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_files_hide(mut app.wins[wi].model) }
     app.files_failed = true
-    bt_show_notice(mut app, win_id, why)
+    bt_show_notice(mut app, win_id, .Err(why))
 }
 
-/// Opens the palette on `notice` alone.
-priv fn bt_show_notice(mut app: BtApp, win_id: u64, notice: str) needs { ui.WindowHost } {
-    app.keymap.browser_titles = bt_wrap(notice, BT_ROW_CHARS)
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        bt_open_palette(mut app.wins[wi], app.keymap)
+/// Says how something went.
+priv fn bt_show_notice(mut app: BtApp, win_id: u64, said: std.Result<str, str>) {
+    match said {
+        .Ok(good) => bt_show_toast(mut app, win_id, good, false, 0u64),
+        .Err(bad) => bt_show_toast(mut app, win_id, bad, true, 0u64),
     }
 }
 
@@ -8318,7 +8330,7 @@ priv fn bt_refresh_targets(mut app: BtApp) {
 /// Opens a folder of ours in the file manager of the system.
 priv fn bt_show_folder(mut app: BtApp, win_id: u64, path: str) needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process, std.Log } {
     let there: bool = try { std.sys.Fs.exists(path)? } catch { _ => false }
-    if there { dm_open_link(ui.terminal.LinkTarget.File { path: path.clone(), line: .None, col: .None }, true) } else { bt_show_notice(mut app, win_id, "There is nothing there yet") }
+    if there { dm_open_link(ui.terminal.LinkTarget.File { path: path.clone(), line: .None, col: .None }, true) } else { bt_show_notice(mut app, win_id, .Err("There is nothing there yet")) }
 }
 
 priv fn bt_backup_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
@@ -8328,7 +8340,7 @@ priv fn bt_backup_show(mut app: BtApp, win_id: u64) needs { ui.WindowHost, std.s
         rows.push("${item.0}  ${item.1}")
     }
     if rows.len() == 1u64 {
-        bt_show_notice(mut app, win_id, "There are no backups yet")
+        bt_show_notice(mut app, win_id, .Err("There are no backups yet"))
         return
     }
     bt_manage_show(mut app, win_id, 9u8, move rows)
@@ -8354,7 +8366,7 @@ priv fn bt_backup_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
     if row != 2u64 || app.delete_pick >= list.len() {
         return
     }
-    let said: str = bt_backup_restore(bt_config_folder(), list[app.delete_pick].0, list[app.delete_pick].1)
+    let said: std.Result<str, str> = bt_backup_restore(bt_config_folder(), list[app.delete_pick].0, list[app.delete_pick].1)
     bt_reload_sessions(mut app)
     app.snippets = bt_load_snippets()
     bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
@@ -8399,13 +8411,12 @@ priv fn bt_ask_delete_session(mut app: BtApp, win_id: u64) {
 priv fn bt_delete_session(mut app: BtApp, win_id: u64, n: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process, std.sys.Clock } {
     if n >= app.sessions.len() { return }
     let id: str = app.sessions[n].id.clone()
-    let name: str = app.sessions[n].name.clone()
     let why: str = bt_change_session(bt_config_file("sessions.toml"), id, .Delete)
     if why.is_empty() {
         let _ = bt_secret("delete", id, "")
         bt_reload_sessions(mut app)
     }
-    bt_show_notice(mut app, win_id, if why.is_empty() { "Deleted $name" } else { why })
+    bt_show_notice(mut app, win_id, if why.is_empty() { .Ok("Session deleted") } else { .Err(why) })
 }
 
 priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process, std.sys.Clock } {
@@ -8442,7 +8453,7 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
         } else if row == 2u64 {
             let why: str = bt_copy_session(app.sessions[app.delete_pick])
             bt_reload_sessions(mut app)
-            bt_show_notice(mut app, win_id, if why.is_empty() { "Saved $name (copy)" } else { why })
+            bt_show_notice(mut app, win_id, if why.is_empty() { .Ok("Session duplicated") } else { .Err(why) })
             return
         } else if row == 3u64 {
             BtSessionChange.Favorite(!favorite)
@@ -8459,20 +8470,19 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
     if why.is_empty() {
         bt_reload_sessions(mut app)
     }
-    bt_show_notice(mut app, win_id, if why.is_empty() { "Saved changes to ${name}" } else { why })
+    bt_show_notice(mut app, win_id, if why.is_empty() { .Ok(if favorite { "Removed from Favorites" } else { "Pinned to Favorites" }) } else { .Err(why) })
 }
 
 /// Deletes the snippet with that number.
 priv fn bt_delete_snippet(mut app: BtApp, win_id: u64, n: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Clock, sftp.WinPipeSys } {
     if n >= app.snippets.len() { return }
-    let name: str = app.snippets[n].name.clone()
     let why: str = bt_change_snippet(bt_config_file("snippets.toml"), app.snippets[n].id, .Delete)
     if why.is_empty() {
         app.snippets = bt_load_snippets()
         bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
         app.side_stale = true
     }
-    bt_show_notice(mut app, win_id, if why.is_empty() { "Deleted ${name}" } else { why })
+    bt_show_notice(mut app, win_id, if why.is_empty() { .Ok("Snippet deleted") } else { .Err(why) })
 }
 
 priv fn bt_manage_show(mut app: BtApp, win_id: u64, step: u8, move rows: Vec<str>) needs { ui.WindowHost } {
@@ -8634,7 +8644,7 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
         }
     }
     let .Some(one) = bt_editor_shell(app, win_id, path, line) else {
-        bt_show_notice(mut app, win_id, "${bt_program_file("ams-term-edit")} was not found next to ams-term")
+        bt_show_notice(mut app, win_id, .Err("${bt_program_file("ams-term-edit")} was not found next to ams-term"))
         return
     }
     let onto: Option<PaneId> = match bt_find_win_idx(app.wins.view_of(), win_id) { .Some(wi) => bt_editor_here(app.wins[wi].model), .None => .None }
@@ -8722,7 +8732,7 @@ priv fn bt_picked(mut app: BtApp, win_id: u64, path: str, mux: view BtMux, now_n
         bt_open_editor(mut app, win_id, path, beside, mux, now_ns)
         return
     }
-    let notice: str = bt_import_file(bt_config_file("sessions.toml"), path, std.sys.Clock.now())
+    let notice: std.Result<str, str> = bt_import_file(bt_config_file("sessions.toml"), path, std.sys.Clock.now())
     bt_reload_sessions(mut app)
     bt_show_notice(mut app, win_id, notice)
 }

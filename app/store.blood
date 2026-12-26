@@ -154,14 +154,11 @@ priv fn bt_change_snippet(path: str, id: str, change: BtSnippetChange) -> str ne
 
 /// Adds the sessions of `found` that the `sessions.toml` at `path` doesn't have, keeping a
 /// backup. Returns what to tell the user.
-priv fn bt_merge_sessions(path: str, found: [sessions.Session], stamp: u64) -> str needs { std.sys.Fs } {
-    if found.is_empty() {
-        return "No sessions to import"
-    }
+priv fn bt_merge_sessions(path: str, found: [sessions.Session], stamp: u64) -> std.Result<str, str> needs { std.sys.Fs } {
     match bt_merge_count(path, found, stamp) {
-        .Ok(0u64) => "Nothing new: all ${found.len()} already saved or not usable",
-        .Ok(added) => "Imported $added of ${found.len()} sessions",
-        .Err(why) => why.clone(),
+        .Ok(0u64) => .Ok("Nothing new: all ${found.len()} session(s) already exist"),
+        .Ok(added) => .Ok("Imported $added new session(s) (${found.len() - added} already existed)"),
+        .Err(why) => .Err("Import save failed: $why"),
     }
 }
 
@@ -189,33 +186,33 @@ priv fn bt_holds_sessions(name: str) -> bool {
 }
 
 /// Imports the sessions file at `file`: one made here or by the Rust ams-term, or from MobaXterm.
-priv fn bt_import_file(path: str, file: str, stamp: u64) -> str needs { std.sys.Fs } {
+priv fn bt_import_file(path: str, file: str, stamp: u64) -> std.Result<str, str> needs { std.sys.Fs } {
     let found: Vec<sessions.Session> = try {
         let raw: Vec<u8> = std.sys.Fs.read(file)?
         if !std.text.ascii_lower_str(file).ends_with(".json") {
             let moba: sessions.Bookmarks = sessions.parse_mobaxterm(raw.view_of())?
-            let added: u64 = match bt_merge_count(path, moba.sessions.view_of(), stamp) { .Ok(n) => n, .Err(why) => return why.clone() }
-            return "MobaXterm: $added SSH session(s) imported, ${moba.sessions.len() - added} duplicates, ${moba.skipped} unsupported or invalid. No passwords imported."
+            let added: u64 = match bt_merge_count(path, moba.sessions.view_of(), stamp) { .Ok(n) => n, .Err(why) => return .Err("Import save failed: $why") }
+            return .Ok("MobaXterm: $added SSH session(s) imported, ${moba.sessions.len() - added} duplicates, ${moba.skipped} unsupported or invalid. No passwords imported.")
         }
         sessions.from_json(std.text.from_utf8_lossy(raw.view_of()))?
     } catch {
-        sessions.Invalid { message } => return "Not imported: ${message}",
-        _ => return "Could not read ${bt_short_path(file, 24u64)}",
+        sessions.Invalid { message } => return .Err("Not imported: ${message}"),
+        _ => return .Err("Cannot read ${bt_short_path(file, 24u64)}"),
     }
     bt_merge_sessions(path, found.view_of(), stamp)
 }
 
 /// Writes `list` to a new file in `folder`. There are no passwords in it.
-priv fn bt_export_sessions(folder: str, list: [sessions.Session]) -> str needs { std.sys.Fs } {
+priv fn bt_export_sessions(folder: str, list: [sessions.Session]) -> std.Result<str, str> needs { std.sys.Fs } {
     if list.is_empty() {
-        return "There are no sessions to export"
+        return .Err("There are no saved sessions to export yet")
     }
     try {
         let name: str = bt_free_name(folder, "ams-term-sessions.json")?
         std.sys.Fs.write(bt_under(folder, name), std.bytes.of_str(sessions.to_json(list)))?
-        "Exported ${list.len()} sessions to ${bt_under(folder, name)} (no passwords)"
+        .Ok("Exported ${list.len()} session(s) to ${bt_under(folder, name)} (passwords are not included)")
     } catch {
-        _ => "Could not write to ${folder}",
+        _ => .Err("Export failed: ${folder} could not be written"),
     }
 }
 
@@ -244,12 +241,12 @@ priv fn bt_backup_list(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } {
     out
 }
 
-priv fn bt_backup_restore(folder: str, day: str, file: str) -> str needs { std.sys.Fs } {
+priv fn bt_backup_restore(folder: str, day: str, file: str) -> std.Result<str, str> needs { std.sys.Fs } {
     try {
         let _ = backup.restore_file(folder, day, file)?
-        "Restored ${file} from ${day}. The one you had is kept as .before-restore"
+        .Ok("Restored ${file} from ${day}. The one you had is kept as .before-restore")
     } catch {
-        backup.Invalid { message } => "Not restored: ${message}",
-        _ => "Not restored: the file could not be read or written",
+        backup.Invalid { message } => .Err("Not restored: ${message}"),
+        _ => .Err("Not restored: the file could not be read or written"),
     }
 }

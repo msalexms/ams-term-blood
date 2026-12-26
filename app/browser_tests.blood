@@ -550,11 +550,11 @@ test "snippets change one at a time and sessions go out and come back" {
         assert !store.snippets[0u64].send_enter
 
         let hosts = sessions.parse_ssh_config("Host one\n User me\nHost two\n HostName 2.2.2.2\n", dir)
-        assert bt_export_sessions(dir, hosts.view_of()).starts_with("Exported 2 sessions")
+        assert (bt_export_sessions(dir, hosts.view_of()).ok() ?? "").starts_with("Exported 2 session(s)")
         let saved: str = "${dir}/sessions.toml"
-        assert bt_import_file(saved, "${dir}/ams-term-sessions.json", 7u64) == "Imported 2 of 2 sessions"
-        assert bt_import_file(saved, "${dir}/ams-term-sessions.json", 8u64).starts_with("Nothing new")
-        assert bt_import_file(saved, path, 9u64).starts_with("Not imported")
+        assert (bt_import_file(saved, "${dir}/ams-term-sessions.json", 7u64).ok() ?? "") == "Imported 2 new session(s) (0 already existed)"
+        assert (bt_import_file(saved, "${dir}/ams-term-sessions.json", 8u64).ok() ?? "").starts_with("Nothing new")
+        assert bt_import_file(saved, path, 9u64) is .Err(_)
         assert sessions.parse(std.sys.Fs.read_text(saved)?)?.len() == 2u64
         std.sys.Fs.remove_tree(dir)?
     }
@@ -574,7 +574,7 @@ test "the configuration is copied once a day and a copy can be restored" {
         assert list.len() == 1u64
         let kept: str = std.sys.Fs.read_text("${dir}/backups/${list[0u64].0}/settings.toml")?
         assert !kept.contains("secret")
-        assert bt_backup_restore(dir, list[0u64].0, list[0u64].1).starts_with("Restored")
+        assert (bt_backup_restore(dir, list[0u64].0, list[0u64].1).ok() ?? "").starts_with("Restored")
         assert std.sys.Fs.read_text("${dir}/sessions.toml")? == "first"
         assert std.sys.Fs.read_text("${dir}/sessions.toml.before-restore")? == "second"
         std.sys.Fs.remove_tree(dir)?

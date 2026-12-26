@@ -83,11 +83,6 @@ priv fn bt_md_shown(m: BtWinModel, pane: PaneId) -> Option<u64> {
     if m.mds[n].on && m.mds[n].ready { .Some(n) } else { .None }
 }
 
-/// The room for it in a terminal `h` tall: the bar at the bottom of the editor stays in sight.
-priv fn bt_md_height(s: ui.terminal.PaneState, h: f32) -> f32 {
-    std.f32.max(1.0, std.f32.min(h, s.metrics.pad_y + s.snap.size.rows.saturating_sub(1u64).to_f32() * s.metrics.cell_h))
-}
-
 priv fn bt_md_pad(d: BtMd) -> f32 { d.em * BT_MD_PAD_EM }
 
 /// How tall all of it is.

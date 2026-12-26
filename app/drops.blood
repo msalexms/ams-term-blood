@@ -37,7 +37,7 @@ priv fn bt_dropped(mut app: BtApp, win_id: u64, paths: [str], x: f32, mux: view 
     match bt_drop_to(bt_over_files(bt_columns(app.wins[wi].model), x), on_server) {
         .Panel => {
             if app.browsers.is_empty() {
-                bt_set_toast(mut app, win_id, "The files are not connected yet", now_ns)
+                bt_set_bad_toast(mut app, win_id, "The files are not connected yet", now_ns)
                 return
             }
             let notice: str = bt_browser_upload(mut app.browsers[0u64], paths)
@@ -71,7 +71,7 @@ priv fn bt_drop_open(mut app: BtApp, win_id: u64, paths: [str], mux: view BtMux,
         }
         bt_leave_home(mut app, win_id)
         let said: str = bt_open_here(mut app, win_id, path, 0u64, mux, now_ns)
-        if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+        if !said.is_empty() { bt_set_bad_toast(mut app, win_id, said, now_ns) }
         n += 1u64
     }
 }

@@ -77,19 +77,19 @@ priv fn bt_toggle_recording(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui
     let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
     if bt_recording_at(app, mux_id) is .Some(_) {
         bt_stop_recording(mut app, mux_id)
-        bt_set_toast(mut app, win_id, "Stopped recording the terminal", now_ns)
+        bt_set_toast(mut app, win_id, "Stopped recording the session", now_ns)
         return
     }
     let label: str = bt_pane_label(app.wins[wi].model, pi)
     let picked: Option<str> = bt_ask_where(mut app, win_id, "Record this terminal to", "${bt_file_word(label)}-${bt_stamp(true)}.log", now_ns)
     let .Some(path) = picked else { return }
     if !bt_append(path, "# AMS Term session log - $label - ${bt_stamp(false)}\n") {
-        bt_set_toast(mut app, win_id, "Could not write $path", now_ns)
+        bt_set_bad_toast(mut app, win_id, "Could not write $path", now_ns)
         return
     }
     app.recordings.push(BtRecording { mux_id, path: path.clone(), rest: std.bytes.Bytes.new() })
     bt_mark_recording(mut app, mux_id, true)
-    bt_set_toast(mut app, win_id, "Recording this terminal to $path", now_ns)
+    bt_set_toast(mut app, win_id, "Recording this session to $path", now_ns)
 }
 
 /// Writes what is left and forgets the recording, also when the terminal closes.
@@ -119,7 +119,7 @@ priv fn bt_record(mut app: BtApp, win_id: u64, mux_id: u64, bytes: [u8], now_ns:
     let path: str = app.recordings[i].path.clone()
     let _ = app.recordings.try_remove(i)
     bt_mark_recording(mut app, mux_id, false)
-    bt_set_toast(mut app, win_id, "Stopped recording: could not write $path", now_ns)
+    bt_set_bad_toast(mut app, win_id, "Stopped recording: could not write $path", now_ns)
 }
 
 /// Saves everything the terminal with the focus still remembers.
@@ -139,12 +139,12 @@ priv fn bt_save_output(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desk
     let picked: Option<str> = bt_ask_where(mut app, win_id, "Save the output of this terminal", name, now_ns)
     let .Some(path) = picked else { return }
     let saved: bool = try { std.sys.Fs.write(path, out.into_vec())?; true } catch { _ => false }
-    bt_set_toast(mut app, win_id, if saved { "Saved the output to $path" } else { "Could not write $path" }, now_ns)
+    if saved { bt_set_toast(mut app, win_id, "Exported log to $path", now_ns) } else { bt_set_bad_toast(mut app, win_id, "Export failed: $path could not be written", now_ns) }
 }
 
 priv fn bt_ask_where(mut app: BtApp, win_id: u64, title: str, name: str, now_ns: u64) -> Option<str> needs { ui.desktop.Host } {
     try { ui.desktop.save_file(ui.desktop.SaveFileOptions { title: .Some(title.clone()), default_name: .Some(name.clone()) })? } catch { _ => {
-        bt_set_toast(mut app, win_id, "The window to choose a file could not open", now_ns)
+        bt_set_bad_toast(mut app, win_id, "The window to choose a file could not open", now_ns)
         .None
     } }
 }

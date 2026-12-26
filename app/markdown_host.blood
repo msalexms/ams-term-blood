@@ -32,7 +32,7 @@ priv fn bt_mds_lay(mut win: BtWin) needs { ui.WindowHost } {
         let .Some(pi) = bt_find_pane_idx(win.model.panes.view_of(), r.pane) else { continue }
         let .Some(faces) = win.model.md_faces else { return }
         let at: LyRect = bt_inside(win.model, r.pane, r.rect)
-        let h: f32 = bt_md_height(win.model.panes[pi].state, at.h)
+        let h: f32 = at.h
         bt_md_lay(mut win.model.mds[n], win.sh, mut win.model.advances, faces, at.w, h, win.model.cfg.editor_font_size + 1.0)
     }
 }
@@ -489,7 +489,7 @@ priv fn bt_md_tick(mut app: BtApp, win_id: u64, wi: u64, n: u64, at: u64, now_ns
     let file: str = "${app.wins[wi].model.mds[n].mirror}.put"
     let made: str = "$at 3\n${was[at..at + 3u64]}${now[at..at + 3u64]}"
     try { std.sys.Fs.write(file, std.bytes.of_str(made))? } catch { _ => {
-        bt_set_toast(mut app, win_id, "The editor could not be told", now_ns)
+        bt_set_bad_toast(mut app, win_id, "The editor could not be told", now_ns)
         return
     } }
     bt_md_put(mut app.wins[wi].model.mds[n], now)
@@ -504,14 +504,14 @@ priv fn bt_md_open(mut app: BtApp, win_id: u64, wi: u64, n: u64, url: str, mux: 
     }
     let low: str = url.ascii_lower_str()
     if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") {
-        try { ui.desktop.open_url(url)? } catch { _ => bt_set_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
+        try { ui.desktop.open_url(url)? } catch { _ => bt_set_bad_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
         return
     }
     let own: str = app.wins[wi].model.mds[n].path.clone()
     let far: Option<(u64, str)> = bt_md_far(app, own)
     let base: str = match far { .Some(there) => there.1.clone(), .None => own }
     let .Some(path) = bt_md_resolve(base, url) else {
-        bt_set_toast(mut app, win_id, "Links like this are not opened: ${ch_truncate_utf8(url, 60u64)}", now_ns)
+        bt_set_bad_toast(mut app, win_id, "Links like this are not opened: ${ch_truncate_utf8(url, 60u64)}", now_ns)
         return
     }
     if far is .Some(there) {
@@ -519,7 +519,7 @@ priv fn bt_md_open(mut app: BtApp, win_id: u64, wi: u64, n: u64, url: str, mux: 
         return
     }
     let said: str = bt_open_here(mut app, win_id, path, 0u64, mux, now_ns)
-    if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+    if !said.is_empty() { bt_set_bad_toast(mut app, win_id, said, now_ns) }
 }
 
 /// The right button over a document: what is selected is copied, and otherwise its menu opens.

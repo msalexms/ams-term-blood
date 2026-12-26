@@ -39,7 +39,7 @@ priv fn bt_hub_setups(app: BtApp, full: bool) -> Vec<str> needs { std.sys.Env, s
     ]
 }
 
-priv fn bt_token_hint(token: str) -> str { token[0u64..std.num.min(token.len(), 8u64)].clone() }
+priv fn bt_token_hint(token: str) -> str { token[0u64..token.floor_char_boundary(std.num.min(token.len(), 8u64))].clone() }
 
 /// Brings the snippets and the AI Hub of every window up to date.
 priv fn bt_side_panels_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -153,7 +153,7 @@ priv fn bt_tools_switch(mut app: BtApp, win_id: u64, names: Vec<str>, on: bool, 
     let off: Vec<str> = []
     for one in app.mcp.off { if !names.contains(one) { off.push(one.clone()) } }
     if !on { for one in names { off.push(one.clone()) } }
-    if !bt_mcp_set_off(mut app, off) { bt_set_toast(mut app, win_id, "settings.toml could not be changed", now_ns) }
+    if !bt_mcp_set_off(mut app, off) { bt_set_bad_toast(mut app, win_id, "settings.toml could not be changed", now_ns) }
 }
 
 /// Opens job `id` with the end of its output.
@@ -256,12 +256,7 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
         },
         .Delete(i) => {
             if i >= app.snippets.len() { return }
-            bt_drop_browser(mut app)
-            app.delete_pick = i
-            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                app.wins[wi].model.overlay = BtOverlay.Confirm { kind: .DeleteSnippet(i), running_count: 0u64, title: app.snippets[i].name.clone() }
-                app.wins[wi].model.dirty = true
-            }
+            bt_delete_snippet(mut app, win_id, i)
         }
         .TunnelField(i) => {
             app.wins[wi].model.tunnel_at = i
@@ -269,14 +264,17 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
             app.wins[wi].model.dirty = true
         }
         .TunnelStart => bt_tunnel_start(mut app, win_id, wi, mux, now_ns),
-        .Access(mode) => bt_agent_set(mut app, mode),
+        .Access(mode) => {
+            bt_agent_set(mut app, mode)
+            bt_set_toast(mut app, win_id, "AI mode: ${if mode == 2u8 { "Full access" } else if mode == 1u8 { "Read only" } else { "Paused" }}", now_ns)
+        }
         .NeedToken => {
             let on: bool = !app.mcp.needs_token
             if bt_mcp_keep_need(on) {
                 app.mcp.needs_token = on
                 app.side_stale = true
             } else {
-                bt_set_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
+                bt_set_bad_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
             }
         }
         .CopyToken => {
@@ -324,7 +322,7 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
         .Enable => {
             let on: bool = !app.agent_on
             if !bt_mcp_keep("agent_enabled", if on { "true" } else { "false" }) {
-                bt_set_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
+                bt_set_bad_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
                 return
             }
             app.agent_on = on
@@ -337,7 +335,7 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
             app.wins[wi].model.hub.port_typing = false
             if port == app.agent_wanted { return }
             if !bt_mcp_keep("agent_port", "$port") {
-                bt_set_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
+                bt_set_bad_toast(mut app, win_id, "settings.toml could not be changed", now_ns)
                 return
             }
             app.agent_wanted = port
@@ -362,7 +360,7 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
         .CopySetup => {
             let i: u64 = std.num.min(app.wins[wi].model.hub_client, BT_CLIENTS.len() - 1u64)
             if (i == 1u64 || i == 3u64) && app.mcp_servers.is_empty() {
-                bt_set_toast(mut app, win_id, "Enable the server first, to have an address", now_ns)
+                bt_set_bad_toast(mut app, win_id, "Enable the server first, to have an address", now_ns)
                 return
             }
             let setups: Vec<str> = bt_hub_setups(app, true)

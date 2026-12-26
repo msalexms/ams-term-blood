@@ -47,7 +47,7 @@ try {
     Check 'nor a console of its own behind' { -not (Get-Process | Where-Object MainWindowTitle -like "*$([IO.Path]::GetFileName($Exe))*") }
     Screen 'window'
     $was = Place; $w = $was.R - $was.L; $h = $was.B - $was.T
-    $free = [int](800 * $s); $bar = [int](18 * $s); $button = [int](46 * $s)
+    $free = [int](900 * $s); $bar = [int](18 * $s); $button = [int](46 * $s)
     Drag $free $bar ($free + 90) ($bar + 40)
     Check 'the empty part of the bar moves it' { $r = Place; [math]::Abs($r.L - $was.L - 90) -le 4 -and [math]::Abs($r.T - $was.T - 40) -le 4 }
     Drag ($w - 2) ([int]($h / 2)) ($w + 78) ([int]($h / 2))
