@@ -167,7 +167,7 @@ priv fn bt_draw_docs_row(m: BtWinModel, was: BtDoc, n: u64, wide: f32, pal: ChPa
     let lit: bool = m.menu_at == .Some(n) || v.hover_within(v.id_at("file", n))
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, if lit { 0.08 } else if here { 0.05 } else { 0.0 })), hover_bg: .Some(ch_fg(pal, 0.08)), radius: 7.0 })
     let in_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 } })
-    let lines_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 9.0, right: 0.0, bottom: 0.0 } })
+    let lines_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } })
     let name_st: ui.StyleId = v.style(ui.Style { color: .Some(bt_ink(pal, if here { 1.0 } else { 0.86 })), font: bt_docs_name_font(), text_trim: .Cap })
     let place_ink: ui.Color = match was.ink { .Some(c) => ui.Color.with_alpha(bt_rgb(c), 0.85), .None => bt_ink(pal, 0.6) }
     let place_st: ui.StyleId = v.style(ui.Style { color: .Some(place_ink), font: bt_docs_place_font(), text_trim: .Cap })
@@ -180,9 +180,10 @@ priv fn bt_draw_docs_row(m: BtWinModel, was: BtDoc, n: u64, wide: f32, pal: ChPa
         if here { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, 12.0, 3.0, 18.0), fill: ch_accent(pal, 1.0), radius: 1.5 }) }
         v.row("in", ui.Box { style: in_st, w: .Fill, h: .Fill, gap: 10.0, align: .Center }) { mut v =>
             bt_draw_file_icon(m, mut v, "icon", was.name, 14.0, bt_rgb(if pal.is_dark { 0xC9D1DEu32 } else { 0x454D5Cu32 }))
-            v.col("lines", ui.Box { style: lines_st, w: .Fill, h: .Fill, gap: 7.0, justify: .Start }) { mut v =>
-                v.text("name", name, name_st)
-                v.text("place", place, place_st)
+            v.col("lines", ui.Box { style: lines_st, w: .Fill, h: .Fill, gap: 0.0, justify: .Start }) { mut v =>
+                // Their middles are at 13.5 and 29 points of the row.
+                v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v => v.text("text", name, name_st) }
+                v.row("place", ui.Box { w: .Fill, h: .Fixed { pt: 12.0 }, align: .Center }) { mut v => v.text("text", place, place_st) }
             }
             let over: bool = v.is_hovered(v.id_at("end", 0u64))
             let end_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), radius: 6.0 })

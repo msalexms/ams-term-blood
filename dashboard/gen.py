@@ -331,6 +331,14 @@ CHECKLISTS = [
         ("Publicar la versión 0.7.1", True),
         ("Medir otra vez junto a la de Rust", True),
     ]),
+    ("Revisión de fallos, rendimiento y seguridad", [
+        ("Comprobar el informe de fallos y buscar más", True),
+        ("15 librerías corregidas, con pruebas de cada fallo, para Blood 0.0.23 y 0.0.19", True),
+        ("Lista de archivos abiertos igual que en Rust", True),
+        ("Iconos de archivo dibujados igual que en Rust", True),
+        ("PDF, audio y vídeo en Linux, con el programa del sistema", True),
+        ("Publicar la versión 0.7.2", True),
+    ]),
     ("Lo nuevo de Rust 0.7", [
         ("Visita guiada", True),
         ("Sugerir comandos ya usados, en gris", True),
@@ -355,6 +363,7 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Publicada la versión 0.7.2. Revisión a fondo de fallos, rendimiento y seguridad: 15 librerías corregidas, cada una con versión para Blood 0.0.23 y para 0.0.19. El cifrado AES-CTR de SSH va unas diez veces más rápido y ya no usa tablas en memoria. La lista de archivos abiertos y los iconos de los archivos son como los de Rust, y en Linux los PDF, el audio y el vídeo se abren con el programa del sistema.",
     "Medida la 0.7.1 en un Windows limpio sin tarjeta gráfica, con el fondo de Rust quieto, su mejor caso: el terminal está listo en 0,6 s en vez de 1,4; escribe texto entre 3,6 y 4,8 veces antes y con 26 veces menos procesador; el programa ocupa 12 MB en vez de 28. En reposo gana Rust: 0,0 % de un núcleo frente a 0,2 %.",
     "Publicada la versión 0.7.1, hecha con Blood 0.0.23, para Windows y Linux. Las 36 librerías tienen una versión para Blood 0.0.23 y otra para 0.0.19, y el título dice cuál es cada una. Corregido en blood-frameless: en Linux a veces la ventana no recuperaba su barra de título.",
     "Publicada la versión 0.7.0 para Windows y Linux, con todo lo de Rust 0.7. Medida en un Windows limpio sin tarjeta gráfica: escribe texto entre 3 y 5 veces antes, con 20 veces menos procesador, y ocupa menos de la mitad. La primera imagen de la ventana tarda lo mismo, y en reposo Rust gasta menos si su fondo está quieto.",

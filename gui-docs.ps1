@@ -41,7 +41,7 @@ try {
     Check 'and so does the middle button, with the list still open' { (Editors) -eq 2 }
     Keys '{ESC}'; Keys 'y'; Start-Sleep -Milliseconds 400
     Press 896 57; if ($Shots) { Shot 'docs-unsaved' }
-    Press 944 (Row 0); if ($Shots) { Shot 'docs-asks' }
+    Press 894 (Row 0); if ($Shots) { Shot 'docs-asks' }
     Check 'one with changes is not closed without asking' { (Editors) -eq 2 }
     Keys '{ENTER}'
     Check 'and closes when it is accepted' { (Editors) -eq 1 -and -not (Text 'main.rs').Contains('y') }

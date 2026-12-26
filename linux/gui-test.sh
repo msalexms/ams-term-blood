@@ -72,6 +72,7 @@ if command -v gnome-keyring-daemon >/dev/null && sudo -n true 2>/dev/null; then
   printf '\n[[sessions]]\nid = "r2"\nname = "Locked"\nhost = "127.0.0.1"\nport = 20223\nusername = "%s"\nauth_method = "password"\n' "$user" >> "$config/sessions.toml"
 fi
 printf 'uno\n' > "$HOME/note.txt"
+mkdir "$root/bin"; printf '#!/bin/sh\necho "$1" >> %s\n' "$root/outside.txt" > "$root/bin/xdg-open"; chmod +x "$root/bin/xdg-open"; export PATH=$root/bin:$PATH
 check() { # NAME COMMAND... : up to ten seconds
   local name=$1; shift
   for _ in $(seq 40); do if "$@" >/dev/null 2>&1; then echo "ok    $name"; return; fi; sleep .25; done
@@ -128,6 +129,17 @@ palette 'Edit File'; sleep 2
 keys End; typed ' dos'; keys ctrl+s; shot editor
 check 'the editor opens the path on the clipboard and saves' grep -qx 'uno dos' "$HOME/note.txt"
 keys ctrl+w; sleep 1
+
+# What only Windows shows goes to the program of the system, which here is one that takes note.
+mkdir "$HOME/kinds"
+for f in app.log main.rs settings.toml notes.txt a.csv a.pdf a.zip data.db data.json movie.mp4 photo.png program run.sh song.mp3 Dockerfile .gitignore README.md id_ed25519; do echo one > "$HOME/kinds/$f"; done
+printf %s "$HOME/kinds/a.pdf" | xclip -selection clipboard
+palette 'Edit File'
+check 'a PDF opens with the program of the system' grep -qx "$HOME/kinds/a.pdf" "$root/outside.txt"
+typed 'cd ~/kinds'; keys Return
+for f in app.log main.rs notes.txt; do printf %s "$HOME/kinds/$f" | xclip -selection clipboard; palette 'Edit Beside'; sleep 1; done
+keys F8; sleep 2; shot kinds
+keys F8 ctrl+w; keys ctrl+w; keys ctrl+w; sleep 1
 
 if [ -n "$locked" ]; then
   # The password is written in the form of the session, and then nothing asks for it.
