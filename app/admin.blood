@@ -28,6 +28,12 @@ priv fn bt_shell_menu(i: u64) -> Vec<BtMenuRow> {
 /// The shells to open as administrator.
 priv fn bt_admin_menu(titles: [str], marks: [icons.Icon]) -> Vec<BtMenuRow> {
     let out: Vec<BtMenuRow> = [bt_menu_title("Open as administrator")]
+    for row in bt_admin_rows(titles, marks) { out.push(row.clone()) }
+    out
+}
+
+priv fn bt_admin_rows(titles: [str], marks: [icons.Icon]) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = []
     for i in 0u64..titles.len { if titles[i].starts_with("New Tab: ") { out.push(BtMenuRow { icon: .Some(bt_mark_at(marks, i)), ..bt_menu_row(titles[i][9u64..titles[i].len()].clone(), .AdminShell(i)) }) } }
     out
 }

@@ -73,6 +73,8 @@ priv struct BtMenu {
     rows: Vec<BtMenuRow>,
     /// The left, the right and the bottom of the button it hangs from, in the list of open files.
     pill: Option<(f32, f32, f32)> = .None,
+    /// The menus that open beside a row while the pointer is over it, by the number of the row.
+    subs: Vec<(u64, Vec<BtMenuRow>)> = [],
 }
 
 priv fn bt_menu_row(text: str, msg: BtMsg) -> BtMenuRow { BtMenuRow { text: text.clone(), msg } }
@@ -166,13 +168,15 @@ priv fn bt_group_menu(g: u64) -> Vec<BtMenuRow> {
 
 /// The menu to put saved session `i`, which is in `now`, in one of `folders`.
 priv fn bt_folder_menu(i: u64, now: str, folders: [str]) -> Vec<BtMenuRow> {
-    let out: Vec<BtMenuRow> = [BtMenuRow { ticked: now.is_empty(), ..bt_menu_row("No folder", .Saved(i, .Folder(0u64))) }]
+    let out: Vec<BtMenuRow> = []
+    if !now.is_empty() { out.push(bt_menu_row("No folder", .Saved(i, .Folder(0u64)))) }
     let n: u64 = 0u64
     for name in bt_folder_names(folders) {
         n += 1u64
-        out.push(BtMenuRow { ticked: name == now, ..bt_menu_row(ch_truncate_utf8(name, 28u64), .Saved(i, .Folder(n))) })
+        if name == now { continue }
+        out.push(BtMenuRow { ..bt_menu_row(ch_truncate_utf8(name, 28u64), .Saved(i, .Folder(n))) })
     }
-    if n == 0u64 { out.push(BtMenuRow { apart: true, ..bt_menu_row("Name one in Edit session\u{2026}", .Saved(i, .Edit)) }) }
+    if out.is_empty() { out.push(bt_menu_title("No folders yet \u{2014} set one when editing the session")) }
     out
 }
 
@@ -232,41 +236,74 @@ priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View
     let left: f32 = if menu.pill is .Some(p) { bt_docs_menu_left(p, wide, m.win_w) } else { bt_menu_place(menu.x, wide, m.win_w) }
     let top: f32 = if menu.pill is .Some(p) { std.f32.max(4.0, std.f32.min(p.2, m.win_h - 4.0 - tall)) } else { bt_menu_place(menu.y, tall, m.win_h) }
     let over_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+    let hung: Vec<u64> = []
+    for one in menu.subs { hung.push(one.0) }
     v.stack("bt_menu", ui.Box { style: over_st, w: .Fill, h: .Fill }) { mut v =>
         let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
         v.rect("out", ui.Box { style: clear_st, w: .Fill, h: .Fill })
         v.on_click(BtMsg.MenuClose)
         v.decorative()
         let place_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
-        v.col("place", ui.Box { style: place_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
-            let card_st: ui.StyleId = v.style(ui.Style {
-                overlay: true,
-                blocks_input: true,
-                bg: .Some(ui.terminal.srgb_to_ui(pal.surface, 1.0)),
-                border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)),
-                border_w: 1.0,
-                radius: 10.0,
-                pad: ui.Insets.all(BT_MENU_PAD_PT),
-                shadow_blur: 28.0,
-                shadow_dy: 10.0,
-                shadow_alpha: if pal.is_dark { 0.43 } else { 0.15 },
-            })
-            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: wide }, h: .Hug }) { mut v =>
+        v.col_at("place", 0u64, ui.Box { style: place_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+            let card_st: ui.StyleId = bt_menu_card(pal, mut v)
+            v.col_at("card", 0u64, ui.Box { style: card_st, w: .Fixed { pt: wide }, h: .Hug }) { mut v =>
                 if menu.pill.is_some() {
                     bt_draw_docs_menu(m, menu, pal, wide - BT_MENU_PAD_PT * 2.0, tall - BT_MENU_PAD_PT * 2.0, mut v)
                 } else if tall == whole {
-                    for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), m, pal, mut v) }
+                    for n in 0u64..menu.rows.len() { v.col_at("hang", n, ui.Box { w: .Fill, h: .Hug }) { mut v => bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), if hung.contains(n) { BtMsg.Noop } else { BtMsg.MenuPick(n) }, m, pal, mut v) } }
                 } else {
                     v.scroll("rows", ui.Box { w: .Fill, h: .Fixed { pt: tall - BT_MENU_PAD_PT * 2.0 }, gap: 0.0 }) { mut v =>
-                        for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), m, pal, mut v) }
+                        for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), BtMsg.MenuPick(n), m, pal, mut v) }
                     }
                 }
             }
         }
+        if tall == whole { for one in menu.subs {
+            let row: ui.Id = v.id_at("place", 0u64).child("card").index(0u64).child("hang").index(one.0)
+            let own: ui.Id = v.id_at("beside", one.0).child("card").index(0u64)
+            if !v.hover_within(row) && !v.hover_within(own) { continue }
+            let w: f32 = std.f32.max(182.0, bt_menu_width(one.1.view_of(), mut v))
+            let h: f32 = bt_menu_height(one.1.view_of())
+            let x: f32 = if left + wide - 2.0 + w <= m.win_w - 4.0 { left + wide - 2.0 } else { std.f32.max(4.0, left + 2.0 - w) }
+            let y: f32 = std.f32.max(4.0, std.f32.min(top + bt_menu_row_top(menu.rows.view_of(), one.0) - BT_MENU_PAD_PT, m.win_h - 4.0 - h))
+            let at_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
+            let card_st: ui.StyleId = bt_menu_card(pal, mut v)
+            v.col_at("beside", one.0, ui.Box { style: at_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+                v.col_at("card", 0u64, ui.Box { style: card_st, w: .Fixed { pt: w }, h: .Hug }) { mut v =>
+                    for k in 0u64..one.1.len() { bt_draw_menu_row(one.1[k], k, false, BtMsg.MenuSub(one.0, k), m, pal, mut v) }
+                }
+            }
+        } }
     }
 }
 
-priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+/// Where row `n` starts in its menu.
+priv fn bt_menu_row_top(rows: [BtMenuRow], n: u64) -> f32 {
+    let y: f32 = BT_MENU_PAD_PT
+    for i in 0u64..rows.len {
+        if rows[i].apart { y += BT_MENU_LINE_PT }
+        if i == n { return y }
+        y += bt_menu_row_height(rows[i])
+    }
+    y
+}
+
+priv fn bt_menu_card(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true,
+        blocks_input: true,
+        bg: .Some(ui.terminal.srgb_to_ui(pal.surface, 1.0)),
+        border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)),
+        border_w: 1.0,
+        radius: 10.0,
+        pad: ui.Insets.all(BT_MENU_PAD_PT),
+        shadow_blur: 28.0,
+        shadow_dy: 10.0,
+        shadow_alpha: if pal.is_dark { 0.43 } else { 0.15 },
+    })
+}
+
+priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, msg: BtMsg, m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
     let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
     if row.apart {
@@ -288,7 +325,7 @@ priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, m: BtWinModel, pa
     })
     let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ink), font: if row.quiet { bt_menu_small_font() } else { bt_menu_font() }, text_trim: .Cap })
     v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: bt_menu_row_height(row) }, gap: 9.0, align: .Center }) { mut v =>
-        v.on_click(BtMsg.MenuPick(n))
+        v.on_click(msg)
         v.describe(0u8, row.text)
         if row.dot is .Some(color) {
             let dot_st: ui.StyleId = v.style(match bt_session_color(color) {

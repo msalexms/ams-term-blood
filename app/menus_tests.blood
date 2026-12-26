@@ -35,11 +35,14 @@ test "the menu of a session, its colours and its folders" {
     let folders: Vec<str> = ["Work", "", "home ", "Work"]
     assert bt_folder_names(folders.view_of()) == ["home", "Work"]
     let menu: Vec<BtMenuRow> = bt_folder_menu(2u64, "home", folders.view_of())
-    assert mn_texts(menu.view_of()) == ["No folder", "home", "Work"]
-    assert menu[1u64].ticked && !menu[0u64].ticked && menu[2u64].msg == BtMsg.Saved(2u64, .Folder(2u64))
-    assert bt_folder_menu(1u64, "", folders.view_of())[0u64].ticked
+    assert mn_texts(menu.view_of()) == ["No folder", "Work"]
+    assert menu[0u64].msg == BtMsg.Saved(2u64, .Folder(0u64)) && menu[1u64].msg == BtMsg.Saved(2u64, .Folder(2u64))
+    assert mn_texts(bt_folder_menu(1u64, "", folders.view_of()).view_of()) == ["home", "Work"]
     // Without any folder, where to write one.
-    assert bt_folder_menu(0u64, "", ["", ""]).len() == 2u64
+    assert bt_folder_menu(0u64, "", ["", ""])[0u64].quiet
+    let subs: Vec<(u64, Vec<BtMenuRow>)> = [(8u64, move menu)]
+    let open: Option<BtMenu> = .Some(BtMenu { x: 1.0, y: 1.0, rows: bt_session_menu(2u64, false, true), subs })
+    assert bt_menu_sub(open, 8u64, 1u64) == .Some(BtMsg.Saved(2u64, .Folder(2u64))) && bt_menu_sub(open, 7u64, 1u64).is_none() && bt_menu_sub(open, 8u64, 2u64).is_none()
 }
 
 test "a menu stays inside the window and its rows go round" {

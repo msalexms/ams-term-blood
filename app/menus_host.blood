@@ -87,6 +87,18 @@ priv fn bt_menu_show(mut m: BtWinModel, x: f32, y: f32, move rows: Vec<BtMenuRow
     m.dirty = true
 }
 
+/// Gives the open menu those that open beside its rows.
+priv fn bt_menu_hang(mut m: BtWinModel, move subs: Vec<(u64, Vec<BtMenuRow>)>) {
+    if m.menu is .Some(menu) { m.menu = .Some(BtMenu { x: menu.x, y: menu.y, rows: menu.rows.clone(), subs }) }
+}
+
+/// What row `n` of the menu beside row `k` does.
+priv fn bt_menu_sub(menu: Option<BtMenu>, k: u64, n: u64) -> Option<BtMsg> {
+    let .Some(open) = menu else { return .None }
+    for one in open.subs { if one.0 == k && n < one.1.len() && !one.1[n].quiet { return .Some(one.1[n].msg) } }
+    .None
+}
+
 /// Under the button with the pointer over it, that ends `end` points from the top.
 priv fn bt_menu_under(mut win: BtWin, end: f32, move rows: Vec<BtMenuRow>) {
     let x: f32 = win.pointer_x
@@ -147,7 +159,14 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
     }
     if bt_msg_session(app, wi, msg) is .Some(n) {
         let rows: Vec<BtMenuRow> = bt_session_menu(n, app.sessions[n].favorite, app.sessions[n].protocol != "local")
+        let now: str = app.sessions[n].folder.trim().clone()
+        let subs: Vec<(u64, Vec<BtMenuRow>)> = []
+        for i in 0u64..rows.len() {
+            if rows[i].msg == .Saved(n, .Colors) { subs.push((i, bt_color_menu(n, app.sessions[n].color))) }
+            if rows[i].msg == .Saved(n, .Folders) { subs.push((i, bt_folder_menu(n, now, bt_known_folders(app).view_of()))) }
+        }
         bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+        bt_menu_hang(mut app.wins[wi].model, move subs)
         return
     }
     let local: Option<u64> = match msg {

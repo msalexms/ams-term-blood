@@ -202,6 +202,8 @@ priv enum BtMsg {
     FormCancel,
     /// A row of the menu of the right button.
     MenuPick(u64),
+    /// A row of the menu that hangs from row `n` of the one open.
+    MenuSub(u64, u64),
     MenuStar(u64),
     /// Less or more of what a row of the menu has a number for.
     MenuStep(u64, bool),

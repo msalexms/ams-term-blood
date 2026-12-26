@@ -5028,13 +5028,20 @@ priv fn bt_handle_msg(
         .MenuStar(n) => bt_menu_star(mut app, win_id, n, mux, now_ns),
         .MenuStep(n, up) => bt_menu_adjust(mut app, win_id, n, up, mux, now_ns),
         .MenuPick(n) => bt_menu_pick(mut app, win_id, n, mux, now_ns),
+        .MenuSub(k, n) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) && bt_menu_sub(app.wins[wi].model.menu, k, n) is .Some(does) {
+            bt_menu_hide(mut app.wins[wi].model)
+            bt_handle_msg(mut app, win_id, does, mux, now_ns)
+        },
         .MenuClose => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_hide(mut app.wins[wi].model) },
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
         .TabName(i) => bt_tab_name(mut app, win_id, i),
         .NewTabMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.side_icons.view_of(), bt_windows())
             let end: f32 = bt_bar_end_y(app.wins[wi].model)
+            let subs: Vec<(u64, Vec<BtMenuRow>)> = []
+            for i in 0u64..rows.len() { if rows[i].msg == .AdminMenu { subs.push((i, bt_admin_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.side_icons.view_of()))) } }
             bt_menu_under(mut app.wins[wi], end, move rows)
+            bt_menu_hang(mut app.wins[wi].model, move subs)
         },
         .TabRest(i) => bt_close_tabs(mut app, win_id, i, true, mux, now_ns),
         .TabTwin(i) => bt_tab_twin(mut app, win_id, i, mux, now_ns),

@@ -106,7 +106,7 @@ try {
     Side-Menu; Choose 7; if ($Shots) { Shot 'menus-colors' }
     Choose 4
     Check 'it gets a colour' { (Session 'Demo db') -match 'color = 4' }
-    Side-Menu; Choose 8; Choose 1
+    Side-Menu; Choose 8; Choose 0
     Check 'it goes to a folder' { (Session 'Demo db') -match 'folder = "Work"' }
     if ($Shots) { Shot 'menus-folder' }
     Check 'and the other session is as it was' { (Session 'Demo web') -match 'username = "demo"' -and (Session 'Demo web') -notmatch 'color' }

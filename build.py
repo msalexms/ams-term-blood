@@ -173,14 +173,14 @@ OWN_BAR = """    if !(state.snap.screen is .Primary) { return }
         v.decorative()
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(-4.0, geometry.track_top, 4.0, geometry.track_height),
-            fill: srgb_to_ui(state.snap_theme.fg, if dragging || hovered { 0.13 } else { 0.065 }),
+            fill: srgb_to_ui(state.snap_theme.fg, if dragging || hovered { 0.02 } else { 0.008 }),
             radius: 2.0,
             pin_x: .End,
             pin_y: .Start,
         })
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(width * 0.5 - 6.0, geometry.thumb_top, width, geometry.thumb_height),
-            fill: if dragging { srgb_to_ui(state.snap_theme.cursor, 1.0) } else { srgb_to_ui(state.snap_theme.fg, if hovered { 0.62 } else { 0.35 }) },
+            fill: if dragging { srgb_to_ui(state.snap_theme.cursor, 1.0) } else { srgb_to_ui(state.snap_theme.fg, if hovered { 0.33 } else { 0.10 }) },
             radius: width * 0.5,
             pin_x: .End,
             pin_y: .Start,
