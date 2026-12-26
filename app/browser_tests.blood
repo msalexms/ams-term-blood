@@ -302,6 +302,8 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     // Another one that changed it is not overwritten at once; the second save sends all of it, and cuts it.
     provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("somebody else"))? }
     std.sys.Fs.write(whole, mine.view_of()[0u64..BT_PIECE_BYTES * 2u64].to_vec())?
+    // Two writes in a row can have the same time on Linux.
+    b.edits[0u64].sent_ns = 0i64
     assert (bt_edit_sync(mut b, true) ?? "").contains("changed on the server") && b.sending.is_empty()
     b.edits[0u64].sent_ns = 0i64
     assert (bt_edit_sync(mut b, true) ?? "").starts_with("Saving") && bt_send_all(mut b).starts_with("Saved")
