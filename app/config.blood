@@ -105,9 +105,9 @@ priv struct BtConfig {
     /// The sidebar and the file panel: whether the first one is open, how wide they are, and at
     /// which side. `files_outer` says which one is at the edge when both are at the same side.
     sidebar: bool = true,
-    sidebar_width: f32 = 210.0,
+    sidebar_width: f32 = BT_SIDEBAR_W_PT,
     sidebar_right: bool = false,
-    files_width: f32 = 300.0,
+    files_width: f32 = BT_FILES_W_PT,
     files_left: bool = false,
     files_outer: bool = false,
     /// How far apart the panels and the terminals are.

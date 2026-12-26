@@ -90,13 +90,16 @@ priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
 /// Where the card of each terminal is.
 priv fn bt_cards(m: BtWinModel) -> LyLayoutResult { ly_compute_rects(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }
 
-/// Whether the terminal's card has a header. A terminal alone has none, since its tab already says
-/// all of it, unless it is being recorded or is an editor.
+/// Whether the terminal's card has a header. A terminal alone in the window has none, since its tab
+/// already says all of it, unless it is being recorded or is an editor.
 priv fn bt_has_head(m: BtWinModel, pane: PaneId, card_h: f32) -> bool {
     if m.is_quick || card_h <= BT_HEAD_MIN_CARD_PT || m.ws.active >= m.ws.tabs.len() { return false }
-    if ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 { return true }
+    if ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 || bt_beside(m) { return true }
     match bt_find_pane_idx(m.panes.view_of(), pane) { .Some(i) => m.panes[i].recording || bt_runs_editor(m.panes[i]), .None => false }
 }
+
+/// Whether a panel is beside the terminals.
+priv fn bt_beside(m: BtWinModel) -> bool { bt_side_panel_width(m) > 0.0 || bt_files_width(m) > 0.0 }
 
 /// Where the terminal is in its card.
 priv fn bt_inside(m: BtWinModel, pane: PaneId, card: LyRect) -> LyRect {
@@ -161,7 +164,7 @@ priv fn ch_card_style(mut v: ui.View<BtMsg>, pal: ChPalette, bg: ui.terminal.Srg
 
 /// The style of the sidebar and the file panel.
 priv fn bt_panel_style(mut v: ui.View<BtMsg>, pal: ChPalette) -> ui.StyleId {
-    ch_card_style(mut v, pal, pal.bg, ui.terminal.srgb_to_ui(pal.line, 1.0), 1.0, ui.Insets.xy(8.0, 8.0))
+    ch_card_style(mut v, pal, pal.bg, ui.terminal.srgb_to_ui(pal.line, 1.0), 1.0, ui.Insets.xy(BT_PANEL_PAD_PT, BT_PANEL_PAD_PT))
 }
 
 /// The card of terminal `pi`, `w` x `h`, with its header.

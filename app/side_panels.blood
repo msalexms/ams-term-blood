@@ -111,7 +111,7 @@ priv fn bt_panel_row_height(row: BtPanelRow) -> f32 {
 
 /// Where the rows start in each one: under the title and, for the snippets, the field.
 priv fn bt_side_top(m: BtWinModel) -> f32 {
-    if m.side_tab == BtSideTab.Sessions { BT_SIDE_TOP_PT } else if bt_side_has_field(m) { BT_SIDE_TOP_PT + 30.0 } else { BT_SIDE_TOP_PT - 4.0 }
+    if bt_side_has_field(m) { BT_SIDE_TOP_PT } else { BT_SIDE_BARE_TOP_PT }
 }
 
 /// Whether the panel has a field over its rows. That of the AI Hub is not there while it has nothing.
@@ -183,7 +183,7 @@ priv fn bt_is_tunnel(p: BtPaneEntry) -> bool { match p.launch { .Some(shell) => 
 priv fn bt_panel_rows(m: BtWinModel) -> Vec<BtPanelRow> {
     match m.side_tab {
         .Sessions => [],
-        .Snippets => bt_snip_rows(m.snips.view_of(), m.snip_group, m.snip_folded.view_of(), m.side_filter, bt_side_panel_width(m) - 18.0),
+        .Snippets => bt_snip_rows(m.snips.view_of(), m.snip_group, m.snip_folded.view_of(), m.side_filter, bt_side_panel_width(m) - BT_PANEL_PAD_PT * 2.0 - 2.0),
         .Tunnels => {
             let out: Vec<BtPanelRow> = [.NewTunnel, .Heading("ACTIVE TUNNELS")]
             for i in 0u64..m.panes.len() { if bt_is_tunnel(m.panes[i]) { out.push(.Tunnel(i)) } }
@@ -232,9 +232,9 @@ priv fn bt_side_title(tab: BtSideTab) -> (icons.Icon, str) {
 /// The title of the panel, with the button that hides it.
 priv fn bt_draw_side_title(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let (icon, title) = bt_side_title(m.side_tab)
-    v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+    v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, gap: 10.0, align: .Center }) { mut v =>
         bt_draw_icon(m, mut v, "icon", icon, 16.0, ch_accent(pal, 1.0))
-        let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.95)), font: ui.Font.aligned(13.5, ui.FACE_SEMIBOLD, .Left), text_align: .Some(.Left), text_trim: .Cap })
+        let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.95)), font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
         v.text_box("name", title, .Fill, .Hug, st)
         if m.side_tab == BtSideTab.Agents { bt_files_button(m, "page", .Settings, "MCP settings: connection, permissions and tools", 24.0, true, BtMsg.Side(.AgentPage), pal, mut v) }
         bt_files_button(m, "hide", .Sidebar, "Hide the panel", 24.0, true, BtMsg.Side(.Hide), pal, mut v)
@@ -310,20 +310,20 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                     v.on_click(BtMsg.Side(.Fold(at)))
                     v.describe(0u8, if open { "Hide $name" } else { "Show $name" })
                     v.text("sign", if open { "\u{2304}" } else { "\u{203A}" }, quiet)
-                    v.text_box("name", "${ch_truncate_utf8(name, bt_letters_in(20u64, BT_SIDEBAR_W_PT, width))} ($count)", .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_SEMIBOLD, 0.8, mut v))
+                    v.text_box("name", "${ch_truncate_utf8(name, bt_letters_in(20u64, BT_SIDE_WAS_PT, width))} ($count)", .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_SEMIBOLD, 0.8, mut v))
                 }
             }
             .Snip(i) => {
                 let card: ui.StyleId = bt_panel_card(pal, mut v)
                 v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 47.0 }, gap: 4.0, justify: .Center }) { mut v =>
                     v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 1.0, align: .Center }) { mut v =>
-                        v.text_box("name", ch_truncate_utf8(m.snips[i].name, bt_letters_in(14u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, strong)
+                        v.text_box("name", ch_truncate_utf8(m.snips[i].name, bt_letters_in(14u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, strong)
                         bt_files_button(m, "run", .Play, "Run in the terminal in front", 20.0, true, BtMsg.Side(.Run(i)), pal, mut v)
                         bt_files_button(m, "all", .Broadcast, "Run in all the visible panes", 20.0, true, BtMsg.Side(.RunAll(i)), pal, mut v)
                         bt_files_button(m, "edit", .Edit, "Edit snippet", 20.0, true, BtMsg.Side(.Edit(i)), pal, mut v)
                         bt_files_button(m, "kill", .Trash, "Delete snippet", 20.0, true, BtMsg.Side(.Delete(i)), pal, mut v)
                     }
-                    v.text("command", ch_truncate_utf8(m.snips[i].command.replace("\n", " "), bt_letters_in(28u64, BT_SIDEBAR_W_PT, width)), mono)
+                    v.text("command", ch_truncate_utf8(m.snips[i].command.replace("\n", " "), bt_letters_in(28u64, BT_SIDE_WAS_PT, width)), mono)
                 }
                 v.describe(0u8, bt_tip(bt_snip_about(m.snips[i])))
             }
@@ -336,7 +336,7 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                     v.describe(0u8, "Go to the tunnel $label")
                     v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
                         bt_draw_icon(m, mut v, "icon", .Tunnel, 14.0, bt_ink(pal, 0.7))
-                        v.text_box("name", ch_truncate_utf8(label, bt_letters_in(20u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_MONO, 0.94, mut v))
+                        v.text_box("name", ch_truncate_utf8(label, bt_letters_in(20u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_MONO, 0.94, mut v))
                         bt_files_button(m, "stop", .Close, "Stop tunnel", 20.0, true, BtMsg.EndPane(m.panes[i].id), pal, mut v)
                     }
                     v.text("use", "${m.panes[i].visits} active conn  \u{2022}  ${bt_carried(m.panes[i].carried)} transferred", quiet)
@@ -381,7 +381,7 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
 priv fn bt_draw_hub_line(name: str, text: str, meta: str, tone: u8, word: str, open: bool, stop: Option<u64>, width: f32, msg: BtMsg, m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let quiet: ui.StyleId = bt_panel_text(pal, 10.0, ui.FACE_REGULAR, 0.55, mut v)
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(if open { ch_accent(pal, 0.14) } else { ui.Color.clear() }), hover_bg: .Some(if open { ch_accent(pal, 0.18) } else { ch_fg(pal, 0.07) }), pressed_bg: .Some(ch_fg(pal, 0.12)), radius: 8.0, pad: ui.Insets.xy(7.0, 0.0), clip_children: true })
-    let letters: u64 = bt_letters_in(30u64, BT_SIDEBAR_W_PT, width)
+    let letters: u64 = bt_letters_in(30u64, BT_SIDE_WAS_PT, width)
     let taken: u64 = meta.len() + (if word.is_empty() { 0u64 } else { word.len() + 1u64 })
     v.row("line", ui.Box { style: st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
         v.on_click(msg)

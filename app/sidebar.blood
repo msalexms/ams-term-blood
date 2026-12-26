@@ -2,12 +2,21 @@
 /// terminals, the pinned and recent sessions, the local shells, and the other sessions by folder.
 namespace amsterm
 
-/// How wide it is until its edge is dragged. A window has to be twice as wide to have panels.
-priv const BT_SIDEBAR_W_PT: f32 = 210.0
+/// How wide it is until its edge is dragged, where it is no more than `BT_SIDE_SHARE` of the window.
+priv const BT_SIDEBAR_W_PT: f32 = 300.0
+priv const BT_SIDE_SHARE: f32 = 0.22
+/// A window narrower than this one has no panels.
+priv const BT_PANELS_MIN_PT: f32 = 420.0
+/// How wide it was where the letters of its rows were counted.
+priv const BT_SIDE_WAS_PT: f32 = 218.0
 /// Of the lines of the panels.
 priv const BT_SIDE_ROW_PT: f32 = 26.0
-/// Where its rows start, from the top of the panel.
-priv const BT_SIDE_TOP_PT: f32 = 44.0
+/// From the edge of a panel to what it has.
+priv const BT_PANEL_PAD_PT: f32 = 13.0
+priv const BT_SIDE_FIELD_PT: f32 = 36.0
+/// Where its rows start, from the top of the panel, with a field over them and without it.
+priv const BT_SIDE_TOP_PT: f32 = 91.0
+priv const BT_SIDE_BARE_TOP_PT: f32 = 46.0
 /// How many sessions there have to be for the recent ones to have a place of their own.
 priv const BT_SIDE_MANY: u64 = 6u64
 
@@ -53,7 +62,8 @@ priv enum BtSideRow {
     Shell(u64, str),
     /// A saved session: its shell index and its number.
     Session(u64, u64),
-    Note(str),
+    /// There are no sessions yet.
+    Empty,
     /// Of the other panels.
     Panel(BtPanelRow),
 }
@@ -96,9 +106,7 @@ priv fn bt_side_rows(titles: [str], saved: [BtSaved], live: u64, filter: str, fo
     let all: bool = filter.trim().is_empty()
     let groups: Vec<str> = bt_side_groups(saved, folders)
     if saved.is_empty() && groups.len() == 1u64 {
-        out.push(.Heading("SAVED SESSIONS", 0u64))
-        out.push(.Note("None yet. Make one with +"))
-        out.push(.Note("or import ~/.ssh/config."))
+        out.push(.Empty)
         return out
     }
     let closed: Vec<str> = []
@@ -183,7 +191,11 @@ priv fn bt_session_rgb(n: i64) -> Option<u32> {
 }
 
 priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
-    if m.sidebar_open && !m.is_quick && m.win_w > m.cfg.sidebar_width * 2.0 { m.cfg.sidebar_width } else { 0.0 }
+    if !m.sidebar_open || m.is_quick || m.win_w <= BT_PANELS_MIN_PT { return 0.0 }
+    let own: f32 = m.cfg.sidebar_width
+    if own != BT_SIDEBAR_W_PT { return if m.win_w > own * 2.0 { own } else { 0.0 } }
+    let work: f32 = m.win_w - bt_rail_width(m) - bt_gap(m) * 2.0
+    ch_clamp_f32(work * BT_SIDE_SHARE, BT_SIDE_W_MIN, own)
 }
 
 /// What the rail and the sidebar take.
@@ -200,7 +212,17 @@ priv fn bt_window_side_rows(m: BtWinModel) -> Vec<BtSideRow> {
 }
 
 priv fn bt_side_row_height(row: BtSideRow) -> f32 {
-    match row { .Heading(_, _) | .Folder(_, _, _, _) => 26.0, .Session(_, _) => 32.0, .Note(_) => 18.0, .Panel(row) => bt_panel_row_height(row), _ => 28.0 }
+    match row { .Heading(_, _) => 28.0, .Folder(_, _, _, _) => 26.0, .Session(_, _) => 32.0, .Empty => 60.0, .Panel(row) => bt_panel_row_height(row), _ => 30.0 }
+}
+
+/// What is left free over row `n`: each group is apart from the one before.
+priv fn bt_side_gap(rows: [BtSideRow], n: u64) -> f32 {
+    if n == 0u64 { return 0.0 }
+    match rows[n] {
+        .Heading(_, _) | .Empty => 10.0,
+        .Folder(_, _, _, _) => match rows[n - 1u64] { .Folder(_, _, _, _) => 2.0, .Session(_, _) => 8.0, _ => 10.0 },
+        _ => 0.0,
+    }
 }
 
 /// Whether the load of the server is at its foot.
@@ -209,10 +231,11 @@ priv fn bt_side_foot(m: BtWinModel) -> bool { !m.load_text.is_empty() && !bt_loa
 /// The rows that are seen in a panel `height` tall, and where each starts from its top.
 priv fn bt_side_seen(m: BtWinModel, rows: [BtSideRow], height: f32) -> Vec<(u64, f32)> {
     let out: Vec<(u64, f32)> = []
-    let end: f32 = height - 8.0 - if bt_side_foot(m) { BT_SIDE_ROW_PT + 1.0 } else { 0.0 }
+    let end: f32 = height - BT_PANEL_PAD_PT - if bt_side_foot(m) { BT_SIDE_ROW_PT + 1.0 } else { 0.0 }
     let y: f32 = bt_side_top(m)
     for n in m.side_scroll..rows.len() {
         let tall: f32 = bt_side_row_height(rows[n])
+        if n > m.side_scroll { y += bt_side_gap(rows, n) }
         if y + tall > end { break }
         out.push((n, y))
         y += tall + 1.0
@@ -259,10 +282,18 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
     let rows: Vec<BtSideRow> = bt_window_side_rows(m)
     v.col("bt_sidebar", ui.Box { style: panel_st, w: .Fixed { pt: width }, h: .Fill, gap: 1.0 }) { mut v =>
         let sessions: bool = m.side_tab == BtSideTab.Sessions
-        if !sessions { bt_draw_side_title(m, pal, mut v) }
-        if bt_side_has_field(m) { bt_draw_side_field(m, pal, width, sessions, mut v) }
-        v.spacer("under", .Fill, .Fixed { pt: if sessions { 6.0 } else { 3.0 } })
-        for one in bt_side_seen(m, rows.view_of(), height) { bt_draw_side_row(m, pal, rows[one.0], one.0, width, mut v) }
+        bt_draw_side_title(m, pal, mut v)
+        v.spacer("over", .Fill, .Fixed { pt: if bt_side_has_field(m) { 3.0 } else { 5.0 } })
+        if bt_side_has_field(m) {
+            bt_draw_side_field(m, pal, width, sessions, mut v)
+            v.spacer("under", .Fill, .Fixed { pt: 9.0 })
+        }
+        for one in bt_side_seen(m, rows.view_of(), height) {
+            let free: f32 = if one.0 > m.side_scroll { bt_side_gap(rows.view_of(), one.0) } else { 0.0 }
+            // Between it and its neighbours there is one more point.
+            if free > 1.0 { v.spacer("free${one.0}", .Fill, .Fixed { pt: free - 1.0 }) }
+            bt_draw_side_row(m, pal, rows[one.0], one.0, width, mut v)
+        }
         if bt_side_foot(m) {
             let foot_st: ui.StyleId = v.style(ui.Style {
                 color: .Some(if m.load_warn { ui.terminal.srgb_to_ui(pal.warn, 1.0) } else { ch_fg(pal, 0.55) }),
@@ -278,7 +309,7 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
 
 /// The field over the rows, and the buttons beside it.
 priv fn bt_draw_side_field(m: BtWinModel, pal: ChPalette, width: f32, sessions: bool, mut v: ui.View<BtMsg>) {
-    v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, align: .Center }) { mut v =>
+    v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_FIELD_PT }, gap: 6.0, align: .Center }) { mut v =>
         let typing: bool = m.typing == BtTyping.Side
         let hub: bool = m.side_tab == BtSideTab.Agents
         let field: ui.StyleId = v.style(ui.Style {
@@ -286,16 +317,16 @@ priv fn bt_draw_side_field(m: BtWinModel, pal: ChPalette, width: f32, sessions: 
             border: .Some(if typing { ch_accent(pal, 0.75) } else { ch_fg(pal, 0.09) }),
             border_w: 1.0,
             radius: 9.0,
-            pad: ui.Insets.xy(8.0, 0.0),
+            pad: ui.Insets.xy(10.0, 0.0),
             clip_children: true,
         })
-        v.row("field", ui.Box { style: field, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        v.row("field", ui.Box { style: field, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
             v.on_click(BtMsg.SideFind)
             v.describe(0u8, if sessions { "Search the sessions, or write user@host to connect" } else if hub { "Search the requests" } else { "Filter snippets" })
-            bt_draw_icon(m, mut v, "icon", .Search, 13.0, bt_ink(pal, 0.5))
+            bt_draw_icon(m, mut v, "icon", .Search, 14.0, bt_ink(pal, 0.5))
             let empty: bool = m.side_filter.is_empty()
-            let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if empty { 0.42 } else { 0.95 })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
-            v.text("text", if !empty { m.side_filter.clone() } else if typing { "" } else if hub { "Search\u{2026}" } else if !sessions { "Filter snippets\u{2026}" } else if width >= 260.0 { "Search or user@host\u{2026}" } else { "Search\u{2026}" }, st)
+            let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if empty { 0.42 } else { 0.95 })), font: ui.Font.sized(12.5, ui.FACE_REGULAR), text_trim: .Cap })
+            v.text("text", if !empty { m.side_filter.clone() } else if typing { "" } else if hub { "Search\u{2026}" } else if !sessions { "Filter snippets\u{2026}" } else if width >= 282.0 { "Search or user@host\u{2026}" } else { "Search\u{2026}" }, st)
             if typing {
                 let caret: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.9)) })
                 v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 } })
@@ -306,8 +337,8 @@ priv fn bt_draw_side_field(m: BtWinModel, pal: ChPalette, width: f32, sessions: 
             bt_panel_button("issues", "Issues", "Only blocked calls and calls that failed", m.hub.issues, pal.accent, .Fixed { pt: 50.0 }, pal, BtMsg.Side(.Issues), mut v)
             return
         }
-        bt_files_button(m, "new", .Plus, if sessions { "New session" } else { "New Snippet / Macro" }, 24.0, true, if sessions { BtMsg.SideNew } else { BtMsg.Side(.New) }, pal, mut v)
-        if sessions { bt_files_button(m, "exchange", .Download, "Import / export sessions", 24.0, true, BtMsg.SideExchange, pal, mut v) }
+        bt_tool_icon(m, "new", .Plus, if sessions { "New session" } else { "New Snippet / Macro" }, 24.0, 15.0, true, if sessions { BtMsg.SideNew } else { BtMsg.Side(.New) }, pal, mut v)
+        if sessions { bt_tool_icon(m, "exchange", .Download, "Import / export sessions", 24.0, 15.0, true, BtMsg.SideExchange, pal, mut v) }
     }
 }
 
@@ -319,7 +350,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
     let over: bool = m.side_over == .Some(n) && m.menu.is_none()
     let front: bool = match row { .Live(i) => ly_active_pane(m.ws) == .Some(m.panes[i].id), _ => false }
     let msg: BtMsg = match row {
-        .Heading(_, _) | .Note(_) | .Panel(_) => .Noop,
+        .Heading(_, _) | .Empty | .Panel(_) => .Noop,
         .Folder(g, _, _, _) => .SideFold(g),
         .Connect(_) => .SideConnect,
         .Live(i) => .GoPane(m.panes[i].id),
@@ -335,19 +366,24 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
         border: .Some(if target { ch_accent(pal, 1.0) } else if front { ch_accent(pal, 0.3) } else { ui.Color.clear() }),
         border_w: 1.0,
         radius: 8.0,
-        pad: ui.Insets { left: 7.0, top: 0.0, right: 1.0, bottom: 0.0 },
+        pad: match row {
+            .Heading(_, _) => ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 2.0 },
+            .Folder(_, _, _, _) => ui.Insets { left: 4.0, top: 0.0, right: 2.0, bottom: 0.0 },
+            .Live(_) => ui.Insets { left: 6.0, top: 0.0, right: 2.0, bottom: 0.0 },
+            _ => ui.Insets { left: 8.0, top: 0.0, right: 2.0, bottom: 0.0 },
+        },
         clip_children: true,
     })
     let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.92)), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
     let quiet_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
     let ink: ui.Color = bt_ink(pal, 0.66)
-    v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: bt_side_row_height(row) }, gap: 8.0, align: if row is .Heading(_, _) { .End } else { .Center } }) { mut v =>
+    v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: bt_side_row_height(row) }, gap: match row { .Live(_) => 3.0, .Folder(_, _, _, _) => 3.0, _ => 9.0 }, align: .Center }) { mut v =>
         if !still { v.on_click(msg) }
         match row {
             .Heading(title, count) => {
-                v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, gap: 6.0, align: .Center }) { mut v =>
-                    let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.45)), font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD), text_trim: .Cap })
-                    v.text("head", ch_truncate_utf8(title, bt_letters_in(24u64, BT_SIDEBAR_W_PT, width)), st)
+                v.row("title", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.45)), font: ui.Font.sized(10.0, ui.FACE_REGULAR), text_trim: .Cap })
+                    v.text("head", ch_truncate_utf8(title, bt_letters_in(24u64, BT_SIDE_WAS_PT, width)), st)
                     let dim: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.3)), font: ui.Font.sized(10.0, ui.FACE_REGULAR), text_trim: .Cap })
                     if count > 0u64 { v.text("count", "$count", dim) }
                 }
@@ -358,45 +394,55 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                 v.describe(0u8, "$title, $count. ${if open { "Fold this group" } else { "Show this group's sessions" }}")
                 bt_draw_chevron(open, ch_fg(pal, 0.5), mut v)
                 bt_draw_icon(m, mut v, "icon", if open { .FolderOpen } else { .Folder }, 14.0, bt_ink(pal, 0.55))
-                v.row("title", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("name", ch_truncate_utf8(title, bt_letters_in(17u64, BT_SIDEBAR_W_PT, width)), text_st)
-                    v.text("count", "$count", quiet_st)
+                let head_pad: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+                v.row("title", ui.Box { style: head_pad, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    let head_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.92)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
+                    let count_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.4)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap })
+                    v.text("name", ch_truncate_utf8(title, bt_letters_in(17u64, BT_SIDE_WAS_PT, width)), head_st)
+                    v.text("count", "$count", count_st)
                 }
                 bt_files_button(m, "add", .Plus, if name.is_empty() { "New saved session" } else { "New session in $title" }, 22.0, true, BtMsg.SideNewIn(g), pal, mut v)
             }
-            .Note(text) => v.text("note", text, quiet_st),
+            .Empty => {
+                let card: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.03)), border: .Some(ch_fg(pal, 0.08)), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(12.0, 0.0), clip_children: true })
+                v.col("empty", ui.Box { style: card, w: .Fill, h: .Fill, gap: 8.0, justify: .Center }) { mut v =>
+                    let first: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.92)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
+                    let second: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
+                    v.text("first", "No saved SSH sessions yet.", first)
+                    v.text("second", "Create one with + or import ~/.ssh/config.", second)
+                }
+            }
             .Connect(address) => {
                 bt_draw_icon(m, mut v, "icon", .Bolt, 15.0, ch_accent(pal, 1.0))
-                v.text_box("name", "Connect to ${ch_truncate_utf8(address, bt_letters_in(16u64, BT_SIDEBAR_W_PT, width))}", .Fill, .Hug, text_st)
+                v.text_box("name", "Connect to ${ch_truncate_utf8(address, bt_letters_in(16u64, BT_SIDE_WAS_PT, width))}", .Fill, .Hug, text_st)
             }
             .Shell(shell, label) => {
                 v.describe(0u8, label)
-                bt_draw_icon(m, mut v, "icon", bt_launch_icon(m, shell), 15.0, ink)
-                v.text_box("name", ch_truncate_utf8(label, bt_letters_in(24u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, text_st)
+                bt_draw_icon(m, mut v, "icon", bt_launch_icon(m, shell), 16.0, ink)
+                v.text_box("name", ch_truncate_utf8(label, bt_letters_in(24u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, text_st)
             }
             .Live(i) => {
                 bt_draw_lamp(pal, if (m.panes[i].running && !m.panes[i].exited_banner) || bt_is_agent_view(m.panes[i].launch) { pal.ok } else { pal.danger }, mut v)
-                bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[i].program), 15.0, if front { ch_accent(pal, 1.0) } else { ink })
-                v.text_box("name", ch_truncate_utf8(bt_head_title(m, i), bt_letters_in(18u64, BT_SIDEBAR_W_PT, width)), .Fill, .Hug, text_st)
+                bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[i].program), 16.0, if front { ch_accent(pal, 1.0) } else { ink })
+                v.spacer("apart", .Fixed { pt: 1.0 }, .Fill)
+                v.text_box("name", ch_truncate_utf8(bt_head_title(m, i), bt_letters_in(18u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, text_st)
                 if over { bt_files_button(m, "close", .Close, "Close session", 20.0, true, BtMsg.EndPane(m.panes[i].id), pal, mut v) }
             }
             .Session(shell, k) => {
                 let s: BtSaved = m.saved[k].clone()
                 v.describe(0u8, "${s.name}, ${s.meta}")
                 if bt_session_color(s.color) is .Some(color) {
-                    let mark: ui.StyleId = v.style(ui.Style { bg: .Some(color), radius: 1.5 })
-                    v.rect("mark", ui.Box { style: mark, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 20.0 } })
-                    v.decorative()
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0, 6.0, 3.0, bt_side_row_height(row) - 12.0), fill: color, radius: 1.5 })
                 }
                 bt_draw_icon(m, mut v, "icon", bt_launch_icon(m, shell), 16.0, ink)
                 let ends: bool = over || s.starred
-                let letters: u64 = bt_letters_in(if over { 14u64 } else if ends { 21u64 } else { 25u64 }, BT_SIDEBAR_W_PT, width)
-                v.col("both", ui.Box { w: .Fill, h: .Fill, gap: 3.0, justify: .Center }) { mut v =>
+                let letters: u64 = bt_letters_in(if over { 14u64 } else if ends { 21u64 } else { 25u64 }, BT_SIDE_WAS_PT, width)
+                v.col("both", ui.Box { w: .Fill, h: .Fill, gap: 4.0, justify: .Center }) { mut v =>
                     v.text("name", ch_truncate_utf8(s.name, letters), text_st)
                     if !s.meta.is_empty() { v.text("meta", ch_truncate_utf8(s.meta, letters + letters / 5u64), quiet_st) }
                 }
                 if ends {
-                    v.row("ends", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+                    v.row("ends", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
                         bt_files_button(m, "star", if s.starred { .StarFilled } else { .Star }, if s.starred { "Unpin" } else { "Pin to the top" }, 20.0, true, BtMsg.Saved(k, .Star), pal, mut v)
                         if over {
                             bt_files_button(m, "edit", .Edit, "Edit session", 20.0, true, BtMsg.Saved(k, .Edit), pal, mut v)
