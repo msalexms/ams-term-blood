@@ -333,7 +333,7 @@ priv fn bt_draw_side_field(m: BtWinModel, pal: ChPalette, width: f32, sessions: 
             }
         }
         if hub {
-            bt_panel_button("issues", "Issues", "Only blocked calls and calls that failed", m.hub.issues, pal.accent, .Fixed { pt: 50.0 }, pal, BtMsg.Side(.Issues), mut v)
+            bt_panel_button("issues", "Issues", "Only blocked calls and calls that failed", m.hub.issues, .Fixed { pt: 50.0 }, pal, BtMsg.Side(.Issues), mut v)
             return
         }
         bt_tool_icon(m, "new", .Plus, if sessions { "New session" } else { "New Snippet / Macro" }, 24.0, 15.0, true, if sessions { BtMsg.SideNew } else { BtMsg.Side(.New) }, pal, mut v)

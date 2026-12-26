@@ -115,8 +115,80 @@ BOLDER = """        for (uint32_t c = 0u; (subbin & 4u) != 0u && c < gw; c++) {
 POLARITY = "        em.clip_ix = clip_ix | (pol << 30);\n"
 ON_DARK = """        em.on_dark = pol == 2u || (pol == 0u && 54u * tr->rgba[0] + 183u * tr->rgba[1] + 19u * tr->rgba[2] > 128u * 256u) ? 4u : 0u;
 """
+BAR = """    let find_open = state.overlay is .Find(_)
+    let dragging = state.drag is .Scrollbar
+    let hovered = state.scrollbar is .Hovered
+    let active = dragging || hovered
+    let fade_alpha: f32 = if find_open || active {
+        1.0
+    } else {
+        match state.scrollbar {
+            .Fading { alpha, .. } => alpha,
+            _ => 0.0,
+        }
+    }
+    if !(fade_alpha > 0.0) {
+        return
+    }
+    let .Some(geometry) = scrollbar_geometry(state.snap.scroll, padding_y, cell_height) else {
+        return
+    }
+    let width = if active { SCROLLBAR_ACTIVE_WIDTH_PT } else { SCROLLBAR_WIDTH_PT }
+    let radius = width * 0.5
+    let thumb_alpha: f32 = if dragging {
+        0.58
+    } else if hovered {
+        0.46
+    } else {
+        0.28 * fade_alpha
+    }
+    v.col("term_scrollbar", ui.Box.fill()) { v =>
+        v.decorative()
+        if active {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(-SCROLLBAR_INSET_PT, geometry.track_top, width, geometry.track_height),
+                fill: srgb_to_ui(state.snap_theme.fg, 0.06),
+                radius,
+                pin_x: .End,
+                pin_y: .Start,
+            })
+        }
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(-SCROLLBAR_INSET_PT, geometry.thumb_top, width, geometry.thumb_height),
+            fill: srgb_to_ui(state.snap_theme.fg, thumb_alpha),
+            radius,
+            pin_x: .End,
+            pin_y: .Start,
+        })
+        emit_prompt_scrollbar_ticks(mut v, state.snap_prompts.view_of(), state.snap_theme, geometry, width, fade_alpha)
+"""
+OWN_BAR = """    if !(state.snap.screen is .Primary) { return }
+    let dragging = state.drag is .Scrollbar
+    let hovered = state.scrollbar is .Hovered
+    let .Some(geometry) = scrollbar_geometry(state.snap.scroll, padding_y, cell_height) else {
+        return
+    }
+    let width: f32 = if dragging { 6.5 } else if hovered { SCROLLBAR_ACTIVE_WIDTH_PT } else { SCROLLBAR_WIDTH_PT }
+    v.col("term_scrollbar", ui.Box.fill()) { v =>
+        v.decorative()
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(-4.0, geometry.track_top, 4.0, geometry.track_height),
+            fill: srgb_to_ui(state.snap_theme.fg, if dragging || hovered { 0.13 } else { 0.065 }),
+            radius: 2.0,
+            pin_x: .End,
+            pin_y: .Start,
+        })
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(width * 0.5 - 6.0, geometry.thumb_top, width, geometry.thumb_height),
+            fill: if dragging { srgb_to_ui(state.snap_theme.cursor, 1.0) } else { srgb_to_ui(state.snap_theme.fg, if hovered { 0.62 } else { 0.35 }) },
+            radius: width * 0.5,
+            pin_x: .End,
+            pin_y: .Start,
+        })
+"""
 PATCHES = {
     ("pkg/ui/terminal", "session.blood"): [
+        ("let scrollbar_visible = !(state.scrollbar is .Hidden) || (state.overlay is .Find(_))", "let scrollbar_visible = true"),
         ("    snap: vt.Snapshot,\n    snap_palette", "    snap: vt.Snapshot,\n    row_slots: Vec<i64>,\n    snap_palette"),
         ("        snap: move snap,\n", "        snap: move snap,\n        row_slots: Vec.new<i64>(),\n"),
         # What is looked for is found from the end, where the terminal is, and not from its first line.
@@ -129,6 +201,14 @@ PATCHES = {
         ("                matches: move matches,\n                active: 0u64,\n                case_sensitive: next_cs,", "                matches: move matches,\n                active: last,\n                case_sensitive: next_cs,"),
     ],
     ("pkg/ui/terminal", "render.blood"): [
+        # The bar at the right as in the Rust ams-term: always there with something above, thin until pointed at.
+        ("priv const rn_MIN_THUMB_H: f32 = 24.0", "priv const rn_MIN_THUMB_H: f32 = 18.0"),
+        ("priv const SCROLLBAR_WIDTH_PT: f32 = 5.0", "priv const SCROLLBAR_WIDTH_PT: f32 = 3.0"),
+        ("priv const SCROLLBAR_ACTIVE_WIDTH_PT: f32 = 7.0", "priv const SCROLLBAR_ACTIVE_WIDTH_PT: f32 = 6.0"),
+        ("priv const SCROLLBAR_INSET_PT: f32 = 3.0", "priv const SCROLLBAR_INSET_PT: f32 = 5.0"),
+        ("priv const ACTIVE_MATCH_TICK_HEIGHT_PT: f32 = 3.0", "priv const ACTIVE_MATCH_TICK_HEIGHT_PT: f32 = 2.0"),
+        (BAR, OWN_BAR),
+        ("emit_find_match_ticks(mut v, find_bar, state.snap_theme, geometry, width)", "emit_find_match_ticks(mut v, find_bar, state.snap_theme, geometry, 2.0)"),
         # The app draws its own bar to look for text, with buttons.
         ("            .Find(find_bar) => {\n                emit_find_pill(mut v, state, find_bar, pane_width)\n            }", "            .Find(_) => {}"),
         (SLOTS, SLOTS.replace("            let r: u64", "            let line: i64 = 0i64\n            let r: u64") + """                if state.row_slots.len() == rows {

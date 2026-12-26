@@ -163,7 +163,7 @@ priv fn bt_pill_lines(groups: [str], room: f32) -> Vec<Vec<u64>> {
     out
 }
 
-priv fn bt_pill_width(name: str) -> f32 { std.num.min(name.char_count(), 18u64).to_f32() * 6.2 + 18.0 }
+priv fn bt_pill_width(name: str) -> f32 { std.num.min(name.char_count(), 18u64).to_f32() * 5.6 + 15.0 }
 
 priv fn bt_snip_rows(snips: [BtSnip], group: str, folded: [str], filter: str, room: f32) -> Vec<BtPanelRow> {
     let out: Vec<BtPanelRow> = []
@@ -280,22 +280,24 @@ priv fn bt_panel_card(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(ch_fg(pal, 0.045)), border: .Some(ch_fg(pal, 0.09)), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(8.0, 5.0), clip_children: true })
 }
 
-/// A small button with text; `on` has the colour `tone`.
-priv fn bt_panel_button(key: str, text: str, label: str, on: bool, tone: ui.terminal.Srgb, w: ui.Sizing, pal: ChPalette, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+/// A small button with text; `on` has the edge in the accent.
+priv fn bt_panel_button(key: str, text: str, label: str, on: bool, w: ui.Sizing, pal: ChPalette, move msg: BtMsg, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_fg(pal, if on { 0.10 } else { 0.03 })),
-        hover_bg: .Some(ch_fg(pal, 0.12)),
+        bg: .Some(if on { ui.terminal.srgb_to_ui(pal.surface, 1.0) } else { ui.Color.clear() }),
+        hover_bg: .Some(ui.terminal.srgb_to_ui(if on { pal.surface } else { pal.hover }, 1.0)),
         pressed_bg: .Some(ch_fg(pal, 0.18)),
-        border: .Some(if on { ui.terminal.srgb_to_ui(tone, 0.85) } else { ch_fg(pal, 0.10) }),
+        border: .Some(ui.terminal.srgb_to_ui(if on { pal.accent } else { pal.line }, 1.0)),
+        hover_border: .Some(ui.terminal.srgb_to_ui(pal.accent, 1.0)),
         border_w: 1.0,
         radius: 7.0,
-        color: .Some(if on { ui.terminal.srgb_to_ui(tone, 1.0) } else { ch_fg(pal, 0.62) }),
-        font: ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Center),
+        color: .Some(ui.terminal.srgb_to_ui(if on { pal.fg } else { pal.muted }, 1.0)),
+        hover_color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)),
+        font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Center),
         text_align: .Some(.Center),
         text_trim: .Cap,
         pad: ui.Insets.xy(2.0, 0.0),
     })
-    v.button_box(key, text, w, .Fixed { pt: 22.0 }, st, msg)
+    v.button_box(key, text, w, .Fixed { pt: 20.0 }, st, msg)
     v.describe(0u8, label)
 }
 
@@ -405,7 +407,7 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                 for i in line {
                     let name: str = if i == 0u64 { "All" } else if i <= groups.len() { groups[i - 1u64].clone() } else { continue }
                     let on: bool = if i == 0u64 { m.snip_group.is_empty() } else { m.snip_group == name }
-                    bt_panel_button("pill$i", ch_truncate_utf8(name, 18u64), name, on, pal.accent, .Fixed { pt: bt_pill_width(name) }, pal, BtMsg.Side(.Group(i)), mut v)
+                    bt_panel_button("pill$i", ch_truncate_utf8(name, 18u64), name, on, .Fixed { pt: bt_pill_width(name) }, pal, BtMsg.Side(.Group(i)), mut v)
                 }
             }
             .Group(name, count, open) => {
@@ -416,8 +418,8 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                 v.row("in", ui.Box { style: st, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
                     v.on_click(BtMsg.Side(.Fold(at)))
                     v.describe(0u8, if open { "Hide $name" } else { "Show $name" })
-                    v.text("sign", if open { "\u{2304}" } else { "\u{203A}" }, quiet)
-                    v.text_box("name", "${ch_truncate_utf8(name, bt_letters_in(20u64, BT_SIDE_WAS_PT, width))} ($count)", .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_SEMIBOLD, 0.8, mut v))
+                    v.text("sign", if open { "\u{25BE}" } else { "\u{25B8}" }, quiet)
+                    v.text_box("name", "${ch_truncate_utf8(name, bt_letters_in(20u64, BT_SIDE_WAS_PT, width))} ($count)", .Fill, .Hug, bt_panel_text(pal, 11.5, ui.FACE_SEMIBOLD, 1.0, mut v))
                 }
             }
             .Snip(i) => {
@@ -468,7 +470,8 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
             .Requests(count) => {
                 v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: inside }) { mut v =>
                     v.text_box("head", "REQUESTS  $count", .Fill, .Hug, bt_panel_text(pal, 10.0, ui.FACE_SEMIBOLD, 0.45, mut v))
-                    if !m.hub.calls.is_empty() { bt_panel_button("clear", "Clear", "Forget the requests listed here", false, pal.fg, .Fixed { pt: 44.0 }, pal, BtMsg.Side(.ClearCalls), mut v) }
+                    if !m.hub.calls.is_empty() { v.button_box("clear", "Clear", .Fixed { pt: 34.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), hover_color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap }), BtMsg.Side(.ClearCalls))
+                        v.describe(0u8, "Forget the requests listed here") }
                 }
             }
             .Quiet => {
@@ -490,25 +493,38 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
 
 /// Two lines: how it stands, the name and when; then what it did. `stop` is the job that its button ends.
 priv fn bt_draw_hub_line(name: str, text: str, meta: str, tone: u8, word: str, open: bool, stop: Option<u64>, width: f32, msg: BtMsg, m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let quiet: ui.StyleId = bt_panel_text(pal, 10.0, ui.FACE_REGULAR, 0.55, mut v)
-    let st: ui.StyleId = v.style(ui.Style { bg: .Some(if open { ch_accent(pal, 0.14) } else { ui.Color.clear() }), hover_bg: .Some(if open { ch_accent(pal, 0.18) } else { ch_fg(pal, 0.07) }), pressed_bg: .Some(ch_fg(pal, 0.12)), radius: 8.0, pad: ui.Insets.xy(7.0, 0.0), clip_children: true })
-    let letters: u64 = bt_letters_in(30u64, BT_SIDE_WAS_PT, width)
-    let taken: u64 = meta.len() + (if word.is_empty() { 0u64 } else { word.len() + 1u64 })
+    let tint: ui.Color = ui.terminal.srgb_to_ui(bt_tone(pal, tone), 1.0)
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(if open { ch_accent(pal, 0.14) } else { ui.Color.clear() }), hover_bg: .Some(if open { ch_accent(pal, 0.14) } else { ui.terminal.srgb_to_ui(pal.hover, 1.0) }), pressed_bg: .Some(ch_fg(pal, 0.12)), radius: 8.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, clip_children: true })
+    let small: ui.Font = ui.Font.sized(10.5, ui.FACE_REGULAR)
+    let below: ui.Font = ui.Font.aligned(11.0, ui.FACE_REGULAR, .Left)
+    let above: ui.Font = ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left)
+    let room: f32 = width - BT_PANEL_PAD_PT * 2.0 - 29.0 - (if stop.is_some() { 28.0 } else { 0.0 })
+    let when: str = bt_elided(meta, small, 130.0, false, mut v)
+    let taken: f32 = v.measure_text(when, small) + 8.0 + (if word.is_empty() { 0.0 } else { v.measure_text(word, small) + 8.0 })
+    let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
     v.row("line", ui.Box { style: st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
         v.on_click(msg)
         v.describe(0u8, "$name, $word $text")
-        bt_draw_lamp(pal, bt_tone(pal, tone), mut v)
-        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
-            v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                v.text("name", ch_truncate_utf8(name, std.num.max(if letters > taken { letters - taken } else { 0u64 }, 8u64)), bt_panel_text(pal, 11.5, ui.FACE_MEDIUM, 0.94, mut v))
-                if !word.is_empty() {
-                    v.text("word", word, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(bt_tone(pal, tone), 1.0)), font: ui.Font.sized(10.0, ui.FACE_REGULAR), text_trim: .Cap }))
-                }
-                v.spacer("room", .Fill, .Fixed { pt: 1.0 })
-                v.text("meta", meta, quiet)
-            }
-            v.text("text", ch_truncate_utf8(text.replace("\n", " "), if stop.is_some() { letters - 4u64 } else { letters }), quiet)
+        v.col("lamp", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+            v.rect("light", ui.Box { style: v.style(ui.Style { bg: .Some(tint), radius: 3.0 }), w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })
         }
-        if stop is .Some(i) { bt_files_button(m, "stop", .Close, "Stop", 22.0, true, BtMsg.Side(.StopJob(i)), pal, mut v) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 7.0 }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                v.text("name", bt_elided(name, above, room - taken, false, mut v), v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)), font: above, text_trim: .Cap }))
+                if !word.is_empty() { v.text("word", word, v.style(ui.Style { color: .Some(tint), font: small, text_trim: .Cap })) }
+                v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+                v.text("meta", when, v.style(ui.Style { color: .Some(muted), font: small, text_trim: .Cap }))
+            }
+            v.text("text", bt_elided(text.replace("\n", " "), below, room, false, mut v), v.style(ui.Style { color: .Some(muted), font: below, text_trim: .Cap }))
+        }
+        if stop is .Some(i) {
+            let key: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.terminal.srgb_to_ui(pal.surface, 1.0)), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 6.0 })
+            v.row("stop", ui.Box { style: key, w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.Side(.StopJob(i)))
+                v.describe(0u8, "Stop")
+                v.rect("square", ui.Box { style: v.style(ui.Style { bg: .Some(muted), radius: 2.0 }), w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } })
+                v.decorative()
+            }
+        }
     }
 }
