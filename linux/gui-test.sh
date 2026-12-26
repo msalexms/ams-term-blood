@@ -26,7 +26,7 @@ trap end EXIT
 
 # A server of this same user, with keys to throw away.
 port=20222; server=$root/server; config=$XDG_CONFIG_HOME/ams-term; mkdir -p "$server" "$config"; chmod 700 "$server"
-printf '9.9.9\n1' > "$config/welcomed"  # Without the tour of the first time.
+mkdir -p "$config-blood"; printf '9.9.9\n1' > "$config-blood/welcomed"  # Without the tour of the first time.
 ssh-keygen -q -t ed25519 -N '' -f "$server/host"; ssh-keygen -q -t ed25519 -N '' -f "$server/id"
 cat > "$server/config" <<EOF
 Port $port

@@ -15,7 +15,7 @@ It does what version 0.7.1 of the Rust program does.
 - Each tab has its own panels, and terminals open again in the folder where they were, also those of servers.
 - Terminals as administrator.
 - Importing the sessions of MobaXterm, a simpler session form, and folders of sessions that fold.
-- Programs with windows that run on a server are shown here (X11), on Windows.
+- Programs with windows that run on a server are shown here (X11).
 - A connection that fails says why, and can be edited to try again.
 - Agents have 33 tools and a window with what they have asked for. Each tool can be turned off, and what an agent runs goes to a tab of its own that you can take over.
 - Light themes made again, and Aurora from the start.

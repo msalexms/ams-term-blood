@@ -334,6 +334,8 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert (std.sys.Fs.read_text(copy_of) ?? "") == "two\nthree\n" && b.edits[0u64].from == 4u64 && b.edits[0u64].end == 14u64
     // What was saved here and did not go yet is not lost.
     std.sys.Fs.write(copy_of, std.bytes.of_str("mine\n"))?
+    // Two writings of the same moment have the same time, and nobody saves that soon.
+    while std.sys.Fs.stat(copy_of)?.modified.ns == b.edits[0u64].sent_ns { std.sys.Fs.write(copy_of, std.bytes.of_str("mine\n"))? }
     provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("one\ntwo\nthree\nfour\n"))? }
     bt_watch_until(mut b)
     assert (std.sys.Fs.read_text(copy_of) ?? "") == "mine\n"
