@@ -1,0 +1,42 @@
+/// What the keyboard does in the fields of one line, with the clipboard.
+namespace amsterm
+
+/// A key, or text, for the field of `who`, which holds `was`: what it holds now. None when it is
+/// not to write with, as Enter, Escape, Tab, the arrows up and down and the other shortcuts.
+priv fn bt_write_event(mut win: BtWin, who: BtWriter, was: str, ev: ui.engine.HostEvent, ime_text: str, platform: ui.terminal.HostPlatform, most: u64) -> Option<str> needs { ui.WindowHost } {
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    if win.model.write.who != who { win.model.write = BtWrite { who } }
+    let old: BtWrite = win.model.write
+    let w: BtWrite = old
+    let now: Option<str> = .None
+    if ev.kind == ui.engine.EV_COMMIT {
+        now = .Some(bt_write_put(mut w, was, bt_sanitize_single_line(ime_text, most), most))
+    } else if ev.kind == ui.engine.EV_TEXT {
+        if mods.ctrl && !mods.alt || mods.super_key { return .None }
+        // The space comes as a key.
+        now = if ev.b > 32i32 && ev.b != 127i32 && !(ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32) && !(ev.b >= 0xF700i32 && ev.b <= 0xF8FFi32) && ev.b <= 0x10FFFFi32 {
+            .Some(bt_write_put(mut w, was, std.text.from_scalar(ev.b.to_u32()), most))
+        } else { .Some(was.clone()) }
+    } else if ev.kind == ui.engine.EV_KEY {
+        if mods.alt || mods.super_key { return .None }
+        let letter: i32 = if mods.ctrl { km_normalize_host_key(ev.a, mods) ?? 0i32 } else { 0i32 }
+        if letter == 97i32 && !mods.shift {
+            w.back = 0u64
+            w.held = was.len()
+            now = .Some(was.clone())
+        } else if (letter == 99i32 || letter == 120i32) && !mods.shift {
+            let held: str = bt_write_held(w, was)
+            if !held.is_empty() { let _ = win.sh.clipboard_write(held) }
+            now = .Some(if letter == 120i32 && !held.is_empty() { bt_write_put(mut w, was, "", most) } else { was.clone() })
+        } else if letter == 118i32 {
+            now = .Some(bt_write_put(mut w, was, bt_sanitize_single_line(win.sh.clipboard_read() ?? "", most), most))
+        } else if ev.a == ui.engine.HOST_KEY_SPACE && !mods.ctrl {
+            now = .Some(bt_write_put(mut w, was, " ", most))
+        } else {
+            now = bt_write_key(mut w, was, ev.a, mods.shift, mods.ctrl)
+        }
+    }
+    win.model.write = w
+    if w != old { win.model.dirty = true }
+    now
+}

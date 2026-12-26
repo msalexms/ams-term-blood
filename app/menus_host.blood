@@ -61,7 +61,7 @@ priv fn bt_home_shell(app: BtApp, wi: u64, row: u64) -> Option<u64> {
     let query: str = match app.wins[wi].model.overlay { .Home { query, .. } => query.clone(), _ => return .None }
     let rows = bt_home_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.saved.view_of(), query)
     if row >= rows.len() { return .None }
-    match rows[row].hit { .Shell(shell) => .Some(shell), .Address(_) => .None }
+    .Some(rows[row].shell)
 }
 
 /// The saved session that `msg` opens or is about.

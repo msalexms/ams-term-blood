@@ -251,16 +251,14 @@ priv fn st_chip(key: str, text: str, on: bool, pal: ChPalette, msg: BtMsg, mut v
 }
 
 /// A field to write in: `hint` while it is empty, and the caret when the keyboard is for it.
-priv fn st_field(key: str, text: str, hint: str, wide: ui.Sizing, tall: f32, mono: bool, writing: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
+priv fn st_field(key: str, text: str, hint: str, wide: ui.Sizing, tall: f32, mono: bool, m: BtWinModel, who: BtWriter, writing: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
     let frame: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.surface)), border: .Some(if writing { ch_accent(pal, 1.0) } else { st_mix(pal, 0.28) }), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
     v.row(key, ui.Box { style: frame, w: wide, h: .Fixed { pt: tall }, align: .Center }) { mut v =>
         v.on_click(msg)
         v.describe(0u8, if text.is_empty() { hint } else { text })
         let face: u8 = if mono { ui.FACE_MONO } else { ui.FACE_REGULAR }
-        let caret: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.fg)) })
-        let caret_box: ui.Box = ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 15.0 } }
-        if !text.is_empty() { v.text("text", text, v.style(ui.Style { color: .Some(st_ink(pal.fg)), font: ui.Font.sized(12.5, face), text_trim: .Cap })) }
-        if writing { v.rect("caret", caret_box); v.decorative() }
+        let room: f32 = match wide { .Fixed { pt } => pt - 16.0, _ => 0.0 }
+        bt_draw_write(m, who, text, writing, BtWriteLook { font: ui.Font.sized(12.5, face), ink: st_ink(pal.fg), caret: st_ink(pal.fg), tall: 15.0, room }, mut v)
         if text.is_empty() { v.text("hint", hint, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 0.8)), font: ui.Font.sized(12.5, face), text_trim: .Cap })) }
     }
 }

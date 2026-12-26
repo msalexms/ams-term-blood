@@ -54,7 +54,7 @@ priv fn bt_settings_agents(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>)
         let ready: bool = wanted.is_some() && wanted != .Some(m.hub.wanted)
         st_row("port", pal, "Preferred port", "7878 by default.", mut v) { mut v =>
             v.row("port_side", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                st_field("field", m.hub.port_text, "7878", .Fixed { pt: 68.0 }, 26.0, true, m.hub.port_typing, pal, BtMsg.Side(.PortType), mut v)
+                st_field("field", m.hub.port_text, "7878", .Fixed { pt: 68.0 }, 26.0, true, m, .Port, m.hub.port_typing, pal, BtMsg.Side(.PortType), mut v)
                 st_button("apply", "Apply", "Use this port", 64.0, false, ready, pal, if ready { BtMsg.Side(.PortApply) } else { BtMsg.Noop }, mut v)
             }
         }

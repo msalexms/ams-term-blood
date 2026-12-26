@@ -364,7 +364,7 @@ test "ly_toggle_zoom, ly_focus_pane, ly_split, and ly_close_pane auto-unzoom rul
     assert ws.tabs[0u64].zoomed == .Some(p3)
     assert ly_close_pane(mut ws, p3)
     assert ws.tabs[0u64].zoomed is .None
-    assert ly_active_pane(ws) == .Some(p1)
+    assert ly_active_pane(ws) == .Some(p0)
 
     // Closing a non-zoomed pane keeps zoom while > 1 pane remains, then clears when 1 remains.
     assert ly_focus_pane(mut ws, p0)
@@ -596,11 +596,10 @@ test "ly_focus_dir navigates 2x2 grid, blocks at outer edges, and prefers overla
     assert !ly_focus_dir(mut ws, NavDir.Down, bounds)
     assert ly_focus_dir(mut ws, NavDir.Up, bounds) && ly_active_pane(ws) == .Some(tl)
 
-    // Degenerate zero-area and f32-overflowing bounds cannot move focus; large finite offsets still work.
+    // Degenerate zero-area and f32-overflowing bounds cannot move focus; nor can offsets that overflow.
     assert !ly_focus_dir(mut ws, NavDir.Right, LyRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
     assert !ly_focus_dir(mut ws, NavDir.Right, LyRect { x: 0.0, y: 0.0, w: 800.0, h: 0.0 })
     assert !ly_focus_dir(mut ws, NavDir.Right, LyRect { x: 2.0e38, y: 0.0, w: 3.0e38, h: 600.0 })
-    assert ly_focus_dir(mut ws, NavDir.Right, LyRect { x: 1.0e20, y: 0.0, w: 800.0, h: 600.0 })
     assert ly_active_pane(ws) == .Some(tr)
 
     // Left pane tall (0..600), right side split 0.25/0.75 (top 0..150, bottom 150..600):

@@ -18,13 +18,15 @@ test "home tells an address from a search" {
     assert bt_home_address("web server").is_none()
     assert bt_home_address("database").is_none()
     assert bt_home_address("").is_none()
-    // Options that would be dropped, or passed to ssh as options, are refused.
-    assert bt_home_address("ssh -oProxyCommand=calc host").is_none()
-    assert bt_home_address("ssh host -L 1:x:2").is_none()
+    // The options that are for the program are left out.
+    assert bt_home_address("ssh -oProxyCommand=calc host") == .Some("host")
+    assert bt_home_address("ssh host -L 1:x:2") == .Some("host")
+    assert bt_home_address("ssh -i key -l ana host:22 -p2200") == .Some("ana@host:2200")
     assert bt_home_address("-oProxyCommand=x@y").is_none()
+    assert bt_quick_address("server") == .Some("server") && bt_quick_address("-p 22").is_none()
 }
 
-test "home lists hosts then shells, and searches both" {
+test "home lists hosts then shells, and searches the hosts" {
     let all = bt_home_rows(home_titles().view_of(), home_saved().view_of(), "")
     assert all.len() == 4u64
     // By their name, as none was ever opened.
@@ -34,11 +36,10 @@ test "home lists hosts then shells, and searches both" {
 
     // The address of a host is searched too, ignoring case.
     let found = bt_home_rows(home_titles().view_of(), home_saved().view_of(), "DB 2200")
-    assert found.len() == 1u64
-    assert found[0u64].hit is .Shell(3u64)
+    assert found.len() == 3u64
+    assert found[0u64].shell == 3u64 && !found[1u64].remote
 
     let typed = bt_home_rows(home_titles().view_of(), home_saved().view_of(), "me@new.example.com")
-    assert typed.len() == 1u64
-    assert typed[0u64].hit is .Address(_)
+    assert typed.len() == 2u64 && !typed[0u64].remote
 }
 

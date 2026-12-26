@@ -126,6 +126,8 @@ priv enum BtMsg {
     GoPane(PaneId),
     EndPane(PaneId),
     HomePick(u64),
+    /// Enter in the field of Home, or its button.
+    HomeGo,
     Files(BtFileAct),
     FilesClose,
     CloseOverlay,
@@ -316,6 +318,8 @@ priv struct BtWinModel {
     /// What is looked for in Settings, and whether the keyboard writes it.
     set_search: str = "",
     set_writing: bool = false,
+    /// The page of Settings that was seen last.
+    set_tab: BtSettingsTab = .Appearance,
     /// Where the page of Settings is, and how far it goes.
     set_bar: [f32; 2] = [0.0; 2],
     /// Whether the field of the shortcuts was pressed.
@@ -371,6 +375,8 @@ priv struct BtWinModel {
     panel_status: str = "",
     /// What of the panel has the keyboard, and the row it is at.
     typing: BtTyping = .Nowhere,
+    /// The caret of the field of one line that has the keyboard.
+    write: BtWrite = BtWrite {},
     /// What was held when the button of the mouse went down over it.
     press_ctrl: bool = false,
     press_shift: bool = false,

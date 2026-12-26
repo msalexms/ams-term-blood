@@ -1,0 +1,35 @@
+namespace amsterm
+
+test "writing in a field of one line" {
+    let w: BtWrite = BtWrite {}
+    let text: str = bt_write_put(mut w, "", "one \u{00F1}u two", 64u64)
+    assert text == "one \u{00F1}u two" && w.back == 0u64
+    // A word back, with Shift, and it is taken away.
+    assert bt_write_key(mut w, text, ui.engine.HOST_KEY_LEFT, true, true) == .Some(text.clone())
+    assert bt_write_held(w, text) == "two"
+    text = bt_write_key(mut w, text, ui.engine.HOST_KEY_BACKSPACE, false, false) ?? ""
+    assert text == "one \u{00F1}u " && bt_write_held(w, text).is_empty()
+    // The start, over a letter of two bytes, and what is typed there.
+    let _ = bt_write_key(mut w, text, ui.engine.HOST_KEY_HOME, false, false)
+    for _ in 0u64..5u64 { let _ = bt_write_key(mut w, text, ui.engine.HOST_KEY_RIGHT, false, false) }
+    text = bt_write_put(mut w, text, "x", 64u64)
+    assert text == "one \u{00F1}xu "
+    text = bt_write_key(mut w, text, ui.engine.HOST_KEY_DELETE, false, false) ?? ""
+    assert text == "one \u{00F1}x "
+    // What is written over all of it, no longer than it can be.
+    w = BtWrite { back: 0u64, held: text.len() }
+    text = bt_write_put(mut w, text, "a\u{00F1}b", 2u64)
+    assert text == "a" && w.back == 0u64
+    assert bt_write_key(mut w, text, ui.engine.HOST_KEY_UP, false, false).is_none()
+}
+
+test "an arrow leaves the selection by its side" {
+    let w: BtWrite = BtWrite { back: 1u64, held: 3u64 }
+    let _ = bt_write_key(mut w, "abcd", ui.engine.HOST_KEY_LEFT, false, false)
+    assert w.back == 3u64 && w.held == 3u64
+    w = BtWrite { back: 3u64, held: 1u64 }
+    let _ = bt_write_key(mut w, "abcd", ui.engine.HOST_KEY_RIGHT, false, false)
+    assert w.back == 1u64 && w.held == 1u64
+    // One left from a longer text ends where this one starts.
+    assert bt_write_range(BtWrite { back: 90u64, held: 0u64 }, "abc") == (0u64, 3u64)
+}

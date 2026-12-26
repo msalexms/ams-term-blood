@@ -511,15 +511,8 @@ priv fn bt_draw_file_filter(m: BtWinModel, pal: ChPalette, press: ui.StyleId, mu
     v.row("filter", ui.Box { style: field, w: .Fill, h: .Fill, align: .Center }) { mut v =>
         v.on_click(BtMsg.Files(.Filter))
         v.describe(0u8, "Show only the names with this")
-        let empty: bool = m.panel_head.filter.is_empty()
-        let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if empty { 0.42 } else { 0.95 })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
-        let text: str = if empty && !typing { "Filter\u{2026}" } else { m.panel_head.filter.clone() }
-        v.text("text", text, st)
-        if typing {
-            let caret: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.9)) })
-            v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 14.0 } })
-            v.decorative()
-        }
+        bt_draw_write(m, .Files, m.panel_head.filter, typing, BtWriteLook { font: ui.Font.sized(12.0, ui.FACE_REGULAR), ink: ch_fg(pal, 0.95), caret: ch_fg(pal, 0.9) }, mut v)
+        if m.panel_head.filter.is_empty() { v.text("hint", "Filter\u{2026}", v.style(ui.Style { color: .Some(ch_fg(pal, 0.42)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })) }
     }
     for one in [("search", icons.Icon.Search, "Search in this folder, by name or inside the files", BtFileAct.Search), ("options", icons.Icon.Settings, "View options", BtFileAct.Options)] {
         v.row(one.0, ui.Box { style: press, w: .Fixed { pt: 28.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>

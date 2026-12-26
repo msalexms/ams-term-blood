@@ -441,7 +441,7 @@ priv fn bt_draw_tunnel_card(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
         for i in 0u64..4u64 {
             v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 8.0, align: .Center }) { mut v =>
                 v.text_box("label", BT_TUNNEL_FIELDS[i].0, .Fixed { pt: 68.0 }, .Hug, st_text(mut v, 11.0, st_ink(pal.muted)))
-                st_field("field", m.tunnel_draft[i], "", .Fixed { pt: BT_TUNNEL_FIELDS[i].1 }, 22.0, false, m.typing == .Side && m.side_tab == .Tunnels && m.tunnel_at == i, pal, BtMsg.Side(.TunnelField(i)), mut v)
+                st_field("field", m.tunnel_draft[i], "", .Fixed { pt: BT_TUNNEL_FIELDS[i].1 }, 22.0, false, m, .Tunnel(i), m.typing == .Side && m.side_tab == .Tunnels && m.tunnel_at == i, pal, BtMsg.Side(.TunnelField(i)), mut v)
                 v.describe(0u8, BT_TUNNEL_FIELDS[i].0)
             }
         }

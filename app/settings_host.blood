@@ -9,6 +9,7 @@ priv const BT_SETTINGS_FRAME_MS: u64 = 33u64
 priv fn bt_settings_page(mut app: BtApp, wi: u64, tab: BtSettingsTab) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     app.wins[wi].model.setting_mark = 0u64
     app.wins[wi].model.overlay = BtOverlay.Settings { tab }
+    app.wins[wi].model.set_tab = tab
     bt_settings_write(mut app.wins[wi].model, false)
     app.wins[wi].model.set_search = ""
     bt_open_shortcuts(mut app, wi)
@@ -35,27 +36,24 @@ priv fn bt_settings_write(mut m: BtWinModel, on: bool) {
     m.dirty = true
 }
 
-/// The keyboard in Settings: what is typed looks for a setting, Enter goes to the first one and
-/// Escape forgets the search. False when the event is not for it.
-priv fn bt_settings_typed(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent, now_ns: u64) -> bool needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+/// The keyboard in Settings: what is typed looks for a setting, and Enter goes to the first one.
+/// False when the event is not for it.
+priv fn bt_settings_typed(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent, now_ns: u64) -> bool needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     if !(app.wins[wi].model.overlay is .Settings { .. }) || !(ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT) { return false }
-    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
-    if mods.ctrl || mods.alt || mods.super_key { return false }
     let query: str = app.wins[wi].model.set_search.clone()
-    if ev.kind == ui.engine.EV_TEXT {
-        if ev.b > 32i32 && ev.b != 127i32 && ev.b <= 0x10FFFFi32 && !(ev.b >= 0xD800i32 && ev.b <= 0xF8FFi32) {
+    let on: bool = app.wins[wi].model.set_writing || !query.is_empty()
+    if ev.kind == ui.engine.EV_KEY && !on { return false }
+    if bt_write_event(mut app.wins[wi], .Settings, query, ev, "", app.platform, 128u64) is .Some(text) {
+        if text != query {
             app.wins[wi].model.set_writing = true
-            app.wins[wi].model.set_search = "$query${std.text.from_scalar(ev.b.to_u32())}"
+            app.wins[wi].model.set_search = text
             app.wins[wi].model.dirty = true
         }
         return true
     }
-    if query.is_empty() { return false }
-    if ev.a == ui.engine.HOST_KEY_BACKSPACE { app.wins[wi].model.set_search = bt_pop_utf8_scalar(query) } else if ev.a == ui.engine.HOST_KEY_SPACE { app.wins[wi].model.set_search = "$query " } else if ev.a == ui.engine.HOST_KEY_ESCAPE { app.wins[wi].model.set_search = "" } else if ev.a == ui.engine.HOST_KEY_ENTER {
-        let hits: Vec<u64> = bt_settings_found(query)
-        if !hits.is_empty() { bt_settings_show(mut app, wi, hits[0u64], now_ns) }
-    } else { return false }
-    app.wins[wi].model.dirty = true
+    if ev.kind != ui.engine.EV_KEY || ev.a != ui.engine.HOST_KEY_ENTER || (ev.mods & (ui.tokens.MOD_CTRL | ui.tokens.MOD_ALT).to_u32()) != 0u32 { return false }
+    let hits: Vec<u64> = bt_settings_found(query)
+    if !hits.is_empty() { bt_settings_show(mut app, wi, hits[0u64], now_ns) }
     true
 }
 

@@ -2,7 +2,7 @@
 namespace amsterm
 
 priv fn bt_settings_keybindings(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    st_field("find", m.key_query, "Filter shortcuts\u{2026}", .Fill, 29.0, false, !m.set_writing && m.key_asking.is_none() && (m.key_writing || !m.key_query.is_empty()), pal, BtMsg.SettingsFilter, mut v)
+    st_field("find", m.key_query, "Filter shortcuts\u{2026}", .Fill, 29.0, false, m, .Keys, !m.set_writing && m.key_asking.is_none() && (m.key_writing || !m.key_query.is_empty()), pal, BtMsg.SettingsFilter, mut v)
     v.spacer("under_find", .Fill, .Fixed { pt: 2.0 })
     if !m.key_message.is_empty() { v.text_box("said", m.key_message, .Fill, .Hug, st_text(mut v, 11.5, ch_accent(pal, 1.0))) }
     let rows: Vec<u64> = km_filter_rows(m.key_rows.view_of(), m.key_query)

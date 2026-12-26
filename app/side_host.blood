@@ -159,7 +159,7 @@ priv fn bt_tunnel_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.Host
         app.wins[wi].model.tunnel_at = (at + if back { 3u64 } else { 1u64 }) % 4u64
         return true
     }
-    match bt_field_typed(mut app.wins[wi], app.wins[wi].model.tunnel_draft[at].clone(), ev, ime_text, app.platform) {
+    match bt_field_typed(mut app.wins[wi], .Tunnel(at), app.wins[wi].model.tunnel_draft[at].clone(), ev, ime_text, app.platform) {
         .NotHere => return false,
         .Same => {}
         .Leave => app.wins[wi].model.typing = .Nowhere,
@@ -177,7 +177,7 @@ priv fn bt_side_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
         return false
     }
     if app.wins[wi].model.side_tab == .Tunnels { return bt_tunnel_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) }
-    match bt_field_typed(mut app.wins[wi], app.wins[wi].model.side_filter.clone(), ev, ime_text, app.platform) {
+    match bt_field_typed(mut app.wins[wi], .Side, app.wins[wi].model.side_filter.clone(), ev, ime_text, app.platform) {
         .NotHere => return false,
         .Same => {}
         .Leave => {

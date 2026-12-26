@@ -4,15 +4,9 @@ namespace amsterm
 
 priv const BT_HOME_HOSTS: u64 = 7u64
 
-priv enum BtHomeHit {
-    /// A launch target: its index in the shell list.
-    Shell(u64),
-    /// An address typed in the field, not saved.
-    Address(str),
-}
-
 priv struct BtHomeRow {
-    hit: BtHomeHit,
+    /// The launch target: its index in the shell list.
+    shell: u64,
     name: str,
     meta: str,
     /// Listed with the hosts; otherwise with the local shells.
@@ -22,36 +16,58 @@ priv struct BtHomeRow {
     starred: bool = false,
 }
 
-/// What `user@host:port` or `ssh user@host -p port` in the field asks for, or `.None` for a search.
-priv fn bt_home_address(text: str) -> Option<str> {
-    let trimmed: str = text.trim().clone()
-    let command: bool = trimmed.ascii_lower_str().starts_with("ssh ")
-    let rest: str = if command { trimmed[4u64..trimmed.len()].trim().clone() } else { trimmed.clone() }
-    let destination: str = rest.clone()
-    let port: str = ""
-    for i in 0u64..rest.len() {
-        if rest.byte(i) == ' ' {
-            destination = rest[0u64..i].clone()
-            let option: str = rest[i..rest.len()].trim().clone()
-            // Only a port is understood; anything else would be silently dropped.
-            if !command || !option.starts_with("-p ") {
-                return .None
-            }
-            port = option[3u64..option.len()].trim().clone()
-            break
+/// The address in `user@host:port`, or in an `ssh` command: its port and its user may be options, and
+/// the others are left out, as they are for the program and not for the connection.
+priv fn bt_quick_address(text: str) -> Option<str> {
+    let words: Vec<str> = []
+    for w in text.replace("\t", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if !words.is_empty() && words[0u64].ascii_lower_str() == "ssh" { let _ = words.try_remove(0u64) }
+    let (port, user, target) = ("", "", "")
+    let i: u64 = 0u64
+    while i < words.len() {
+        let w: str = words[i].clone()
+        let next: str = if i + 1u64 < words.len() { words[i + 1u64].clone() } else { "" }
+        i += 1u64
+        if (w == "-p" || w == "--port") && bt_is_port(next) {
+            port = next.clone()
+            i += 1u64
+        } else if w == "-l" && !next.is_empty() {
+            user = next.clone()
+            i += 1u64
+        } else if w.len() == 2u64 && w.starts_with("-") && "ioFJLRDbcEmOQSWw".contains(w[1u64..2u64].clone()) {
+            i += 1u64
+        } else if w.starts_with("-p") && bt_is_port(w[2u64..w.len()].clone()) {
+            port = w[2u64..w.len()].clone()
+        } else if !w.starts_with("-") && (w.contains("@") || !target.contains("@")) {
+            target = w.clone()
         }
     }
-    if destination.starts_with("-") || destination.is_empty() {
-        return .None
+    if target.is_empty() { return .None }
+    if !user.is_empty() && !target.contains("@") { target = "$user@$target" }
+    if !port.is_empty() {
+        let colon: u64 = target.len()
+        for k in 0u64..target.len() { if target.byte(k) == 58u8 { colon = k } }
+        if colon > 0u64 && colon < target.len() && bt_is_port(target[colon + 1u64..target.len()].clone()) { target = target[0u64..colon].clone() }
+        target = "$target:$port"
     }
-    if !command && !destination.contains("@") && !destination.contains(":") {
-        return .None
+    if sessions.from_address(target, "home").is_none() { return .None }
+    .Some(move target)
+}
+
+priv fn bt_is_port(text: str) -> bool {
+    if text.is_empty() || text.len() > 5u64 { return false }
+    let n: u64 = 0u64
+    for i in 0u64..text.len() {
+        if text.byte(i) < 48u8 || text.byte(i) > 57u8 { return false }
+        n = n * 10u64 + (text.byte(i) - 48u8).to_u64()
     }
-    let address: str = if port.is_empty() { destination } else { "${destination}:${port}" }
-    if sessions.from_address(address, "home").is_none() {
-        return .None
-    }
-    .Some(move address)
+    n < 65536u64
+}
+
+/// The same when it can't be the name of a session: it has a user or a port, or is a command.
+priv fn bt_home_address(text: str) -> Option<str> {
+    if !text.contains("@") && !text.contains(":") && !text.trim().ascii_lower_str().starts_with("ssh ") { return .None }
+    bt_quick_address(text)
 }
 
 /// Every word of `query` appears in `text`, ignoring ASCII case.
@@ -94,30 +110,23 @@ priv fn bt_home_hosts_title(saved: [BtSaved], query: str) -> str {
     if !query.trim().is_empty() { "MATCHES" } else if bt_recent_saved(saved).is_empty() { "SAVED HOSTS" } else { "RECENT" }
 }
 
-/// The rows in keyboard order: the typed address, the hosts, the matching shells. `titles` are the
+/// The hosts, which are those that the keyboard goes through, and all the shells. `titles` are the
 /// palette's launch targets, with an `SSH: ` one for each of `saved`, in order.
 priv fn bt_home_rows(titles: [str], saved: [BtSaved], query: str) -> Vec<BtHomeRow> {
     let out = Vec.new<BtHomeRow>()
-    if bt_home_address(query) is .Some(address) {
-        let label: str = "Connect to ${address}"
-        out.push(BtHomeRow { hit: .Address(move address), name: label, meta: "not saved", remote: true })
-    }
     let place: Vec<u64> = []
     for i in 0u64..titles.len() { if titles[i].starts_with("SSH: ") { place.push(i) } }
     let hosts: u64 = 0u64
     for n in bt_home_hosts(saved, query) {
         if hosts >= BT_HOME_HOSTS || n >= place.len() { continue }
-        out.push(BtHomeRow { hit: .Shell(place[n]), name: saved[n].name.clone(), meta: saved[n].meta.clone(), remote: true, saved: .Some(n), starred: saved[n].starred })
+        out.push(BtHomeRow { shell: place[n], name: saved[n].name.clone(), meta: saved[n].meta.clone(), remote: true, saved: .Some(n), starred: saved[n].starred })
         hosts += 1u64
     }
     for i in 0u64..titles.len() {
         if !titles[i].starts_with("New Tab: ") {
             continue
         }
-        let name: str = titles[i][9u64..titles[i].len()].clone()
-        if bt_home_matches(name, query) {
-            out.push(BtHomeRow { hit: .Shell(i), name, meta: "", remote: false })
-        }
+        out.push(BtHomeRow { shell: i, name: titles[i][9u64..titles[i].len()].clone(), meta: "", remote: false })
     }
     out
 }
@@ -175,7 +184,7 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
         v.spacer("s1", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 })
         v.text("tagline", "Connect anywhere in two keystrokes.", bt_home_text(13.0, ui.FACE_REGULAR, muted, mut v))
         v.spacer("s2", .Fixed { pt: 1.0 }, .Fixed { pt: 21.0 })
-        bt_draw_home_field(pal, query, selected, width, mut v)
+        bt_draw_home_field(m, pal, query, selected, width, mut v)
         v.spacer("s3", .Fixed { pt: 1.0 }, .Fixed { pt: 10.0 })
         bt_draw_home_links(m, pal, width, mut v)
         v.spacer("s4", .Fixed { pt: 1.0 }, .Fixed { pt: 25.0 })
@@ -198,7 +207,7 @@ priv fn bt_draw_home(m: BtWinModel, pal: ChPalette, query: str, selected: u64, m
 }
 
 /// The field to write in, with its button.
-priv fn bt_draw_home_field(pal: ChPalette, query: str, selected: u64, width: f32, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_home_field(m: BtWinModel, pal: ChPalette, query: str, selected: u64, width: f32, mut v: ui.View<BtMsg>) {
     let accent: ui.Color = ui.terminal.srgb_to_ui(pal.accent, 1.0)
     let field_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(ch_bg(pal, 1.0)),
@@ -216,11 +225,8 @@ priv fn bt_draw_home_field(pal: ChPalette, query: str, selected: u64, width: f32
         })
         v.decorative()
         let inside: ui.StyleId = v.style(ui.Style { clip_children: true })
-        let caret: ui.StyleId = v.style(ui.Style { bg: .Some(accent), radius: 1.0 })
         v.row("write", ui.Box { style: inside, w: .Fill, h: .Fill, align: .Center }) { mut v =>
-            if !query.is_empty() { v.text("input", query, bt_home_text(13.5, ui.FACE_MONO, ui.terminal.srgb_to_ui(pal.fg, 1.0), mut v)) }
-            v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 17.0 } })
-            v.decorative()
+            bt_draw_write(m, .Home, query, true, BtWriteLook { font: ui.Font.sized(13.5, ui.FACE_MONO), ink: ui.terminal.srgb_to_ui(pal.fg, 1.0), caret: accent, wide: 1.5, tall: 17.0, trim: false, room: width - 182.0 }, mut v)
             if query.is_empty() { v.text("hint", "name, user@host or ssh user@host -p 2222", bt_home_text(13.0, ui.FACE_REGULAR, ui.Color.over_srgb(ch_bg(pal, 1.0), ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.85), mut v)) }
         }
         let go: ui.StyleId = v.style(ui.Style {
@@ -233,7 +239,7 @@ priv fn bt_draw_home_field(pal: ChPalette, query: str, selected: u64, width: f32
             text_align: .Some(.Center),
             text_trim: .Cap,
         })
-        v.button_box("go", "Connect  \u{21B5}", .Fixed { pt: 118.0 }, .Fixed { pt: 36.0 }, go, if query.trim().is_empty() { BtMsg.Noop } else { BtMsg.HomePick(selected) })
+        v.button_box("go", "Connect  \u{21B5}", .Fixed { pt: 118.0 }, .Fixed { pt: 36.0 }, go, if query.trim().is_empty() { BtMsg.Noop } else { BtMsg.HomeGo })
     }
 }
 
@@ -268,14 +274,13 @@ priv fn bt_draw_home_list(m: BtWinModel, pal: ChPalette, rows: [BtHomeRow], remo
         v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 9.0 })
         let any: bool = false
         for i in 0u64..rows.len {
-            // An address that was typed has no row: Enter opens it.
-            if rows[i].remote != remote || rows[i].hit is .Address(_) { continue }
+            if rows[i].remote != remote { continue }
             any = true
             bt_draw_home_row(m, pal, rows[i], i, !query.trim().is_empty() && i == selected, width, mut v)
         }
         if !any {
             v.spacer("low", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
-            let none: str = if !remote { "No shell matches." } else if query.trim().is_empty() { "No saved hosts yet. Type user@host above and press Enter." } else { "No saved match. Press Enter to try it as a host." }
+            let none: str = if !remote { "No shells were found." } else if query.trim().is_empty() { "No saved hosts yet. Type user@host above and press Enter." } else { "No saved match. Press Enter to try it as a host." }
             v.text("none", none, bt_home_text(12.0, ui.FACE_REGULAR, muted, mut v))
         }
     }
@@ -300,7 +305,7 @@ priv fn bt_draw_home_row(m: BtWinModel, pal: ChPalette, row: BtHomeRow, i: u64, 
         } else if !over {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0, BT_HOME_ROW_PT - 1.0, width - 8.0, 1.0), fill: ui.Color.over_srgb(ground, ui.terminal.srgb_to_ui(pal.line, 1.0), 0.7), radius: 0.0 })
         }
-        let icon: icons.Icon = match row.hit { .Shell(n) => bt_launch_icon(m, n), .Address(_) => .Bolt }
+        let icon: icons.Icon = bt_launch_icon(m, row.shell)
         bt_draw_icon(m, mut v, "icon", icon, 16.0, if chosen || over { fg } else { muted })
         let acts: bool = over && row.saved.is_some()
         let meta: str = if row.saved.is_some() { row.meta.clone() } else { bt_shell_kind(icon, row.name) }

@@ -171,7 +171,7 @@ test "km_default has unique chords and km_build applies overrides, unbinds, and 
     kmt_assert_unique_chords(def_mac.bindings.view_of())
 
     let def_other: BtKeymap = km_default(other)
-    assert def_other.bindings.len() == 63u64
+    assert def_other.bindings.len() == 50u64
     kmt_assert_unique_chords(def_other.bindings.view_of())
 
     let overrides: Vec<BtKeybind> = [
@@ -249,8 +249,10 @@ test "km_normalize_host_key and km_match_event normalize keys and gate auto-repe
     let km_other: BtKeymap = km_default(other)
     assert km_match_event(km_other, kmt_key_ev(KMT_MOD_PRIMARY | KMT_MOD_SHIFT, 116i32), other) == .Some(BtAction.DuplicateTab)
     assert km_match_event(km_other, kmt_key_ev(KMT_MOD_PRIMARY, ui.engine.HOST_KEY_TAB), other) == .Some(BtAction.NextTab)
-    assert km_match_event(km_other, kmt_key_ev(KMT_MOD_PRIMARY | KMT_MOD_SHIFT, ui.engine.HOST_KEY_UP), other) == .Some(BtAction.JumpPrevPrompt)
-    assert km_match_event(km_other, kmt_key_ev(KMT_MOD_PRIMARY | KMT_MOD_SHIFT, ui.engine.HOST_KEY_LEFT), other) == .Some(BtAction.FocusLeft)
+    assert km_match_event(km_other, kmt_key_ev(KMT_MOD_PRIMARY | KMT_MOD_SHIFT, ui.engine.HOST_KEY_LEFT), other) is .None
+    for one in [(ui.engine.HOST_KEY_F6, BtAction.EditorSwitch), (ui.engine.HOST_KEY_F7, BtAction.EditBeside), (ui.engine.HOST_KEY_F8, BtAction.FilesHere), (ui.engine.HOST_KEY_F9, BtAction.EditorSide)] {
+        assert km_match_event(km_other, kmt_key_ev(0u32, one.0), other) == .Some(one.1)
+    }
 }
 
 test "km_to_macos_hotkey converts Carbon virtual key codes and requires a non-shift modifier" {

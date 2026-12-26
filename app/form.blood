@@ -61,8 +61,9 @@ pub struct BtField {
     drop: bool = false,
     /// In points, for one that doesn't share its row in equal parts.
     wide: f32 = 0.0,
-    /// Where the next character goes, in bytes.
+    /// Where the next character goes, in bytes, and the other end of what is selected.
     caret: u64 = 0u64,
+    held: u64 = 0u64,
 }
 
 pub struct BtForm {
@@ -98,7 +99,7 @@ pub enum BtFormDone { Nothing, Cancel, Press(u64) }
 priv fn bt_no_form() -> BtForm { BtForm { purpose: .None, title: "", fields: [], focus: 0u64, buttons: [], message: "" } }
 
 priv fn bt_field(key: str, label: str, move kind: BtFieldKind, value: str, hint: str) -> BtField {
-    BtField { key: key.clone(), label: label.clone(), kind, value: value.clone(), hint: hint.clone(), caret: value.len() }
+    BtField { key: key.clone(), label: label.clone(), kind, value: value.clone(), hint: hint.clone(), caret: value.len(), held: value.len() }
 }
 
 priv fn bt_choice(key: str, label: str, value: str, options: [(str, str)]) -> BtField {
@@ -130,6 +131,7 @@ pub fn BtForm.put(mut f: BtForm, key: str, value: str) {
     if f.find(key) is .Some(i) {
         f.fields[i].value = value.clone()
         f.fields[i].caret = value.len()
+        f.fields[i].held = value.len()
     }
 }
 
@@ -175,6 +177,7 @@ pub fn BtForm.step(mut f: BtForm, back: bool) {
         if f.takes_focus(at) {
             f.focus = at
             f.fields[at].caret = f.fields[at].value.len()
+            f.fields[at].held = f.fields[at].caret
             return
         }
     }
@@ -208,6 +211,40 @@ priv fn bt_caret_on(text: str, at: u64) -> u64 {
     i
 }
 
+priv fn BtField.at(d: BtField) -> BtWrite {
+    BtWrite { back: d.value.len() - std.num.min(d.caret, d.value.len()), held: d.value.len() - std.num.min(d.held, d.value.len()) }
+}
+
+/// Leaves the field with `text`, and its caret as `w` says.
+priv fn BtField.now(mut d: BtField, w: BtWrite, text: str) {
+    d.value = text.clone()
+    d.caret = bt_write_byte(text, w.back)
+    d.held = bt_write_byte(text, w.held)
+}
+
+/// Puts `added` in place of what is selected, or at the caret.
+priv fn BtField.write(mut d: BtField, added: str) {
+    let w: BtWrite = d.at()
+    let text: str = bt_write_put(mut w, d.value, added, 8192u64)
+    d.now(w, text)
+}
+
+/// Selects all of the field that is being filled.
+pub fn BtForm.take_all(mut f: BtForm) {
+    if f.focus >= f.fields.len() { return }
+    f.fields[f.focus].held = 0u64
+    f.fields[f.focus].caret = f.fields[f.focus].value.len()
+}
+
+/// What is selected in it, and takes it away with `cut`. Nothing of a password.
+pub fn BtForm.taken(mut f: BtForm, cut: bool) -> str {
+    if f.focus >= f.fields.len() || !(f.fields[f.focus].kind is .Text | .Area) { return "" }
+    let i: u64 = f.focus
+    let out: str = bt_write_held(f.fields[i].at(), f.fields[i].value)
+    if cut && !out.is_empty() { f.fields[i].write("") }
+    out
+}
+
 /// Types `text` where the caret is. Only its first line, where there is room for one.
 pub fn BtForm.type_in(mut f: BtForm, text: str) {
     if f.focus >= f.fields.len() || !(f.fields[f.focus].kind is .Text | .Secret | .Area) { return }
@@ -223,11 +260,8 @@ pub fn BtForm.type_in(mut f: BtForm, text: str) {
     }
     let added: str = std.text.from_utf8_lossy(line.view_of())
     let i: u64 = f.focus
-    let old: str = f.fields[i].value.clone()
-    let at: u64 = f.fields[i].caret
-    if old.len() + added.len() > 4096u64 { return }
-    f.fields[i].value = "${old[0u64..at]}$added${old[at..old.len()]}"
-    f.fields[i].caret = at + added.len()
+    if f.fields[i].value.len() + added.len() > 4096u64 { return }
+    f.fields[i].write(added)
     f.message = ""
 }
 
@@ -245,6 +279,7 @@ pub fn BtForm.by_line(mut f: BtForm, up: bool) -> bool {
     if up { while to > 0u64 && text.byte(to - 1u64) != 10u8 { to -= 1u64 } }
     for _ in 0u64..bt_letters(text[start..at]) { if to < text.len() && text.byte(to) != 10u8 { to = bt_caret_on(text, to) } }
     f.fields[f.focus].caret = to
+    f.fields[f.focus].held = to
     true
 }
 
@@ -274,31 +309,14 @@ pub fn BtForm.press_key(mut f: BtForm, key: i32, shift: bool, word: bool) -> BtF
         .Switch => { if left || right || key == ui.engine.HOST_KEY_SPACE { f.fields[i].value = if f.fields[i].value == "1" { "" } else { "1" } } },
         .Note | .Card | .Alarm => {},
         .Text | .Secret | .Area => {
-            let text: str = f.fields[i].value.clone()
-            let at: u64 = f.fields[i].caret
             if key == ui.engine.HOST_KEY_SPACE {
                 f.type_in(" ")
-            } else if key == ui.engine.HOST_KEY_HOME {
-                f.fields[i].caret = 0u64
-            } else if key == ui.engine.HOST_KEY_END {
-                f.fields[i].caret = text.len()
-            } else if left || key == ui.engine.HOST_KEY_BACKSPACE {
-                let to: u64 = bt_caret_back(text, at)
-                if word { while to > 0u64 && !(text.byte(to) != 32u8 && text.byte(to - 1u64) == 32u8) { to -= 1u64 } }
-                if !left {
-                    f.fields[i].value = "${text[0u64..to]}${text[at..text.len()]}"
-                    f.message = ""
-                }
-                f.fields[i].caret = to
-            } else if right || key == ui.engine.HOST_KEY_DELETE {
-                let to: u64 = bt_caret_on(text, at)
-                if word { while to < text.len() && !(text.byte(to) != 32u8 && text.byte(to - 1u64) == 32u8) { to += 1u64 } }
-                if right {
-                    f.fields[i].caret = to
-                } else {
-                    f.fields[i].value = "${text[0u64..at]}${text[to..text.len()]}"
-                    f.message = ""
-                }
+                return .Nothing
+            }
+            let w: BtWrite = f.fields[i].at()
+            if bt_write_key(mut w, f.fields[i].value, key, shift, word) is .Some(text) {
+                if text != f.fields[i].value { f.message = "" }
+                f.fields[i].now(w, text)
             }
         },
     }
@@ -574,6 +592,14 @@ priv fn bt_draw_typed(d: BtField, focused: bool, room: f32, pal: ChPalette, mut 
         return
     }
     let (before, after) = bt_field_parts(d)
+    if focused && d.held != d.caret {
+        let shown: str = "$before$after"
+        let dots: bool = d.kind is .Secret
+        let w: BtWrite = if dots { BtWrite { back: after.len(), held: bt_letters(d.value[d.held..d.value.len()]) * 3u64 } } else { d.at() }
+        let look: BtWriteLook = BtWriteLook { font, ink: bt_form_ink(pal.fg), caret: bt_form_ink(pal.accent), wide: 1.5, tall: 16.0, trim: false, room }
+        bt_draw_write_at(w, shown, look, mut v)
+        return
+    }
     if !focused {
         v.text("text", bt_elided("$before$after", font, room, false, mut v), ink)
         return

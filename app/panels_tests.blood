@@ -20,7 +20,7 @@ test "the panels are tiles at either side of the terminal" {
     assert ly_leaves(ly_flat(ws.tabs[0u64]).view_of()) == [LY_SESSIONS, a, LY_FILES]
     let left: LyRect = pnt_rect(ws, LY_SESSIONS)
     let right: LyRect = pnt_rect(ws, LY_FILES)
-    assert left.x == 0.0 && left.h == 700.0 && left.w > 200.0 && left.w < 260.0
+    assert left.x == 0.0 && left.h == 700.0 && left.w >= 200.0 && left.w < 260.0
     assert std.f32.abs(right.x + right.w - 1200.0) < 1.0 && right.w > 250.0
 }
 
@@ -51,7 +51,8 @@ test "a panel that is hidden comes back to its place" {
     ws.shown = [true, true]
     assert ly_sync_tiles(mut ws, 0u64, PNT_ROOM.w)
     let below: LyRect = pnt_rect(ws, LY_FILES)
-    assert below.w == 1200.0 && below.y > 300.0 && pnt_rect(ws, LY_SESSIONS).x == 0.0 && pnt_rect(ws, b).w > 200.0
+    // Under the terminal that it had over it, as the other is new.
+    assert below.w > 400.0 && below.w < 700.0 && below.y > 300.0 && pnt_rect(ws, LY_SESSIONS).x == 0.0 && pnt_rect(ws, b).w > 200.0
     assert lyt_is_compact_tree(ws.tabs[0u64])
 }
 

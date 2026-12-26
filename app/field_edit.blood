@@ -1,0 +1,124 @@
+/// Writing in the fields of one line: where the caret is, what is selected and the keys that move
+/// them, the same in all of them.
+namespace amsterm
+
+/// The fields that keep only their text, by what they are for.
+@derive(Copy, Eq, Show)
+priv enum BtWriter { Nobody, Home, Palette, Side, Files, Tunnel(u64), Settings, Keys, Port }
+
+/// The caret of the field that has the keyboard and the other end of what is selected, in bytes
+/// from the end of the text: one that is changed from elsewhere leaves them at its end.
+@derive(Copy, Eq, Show)
+priv struct BtWrite { who: BtWriter = .Nobody, back: u64 = 0u64, held: u64 = 0u64 }
+
+/// The byte of `text` that is `back` from its end, never inside a character.
+priv fn bt_write_byte(text: str, back: u64) -> u64 {
+    let at: u64 = text.len() - std.num.min(back, text.len())
+    while at > 0u64 && at < text.len() && text.byte(at) & 0xC0u8 == 0x80u8 { at -= 1u64 }
+    at
+}
+
+/// Where what is selected starts and ends; the same place when nothing is.
+priv fn bt_write_range(w: BtWrite, text: str) -> (u64, u64) {
+    let a: u64 = bt_write_byte(text, w.back)
+    let b: u64 = bt_write_byte(text, w.held)
+    if a < b { (a, b) } else { (b, a) }
+}
+
+priv fn bt_write_held(w: BtWrite, text: str) -> str {
+    let (from, to) = bt_write_range(w, text)
+    text[from..to].clone()
+}
+
+/// Puts `added` in place of what is selected, or at the caret. It stays under `most` bytes.
+priv fn bt_write_put(mut w: BtWrite, text: str, added: str, most: u64) -> str {
+    let (from, to) = bt_write_range(w, text)
+    let rest: u64 = text.len() - (to - from)
+    w.back = text.len() - to
+    w.held = w.back
+    let room: u64 = std.num.min(added.len(), most.saturating_sub(rest))
+    while room > 0u64 && room < added.len() && added.byte(room) & 0xC0u8 == 0x80u8 { room -= 1u64 }
+    let fits: str = added[0u64..room].clone()
+    "${text[0u64..from]}$fits${text[to..text.len()]}"
+}
+
+priv fn bt_write_space(text: str, at: u64) -> bool { text.byte(at) == 32u8 || text.byte(at) == 10u8 }
+
+/// What a key does to `text`; `word` is Ctrl held. None when it isn't a key to write with.
+priv fn bt_write_key(mut w: BtWrite, text: str, key: i32, shift: bool, word: bool) -> Option<str> {
+    let at: u64 = bt_write_byte(text, w.back)
+    let (from, to) = bt_write_range(w, text)
+    let left: bool = key == ui.engine.HOST_KEY_LEFT
+    let right: bool = key == ui.engine.HOST_KEY_RIGHT
+    let before: bool = left || key == ui.engine.HOST_KEY_BACKSPACE
+    let next: u64 = if key == ui.engine.HOST_KEY_HOME {
+        let start: u64 = if word { 0u64 } else { at }
+        while start > 0u64 && text.byte(start - 1u64) != 10u8 { start -= 1u64 }
+        start
+    } else if key == ui.engine.HOST_KEY_END {
+        let end: u64 = if word { text.len() } else { at }
+        while end < text.len() && text.byte(end) != 10u8 { end += 1u64 }
+        end
+    } else if before {
+        let one: u64 = bt_caret_back(text, at)
+        if word { while one > 0u64 && !(!bt_write_space(text, one) && bt_write_space(text, one - 1u64)) { one -= 1u64 } }
+        one
+    } else if right || key == ui.engine.HOST_KEY_DELETE {
+        let one: u64 = bt_caret_on(text, at)
+        if word { while one < text.len() && !(!bt_write_space(text, one) && bt_write_space(text, one - 1u64)) { one += 1u64 } }
+        one
+    } else {
+        return .None
+    }
+    if key == ui.engine.HOST_KEY_BACKSPACE || key == ui.engine.HOST_KEY_DELETE {
+        if from == to { w.held = text.len() - next }
+        return .Some(bt_write_put(mut w, text, "", text.len()))
+    }
+    // An arrow leaves what was selected by the side it points to.
+    w.back = text.len() - if from != to && !shift && !word && left { from } else if from != to && !shift && !word && right { to } else { next }
+    if !shift { w.held = w.back }
+    .Some(text.clone())
+}
+
+/// How a field of one line is drawn: its text, the caret and what is selected.
+@derive(Copy)
+priv struct BtWriteLook { font: ui.Font, ink: ui.Color, caret: ui.Color, wide: f32 = 1.0, tall: f32 = 14.0, trim: bool = true, room: f32 = 0.0 }
+
+/// The text of the field of `who`, with its caret when it has the keyboard. With `room`, in points,
+/// the caret is always in sight.
+priv fn bt_draw_write(m: BtWinModel, who: BtWriter, text: str, writing: bool, look: BtWriteLook, mut v: ui.View<BtMsg>) {
+    if !writing {
+        if !text.is_empty() { v.text("text", text, bt_write_ink(look, mut v)) }
+        return
+    }
+    bt_draw_write_at(if m.write.who == who { m.write } else { BtWrite { who } }, text, look, mut v)
+}
+
+priv fn bt_draw_write_at(w: BtWrite, text: str, look: BtWriteLook, mut v: ui.View<BtMsg>) {
+    let ink: ui.StyleId = bt_write_ink(look, mut v)
+    let (from, to) = bt_write_range(w, text)
+    let at: u64 = bt_write_byte(text, w.back)
+    let first: u64 = 0u64
+    if look.room > 0.0 {
+        while first < at && v.measure_text(text[first..at], look.font) > look.room - 6.0 { first = bt_caret_on(text, first) }
+    }
+    let start: u64 = std.num.max(first, from)
+    if start > first { v.text("text", text[first..start], ink) }
+    if at == from { bt_draw_write_caret(look, mut v) }
+    if to > start {
+        let held: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color { a: 0.35, ..look.caret }) })
+        v.row("held", ui.Box { style: held, w: .Hug, h: .Fixed { pt: look.tall + 2.0 }, align: .Center }) { mut v => v.text("text", text[start..to], ink) }
+    }
+    if at != from { bt_draw_write_caret(look, mut v) }
+    if to < text.len() { v.text("after", text[to..text.len()], ink) }
+}
+
+priv fn bt_draw_write_caret(look: BtWriteLook, mut v: ui.View<BtMsg>) {
+    v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(look.caret) }), w: .Fixed { pt: look.wide }, h: .Fixed { pt: look.tall } })
+    v.decorative()
+}
+
+priv fn bt_write_ink(look: BtWriteLook, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    if look.trim { return v.style(ui.Style { color: .Some(look.ink), font: look.font, text_trim: .Cap }) }
+    v.style(ui.Style { color: .Some(look.ink), font: look.font })
+}

@@ -116,7 +116,7 @@ priv fn bt_mark_places(tab: BtSettingsTab, n: u64) -> [ui.Id; 2] {
 priv fn st_draw_nav(m: BtWinModel, tab: BtSettingsTab, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let ground: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 0.6)) })
     v.col("nav", ui.Box { style: ground, w: .Fixed { pt: BT_SET_NAV_PT }, h: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 12.0) }) { mut v =>
-        st_field("search", m.set_search, "Search settings\u{2026}", .Fill, 27.0, false, m.set_writing, pal, BtMsg.SettingsWrite, mut v)
+        st_field("search", m.set_search, "Search settings\u{2026}", .Fill, 27.0, false, m, .Settings, m.set_writing, pal, BtMsg.SettingsWrite, mut v)
         v.spacer("room", .Fill, .Fixed { pt: 2.0 })
         if !m.set_search.trim().is_empty() {
             let hits: Vec<u64> = bt_settings_found(m.set_search)

@@ -67,18 +67,18 @@ test "the chords written can be read again" {
 test "giving a command other keys, also those of another one" {
     let keys = Vec.new<BtKeybind>()
     let km: BtKeymap = km_build(SCT_OS, keys.view_of())
-    // New Tab gets the keys of Quit.
-    let edits = km_edits_set(SCT_OS, km, keys.view_of(), .NewTab, sct_chord("ctrl+shift+q"))
+    // New Tab gets the keys of the palette.
+    let edits = km_edits_set(SCT_OS, km, keys.view_of(), .NewTab, sct_chord("ctrl+k"))
     km = sct_after(mut keys, edits.view_of())
-    assert km_chords_of(km, .NewTab) == [sct_chord("ctrl+shift+q")]
-    assert km_chords_of(km, .QuitApp).is_empty()
+    assert km_chords_of(km, .NewTab) == [sct_chord("ctrl+k")]
+    assert km_chords_of(km, .OpenPalette).is_empty()
     assert km_bound(km, sct_chord("ctrl+t")) == .Some(.Unbound)
-    for row in km_rows(SCT_OS, km) { assert row.changed == (row.action == BtAction.NewTab || row.action == BtAction.QuitApp) }
+    for row in km_rows(SCT_OS, km) { assert row.changed == (row.action == BtAction.NewTab || row.action == BtAction.OpenPalette) }
     // Its own keys again: nothing is left in the file.
     let back = km_edits_set(SCT_OS, km, keys.view_of(), .NewTab, sct_chord("ctrl+t"))
     km = sct_after(mut keys, back.view_of())
     assert keys.is_empty()
-    assert km_chords_of(km, .QuitApp) == [sct_chord("ctrl+shift+q")]
+    assert km_chords_of(km, .OpenPalette) == [sct_chord("ctrl+k")]
 }
 
 test "removing the keys of a command and giving them back" {
