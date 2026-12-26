@@ -1,0 +1,241 @@
+/// What the pages of Settings are made of: cards with rows, and in each row a switch, a value to
+/// step, some choices, a slider or a button. They measure the same as in the Rust ams-term.
+namespace amsterm
+
+/// The window, its list of pages and the room of a page, in points.
+priv const BT_SET_W_PT: f32 = 840.0
+priv const BT_SET_BODY_PT: f32 = 500.0
+priv const BT_SET_NAV_PT: f32 = 204.0
+/// How long the setting that was looked for is lit.
+priv const BT_LIT_NS: u64 = 1800000000u64
+priv const BT_SLIDE_PT: f32 = 146.0
+priv const BT_SLIDE_KNOB_PT: f32 = 14.0
+
+priv fn bt_set_w(m: BtWinModel) -> f32 { std.f32.min(BT_SET_W_PT, std.f32.max(m.win_w - 32.0, 560.0)) }
+
+priv fn bt_set_body_h(m: BtWinModel) -> f32 { std.f32.min(BT_SET_BODY_PT, std.f32.max(m.win_h - 160.0, 320.0)) }
+
+/// What a row has from side to side.
+priv fn bt_set_room(m: BtWinModel) -> f32 { bt_set_w(m) - BT_SET_NAV_PT - 1.0 - 48.0 - 16.0 - 30.0 }
+
+/// What a slider changes.
+@derive(Copy, Eq, Show)
+priv enum BtSlide { Dim, Tint, Motion, Glow(u64) }
+
+/// Its least and its most.
+priv fn BtSlide.ends(what: BtSlide) -> (f32, f32) {
+    match what { .Dim => (0.05, 0.6), .Tint => (0.2, 1.0), .Motion => (0.0, 1.0), .Glow(_) => (0.15, 0.9) }
+}
+
+/// The value where `x`, from 0 to 1 along the slider, was pressed.
+priv fn bt_slide_at(what: BtSlide, x: f32) -> f32 {
+    let (least, most): (f32, f32) = what.ends()
+    let along: f32 = ch_clamp_f32((x * BT_SLIDE_PT - BT_SLIDE_KNOB_PT / 2.0) / (BT_SLIDE_PT - BT_SLIDE_KNOB_PT), 0.0, 1.0)
+    bt_round_two(least + (most - least) * along)
+}
+
+priv fn bt_round_two(v: f32) -> f32 { (v * 100.0 + 0.5).to_u32().to_f32() / 100.0 }
+
+priv fn st_ink(c: ui.terminal.Srgb) -> ui.Color { ui.terminal.srgb_to_ui(c, 1.0) }
+
+/// The colours of a button, as `button_colors` of the Rust program: how much of the text goes in it.
+priv fn st_mix(pal: ChPalette, part: f32) -> ui.Color { st_ink(bt_blend(pal.surface, pal.fg, part)) }
+
+priv fn st_text(mut v: ui.View<BtMsg>, size: f32, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, ui.FACE_REGULAR) })
+}
+
+/// The light over the setting that was looked for: it goes away on its own.
+priv fn st_lit(mut v: ui.View<BtMsg>, pal: ChPalette, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ch_accent(pal, 0.10 * pal.mark_light)), border: .Some(ch_accent(pal, pal.mark_light)), border_w: 1.5, radius })
+}
+
+/// A card of the page, the `n`th one, under its title.
+priv fn st_card(n: u64, title: str, pal: ChPalette, mut v: ui.View<BtMsg>, body: |mut ui.View<BtMsg>| -> ()) {
+    v.col_at("card", n, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        let lit: bool = bt_is_marked(pal.mark, title)
+        let name: ui.StyleId = if lit { st_lit(mut v, pal, 6.0) } else { ui.StyleId.none() }
+        v.row(if lit { "marked" } else { "title" }, ui.Box { style: name, w: .Hug, h: .Hug, pad: ui.Insets.xy(2.0, 1.0) }) { mut v =>
+            v.text("text", title, st_text(mut v, 11.5, st_ink(pal.muted)))
+        }
+        let frame: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.bg)), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 11.0, pad: ui.Insets.xy(14.0, 8.0) })
+        v.col("in", ui.Box { style: frame, w: .Fill, h: .Hug }) { mut v => body(mut v) }
+    }
+}
+
+/// The line between two rows.
+priv fn st_line(key: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let ink: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.line, 0.7)) })
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 9.0 }, justify: .Center }) { mut v => v.rect("ink", ui.Box { style: ink, w: .Fill, h: .Fixed { pt: 1.0 } }) }
+}
+
+/// A row: what the setting is, what it does, and at its right what changes it.
+priv fn st_row(key: str, pal: ChPalette, title: str, about: str, mut v: ui.View<BtMsg>, control: |mut ui.View<BtMsg>| -> ()) {
+    let lit: bool = bt_is_marked(pal.mark, title)
+    let st: ui.StyleId = if lit { st_lit(mut v, pal, 8.0) } else { ui.StyleId.none() }
+    v.row(if lit { "marked" } else { key }, ui.Box { style: st, w: .Fill, h: .Hug, min_h: 40.0, gap: 18.0, align: .Center, pad: ui.Insets.xy(2.0, 6.0) }) { mut v =>
+        v.col("labels", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, st_text(mut v, 12.5, st_ink(pal.fg)))
+            if !about.is_empty() { v.text_box("about", about, .Fill, .Hug, st_text(mut v, 11.0, st_ink(pal.muted))) }
+        }
+        control(mut v)
+    }
+}
+
+/// The knob stands out over a bright accent and over a dark one.
+priv fn st_knob(pal: ChPalette, on: bool) -> ui.Color {
+    if !on { return st_ink(pal.muted) }
+    let light: u32 = pal.accent.r.to_u32() * 299u32 + pal.accent.g.to_u32() * 587u32 + pal.accent.b.to_u32() * 114u32
+    if light > 160000u32 { ui.Color.srgb(24u8, 24u8, 28u8, 1.0) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+}
+
+priv fn st_switch(key: str, pal: ChPalette, label: str, on: bool, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let track: ui.StyleId = v.style(ui.Style { bg: .Some(if on { ch_accent(pal, 1.0) } else { st_ink(pal.back) }), border: .Some(st_ink(if on { pal.accent } else { pal.line })), border_w: 1.0, radius: 11.0 })
+    v.row(key, ui.Box { style: track, w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
+        v.on_click(msg)
+        v.describe(if on { ui.CHECKED } else { 0u8 }, label)
+        let knob: ui.StyleId = v.style(ui.Style { bg: .Some(st_knob(pal, on)), radius: 8.0 })
+        v.rect("knob", ui.Box { style: knob, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
+        v.decorative()
+    }
+}
+
+priv fn st_toggle(key: str, pal: ChPalette, title: str, about: str, on: bool, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    st_row(key, pal, title, about, mut v) { mut v => st_switch("sw", pal, title, on, msg, mut v) }
+}
+
+/// The frame of a value to step and of some choices.
+priv fn st_frame(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(st_ink(pal.back)), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(2.0) })
+}
+
+priv fn st_stepper(key: str, pal: ChPalette, title: str, about: str, value: str, less: BtMsg, more: BtMsg, mut v: ui.View<BtMsg>) {
+    st_row(key, pal, title, about, mut v) { mut v =>
+        let part: ui.StyleId = v.style(ui.Style {
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(st_ink(pal.hover)), pressed_bg: .Some(st_ink(pal.hover)), color: .Some(st_ink(pal.fg)), radius: 6.0, pad: ui.Insets.zero(),
+            font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+        })
+        let shown: ui.StyleId = v.style(ui.Style { color: .Some(st_ink(pal.fg)), font: ui.Font.aligned(11.5, ui.FACE_MONO, .Center), text_align: .Some(.Center), text_trim: .Cap })
+        let wide: f32 = std.f32.max(66.0, v.measure_text(value, ui.Font.sized(11.5, ui.FACE_MONO)) + 14.0)
+        v.row("step", ui.Box { style: st_frame(pal, mut v), w: .Hug, h: .Fixed { pt: 28.0 }, gap: 2.0, align: .Center }) { mut v =>
+            v.button_box("less", "\u{2212}", .Fixed { pt: 26.0 }, .Fixed { pt: 24.0 }, part, less)
+            v.describe(0u8, "Less: $title")
+            v.text_box("value", value, .Fixed { pt: wide }, .Hug, shown)
+            v.button_box("more", "+", .Fixed { pt: 26.0 }, .Fixed { pt: 24.0 }, part, more)
+            v.describe(0u8, "More: $title")
+        }
+    }
+}
+
+/// Some choices in a frame, with the one that there is now lit.
+priv fn st_choices(key: str, pal: ChPalette, options: [(str, BtMsg)], now: u64, mut v: ui.View<BtMsg>) {
+    v.row(key, ui.Box { style: st_frame(pal, mut v), w: .Hug, h: .Fixed { pt: 28.0 }, gap: 2.0, align: .Center }) { mut v =>
+        for i in 0u64..options.len() {
+            let on: bool = i == now
+            let st: ui.StyleId = v.style(ui.Style {
+                bg: .Some(if on { st_ink(pal.surface) } else { ui.Color.clear() }), hover_bg: .Some(st_ink(if on { pal.surface } else { pal.hover })), pressed_bg: .Some(st_ink(if on { pal.surface } else { pal.hover })),
+                border: .Some(if on { ch_accent(pal, 0.75) } else { ui.Color.clear() }), border_w: 1.0, radius: 6.0, pad: ui.Insets.zero(),
+                color: .Some(st_ink(if on { pal.fg } else { pal.muted })), hover_color: .Some(st_ink(pal.fg)),
+                font: ui.Font.aligned(11.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+            })
+            let wide: f32 = std.f32.max(46.0, std.f32.ceil(v.measure_text(options[i].0, ui.Font.sized(11.5, ui.FACE_REGULAR)) + 20.0))
+            v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.button_box("pick", options[i].0, .Fixed { pt: wide }, .Fixed { pt: 24.0 }, st, options[i].1)
+                v.describe(if on { ui.CHECKED } else { 0u8 }, options[i].0)
+            }
+        }
+    }
+}
+
+priv fn st_choice(key: str, pal: ChPalette, title: str, about: str, options: [(str, BtMsg)], now: u64, mut v: ui.View<BtMsg>) {
+    st_row(key, pal, title, about, mut v) { mut v => st_choices("all", pal, options, now, mut v) }
+}
+
+/// The line and the knob that are dragged.
+priv fn st_slide(key: str, pal: ChPalette, label: str, what: BtSlide, value: f32, on: bool, mut v: ui.View<BtMsg>) {
+    let (least, most): (f32, f32) = what.ends()
+    let along: f32 = ch_clamp_f32((value - least) / (most - least), 0.0, 1.0)
+    v.stack(key, ui.Box { w: .Fixed { pt: BT_SLIDE_PT }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        v.col("paint", ui.Box.fill()) { mut v =>
+            v.decorative()
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 8.0, w: BT_SLIDE_PT, h: 4.0 }, fill: st_mix(pal, 0.10), radius: 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: along * (BT_SLIDE_PT - BT_SLIDE_KNOB_PT), y: 3.0, w: BT_SLIDE_KNOB_PT, h: BT_SLIDE_KNOB_PT }, fill: st_mix(pal, if on { 0.18 } else { 0.08 }), radius: 7.0, border_w: 1.0, border_color: st_mix(pal, if on { 0.45 } else { 0.18 }) })
+        }
+        let clear: ui.StyleId = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        v.button_box("grab", label, .Fill, .Fill, clear, BtMsg.Noop)
+        if on { v.on_drag(|ev: ui.DragEvent| -> Option<BtMsg> { .Some(BtMsg.Slide(what, ev.kind, ev.ratio_x())) }) }
+    }
+}
+
+priv fn st_slider(key: str, pal: ChPalette, title: str, about: str, what: BtSlide, value: f32, on: bool, mut v: ui.View<BtMsg>) {
+    st_row(key, pal, title, about, mut v) { mut v =>
+        v.row("slider", ui.Box { w: .Fixed { pt: 204.0 }, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            st_slide("line", pal, title, what, value, on, mut v)
+            let st: ui.StyleId = v.style(ui.Style {
+                bg: .Some(st_mix(pal, 0.10)), radius: 4.0, pad: ui.Insets.xy(6.0, 3.0), color: .Some(st_ink(if on { pal.fg } else { pal.muted })), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+            })
+            v.text_box("value", ch_fmt_pct(value), .Fixed { pt: 46.0 }, .Fixed { pt: 20.0 }, st)
+        }
+    }
+}
+
+/// A small button; `lit` when what it opens is open.
+priv fn st_button(key: str, text: str, label: str, wide: f32, lit: bool, on: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if lit { st_ink(pal.surface) } else { st_mix(pal, 0.10) }), hover_bg: .Some(if lit { st_ink(pal.surface) } else { st_mix(pal, if on { 0.18 } else { 0.10 }) }), pressed_bg: .Some(st_mix(pal, if on { 0.24 } else { 0.10 })),
+        border: .Some(if lit { ch_accent(pal, 1.0) } else { st_mix(pal, 0.28) }), hover_border: .Some(if lit { ch_accent(pal, 1.0) } else { st_mix(pal, if on { 0.45 } else { 0.28 }) }), border_w: 1.0, radius: 7.0, pad: ui.Insets.zero(),
+        color: .Some(if lit { ch_accent(pal, 1.0) } else { st_ink(if on { pal.fg } else { pal.muted }) }), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+    })
+    v.button_box(key, text, .Fixed { pt: wide }, .Fixed { pt: 26.0 }, st, msg)
+    v.describe(0u8, label)
+}
+
+/// How wide a button of a row is for its text.
+priv fn st_button_w(text: str, mut v: ui.View<BtMsg>) -> f32 { std.f32.max(92.0, std.f32.ceil(v.measure_text(text, ui.Font.sized(12.0, ui.FACE_REGULAR)) + 24.0)) }
+
+/// A row with a button.
+priv fn st_action(key: str, pal: ChPalette, title: str, about: str, button: str, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    st_row(key, pal, title, about, mut v) { mut v =>
+        let wide: f32 = st_button_w(button, mut v)
+        st_button("do", button, "$title: $button", wide, false, true, pal, msg, mut v)
+    }
+}
+
+/// The frame of a theme and of a set of icons to choose.
+priv fn st_pick(pal: ChPalette, on: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(st_ink(if on { pal.surface } else { pal.bg })), hover_bg: .Some(st_ink(if on { pal.surface } else { pal.hover })), pressed_bg: .Some(st_ink(pal.hover)),
+        border: .Some(if on { ch_accent(pal, 1.0) } else { st_ink(pal.line) }), hover_border: .Some(ch_accent(pal, 1.0)), border_w: if on { 1.5 } else { 1.0 }, radius: 10.0, clip_children: true,
+    })
+}
+
+/// The stripe at the left of the one chosen.
+priv fn st_stripe(pal: ChPalette, tall: f32, mut v: ui.View<BtMsg>) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 1.0, y: 1.0, w: 2.0, h: tall - 2.0 }, fill: ch_accent(pal, 1.0), radius: 1.0 })
+}
+
+/// A chip of a list of names, such as the looks of the backdrop.
+priv fn st_chip(key: str, text: str, on: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if on { ch_accent(pal, 0.2) } else { st_ink(pal.surface) }), hover_bg: .Some(if on { ch_accent(pal, 0.24) } else { st_ink(pal.hover) }), pressed_bg: .Some(st_ink(pal.hover)),
+        border: .Some(if on { ch_accent(pal, 1.0) } else { st_ink(pal.line) }), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(8.0, 0.0),
+        color: .Some(st_ink(pal.fg)), font: ui.Font.aligned(11.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+    })
+    v.button_box(key, text, .Hug, .Fixed { pt: 24.0 }, st, msg)
+    v.describe(if on { ui.CHECKED } else { 0u8 }, text)
+}
+
+/// A field to write in: `hint` while it is empty, and the caret when the keyboard is for it.
+priv fn st_field(key: str, text: str, hint: str, wide: ui.Sizing, tall: f32, mono: bool, writing: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.back)), border: .Some(if writing { ch_accent(pal, 1.0) } else { st_ink(pal.line) }), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
+    v.row(key, ui.Box { style: frame, w: wide, h: .Fixed { pt: tall }, align: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, if text.is_empty() { hint } else { text })
+        let face: u8 = if mono { ui.FACE_MONO } else { ui.FACE_REGULAR }
+        let caret: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.fg)) })
+        let caret_box: ui.Box = ui.Box { style: caret, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 15.0 } }
+        if !text.is_empty() { v.text("text", text, v.style(ui.Style { color: .Some(st_ink(pal.fg)), font: ui.Font.sized(12.5, face), text_trim: .Cap })) }
+        if writing { v.rect("caret", caret_box); v.decorative() }
+        if text.is_empty() { v.text("hint", hint, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 0.8)), font: ui.Font.sized(12.5, face), text_trim: .Cap })) }
+    }
+}

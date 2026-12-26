@@ -259,20 +259,6 @@ priv fn bt_draw_dock_row(m: BtWinModel, pal: ChPalette, side: f32, mut v: ui.Vie
     }
 }
 
-priv fn bt_settings_dock(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    ch_section_label(mut v, "sec_dock", pal, "BUTTONS")
-    let box: ui.Box = ch_group_box(mut v, pal)
-    v.col("grp_dock", box) { mut v =>
-        ch_settings_cycle(mut v, "dock", pal, "Where They Are", "Sidebar, files, snippets, tunnels, AI Hub and settings", bt_dock_label(m.cfg.dock), BtMsg.Act(.CycleDock))
-        ch_hairline_h(mut v, "dock_line", pal, 0.06)
-        ch_settings_cycle(mut v, "icons", pal, "Icon Style", "", m.cfg.icons.label(), BtMsg.CycleIcons)
-        ch_hairline_h(mut v, "dock_line2", pal, 0.06)
-        ch_settings_stepper(mut v, "dock_size", pal, "Dock Size", "How big those buttons are, wherever they are", bt_percent(m.cfg.dock_scale), BtMsg.StepDockSize(-1i32), BtMsg.StepDockSize(1i32))
-        ch_hairline_h(mut v, "dock_line3", pal, 0.06)
-        ch_settings_stepper(mut v, "bar_size", pal, "Top Bar Size", "Tabs, search and window buttons", bt_percent(m.cfg.top_bar_scale), BtMsg.StepBarSize(-1i32), BtMsg.StepBarSize(1i32))
-    }
-}
-
 priv fn bt_percent(k: f32) -> str { "${(bt_bar_scale(k) * 100.0 + 0.5).to_u32()} %" }
 
 /// The next size in tenths, up or down.

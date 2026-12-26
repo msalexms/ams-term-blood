@@ -9,10 +9,11 @@ priv fn found(query: str) -> str {
 }
 
 test "settings are found by their name and by what people call them" {
-    assert found("scrollback lines") == "Settings: Scrollback Lines"
-    assert found("settings dim") == "Settings: Unfocused Split Opacity"
-    assert found("telemetry") == "Settings: Show How Busy the Server Is"
-    assert found("transparency") == "Settings: Background Opacity"
+    assert found("settings scrollback") == "Settings: Scrollback"
+    assert found("settings dim") == "Settings: Dim panels without focus"
+    assert found("telemetry") == "Settings: Live server info"
+    assert found("transparency") == "Settings: Frost tint"
+    assert found("settings font size editor") == "Settings: Font size (editor)"
     assert found("open settings") == "Settings"
 }
 
@@ -20,8 +21,17 @@ test "the setting looked for is the one marked" {
     for i in 0u64..BT_SETTINGS.len() {
         assert bt_is_marked(i + 1u64, BT_SETTINGS[i].title)
         assert !bt_is_marked(0u64, BT_SETTINGS[i].title)
-        for k in 0u64..i { assert BT_SETTINGS[k].title != BT_SETTINGS[i].title }
+        for k in 0u64..i { assert bt_setting_command(k) != bt_setting_command(i) }
     }
-    assert bt_is_marked(1u64, "THEME")
+    assert bt_is_marked(1u64, "SPACE between islands")
     assert !bt_is_marked(BT_SETTINGS.len() + 1u64, "Theme")
+}
+
+test "the field of Settings gives the best first" {
+    let hits: Vec<u64> = bt_settings_found("FONT")
+    assert !hits.is_empty() && BT_SETTINGS[hits[0u64]].title.starts_with("Font")
+    assert bt_settings_found("   ").is_empty() && bt_settings_found("zzzz").is_empty()
+    assert bt_settings_found("e").len() == BT_FOUND_MOST
+    let forget: Vec<u64> = bt_settings_found("forget")
+    assert forget.len() == 1u64 && BT_SETTINGS[forget[0u64]].title == "Trusted servers"
 }

@@ -1,0 +1,205 @@
+/// What the window of Settings does with the keyboard and the mouse, and what it needs from the
+/// computer: the servers whose keys are kept, the pictures of the icons and the frames of what moves.
+namespace amsterm
+
+/// Between two frames of what moves there.
+priv const BT_SETTINGS_FRAME_MS: u64 = 33u64
+
+/// Opens `tab`, up to date with what others may have changed.
+priv fn bt_settings_page(mut app: BtApp, wi: u64, tab: BtSettingsTab) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    app.wins[wi].model.setting_mark = 0u64
+    app.wins[wi].model.overlay = BtOverlay.Settings { tab }
+    bt_settings_write(mut app.wins[wi].model, false)
+    app.wins[wi].model.set_search = ""
+    bt_open_shortcuts(mut app, wi)
+    bt_editor_load(mut app, wi)
+    if tab == .Sessions { app.wins[wi].model.trusted = bt_trusted_list() }
+    if tab == .Terminal { app.wins[wi].model.set_follow = bt_follows(app) }
+    app.wins[wi].model.dirty = true
+}
+
+/// Goes to setting `n` and lights it.
+priv fn bt_settings_show(mut app: BtApp, wi: u64, n: u64, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if n >= BT_SETTINGS.len() { return }
+    bt_settings_page(mut app, wi, BT_SETTINGS[n].tab)
+    app.wins[wi].model.setting_mark = n + 1u64
+    app.wins[wi].model.mark_ns = now_ns
+    app.wins[wi].model.mark_seen = false
+}
+
+/// Gives the keyboard to the field that looks for a setting, or takes it away.
+priv fn bt_settings_write(mut m: BtWinModel, on: bool) {
+    m.set_writing = on
+    m.key_asking = .None
+    m.hub.port_typing = false
+    m.dirty = true
+}
+
+/// The keyboard in Settings: what is typed looks for a setting, Enter goes to the first one and
+/// Escape forgets the search. False when the event is not for it.
+priv fn bt_settings_typed(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent, now_ns: u64) -> bool needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !(app.wins[wi].model.overlay is .Settings { .. }) || !(ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT) { return false }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+    if mods.ctrl || mods.alt || mods.super_key { return false }
+    let query: str = app.wins[wi].model.set_search.clone()
+    if ev.kind == ui.engine.EV_TEXT {
+        if ev.b > 32i32 && ev.b != 127i32 && ev.b <= 0x10FFFFi32 && !(ev.b >= 0xD800i32 && ev.b <= 0xF8FFi32) {
+            app.wins[wi].model.set_writing = true
+            app.wins[wi].model.set_search = "$query${std.text.from_scalar(ev.b.to_u32())}"
+            app.wins[wi].model.dirty = true
+        }
+        return true
+    }
+    if query.is_empty() { return false }
+    if ev.a == ui.engine.HOST_KEY_BACKSPACE { app.wins[wi].model.set_search = bt_pop_utf8_scalar(query) } else if ev.a == ui.engine.HOST_KEY_SPACE { app.wins[wi].model.set_search = "$query " } else if ev.a == ui.engine.HOST_KEY_ESCAPE { app.wins[wi].model.set_search = "" } else if ev.a == ui.engine.HOST_KEY_ENTER {
+        let hits: Vec<u64> = bt_settings_found(query)
+        if !hits.is_empty() { bt_settings_show(mut app, wi, hits[0u64], now_ns) }
+    } else { return false }
+    app.wins[wi].model.dirty = true
+    true
+}
+
+/// The backdrop of choice `i` of the page.
+priv fn bt_backdrop_picked(cfg: BtConfig, i: u64) -> str {
+    if i != 5u64 { return if i < BT_BACKDROP_CHOICES.len() { BT_BACKDROP_CHOICES[i].clone() } else { "none" } }
+    if bt_backdrop_choice(cfg.backdrop) == 5u64 { return cfg.backdrop.clone() }
+    if bt_backdrop(cfg.own_backdrop).is_some() { return cfg.own_backdrop.clone() }
+    // One's own starts as the one that there is.
+    match bt_backdrop(cfg.backdrop) { .Some(b) => b.text(), .None => BT_BLOOD_BACKDROP.clone() }
+}
+
+priv fn bt_glow_do(mut app: BtApp, win_id: u64, what: BtGlowDo, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    app.wins[wi].model.dirty = true
+    let ink: u64 = app.wins[wi].model.glow_ink
+    let next: Option<str> = match what {
+        .Look(i) => { app.wins[wi].model.glow_pick = 0u64; if i < BT_BACKDROPS.len() && bt_backdrop(BT_BACKDROPS[i]) is .Some(b) { .Some(b.text()) } else { .None } }
+        .Pick(i) => { app.wins[wi].model.glow_pick = i; .None }
+        .Ink(i) => { app.wins[wi].model.glow_pick = i; app.wins[wi].model.glow_ink = if ink == i + 2u64 { 0u64 } else { i + 2u64 }; .None }
+        .Base => { app.wins[wi].model.glow_ink = if ink == 1u64 { 0u64 } else { 1u64 }; .None }
+        .Drop(i) => { app.wins[wi].model.glow_ink = 0u64; app.wins[wi].model.glow_pick = 0u64; bt_glow_dropped(app.cfg.backdrop, i) }
+        .Add => bt_glow_added(app.cfg.backdrop),
+    }
+    if next is .Some(text) {
+        if what == .Add && bt_backdrop(text) is .Some(b) { app.wins[wi].model.glow_pick = b.glows.len() - 1u64 }
+        bt_set_backdrop(mut app, win_id, text, mux, now_ns)
+    }
+}
+
+/// A slider was dragged to `x`. The file is written when it is let go.
+priv fn bt_slide(mut app: BtApp, win_id: u64, what: BtSlide, kind: ui.DragKind, x: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
+    let to: f32 = bt_slide_at(what, x)
+    let done: bool = kind is .End | .Cancel
+    match what {
+        .Dim => {
+            if !(kind is .Cancel) { app.cfg.unfocused_split_opacity = bt_round_two(1.0 - to) }
+            if done { bt_persist_field(mut app, win_id, "unfocused_split_opacity", bt_fmt_f32_toml(app.cfg.unfocused_split_opacity), false, now_ns) }
+        }
+        .Tint => {
+            if !(kind is .Cancel) { app.cfg.background_opacity = to }
+            if done { bt_persist_field(mut app, win_id, "background_opacity", bt_fmt_f32_toml(app.cfg.background_opacity), false, now_ns) }
+        }
+        .Motion | .Glow(_) => {
+            if !(kind is .Cancel) && bt_glow_slid(app.cfg.backdrop, what, to) is .Some(text) { app.cfg.backdrop = text }
+            if done {
+                let name: str = app.cfg.backdrop.clone()
+                bt_set_backdrop(mut app, win_id, name, mux, now_ns)
+                return
+            }
+        }
+    }
+    bt_apply_config_all(mut app, mux, now_ns, false)
+}
+
+/// Whether the file panel goes where the terminal goes, as it was left.
+priv fn bt_follows(app: BtApp) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !app.browsers.is_empty() { return app.browsers[0u64].options.follow }
+    let path: str = bt_places_file()
+    bt_places_read(if path.is_empty() { "" } else { try { std.sys.Fs.read_text(path)? } catch { _ => "" } }, "").0.follow
+}
+
+priv fn bt_follow_switch(mut app: BtApp, win_id: u64) needs { std.sys.Env, std.sys.Fs } {
+    let on: bool = !bt_follows(app)
+    if app.browsers.is_empty() {
+        let path: str = bt_places_file()
+        if path.is_empty() { return }
+        let old: str = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+        let (options, places) = bt_places_read(old, "")
+        options.follow = on
+        try { std.sys.write_text(path, bt_places_write(old, "", options, places.view_of()))? } catch { _ => return }
+    } else {
+        for i in 0u64..app.browsers.len() { app.browsers[i].options.follow = on }
+        bt_keep_places(mut app)
+    }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        app.wins[wi].model.set_follow = on
+        app.wins[wi].model.dirty = true
+    }
+}
+
+priv fn bt_server_key_copy(mut app: BtApp, win_id: u64, i: u64, now_ns: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if i >= app.wins[wi].model.trusted.len() { return }
+    let _ = app.wins[wi].sh.clipboard_write(app.wins[wi].model.trusted[i].1)
+    bt_set_toast(mut app, win_id, "Copied the key", now_ns)
+}
+
+priv fn bt_server_forget(mut app: BtApp, win_id: u64, i: u64, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if i >= app.wins[wi].model.trusted.len() { return }
+    let name: str = app.wins[wi].model.trusted[i].0.clone()
+    let _ = bt_ssh_says(["trusted", "forget", name.clone()], "")
+    app.wins[wi].model.trusted = bt_trusted_list()
+    bt_set_toast(mut app, win_id, "$name is no longer trusted", now_ns)
+}
+
+/// Whether something of Settings is moving: the light over a setting, or the cursor that types.
+priv fn bt_settings_moves(m: BtWinModel) -> bool { m.overlay is .Settings { tab } && (m.setting_mark > 0u64 || tab == .Terminal && m.is_focused) }
+
+priv fn bt_settings_move(app: BtApp) -> bool {
+    for i in 0u64..app.wins.len() { if bt_settings_moves(app.wins[i].model) { return true } }
+    false
+}
+
+priv fn bt_settings_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost } {
+    for i in 0u64..app.wins.len() {
+        let .Settings { tab } = app.wins[i].model.overlay else { continue }
+        if tab == .Appearance && app.wins[i].model.pack_art.is_empty() { bt_pack_art(mut app.wins[i]) }
+        if !bt_settings_moves(app.wins[i].model) { continue }
+        app.wins[i].model.dirty = true
+        if app.wins[i].model.setting_mark == 0u64 { continue }
+        if !app.wins[i].model.mark_seen { bt_mark_reach(mut app.wins[i], tab, now_ns) }
+        if now_ns >= app.wins[i].model.mark_ns + BT_LIT_NS { app.wins[i].model.setting_mark = 0u64 }
+    }
+}
+
+/// Takes the page to the setting that was looked for, once it has been laid out.
+priv fn bt_mark_reach(mut win: BtWin, tab: BtSettingsTab, now_ns: u64) {
+    let x: f32 = win.model.win_w / 2.0 + BT_SET_NAV_PT / 2.0
+    let y: f32 = win.model.win_h / 2.0
+    for n in 0u64..12u64 {
+        for id in bt_mark_places(tab, n) {
+            let .Some(at) = win.scene.rect_of(id) else { continue }
+            win.model.mark_seen = true
+            if win.scene.scroll_range(x, y) is .Some(range) {
+                let _ = win.scene.eph.scroll_by(ui.Id { bits: range.key }, at.y + at.h / 2.0 - y, range.most, now_ns)
+            }
+            return
+        }
+    }
+}
+
+/// The icons that show each set made of pixels, in its order: four of each one, and none of those
+/// made of lines.
+priv fn bt_pack_art(mut win: BtWin) needs { ui.WindowHost } {
+    let size: u64 = BT_ART_SMALL * BT_ART_SMALL * 4u64
+    for set in BT_ICONS {
+        let pixels: Vec<u8> = bt_art_pixels(set)
+        for icon in BT_PACK_SHOWN {
+            if pixels.is_empty() { win.model.pack_art.push(ui.ImageId.none()); continue }
+            let at: u64 = bt_icon_index(icon) * size
+            win.model.pack_art.push(win.sh.upload_image(pixels[at..at + size], BT_ART_SMALL, BT_ART_SMALL))
+        }
+    }
+    win.model.dirty = true
+}

@@ -1,0 +1,315 @@
+/// The small drawings of the pages of Settings: the window as it will look, where the buttons can
+/// be, the cursor while it types, and the colours of the backdrop.
+namespace amsterm
+
+priv fn st_paint(x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32, mut v: ui.View<BtMsg>) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h }, fill, radius })
+}
+
+priv fn st_edge(x: f32, y: f32, w: f32, h: f32, ink: ui.Color, wide: f32, radius: f32, mut v: ui.View<BtMsg>) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h }, fill: ui.Color.clear(), radius, border_w: wide, border_color: ink })
+}
+
+/// How long each line of text of a small panel is.
+priv const BT_MINI_LINES: [f32; 9] = [0.7, 0.45, 0.85, 0.3, 0.6, 0.5, 0.75, 0.4, 0.65]
+
+priv fn st_island(x: f32, y: f32, w: f32, h: f32, fill: ui.terminal.Srgb, radius: f32, lit: bool, dim: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    st_paint(x, y + 2.0, w, h, ui.Color.srgb(0u8, 0u8, 0u8, 0.2), radius, mut v)
+    st_paint(x, y, w, h, st_ink(fill), radius, mut v)
+    if lit { st_edge(x, y, w, h, ch_accent(pal, 0.55), 1.0, radius, mut v) }
+    st_paint(x + 2.0, y + 12.5, w - 4.0, 1.0, ui.terminal.srgb_to_ui(pal.line, 0.6), 0.0, mut v)
+    let at: f32 = y + 19.0
+    for i in 0u64..BT_MINI_LINES.len() {
+        if at >= y + h - 6.0 { break }
+        st_paint(x + 7.0, at, std.f32.max((w - 14.0) * BT_MINI_LINES[i], 4.0), 2.5, ui.terminal.srgb_to_ui(pal.muted, 0.35), 1.0, mut v)
+        at += 7.0
+    }
+    if dim > 0.0 { st_paint(x, y, w, h, ui.Color.srgb(0u8, 0u8, 0u8, dim), radius, mut v) }
+}
+
+/// The window with the gap, the sizes and the backdrop that there are now.
+priv fn st_draw_workspace(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let w: f32 = std.f32.min(bt_set_room(m), 520.0)
+    let h: f32 = std.f32.floor(w * 0.46 + 0.5)
+    let s: f32 = w / 1440.0
+    let gap: f32 = std.f32.max(bt_gap_of(m.cfg) * s * 1.6, 1.5)
+    let round: f32 = std.f32.max(2.0, std.f32.floor(16.0 * s * 1.4 + 0.5))
+    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(if m.cfg.glass { ui.Color.srgb(70u8, 80u8, 96u8, 1.0) } else { st_ink(pal.back) }), radius: 10.0, clip_children: true })
+    v.row("window", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+        v.stack("frame", ui.Box { style: frame, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+            v.decorative()
+            if bt_backdrop(m.cfg.backdrop).is_some() && m.glows.image is .Some(art) { v.image("glows", ui.Size { w, h }, art) }
+            v.col("parts", ui.Box.fill()) { mut v =>
+                let dock: BtDock = m.cfg.dock
+                let strip: f32 = (if dock == .Floating { 46.0 } else { 36.0 }) * bt_bar_scale(m.cfg.top_bar_scale) * s * 1.25
+                let tab_x: f32 = 34.0 * s * 1.25
+                let tab_w: f32 = 110.0 * s * 1.6
+                st_paint(tab_x, strip * 0.2, tab_w, strip * 0.6, st_ink(pal.surface), 5.0, mut v)
+                st_paint(tab_x + 6.0, strip * 0.8 - 1.5, tab_w - 12.0, 1.5, ch_accent(pal, 1.0), 0.0, mut v)
+                st_paint(14.0 * s * 1.25 - 4.0, strip * 0.5 - 4.0, 8.0, 8.0, st_ink(pal.muted), 4.0, mut v)
+                let k: f32 = bt_dock_k(m.cfg)
+                let foot: f32 = if dock == .Floating { 58.0 * k * s * 1.25 } else if dock == .Hidden { 30.0 * s * 1.25 } else { 0.0 }
+                let rail: f32 = if dock == .Rail { 46.0 * k * s * 1.25 } else { 0.0 }
+                let dot: f32 = 2.2 * k
+                let quiet: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 0.9)
+                match dock {
+                    .Floating => {
+                        let (pill_w, pill_h): (f32, f32) = (w * 0.27, foot * 0.72)
+                        let (px, py): (f32, f32) = ((w - pill_w) / 2.0, h - foot * 0.5 - pill_h / 2.0)
+                        st_paint(px, py, pill_w, pill_h, ui.terminal.srgb_to_ui(pal.surface, 0.92), pill_h / 2.0, mut v)
+                        for i in 0u64..8u64 { st_paint(px + pill_w * (i.to_f32() + 0.5) / 8.0 - dot, py + pill_h / 2.0 - dot, dot * 2.0, dot * 2.0, quiet, dot, mut v) }
+                    }
+                    .Top => for i in 0u64..5u64 { st_paint(w - 130.0 * s * 1.25 - i.to_f32() * 9.0 - dot, strip * 0.5 - dot, dot * 2.0, dot * 2.0, quiet, dot, mut v) },
+                    .Rail => for i in 0u64..6u64 { st_paint(rail * 0.5 - dot, strip + 12.0 + i.to_f32() * 12.0 - dot, dot * 2.0, dot * 2.0, quiet, dot, mut v) },
+                    .Hidden => {}
+                }
+                let (left, top): (f32, f32) = (rail + gap, strip + gap * 0.5)
+                let (wide, tall): (f32, f32) = (w - gap - left, h - std.f32.max(foot, gap) - top)
+                let (side_w, edit_w): (f32, f32) = (wide * 0.2, wide * 0.34)
+                let mid_x: f32 = left + side_w + gap
+                let mid_w: f32 = left + wide - edit_w - gap - mid_x
+                let half: f32 = (tall - gap) * 0.55
+                let dim: f32 = 1.0 - m.cfg.unfocused_split_opacity
+                st_island(left, top, side_w, tall, pal.bg, round, false, 0.0, pal, mut v)
+                st_island(mid_x, top, mid_w, half, pal.screen, round, true, 0.0, pal, mut v)
+                st_island(mid_x, top + half + gap, mid_w, tall - half - gap, pal.screen, round, false, dim, pal, mut v)
+                st_island(left + wide - edit_w, top, edit_w, tall, pal.screen, round, false, dim, pal, mut v)
+                st_edge(0.0, 0.0, w, h, st_ink(pal.line), 1.0, 10.0, mut v)
+            }
+        }
+    }
+    v.spacer("under", .Fill, .Fixed { pt: 8.0 })
+}
+
+priv const BT_DOCKS: [BtDock; 4] = [.Floating, .Top, .Rail, .Hidden]
+
+/// The four places of the buttons, each one drawn.
+priv fn st_draw_docks(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let w: f32 = std.f32.floor(ch_clamp_f32((bt_set_room(m) - 4.0 - 24.0) / 4.0, 70.0, 132.0))
+    let h: f32 = std.f32.floor(w * 0.62 + 0.5)
+    v.row("docks", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 2.0, top: 2.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        for i in 0u64..4u64 {
+            let dock: BtDock = BT_DOCKS[i]
+            let on: bool = m.cfg.dock == dock
+            let hot: bool = v.hover_within(v.id_at("dock", i))
+            v.col_at("dock", i, ui.Box { w: .Fixed { pt: w }, h: .Hug, align: .Center }) { mut v =>
+                v.on_click(BtMsg.Act(.Dock(dock)))
+                v.describe(if on { ui.CHECKED } else { 0u8 }, bt_dock_label(dock))
+                v.stack("small", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                    st_paint(0.0, 0.0, w, h, st_ink(pal.back), 8.0, mut v)
+                    st_edge(0.0, 0.0, w, h, if on { ch_accent(pal, 1.0) } else if hot { st_ink(bt_blend(pal.line, pal.accent, 0.5)) } else { st_ink(pal.line) }, if on { 2.0 } else { 1.0 }, 8.0, mut v)
+                    st_draw_dock(dock, w, h, pal, mut v)
+                }
+                v.spacer("room", .Fill, .Fixed { pt: 4.0 })
+                v.text("name", bt_dock_label(dock), st_text(mut v, 11.5, st_ink(if on || hot { pal.fg } else { pal.muted })))
+            }
+        }
+    }
+}
+
+priv fn st_draw_dock(dock: BtDock, w: f32, h: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let ink: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 0.35)
+    let lit: ui.Color = ch_accent(pal, 1.0)
+    let rail: f32 = if dock == .Rail { 9.0 } else { 0.0 }
+    let foot: f32 = if dock == .Floating { 5.0 } else if dock == .Hidden { 4.0 } else { 0.0 }
+    let (x0, y0, x1, y1): (f32, f32, f32, f32) = (5.0, 5.0, w - 5.0, h - 5.0)
+    for k in 0u64..3u64 {
+        let x: f32 = x0 + rail + k.to_f32() * 15.0
+        if x + 12.0 < x1 - 18.0 { st_paint(x, y0 + 1.0, 12.0, 5.0, if k == 0u64 { ui.terminal.srgb_to_ui(pal.muted, 0.6) } else { ink }, 2.0, mut v) }
+    }
+    let (bx, by): (f32, f32) = (x0 + rail, y0 + 10.0)
+    let end: f32 = y1 - foot - if foot > 0.0 { 2.0 } else { 0.0 }
+    let mid: f32 = bx + (x1 - bx) * 0.58
+    st_paint(bx, by, mid - 1.5 - bx, end - by, st_ink(pal.surface), 3.0, mut v)
+    st_paint(mid + 1.5, by, x1 - mid - 1.5, end - by, st_ink(pal.surface), 3.0, mut v)
+    let long: [f32; 3] = [0.55, 0.35, 0.45]
+    for i in 0u64..3u64 {
+        let y: f32 = by + 5.0 + i.to_f32() * 5.0
+        if y < end - 3.0 { st_paint(bx + 4.0, y - 0.8, (mid - bx - 10.0) * long[i], 1.6, ink, 0.0, mut v) }
+    }
+    match dock {
+        .Floating => {
+            st_paint(x0, y1 - foot, x1 - x0, foot, ink, 2.0, mut v)
+            let (cx, cy): (f32, f32) = ((bx + x1) / 2.0, end - 6.0)
+            st_paint(cx - 17.0, cy - 4.5, 34.0, 9.0, st_ink(pal.bg), 4.5, mut v)
+            st_edge(cx - 17.0, cy - 4.5, 34.0, 9.0, ch_accent(pal, 0.8), 1.0, 4.5, mut v)
+            for k in 0u64..4u64 { st_paint(cx + (k.to_f32() - 1.5) * 6.5 - 1.6, cy - 1.6, 3.2, 3.2, lit, 1.6, mut v) }
+        }
+        .Top => for k in 0u64..3u64 { st_paint(x1 - 9.0 + (k.to_f32() - 1.0) * 5.0 - 1.5, y0 + 2.0, 3.0, 3.0, lit, 1.5, mut v) },
+        .Rail => {
+            st_paint(x0, y0, rail - 2.0, y1 - y0, ui.terminal.srgb_to_ui(pal.muted, 0.18), 2.0, mut v)
+            for k in 0u64..4u64 { st_paint(x0 + 3.5 - 1.6, y0 + 14.0 + (k.to_f32() - 1.5) * 6.0 - 1.6, 3.2, 3.2, lit, 1.6, mut v) }
+        }
+        .Hidden => {
+            st_paint(x0, y1 - foot, x1 - x0, foot, ink, 2.0, mut v)
+            let (cx, cy): (f32, f32) = ((bx + x1) / 2.0, (by + end) / 2.0)
+            v.col("keys_at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: cx - 16.0, top: cy - 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let chip: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.bg)), border: .Some(ch_accent(pal, 0.8)), border_w: 1.0, radius: 4.0 })
+                v.row("chip", ui.Box { style: chip, w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 12.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.text("keys", "Ctrl+K", v.style(ui.Style { color: .Some(st_ink(pal.fg)), font: ui.Font.sized(7.5, ui.FACE_REGULAR), text_trim: .Cap }))
+                }
+            }
+        }
+    }
+}
+
+priv const BT_TYPED: str = "ls -la /var/log"
+
+/// What is typed in the preview of the cursor at `now`, and how much of the cursor is seen.
+priv fn bt_cursor_scene(now_ns: u64, smooth: bool) -> (u64, f32) {
+    let t: f32 = (now_ns / 1000000u64 % 7000u64).to_f32() / 1000.0
+    let most: u64 = BT_TYPED.len()
+    let typed: u64 = std.num.min((t / 0.14).to_u64(), most)
+    let still: f32 = if typed >= most { t - most.to_f32() * 0.14 } else { 0.0 }
+    if !smooth { return (typed, if still < 0.4 || (still / 0.53).to_u64() % 2u64 == 0u64 { 1.0 } else { 0.0 }) }
+    if still <= 0.6 { return (typed, 1.0) }
+    let turn: f32 = (still - 0.6) / 1.1
+    let wave: f32 = 0.5 + 0.5 * std.f32.cos((turn - std.f32.floor(turn)) * 6.2832)
+    (typed, wave * wave * (3.0 - 2.0 * wave))
+}
+
+priv fn st_draw_cursor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let frame: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.screen)), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 0.0), clip_children: true })
+    let (typed, seen): (u64, f32) = bt_cursor_scene(m.frame_ns, m.cfg.cursor_smooth)
+    v.row("typing", ui.Box { style: frame, w: .Fill, h: .Fixed { pt: 66.0 }, align: .Center }) { mut v =>
+        v.decorative()
+        let font: ui.Font = ui.Font.sized(14.0, ui.FACE_MONO)
+        v.text("text", "user@host:~$ ${BT_TYPED[0u64..typed]}", v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(m.theme.fg, 1.0)), font }))
+        let cell: f32 = v.measure_text("0", font)
+        let (w, h): (f32, f32) = match m.cfg.cursor_style { .Bar => (2.2, 18.0), .Block => (cell, 18.0), .Underline => (cell, 2.0) }
+        let ink: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(m.theme.cursor, 1.0)), radius: if m.cfg.cursor_style == .Block { 3.0 } else { 0.0 } })
+        let shown: (f32, f32) = match m.cfg.cursor_style { .Bar => (w, h * seen), .Block => (w * std.f32.sqrt(seen), h * std.f32.sqrt(seen)), .Underline => (w * seen, h) }
+        v.col("cell", ui.Box { w: .Fixed { pt: std.f32.max(cell, w) }, h: .Fixed { pt: 18.0 }, align: if m.cfg.cursor_style == .Bar { .Start } else { .Center }, justify: if m.cfg.cursor_style == .Underline { .End } else { .Center } }) { mut v =>
+            if seen > 0.02 { v.rect("ink", ui.Box { style: ink, w: .Fixed { pt: shown.0 }, h: .Fixed { pt: shown.1 } }) }
+        }
+    }
+    v.spacer("after", .Fill, .Fixed { pt: 6.0 })
+}
+
+/// Three dots with the colours of theme `i`: of its window, of its terminals and its accent.
+priv fn bt_theme_dots(i: u64) -> [ui.terminal.Srgb; 3] {
+    if i >= BT_FIRST_AMS_THEME {
+        let t: settings.Theme = settings.theme(bt_ams_theme_name(i))
+        return [bt_ams_rgb(t.bg_ribbon), bt_ams_rgb(t.bg_terminal), bt_ams_rgb(t.accent)]
+    }
+    let t: ui.terminal.Theme = bt_theme_by_name(BT_THEME_NAMES[i]) ?? ui.terminal.Theme.dark()
+    [bt_blend(t.bg, t.fg, 0.08), t.bg, if i < 2u64 { CH_ACCENT } else { t.ansi[4u64] }]
+}
+
+/// The themes of a group: those of the Rust ams-term, dark or light, or the ones of terminals.
+priv fn bt_themes_of(group: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0u64..BT_THEME_NAMES.len() {
+        let at: u64 = if i < BT_FIRST_AMS_THEME { 2u64 } else if settings.theme(bt_ams_theme_name(i)).is_dark_ui { 0u64 } else { 1u64 }
+        if at == group { out.push(i) }
+    }
+    out
+}
+
+priv fn st_draw_theme(m: BtWinModel, i: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let name: str = BT_THEME_NAMES[i].clone()
+    let on: bool = m.cfg.theme.trim().eq_ignore_ascii_case(name)
+    let label: str = if i >= BT_FIRST_AMS_THEME { settings.theme(bt_ams_theme_name(i)).kind.label() } else { name }
+    v.row("theme", ui.Box { style: st_pick(pal, on, mut v), w: .Fill, h: .Fixed { pt: 38.0 }, gap: 4.0, align: .Center, pad: ui.Insets { left: 13.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.on_click(BtMsg.PickTheme(i))
+        v.describe(if on { ui.CHECKED } else { 0u8 }, name)
+        if on { st_stripe(pal, 38.0, mut v) }
+        let dots: [ui.terminal.Srgb; 3] = bt_theme_dots(i)
+        for k in 0u64..3u64 {
+            let dot: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(dots[k])), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 5.0 })
+            v.row_ix(k, ui.Box { style: dot, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } }) { mut v => v.decorative() }
+        }
+        v.spacer("room", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+        v.text("name", label, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.fg, if on { 1.0 } else { 0.92 })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap }))
+    }
+}
+
+/// What each set of icons is shown with.
+priv const BT_PACK_SHOWN: [icons.Icon; 4] = [.Console, .PowerShell, .RemoteFolder, .Robot]
+
+priv fn st_draw_pack(m: BtWinModel, i: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let set: BtIcons = BT_ICONS[i]
+    let on: bool = m.cfg.icons == set
+    v.col("pack", ui.Box { style: st_pick(pal, on, mut v), w: .Fill, h: .Fixed { pt: 52.0 }, gap: 5.0, pad: ui.Insets { left: 13.0, top: 8.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.on_click(BtMsg.Act(.Icons(set)))
+        v.describe(if on { ui.CHECKED } else { 0u8 }, set.label())
+        if on { st_stripe(pal, 52.0, mut v) }
+        v.text_box("name", set.label(), .Fill, .Fixed { pt: 13.0 }, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.fg, if on { 1.0 } else { 0.92 })), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap }))
+        let strip: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.back)), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(8.0, 0.0) })
+        v.row("strip", ui.Box { style: strip, w: .Fixed { pt: 122.0 }, h: .Fixed { pt: 22.0 }, gap: 10.0, align: .Center }) { mut v =>
+            v.decorative()
+            for k in 0u64..4u64 {
+                v.row_ix(k, ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { mut v =>
+                    match set.lines() {
+                        .Some(style) => bt_draw_parts(mut v, "icon", BT_PACK_SHOWN[k].parts(style), style.stroke(16.0), 16.0, st_ink(pal.muted), bt_pixels(m)),
+                        .None => if i * 4u64 + k < m.pack_art.len() { v.image("icon", ui.Size { w: 16.0, h: 16.0 }, m.pack_art[i * 4u64 + k]) },
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The looks to start one's own backdrop from.
+priv const BT_LOOKS_IN_ROW: u64 = 5u64
+
+/// The backdrop creator: the glows are dragged over a small window, and each one has its colour and
+/// its size.
+priv fn st_draw_creator(m: BtWinModel, b: backdrop.Backdrop, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let w: f32 = std.f32.floor(bt_set_room(m))
+    let h: f32 = std.f32.floor(w * 0.42 + 0.5)
+    let n: u64 = b.glows.len()
+    let at: u64 = if m.glow_pick < n { m.glow_pick } else { 0u64 }
+    v.col("creator", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        v.text("title", "Backdrop creator", st_text(mut v, 12.5, st_ink(pal.fg)))
+        v.spacer("s0", .Fill, .Fixed { pt: 2.0 })
+        v.text_box("about", "Drag the circles to place each glow. Pick a look to start from, then make it yours.", .Fill, .Hug, st_text(mut v, 11.0, st_ink(pal.muted)))
+        v.spacer("s1", .Fill, .Fixed { pt: 8.0 })
+        let own: str = b.text()
+        for r in 0u64..(BT_BACKDROPS.len() + BT_LOOKS_IN_ROW) / BT_LOOKS_IN_ROW {
+            v.row_at("looks", r, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+                for i in r * BT_LOOKS_IN_ROW..std.num.min((r + 1u64) * BT_LOOKS_IN_ROW, BT_BACKDROPS.len() + 1u64) {
+                    v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                        if i == BT_BACKDROPS.len() { st_chip("look", "Random", false, pal, BtMsg.Act(.RandomBackdrop), mut v) } else {
+                            let on: bool = bt_backdrop(BT_BACKDROPS[i]) is .Some(look) && look.text() == own
+                            st_chip("look", bt_backdrop_label(BT_BACKDROPS[i]), on, pal, BtMsg.Glow(.Look(i)), mut v)
+                        }
+                    }
+                }
+            }
+        }
+        v.spacer("s2", .Fill, .Fixed { pt: 4.0 })
+        let spots: Vec<(f32, f32, backdrop.Rgb, bool)> = []
+        for i in 0u64..n { spots.push((b.glows[i].x, b.glows[i].y, b.glows[i].color, i == at)) }
+        bt_draw_pad("pad_place", "Drag a glow", .Place, b.grid(w, h, BT_PAD_COLS, 8u64, 0.0).view_of(), w, h, 8u64, spots.view_of(), pal, mut v)
+        v.spacer("s3", .Fill, .Fixed { pt: 10.0 })
+        let wheel: Vec<backdrop.Rgb> = []
+        if m.glow_ink > 0u64 { for row in 0u64..5u64 { for col in 0u64..BT_PAD_COLS + 1u64 { wheel.push(bt_colour_at(col.to_f32() / BT_PAD_COLS.to_f32(), row.to_f32() / 4.0)) } } }
+        for i in 0u64..n {
+            v.row_at("glow", i, ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center }) { mut v =>
+                st_swatch("ink", b.glows[i].color, "Colour of glow ${i + 1u64}", BtMsg.Glow(.Ink(i)), pal, mut v)
+                v.button_box("name", "Glow ${i + 1u64}", .Fixed { pt: 48.0 }, .Fixed { pt: 22.0 }, v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), color: .Some(st_ink(if i == at { pal.fg } else { pal.muted })), hover_color: .Some(st_ink(pal.fg)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_align: .Some(.Left), text_trim: .Cap }), BtMsg.Glow(.Pick(i)))
+                st_slide("size", pal, "Size of glow ${i + 1u64}", .Glow(i), b.glows[i].size, true, mut v)
+                v.text("word", "size", v.style(ui.Style { color: .Some(st_ink(pal.muted)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap }))
+                if n > 1u64 { bt_tool_icon(m, "drop", .Close, "Remove this glow", 20.0, 10.0, true, BtMsg.Glow(.Drop(i)), pal, mut v) }
+            }
+            if m.glow_ink == i + 2u64 { v.col_at("inks", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0) }) { mut v => bt_draw_pad("pad_glow", "Colour of the glow", .Glow, wheel.view_of(), w, BT_COLOURS_H, 4u64, [], pal, mut v) } }
+        }
+        v.spacer("s4", .Fill, .Fixed { pt: 4.0 })
+        v.row("base", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center }) { mut v =>
+            st_swatch("ink", b.base, "Base colour", BtMsg.Glow(.Base), pal, mut v)
+            v.text_box("name", "Base colour", .Fill, .Hug, v.style(ui.Style { color: .Some(st_ink(pal.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap }))
+            if n < backdrop.MAX_GLOWS { st_chip("add", "+ Add glow", false, pal, BtMsg.Glow(.Add), mut v) }
+        }
+        if m.glow_ink == 1u64 { v.col("base_inks", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0) }) { mut v => bt_draw_pad("pad_base", "Base colour", .Base, wheel.view_of(), w, BT_COLOURS_H, 4u64, [], pal, mut v) } }
+    }
+    st_line("cl", pal, mut v)
+    st_slider("motion", pal, "Lava-lamp motion", "0% keeps it still. Higher makes the glows drift and breathe slowly. It pauses while the window is in the background.", .Motion, b.motion, true, mut v)
+}
+
+/// A colour to press.
+priv fn st_swatch(key: str, ink: backdrop.Rgb, label: str, msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let full: ui.Color = ui.Color.srgb(ink.r, ink.g, ink.b, 1.0)
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(full), hover_bg: .Some(full), pressed_bg: .Some(full), border: .Some(st_ink(pal.line)), hover_border: .Some(st_ink(pal.fg)), border_w: 1.0, radius: 4.0, pad: ui.Insets.zero(), font: ui.Font.sized(0.0, 0u8) })
+    v.button_box(key, label, .Fixed { pt: 36.0 }, .Fixed { pt: 18.0 }, st, msg)
+}

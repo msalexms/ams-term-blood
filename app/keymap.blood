@@ -1054,7 +1054,7 @@ priv fn km_palette_entries_for(
     let at: u64 = entries.len() - BT_THEME_NAMES.len()
     for i in 0u64..BT_SETTINGS.len() {
         let entry = BtPaletteEntry {
-            title: "Settings: ${BT_SETTINGS[i].title}",
+            title: bt_setting_command(i),
             category: "Config",
             shortcut: "",
             action: .Setting(i),

@@ -87,6 +87,8 @@ priv struct BtConfig {
     auto_reconnect: bool = true,
     /// `none`, a name of `BT_BACKDROPS`, or one's own as `backdrop.parse` reads it.
     backdrop: str = "blood",
+    /// The one made in the backdrop creator, kept while another is used.
+    own_backdrop: str = "",
     cursor_blink: bool = true,
     cursor_smooth: bool = true,
     cursor_style: BtCursor = .Bar,
@@ -304,6 +306,10 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "theme" => match val {
             .Str(v) => cfg.theme = v.clone(),
             _ => warnings.push("invalid value for theme: expected string"),
+        },
+        "own_backdrop" => match val {
+            .Str(v) => cfg.own_backdrop = v.clone(),
+            _ => warnings.push("invalid value for own_backdrop: expected string"),
         },
         "backdrop" => match val {
             .Str(v) => cfg.backdrop = v.clone(),
@@ -1048,6 +1054,7 @@ priv fn cfg_render_toml(cfg: BtConfig) -> str {
     cfg_push_kv_bool(mut out, "restore_tabs", cfg.restore_tabs)
     cfg_push_kv_bool(mut out, "auto_reconnect", cfg.auto_reconnect)
     cfg_push_kv_str(mut out, "backdrop", cfg.backdrop)
+    if !cfg.own_backdrop.is_empty() { cfg_push_kv_str(mut out, "own_backdrop", cfg.own_backdrop) }
     cfg_push_kv_bool(mut out, "cursor_blink", cfg.cursor_blink)
     cfg_push_kv_bool(mut out, "cursor_smooth", cfg.cursor_smooth)
     cfg_push_kv_bool(mut out, "suggest_commands", cfg.suggest_commands)

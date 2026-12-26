@@ -198,6 +198,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         restore_tabs: cfg.restore_tabs,
         auto_reconnect: cfg.auto_reconnect,
         backdrop: cfg.backdrop.clone(),
+        own_backdrop: cfg.own_backdrop.clone(),
         cursor_blink: cfg.cursor_blink,
         cursor_smooth: cfg.cursor_smooth,
         cursor_style: cfg.cursor_style,

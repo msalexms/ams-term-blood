@@ -1,93 +1,117 @@
-/// The settings by name, for the command list: "Settings: Scrollback Lines" opens the tab that
-/// has it and marks it there.
+/// The settings by name, for the field of Settings and for the command list: "Settings: Scrollback"
+/// opens the page that has it and lights it there.
 namespace amsterm
 
 @derive(Copy, Eq, Show)
-priv enum BtSettingsTab {
-    Appearance,
-    Typography,
-    Terminal,
-    Behavior,
-    Editor,
-    Keybindings,
-    Agents,
-    About,
-}
+priv enum BtSettingsTab { Appearance, Terminal, Editor, Shortcuts, Sessions, Agents, About }
 
 priv struct BtSetting {
     /// As its row says it.
     title: str,
+    /// The card that it is in; the same as `title` for the card itself.
+    card: str,
     /// What else people call it.
     words: str,
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 65] = [
-    BtSetting { title: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
-    BtSetting { title: "Where They Are", words: "buttons rail dock toolbar tab bar floating hidden", tab: .Appearance },
-    BtSetting { title: "Icon Style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
-    BtSetting { title: "Dock Size", words: "buttons rail toolbar scale big small", tab: .Appearance },
-    BtSetting { title: "Top Bar Size", words: "tabs search title window buttons scale", tab: .Appearance },
-    BtSetting { title: "Backdrop", words: "background gradient colors", tab: .Appearance },
-    BtSetting { title: "Movement", words: "backdrop editor creator glows colors colours drag lava lamp", tab: .Appearance },
-    BtSetting { title: "Background Opacity", words: "transparency transparent", tab: .Appearance },
-    BtSetting { title: "Frosted Glass", words: "blur translucent vibrancy liquid acrylic", tab: .Appearance },
-    BtSetting { title: "Unfocused Split Opacity", words: "dim panels panes focus", tab: .Appearance },
-    BtSetting { title: "Roomy File List", words: "explorer sftp density rows compact comfortable", tab: .Appearance },
-    BtSetting { title: "Editor Font Size", words: "letter text zoom", tab: .Editor },
-    BtSetting { title: "File List Font Size", words: "explorer sftp letter", tab: .Appearance },
-    BtSetting { title: "Monospace File Names", words: "explorer sftp letter", tab: .Appearance },
-    BtSetting { title: "Sidebar on the Right", words: "panels sessions side left columns order", tab: .Appearance },
-    BtSetting { title: "Files on the Left", words: "panels explorer sftp side right columns order", tab: .Appearance },
-    BtSetting { title: "Files at the Edge", words: "panels explorer sftp sidebar outer columns order", tab: .Appearance },
-    BtSetting { title: "Space Between Panels", words: "gap islands cards panes separation margin", tab: .Appearance },
-    BtSetting { title: "Font Family", words: "typeface letter", tab: .Typography },
-    BtSetting { title: "Font Size", words: "zoom letter text bigger smaller", tab: .Typography },
-    BtSetting { title: "Line Height", words: "spacing", tab: .Typography },
-    BtSetting { title: "Cell Width", words: "spacing letter", tab: .Typography },
-    BtSetting { title: "Horizontal Padding", words: "margin", tab: .Typography },
-    BtSetting { title: "Vertical Padding", words: "margin", tab: .Typography },
-    BtSetting { title: "Cursor Blink", words: "caret", tab: .Terminal },
-    BtSetting { title: "Smooth Cursor", words: "caret glide animation", tab: .Terminal },
-    BtSetting { title: "Cursor Shape", words: "caret bar block underline style", tab: .Terminal },
-    BtSetting { title: "Scrollback Lines", words: "history buffer", tab: .Terminal },
-    BtSetting { title: "Space Around Commands", words: "blank line gap prompt spacing", tab: .Terminal },
-    BtSetting { title: "Highlight Terminal Output", words: "syntax json logs colours", tab: .Terminal },
-    BtSetting { title: "Shell Integration", words: "prompt marks folder", tab: .Terminal },
-    BtSetting { title: "Suggest Commands as You Type", words: "autosuggestions history grey complete ghost", tab: .Terminal },
-    BtSetting { title: "Tab Takes the Suggestion", words: "autosuggestions complete key", tab: .Terminal },
-    BtSetting { title: "Remembered Commands", words: "history delete clear suggestions privacy", tab: .Terminal },
-    BtSetting { title: "Option as Alt", words: "meta key mac", tab: .Terminal },
-    BtSetting { title: "Copy on Select", words: "clipboard selection mouse", tab: .Terminal },
-    BtSetting { title: "Right Click Pastes", words: "clipboard mouse button context menu", tab: .Terminal },
-    BtSetting { title: "Clipboard Write", words: "osc 52 copy", tab: .Terminal },
-    BtSetting { title: "Confirm Before Closing", words: "ask quit exit", tab: .Behavior },
-    BtSetting { title: "Visual Bell", words: "flash beep", tab: .Behavior },
-    BtSetting { title: "Haptic Bell", words: "vibration beep", tab: .Behavior },
-    BtSetting { title: "Tell Me When a Long Command Finishes", words: "notification notify alert", tab: .Behavior },
-    BtSetting { title: "Open the Tabs of the Last Time", words: "restore session startup", tab: .Behavior },
-    BtSetting { title: "Reopen Dropped SSH Connections", words: "reconnect network", tab: .Behavior },
-    BtSetting { title: "Show How Busy the Server Is", words: "telemetry load memory disk cpu monitor", tab: .Behavior },
-    BtSetting { title: "Check for New Versions", words: "update upgrade download startup", tab: .About },
-    BtSetting { title: "Quick Terminal Hotkey", words: "global drop down quake", tab: .Behavior },
-    BtSetting { title: "Line Numbers", words: "editor gutter", tab: .Editor },
-    BtSetting { title: "Highlight the Current Line", words: "editor cursor row", tab: .Editor },
-    BtSetting { title: "Map of the File", words: "editor minimap errors bookmarks column", tab: .Editor },
-    BtSetting { title: "Open Markdown Rendered", words: "md preview readme view", tab: .Editor },
-    BtSetting { title: "Indent with Spaces", words: "editor tabs rules language", tab: .Editor },
-    BtSetting { title: "Indent Width", words: "editor tab size columns", tab: .Editor },
-    BtSetting { title: "Keep the Indentation on Enter", words: "editor auto indent", tab: .Editor },
-    BtSetting { title: "Wrap Long Lines", words: "editor word wrap", tab: .Editor },
-    BtSetting { title: "Trim Line Ends on Save", words: "editor whitespace trailing newline", tab: .Editor },
-    BtSetting { title: "Enable Local Agent Server", words: "mcp ai assistant claude cursor opencode", tab: .Agents },
-    BtSetting { title: "Preferred Port", words: "mcp ai agents server address", tab: .Agents },
-    BtSetting { title: "What Agents Can Do", words: "mcp ai access permission read only paused full", tab: .Agents },
-    BtSetting { title: "Require Bearer Token", words: "mcp ai agents password security", tab: .Agents },
-    BtSetting { title: "Connect a Client", words: "mcp ai agents claude code cursor opencode setup config", tab: .Agents },
-    BtSetting { title: "Tools Agents Can Use", words: "mcp ai switch off disable", tab: .Agents },
-    BtSetting { title: "Guided Tour", words: "help welcome tutorial learn shortcuts", tab: .About },
-    BtSetting { title: "What's New", words: "news changes version release notes", tab: .About },
-    BtSetting { title: "Keyboard Shortcuts", words: "keys bindings hotkeys rebind", tab: .Keybindings },
+priv const BT_SETTINGS: [BtSetting; 96] = [
+    BtSetting { title: "Space between islands", card: "Layout", words: "gap cards panes separation margin panels", tab: .Appearance },
+    BtSetting { title: "Dim panels without focus", card: "Layout", words: "unfocused split opacity panes dark", tab: .Appearance },
+    BtSetting { title: "Dimming strength", card: "Layout", words: "dim panels opacity", tab: .Appearance },
+    BtSetting { title: "Dock position", card: "Layout", words: "where buttons rail toolbar tab bar floating hidden", tab: .Appearance },
+    BtSetting { title: "Dock size", card: "Layout", words: "buttons rail toolbar scale big small icons", tab: .Appearance },
+    BtSetting { title: "Top bar size", card: "Layout", words: "tabs search title window buttons scale", tab: .Appearance },
+    BtSetting { title: "Row density", card: "Files explorer", words: "roomy file list sftp rows compact comfortable", tab: .Appearance },
+    BtSetting { title: "Explorer font size", card: "Files explorer", words: "file list sftp letter", tab: .Appearance },
+    BtSetting { title: "Monospace filenames", card: "Files explorer", words: "file names sftp letter", tab: .Appearance },
+    BtSetting { title: "Ambient backdrop", card: "Backdrop & frosted glass", words: "background wallpaper gradient colors colours custom creator glows random red", tab: .Appearance },
+    BtSetting { title: "Frosted glass", card: "Backdrop & frosted glass", words: "blur translucent vibrancy acrylic", tab: .Appearance },
+    BtSetting { title: "Lava-lamp motion", card: "Backdrop & frosted glass", words: "movement animation backdrop glows drift", tab: .Appearance },
+    BtSetting { title: "Frost tint", card: "Backdrop & frosted glass", words: "transparency transparent background opacity", tab: .Appearance },
+    BtSetting { title: "Sidebar on the right", card: "Panels", words: "panels sessions side left columns order", tab: .Appearance },
+    BtSetting { title: "Files on the left", card: "Panels", words: "panels explorer sftp side right columns order", tab: .Appearance },
+    BtSetting { title: "Files at the edge", card: "Panels", words: "panels explorer sftp sidebar outer columns order", tab: .Appearance },
+    BtSetting { title: "Cursor shape", card: "Cursor", words: "caret bar block underline style", tab: .Terminal },
+    BtSetting { title: "Smooth cursor", card: "Cursor", words: "caret glide animation", tab: .Terminal },
+    BtSetting { title: "Font size", card: "Text & scrollback", words: "zoom letter text bigger smaller", tab: .Terminal },
+    BtSetting { title: "Space around commands", card: "Text & scrollback", words: "blank line gap prompt spacing", tab: .Terminal },
+    BtSetting { title: "Scrollback", card: "Text & scrollback", words: "history buffer lines", tab: .Terminal },
+    BtSetting { title: "Highlight terminal output", card: "Text & scrollback", words: "syntax json logs colours", tab: .Terminal },
+    BtSetting { title: "Suggest commands as you type", card: "Suggestions", words: "autocomplete autosuggestions history grey ghost", tab: .Terminal },
+    BtSetting { title: "Tab takes the suggestion", card: "Suggestions", words: "autosuggestions complete key", tab: .Terminal },
+    BtSetting { title: "Remembered commands", card: "Suggestions", words: "history of commands delete clear suggestions privacy", tab: .Terminal },
+    BtSetting { title: "Right-click pastes clipboard", card: "Mouse & clipboard", words: "mouse button context menu", tab: .Terminal },
+    BtSetting { title: "Copy on selection", card: "Mouse & clipboard", words: "clipboard select mouse", tab: .Terminal },
+    BtSetting { title: "Restore tabs on startup", card: "Startup & background", words: "open last time session", tab: .Terminal },
+    BtSetting { title: "Tell me when a long command finishes", card: "Startup & background", words: "notification notify alert", tab: .Terminal },
+    BtSetting { title: "Reconnect dropped SSH sessions", card: "Startup & background", words: "reopen network connection", tab: .Terminal },
+    BtSetting { title: "Files follows the terminal's folder", card: "Files & server info", words: "sftp cd", tab: .Terminal },
+    BtSetting { title: "Live server info", card: "Files & server info", words: "telemetry load memory ram disk cpu monitor busy", tab: .Terminal },
+    BtSetting { title: "Font family", card: "Font & spacing", words: "typeface letter", tab: .Terminal },
+    BtSetting { title: "Line height", card: "Font & spacing", words: "spacing", tab: .Terminal },
+    BtSetting { title: "Cell width", card: "Font & spacing", words: "spacing letter", tab: .Terminal },
+    BtSetting { title: "Horizontal padding", card: "Font & spacing", words: "margin", tab: .Terminal },
+    BtSetting { title: "Vertical padding", card: "Font & spacing", words: "margin", tab: .Terminal },
+    BtSetting { title: "Cursor blink", card: "More", words: "caret", tab: .Terminal },
+    BtSetting { title: "Shell integration", card: "More", words: "prompt marks folder", tab: .Terminal },
+    BtSetting { title: "Confirm before closing", card: "More", words: "ask quit exit", tab: .Terminal },
+    BtSetting { title: "Clipboard write", card: "More", words: "osc 52 copy", tab: .Terminal },
+    BtSetting { title: "Visual bell", card: "More", words: "flash beep", tab: .Terminal },
+    BtSetting { title: "Haptic bell", card: "More", words: "vibration beep", tab: .Terminal },
+    BtSetting { title: "Option as Alt", card: "More", words: "meta key mac", tab: .Terminal },
+    BtSetting { title: "Quick terminal hotkey", card: "More", words: "global drop down quake", tab: .Terminal },
+    BtSetting { title: "Font size", card: "Display", words: "editor letter text zoom", tab: .Editor },
+    BtSetting { title: "Line numbers", card: "Display", words: "editor gutter", tab: .Editor },
+    BtSetting { title: "Highlight current line", card: "Display", words: "editor cursor row", tab: .Editor },
+    BtSetting { title: "Big-file minimap", card: "Display", words: "editor map errors bookmarks column", tab: .Editor },
+    BtSetting { title: "Open Markdown rendered", card: "Display", words: "md preview readme view", tab: .Editor },
+    BtSetting { title: "Word wrap by default", card: "Display", words: "editor long lines", tab: .Editor },
+    BtSetting { title: "Indent style", card: "Indentation & saving (default rule)", words: "editor tabs spaces rules language", tab: .Editor },
+    BtSetting { title: "Tab width", card: "Indentation & saving (default rule)", words: "editor indent size columns", tab: .Editor },
+    BtSetting { title: "Auto-indent on Enter", card: "Indentation & saving (default rule)", words: "editor keep indentation", tab: .Editor },
+    BtSetting { title: "Trim trailing whitespace", card: "Indentation & saving (default rule)", words: "editor save line ends", tab: .Editor },
+    BtSetting { title: "Ensure final newline on save", card: "Indentation & saving (default rule)", words: "editor line break end", tab: .Editor },
+    BtSetting { title: "Restore default rules", card: "Per-file language rules", words: "editor reset extensions", tab: .Editor },
+    BtSetting { title: "Export saved sessions", card: "Backup & import", words: "json backup", tab: .Sessions },
+    BtSetting { title: "Import sessions from file", card: "Backup & import", words: "mobaxterm json merge", tab: .Sessions },
+    BtSetting { title: "Import from ~/.ssh/config", card: "Backup & import", words: "openssh hosts aliases", tab: .Sessions },
+    BtSetting { title: "Enable local agent server", card: "Local MCP server", words: "mcp ai assistant claude cursor opencode", tab: .Agents },
+    BtSetting { title: "Preferred port", card: "Local MCP server", words: "mcp ai agents server address", tab: .Agents },
+    BtSetting { title: "What agents can do", card: "Access control", words: "mcp ai permission read only paused full", tab: .Agents },
+    BtSetting { title: "Require Bearer token", card: "Access control", words: "mcp ai agents password security", tab: .Agents },
+    BtSetting { title: "Check for updates on startup", card: "AMS Term", words: "update upgrade new version download", tab: .About },
+    BtSetting { title: "Guided tour", card: "Help & local data", words: "help welcome tutorial learn shortcuts", tab: .About },
+    BtSetting { title: "What's new", card: "Help & local data", words: "news changes version release notes", tab: .About },
+    BtSetting { title: "Backups folder", card: "Help & local data", words: "restore copies", tab: .About },
+    BtSetting { title: "Settings folder", card: "Help & local data", words: "config files", tab: .About },
+    BtSetting { title: "Reload from disk", card: "Help & local data", words: "config settings", tab: .About },
+    BtSetting { title: "Import from Ghostty", card: "Config file", words: "config theme", tab: .About },
+    BtSetting { title: "Layout", card: "Layout", words: "", tab: .Appearance },
+    BtSetting { title: "Theme", card: "Theme", words: "colors colours dark light scheme", tab: .Appearance },
+    BtSetting { title: "Icon style", card: "Icon style", words: "buttons icons pixel signal cupertino win2k beos aseprite pc98 crt anomaly", tab: .Appearance },
+    BtSetting { title: "Files explorer", card: "Files explorer", words: "", tab: .Appearance },
+    BtSetting { title: "Backdrop & frosted glass", card: "Backdrop & frosted glass", words: "", tab: .Appearance },
+    BtSetting { title: "Panels", card: "Panels", words: "", tab: .Appearance },
+    BtSetting { title: "Cursor", card: "Cursor", words: "", tab: .Terminal },
+    BtSetting { title: "Text & scrollback", card: "Text & scrollback", words: "", tab: .Terminal },
+    BtSetting { title: "Suggestions", card: "Suggestions", words: "", tab: .Terminal },
+    BtSetting { title: "Mouse & clipboard", card: "Mouse & clipboard", words: "", tab: .Terminal },
+    BtSetting { title: "Startup & background", card: "Startup & background", words: "", tab: .Terminal },
+    BtSetting { title: "Files & server info", card: "Files & server info", words: "", tab: .Terminal },
+    BtSetting { title: "Display", card: "Display", words: "", tab: .Editor },
+    BtSetting { title: "Indentation & saving (default rule)", card: "Indentation & saving (default rule)", words: "", tab: .Editor },
+    BtSetting { title: "Per-file language rules", card: "Per-file language rules", words: "extension", tab: .Editor },
+    BtSetting { title: "Snippets & macros", card: "Snippets & macros", words: "keys bindings", tab: .Shortcuts },
+    BtSetting { title: "Keyboard shortcuts", card: "Keyboard shortcuts", words: "keys bindings hotkeys rebind", tab: .Shortcuts },
+    BtSetting { title: "Backup & import", card: "Backup & import", words: "", tab: .Sessions },
+    BtSetting { title: "Trusted servers", card: "Trusted servers", words: "known hosts keys fingerprint forget", tab: .Sessions },
+    BtSetting { title: "Local MCP server", card: "Local MCP server", words: "", tab: .Agents },
+    BtSetting { title: "Access control", card: "Access control", words: "", tab: .Agents },
+    BtSetting { title: "Connect a client", card: "Connect a client", words: "mcp ai agents claude code cursor ide opencode setup config", tab: .Agents },
+    BtSetting { title: "Tools agents can use", card: "Tools agents can use", words: "mcp ai switch off disable", tab: .Agents },
+    BtSetting { title: "AMS Term", card: "AMS Term", words: "version", tab: .About },
+    BtSetting { title: "Help & local data", card: "Help & local data", words: "", tab: .About },
 ]
 
 /// What setting `n` is also called; empty for any other command.
@@ -99,4 +123,33 @@ priv fn bt_setting_words(action: BtAction) -> str {
 /// plus one, 0 for none.
 priv fn bt_is_marked(mark: u64, label: str) -> bool {
     mark > 0u64 && mark <= BT_SETTINGS.len() && std.text.eq_ignore_ascii_case(BT_SETTINGS[mark - 1u64].title, label)
+}
+
+priv fn bt_tab_word(tab: BtSettingsTab) -> str {
+    match tab { .Appearance => "Appearance", .Terminal => "Terminal", .Editor => "Editor", .Shortcuts => "Shortcuts", .Sessions => "Sessions", .Agents => "AI agents", .About => "About" }
+}
+
+/// How the list of commands calls setting `n`: two pages may have one with the same name.
+priv fn bt_setting_command(n: u64) -> str {
+    let one: BtSetting = BT_SETTINGS[n]
+    for i in 0u64..n { if BT_SETTINGS[i].title == one.title { return "Settings: ${one.title} (${std.text.ascii_lower_str(bt_tab_word(one.tab))})" } }
+    "Settings: ${one.title}"
+}
+
+priv const BT_FOUND_MOST: u64 = 12u64
+
+/// The settings that answer to `query`, the best first: those whose name starts with it, then those
+/// that have it in the name or in what people call them, and then all those of a card.
+priv fn bt_settings_found(query: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let q: str = std.text.ascii_lower_str(query.trim())
+    if q.is_empty() { return out }
+    for turn in 0u64..3u64 {
+        for i in 0u64..BT_SETTINGS.len() {
+            let title: str = std.text.ascii_lower_str(BT_SETTINGS[i].title)
+            let score: u64 = if title.starts_with(q) { 0u64 } else if title.contains(q) || " ${BT_SETTINGS[i].words}".contains(" $q") { 1u64 } else if std.text.ascii_lower_str(BT_SETTINGS[i].card).contains(q) { 2u64 } else { 3u64 }
+            if score == turn && out.len() < BT_FOUND_MOST { out.push(i) }
+        }
+    }
+    out
 }

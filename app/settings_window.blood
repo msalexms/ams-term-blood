@@ -1,0 +1,317 @@
+/// The window of Settings: its pages at the left with a field to look for a setting, the page in
+/// front at the right, and the cards of Appearance, Terminal and Sessions. The other pages have a
+/// file of their own. The words, the order and the sizes are those of the Rust ams-term; what only
+/// this program has goes in the last card of a page.
+namespace amsterm
+
+priv fn bt_tab_blurb(tab: BtSettingsTab) -> str {
+    match tab {
+        .Appearance => "Theme, icons and transparency",
+        .Terminal => "Text, scrollback and mouse behaviour",
+        .Editor => "The built-in file editor",
+        .Shortcuts => "Click a shortcut, then press the new keys",
+        .Sessions => "Import and export your saved sessions",
+        .Agents => "The local MCP server for AI tools",
+        .About => "Version, updates and your data",
+    }
+}
+
+priv fn st_page_icon(tab: BtSettingsTab) -> icons.Icon {
+    match tab { .Appearance | .About => .Spark, .Terminal => .Bash, .Editor => .FileCode, .Shortcuts => .CommandPalette, .Sessions => .Download, .Agents => .Robot }
+}
+
+priv fn bt_draw_settings(m: BtWinModel, pal: ChPalette, tab: BtSettingsTab, mut v: ui.View<BtMsg>) {
+    let scrim: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
+    v.stack("bt_set_overlay", ui.Box { style: scrim, w: .Fill, h: .Fill }) { mut v =>
+        let clear: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        v.rect("backdrop", ui.Box { style: clear, w: .Fill, h: .Fill })
+        v.on_click(BtMsg.CloseOverlay)
+        v.decorative()
+        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let card: ui.StyleId = v.style(ui.Style {
+                overlay: true, blocks_input: true, bg: .Some(st_ink(pal.surface)), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 16.0, clip_children: true,
+                shadow_blur: 44.0, shadow_dy: 18.0, shadow_alpha: if pal.is_dark { 0.57 } else { 0.2 },
+            })
+            let split: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.line)) })
+            v.col("window", ui.Box { style: card, w: .Fixed { pt: bt_set_w(m) }, h: .Hug }) { mut v =>
+                v.describe_dialog()
+                v.describe(0u8, "Settings")
+                v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(22.0, 15.0) }) { mut v =>
+                    bt_draw_icon(m, mut v, "icon", .Settings, 22.0, ch_accent(pal, 1.0))
+                    v.col("names", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        v.text("title", "Settings", st_text(mut v, 17.0, st_ink(pal.fg)))
+                        v.text("about", "Appearance, behaviour, editor and shortcuts", st_text(mut v, 11.0, st_ink(pal.muted)))
+                    }
+                    bt_tool_icon(m, "close", .Close, "Close settings", 24.0, 13.0, true, BtMsg.CloseOverlay, pal, mut v)
+                }
+                v.rect("under_head", ui.Box { style: split, w: .Fill, h: .Fixed { pt: 1.0 } })
+                v.row("split", ui.Box { w: .Fill, h: .Fixed { pt: bt_set_body_h(m) } }) { mut v =>
+                    st_draw_nav(m, tab, pal, mut v)
+                    v.rect("between", ui.Box { style: split, w: .Fixed { pt: 1.0 }, h: .Fill })
+                    v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 24.0, top: 16.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                        v.text("title", bt_tab_word(tab), st_text(mut v, 16.0, st_ink(pal.fg)))
+                        v.text("blurb", bt_tab_blurb(tab), st_text(mut v, 11.0, st_ink(pal.muted)))
+                        v.spacer("room", .Fill, .Fixed { pt: 10.0 })
+                        // Each page keeps its own place.
+                        v.scroll(bt_page_key(tab), ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 32.0, bottom: 16.0 } }) { mut v =>
+                            match tab {
+                                .Appearance => bt_settings_appearance(m, pal, mut v),
+                                .Terminal => bt_settings_terminal(m, pal, mut v),
+                                .Editor => bt_settings_editor(m, pal, mut v),
+                                .Shortcuts => bt_settings_keybindings(m, pal, mut v),
+                                .Sessions => bt_settings_sessions(m, pal, mut v),
+                                .Agents => bt_settings_agents(m, pal, mut v),
+                                .About => bt_settings_about(m, pal, mut v),
+                            }
+                        }
+                    }
+                }
+                v.rect("over_foot", ui.Box { style: split, w: .Fill, h: .Fixed { pt: 1.0 } })
+                let foot: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.bg)), radii: .Some(ui.CornerRadii { tl: 0.0, tr: 0.0, br: 16.0, bl: 16.0 }) })
+                v.row("foot", ui.Box { style: foot, w: .Fill, h: .Hug, align: .Center, pad: ui.Insets.xy(22.0, 12.0) }) { mut v =>
+                    v.text_box("note", "Changes are saved automatically", .Fill, .Hug, st_text(mut v, 10.5, st_ink(pal.muted)))
+                    let done: ui.StyleId = v.style(ui.Style {
+                        bg: .Some(ch_accent(pal, 1.0)), hover_bg: .Some(ui.Color.over_srgb(st_ink(pal.bg), ch_accent(pal, 1.0), 0.92)), pressed_bg: .Some(ui.Color.over_srgb(st_ink(pal.bg), ch_accent(pal, 1.0), 0.84)), radius: 8.0, pad: ui.Insets.zero(),
+                        color: .Some(st_ink(pal.on_accent)), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
+                    })
+                    v.button_box("done", "Done", .Fixed { pt: 82.0 }, .Fixed { pt: 30.0 }, done, BtMsg.CloseOverlay)
+                }
+            }
+        }
+    }
+}
+
+priv fn bt_page_key(tab: BtSettingsTab) -> str { "page ${bt_tab_word(tab)}" }
+
+/// Where the setting that was looked for may be in the scene: in the `n`th card, as a row or as the
+/// name of the card.
+priv fn bt_mark_places(tab: BtSettingsTab, n: u64) -> [ui.Id; 2] {
+    let card: ui.Id = ui.Id.root().child("bt_root").child("bt_set_overlay").child("anchor").child("window").child("split").child("content").child(bt_page_key(tab)).child("card").index(n)
+    [card.child("in").child("marked"), card.child("marked")]
+}
+
+priv fn st_draw_nav(m: BtWinModel, tab: BtSettingsTab, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let ground: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 0.6)) })
+    v.col("nav", ui.Box { style: ground, w: .Fixed { pt: BT_SET_NAV_PT }, h: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 12.0) }) { mut v =>
+        st_field("search", m.set_search, "Search settings\u{2026}", .Fill, 28.0, false, m.set_writing, pal, BtMsg.SettingsWrite, mut v)
+        v.spacer("room", .Fill, .Fixed { pt: 6.0 })
+        if !m.set_search.trim().is_empty() {
+            let hits: Vec<u64> = bt_settings_found(m.set_search)
+            if hits.is_empty() { v.text("none", "  Nothing found", st_text(mut v, 11.5, st_ink(pal.muted))) }
+            let row: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(st_ink(pal.hover)), pressed_bg: .Some(st_ink(pal.hover)), radius: 7.0, clip_children: true })
+            for i in hits {
+                let one: BtSetting = BT_SETTINGS[i]
+                let under: str = if one.card == one.title { bt_tab_word(one.tab) } else { "${bt_tab_word(one.tab)} \u{203a} ${one.card}" }
+                v.col_ix(i, ui.Box { style: row, w: .Fill, h: .Fixed { pt: 36.0 }, gap: 1.0, justify: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    v.on_click(BtMsg.FoundSetting(i))
+                    v.describe(0u8, one.title)
+                    v.text("title", one.title, st_text(mut v, 12.0, st_ink(pal.fg)))
+                    v.text("under", under, st_text(mut v, 10.0, st_ink(pal.muted)))
+                }
+            }
+            return
+        }
+        for i in 0u64..CH_SETTINGS_TABS.len() {
+            let one: BtSettingsTab = CH_SETTINGS_TABS[i]
+            let on: bool = one == tab
+            let st: ui.StyleId = v.style(ui.Style { bg: .Some(if on { ch_accent(pal, 0.16) } else { ui.Color.clear() }), hover_bg: .Some(if on { ch_accent(pal, 0.16) } else { ui.terminal.srgb_to_ui(pal.hover, 0.7) }), radius: 9.0 })
+            v.row_ix(i, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                v.on_click(BtMsg.SettingsTab(one))
+                v.describe(if on { ui.CHECKED } else { 0u8 }, bt_tab_word(one))
+                if on { st_paint(0.0, 9.0, 3.0, 18.0, ch_accent(pal, 1.0), 1.5, mut v) }
+                bt_draw_icon(m, mut v, "icon", st_page_icon(one), 16.0, st_ink(if on { pal.fg } else { pal.muted }))
+                v.text("name", bt_tab_word(one), v.style(ui.Style { color: .Some(st_ink(if on { pal.fg } else { pal.muted })), font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap }))
+            }
+        }
+    }
+}
+
+/// The names of the backdrops to choose from; the rest of the looks are in the creator.
+priv const BT_BACKDROP_CHOICES: [str; 7] = ["blood", "midnight", "nebula", "aurora", "ember", "custom", "none"]
+
+/// Which of them `name` is.
+priv fn bt_backdrop_choice(name: str) -> u64 {
+    for i in 0u64..BT_BACKDROP_CHOICES.len() { if BT_BACKDROP_CHOICES[i] == name { return i } }
+    if bt_backdrop(name).is_some() { 5u64 } else { 6u64 }
+}
+
+priv fn bt_settings_appearance(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    st_card(0u64, "Layout", pal, mut v) { mut v =>
+        st_draw_workspace(m, pal, mut v)
+        st_stepper("gap", pal, "Space between islands", "Gap between the floating panels and around the window edge (4\u{2013}24 px).", "${bt_gap_of(m.cfg).to_u32()} px", BtMsg.StepGap(-1i32), BtMsg.StepGap(1i32), mut v)
+        st_line("l1", pal, mut v)
+        let dims: bool = m.cfg.unfocused_split_opacity < 0.999
+        st_toggle("dims", pal, "Dim panels without focus", "With two or more terminals or editors on screen, the ones that do not receive the keyboard are slightly darkened.", dims, BtMsg.ToggleDim, mut v)
+        if dims { st_slider("dim", pal, "Dimming strength", "How much darker the panels without focus get.", .Dim, 1.0 - m.cfg.unfocused_split_opacity, true, mut v) }
+        st_line("l2", pal, mut v)
+        st_row("dock", pal, "Dock position", "Where the panel buttons (Sessions, Files, Editor, Snippets\u{2026}) live. Tab bar and left rail also drop the bottom bar, so the terminal gets more room; hidden leaves only shortcuts and Ctrl+K.", mut v) { mut _v => {} }
+        st_draw_docks(m, pal, mut v)
+        st_line("l3", pal, mut v)
+        st_stepper("dock_size", pal, "Dock size", "How big the panel buttons are, on the left rail, in the tab bar or floating (80\u{2013}160 %).", bt_percent(m.cfg.dock_scale), BtMsg.StepDockSize(-1i32), BtMsg.StepDockSize(1i32), mut v)
+        st_line("l4", pal, mut v)
+        st_stepper("bar_size", pal, "Top bar size", "Tabs, search box and window buttons (80\u{2013}160 %).", bt_percent(m.cfg.top_bar_scale), BtMsg.StepBarSize(-1i32), BtMsg.StepBarSize(1i32), mut v)
+    }
+    st_card(1u64, "Theme", pal, mut v) { mut v =>
+        for g in 0u64..3u64 {
+            let group: Vec<u64> = bt_themes_of(g)
+            v.col_at("group", g, ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+                v.text("name", "${if g == 0u64 { "Dark" } else if g == 1u64 { "Light" } else { "Terminal" }} \u{b7} ${group.len()}", st_text(mut v, 10.5, st_ink(pal.muted)))
+                for r in 0u64..(group.len() + 1u64) / 2u64 {
+                    v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        for c in 0u64..2u64 { v.row_ix(c, ui.Box { w: .Fill, h: .Hug }) { mut v => if r * 2u64 + c < group.len() { st_draw_theme(m, group[r * 2u64 + c], pal, mut v) } } }
+                    }
+                }
+            }
+        }
+    }
+    st_card(2u64, "Icon style", pal, mut v) { mut v =>
+        v.col("packs", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            for r in 0u64..BT_ICONS.len() / 2u64 {
+                v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                    for c in 0u64..2u64 { v.row_ix(c, ui.Box { w: .Fill, h: .Hug }) { mut v => st_draw_pack(m, r * 2u64 + c, pal, mut v) } }
+                }
+            }
+        }
+    }
+    st_card(3u64, "Files explorer", pal, mut v) { mut v =>
+        let rows: [(str, BtMsg); 2] = [("Compact", if m.cfg.files_roomy { BtMsg.ToggleFilesRoomy } else { BtMsg.Noop }), ("Comfortable", if m.cfg.files_roomy { BtMsg.Noop } else { BtMsg.ToggleFilesRoomy })]
+        st_choice("rows", pal, "Row density", "Compact (26 px) fits more items; Comfortable (31 px) adds breathing room.", rows, if m.cfg.files_roomy { 1u64 } else { 0u64 }, mut v)
+        st_line("l1", pal, mut v)
+        st_stepper("font", pal, "Explorer font size", "Applies to file & folder names in the Files panel (10.5\u{2013}16 px).", bt_tenth_px(m.cfg.files_font_size), BtMsg.StepFilesFont(-1i32), BtMsg.StepFilesFont(1i32), mut v)
+        st_line("l2", pal, mut v)
+        st_toggle("mono", pal, "Monospace filenames", "Render file & folder names using the terminal monospace font.", m.cfg.files_mono, BtMsg.ToggleFilesMono, mut v)
+    }
+    st_card(4u64, "Backdrop & frosted glass", pal, mut v) { mut v =>
+        let now: u64 = bt_backdrop_choice(m.cfg.backdrop)
+        let all = Vec.new<(str, BtMsg)>()
+        for i in 0u64..BT_BACKDROP_CHOICES.len() { all.push((if i == 5u64 { "Custom" } else if i == 6u64 { "Solid" } else { bt_backdrop_label(BT_BACKDROP_CHOICES[i]) }, BtMsg.PickBackdrop(i))) }
+        st_choice("style", pal, "Ambient backdrop", "Colour atmosphere behind the floating panels \u{2014} or make your own. Panels, terminal and editor always stay 100% opaque.", all.view_of(), now, mut v)
+        if now == 5u64 && bt_backdrop(m.cfg.backdrop) is .Some(b) {
+            st_line("l0", pal, mut v)
+            st_draw_creator(m, b, pal, mut v)
+        }
+        st_line("l1", pal, mut v)
+        st_toggle("glass", pal, "Frosted glass", "Blur desktop windows behind the backdrop (Windows 11/10). Turn off for a completely solid backdrop.", m.cfg.glass, BtMsg.ToggleGlass, mut v)
+        st_line("l2", pal, mut v)
+        st_slider("tint", pal, "Frost tint", "How strongly the ambient backdrop tints over the frosted blur (lower = clearer glass, higher = deeper smoke; 100% = solid).", .Tint, m.cfg.background_opacity, m.cfg.glass, mut v)
+    }
+    st_card(5u64, "Panels", pal, mut v) { mut v =>
+        st_toggle("right", pal, "Sidebar on the right", "Panels can also be dragged by their top to move them, and by their edge to make them wider.", m.cfg.sidebar_right, BtMsg.ToggleSideRight, mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("left", pal, "Files on the left", "", m.cfg.files_left, BtMsg.ToggleFilesLeft, mut v)
+        st_line("l2", pal, mut v)
+        st_toggle("outer", pal, "Files at the edge", "With the sidebar at the same side.", m.cfg.files_outer, BtMsg.ToggleFilesOuter, mut v)
+    }
+}
+
+/// `12.5 px`, always with its tenth.
+priv fn bt_tenth_px(v: f32) -> str {
+    let tenths: u32 = (v * 10.0 + 0.5).to_u32()
+    "${tenths / 10u32}.${tenths % 10u32} px"
+}
+
+priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    st_card(0u64, "Cursor", pal, mut v) { mut v =>
+        st_draw_cursor(m, pal, mut v)
+        st_choice("shape", pal, "Cursor shape", "Programs like vim can still override it while running.", [("Bar", BtMsg.SetCursor(.Bar)), ("Block", BtMsg.SetCursor(.Block)), ("Underline", BtMsg.SetCursor(.Underline))], match m.cfg.cursor_style { .Bar => 0u64, .Block => 1u64, .Underline => 2u64 }, mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("smooth", pal, "Smooth cursor", "Glides as you type and blinks smoothly.", m.cfg.cursor_smooth, BtMsg.ToggleCursorSmooth, mut v)
+    }
+    st_card(1u64, "Text & scrollback", pal, mut v) { mut v =>
+        st_stepper("size", pal, "Font size", "Also: Ctrl + mouse wheel, or Ctrl + / Ctrl \u{2212}. Ctrl 0 resets.", ch_fmt_pt(m.cfg.font_size), BtMsg.StepFontSize(-1i32), BtMsg.StepFontSize(1i32), mut v)
+        st_line("l1", pal, mut v)
+        st_choice("spacing", pal, "Space around commands", "Prompts leaves a blank line before each prompt; Full, also between a command and its output. It is only drawn: copied text doesn't have it.", [("Off", BtMsg.CommandSpacing(.Off)), ("Prompts", BtMsg.CommandSpacing(.BetweenCommands)), ("Full", BtMsg.CommandSpacing(.AroundCommands))], match m.cfg.command_spacing { .Off => 0u64, .BetweenCommands => 1u64, .AroundCommands => 2u64 }, mut v)
+        st_line("l2", pal, mut v)
+        st_stepper("back", pal, "Scrollback", "Lines retained per terminal. Applies to new sessions.", "${ch_fmt_u64(m.cfg.scrollback_lines)} lines", BtMsg.StepScrollback(-1i32), BtMsg.StepScrollback(1i32), mut v)
+        st_line("l3", pal, mut v)
+        st_toggle("colour", pal, "Highlight terminal output", "Use editor syntax colors for detected files, JSON and logs. Keep existing ANSI colors.", m.cfg.highlight_output, BtMsg.ToggleOutputColour, mut v)
+    }
+    st_card(2u64, "Suggestions", pal, mut v) { mut v =>
+        st_toggle("suggest", pal, "Suggest commands as you type", "The rest of a command you typed before shows in grey. Press \u{2192} to take it.", m.cfg.suggest_commands, BtMsg.ToggleSuggest, mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("tab", pal, "Tab takes the suggestion", "Without a suggestion in view, Tab is the shell's as always. Turn it off to always leave it to the shell.", m.cfg.suggest_with_tab, BtMsg.ToggleSuggestTab, mut v)
+        st_line("l2", pal, mut v)
+        st_action("history", pal, "Remembered commands", "Kept in a file on this PC, without those that may hold a password or a key, or that start with a space.", "Delete all", BtMsg.ClearHistory, mut v)
+    }
+    st_card(3u64, "Mouse & clipboard", pal, mut v) { mut v =>
+        st_toggle("paste", pal, "Right-click pastes clipboard", "Hold Shift while right-clicking for the context menu.", m.cfg.right_click_paste, BtMsg.ToggleRightPaste, mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("copy", pal, "Copy on selection", "Automatically copy highlighted terminal text.", m.cfg.copy_on_select, BtMsg.ToggleCopyOnSelect, mut v)
+    }
+    st_card(4u64, "Startup & background", pal, mut v) { mut v =>
+        st_toggle("restore", pal, "Restore tabs on startup", "Reopen terminals, saved SSH sessions and local files from last time.", m.cfg.restore_tabs, BtMsg.ToggleRestoreTabs, mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("long", pal, "Tell me when a long command finishes", "If a command running 10s+ ends while you are elsewhere, the taskbar flashes and a notice appears.", m.cfg.notify_long_commands, BtMsg.ToggleNotifyLong, mut v)
+        st_line("l2", pal, mut v)
+        st_toggle("again", pal, "Reconnect dropped SSH sessions", "Retry automatically if connection drops. Typing exit never reconnects.", m.cfg.auto_reconnect, BtMsg.ToggleReconnect, mut v)
+    }
+    st_card(5u64, "Files & server info", pal, mut v) { mut v =>
+        st_toggle("follow", pal, "Files follows the terminal's folder", "When you cd in an SSH terminal, the Files panel opens the same folder.", m.set_follow, BtMsg.ToggleFollow, mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("load", pal, "Live server info", "Show load, memory and disk of the SSH server every 5 s, in the status bar (or the top bar when the dock is in the tab bar or on the rail). Linux servers.", m.cfg.server_load, BtMsg.ToggleServerLoad, mut v)
+    }
+    st_card(6u64, "Font & spacing", pal, mut v) { mut v =>
+        st_row("font", pal, "Font family", "", mut v) { mut _v => {} }
+        let family: str = m.cfg.font_family.trim()
+        for r in 0u64..2u64 {
+            v.row_at("fonts", r, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+                for i in r * 3u64..r * 3u64 + 3u64 { v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => st_chip("font", BT_FONT_PRESET_LABELS[i], family.eq_ignore_ascii_case(BT_FONT_PRESETS[i]), pal, BtMsg.PickFontPreset(i), mut v) } }
+            }
+        }
+        st_line("l1", pal, mut v)
+        st_stepper("line", pal, "Line height", "", ch_fmt_ratio(m.cfg.line_height), BtMsg.StepLineHeight(-1i32), BtMsg.StepLineHeight(1i32), mut v)
+        st_line("l2", pal, mut v)
+        st_stepper("cell", pal, "Cell width", "", ch_fmt_ratio(m.cfg.cell_width), BtMsg.StepCellWidth(-1i32), BtMsg.StepCellWidth(1i32), mut v)
+        st_line("l3", pal, mut v)
+        st_stepper("pad_x", pal, "Horizontal padding", "", ch_fmt_pt(m.cfg.padding_x), BtMsg.StepPadX(-1i32), BtMsg.StepPadX(1i32), mut v)
+        st_line("l4", pal, mut v)
+        st_stepper("pad_y", pal, "Vertical padding", "", ch_fmt_pt(m.cfg.padding_y), BtMsg.StepPadY(-1i32), BtMsg.StepPadY(1i32), mut v)
+    }
+    st_card(7u64, "More", pal, mut v) { mut v =>
+        st_toggle("blink", pal, "Cursor blink", "", m.cfg.cursor_blink, BtMsg.ToggleCursorBlink, mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("shell", pal, "Shell integration", "Prompt marks and working folder tracking for new terminals.", m.cfg.shell_integration, BtMsg.ToggleShellIntegration, mut v)
+        st_line("l2", pal, mut v)
+        st_toggle("confirm", pal, "Confirm before closing", "Ask before closing terminals or tabs with something running.", m.cfg.confirm_close, BtMsg.ToggleConfirmClose, mut v)
+        st_line("l3", pal, mut v)
+        st_action("clip", pal, "Clipboard write", "What a program may copy on its own.", ch_clipboard_label(m.cfg.clipboard_write), BtMsg.CycleClipboardWrite, mut v)
+        st_line("l4", pal, mut v)
+        st_toggle("bell", pal, "Visual bell", "Flash a brief accent ring around the workspace.", m.cfg.bell_visual, BtMsg.ToggleBellVisual, mut v)
+        st_line("l5", pal, mut v)
+        st_toggle("haptic", pal, "Haptic bell", "", m.cfg.bell_haptic, BtMsg.ToggleBellHaptic, mut v)
+        st_line("l6", pal, mut v)
+        st_action("option", pal, "Option as Alt", "On a Mac.", ch_option_as_alt_label(m.cfg.option_as_alt), BtMsg.CycleOptionAsAlt, mut v)
+        st_line("l7", pal, mut v)
+        st_row("hotkey", pal, "Quick terminal hotkey", "Shows or hides a terminal that drops from the top of the screen, from any program.", mut v) { mut _v => {} }
+        v.row("hotkeys", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+            for i in 0u64..BT_HOTKEY_PRESETS.len() { v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => st_chip("key", BT_HOTKEY_PRESET_LABELS[i], m.cfg.quick_terminal_hotkey.trim().eq_ignore_ascii_case(BT_HOTKEY_PRESETS[i]), pal, BtMsg.PickHotkeyPreset(i), mut v) } }
+        }
+    }
+}
+
+priv fn bt_settings_sessions(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    st_card(0u64, "Backup & import", pal, mut v) { mut v =>
+        st_action("export", pal, "Export saved sessions", "Save hosts, folders and options to a portable .json file. Passwords are never exported.", "Export\u{2026}", BtMsg.Act(.ExportSessions), mut v)
+        st_line("l1", pal, mut v)
+        st_action("import", pal, "Import sessions from file", "Merge AMS Term JSON or MobaXterm SSH bookmarks (.mxtsessions, .ini). Existing sessions are kept.", "Import\u{2026}", BtMsg.Act(.ImportSessions), mut v)
+        st_line("l2", pal, mut v)
+        st_action("ssh", pal, "Import from ~/.ssh/config", "Bring in Host aliases, usernames, ports and key paths from your OpenSSH config.", "Import SSH", BtMsg.Act(.ImportSshConfig), mut v)
+    }
+    st_card(1u64, "Trusted servers", pal, mut v) { mut v =>
+        v.spacer("top", .Fill, .Fixed { pt: 4.0 })
+        v.text_box("note", "The first time you connect to a server its key is saved; a different key later triggers a security warning.", .Fill, .Hug, st_text(mut v, 11.0, st_ink(pal.muted)))
+        v.spacer("room", .Fill, .Fixed { pt: 6.0 })
+        if m.trusted.is_empty() { v.text("none", "No servers remembered yet.", st_text(mut v, 12.0, st_ink(pal.muted))) }
+        for i in 0u64..m.trusted.len() {
+            v.row_at("server", i, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets.xy(2.0, 4.0) }) { mut v =>
+                v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text_box("name", m.trusted[i].0, .Fill, .Hug, st_text(mut v, 12.5, st_ink(pal.fg)))
+                    v.text_box("key", m.trusted[i].1, .Fill, .Hug, v.style(ui.Style { color: .Some(st_ink(pal.muted)), font: ui.Font.sized(10.5, ui.FACE_MONO) }))
+                }
+                st_button("copy", "Copy", "Copy the key of ${m.trusted[i].0}", 56.0, false, true, pal, BtMsg.CopyServer(i), mut v)
+                st_button("forget", "Forget", "Forget ${m.trusted[i].0}", 64.0, false, true, pal, BtMsg.ForgetServer(i), mut v)
+            }
+        }
+        v.spacer("foot", .Fill, .Fixed { pt: 4.0 })
+    }
+}

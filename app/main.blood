@@ -4141,6 +4141,8 @@ priv fn bt_open_settings(mut win: BtWin) needs { ui.WindowHost } {
     } else {
         bt_clear_win_pointer_state(mut win)
         win.model.setting_mark = 0u64
+        bt_settings_write(mut win.model, false)
+        win.model.set_search = ""
         win.model.overlay = BtOverlay.Settings { tab: BtSettingsTab.Appearance }
     }
     win.model.dirty = true
@@ -4722,11 +4724,7 @@ priv fn bt_exec_action(
         .Setting(n) => {
             if n < BT_SETTINGS.len() && bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
-                app.wins[wi].model.setting_mark = n + 1u64
-                app.wins[wi].model.overlay = BtOverlay.Settings { tab: BT_SETTINGS[n].tab }
-                bt_open_shortcuts(mut app, wi)
-                bt_editor_load(mut app, wi)
-                app.wins[wi].model.dirty = true
+                bt_settings_show(mut app, wi, n, now_ns)
             }
         }
         .OpenPalette => {
@@ -5070,11 +5068,6 @@ priv fn bt_handle_msg(
             if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) is .Some(pi) { bt_find_do(mut app.wins[wi].model.panes[pi], act) }
             app.wins[wi].model.dirty = true
         }
-        .CycleIcons => {
-            app.cfg.icons = app.cfg.icons.next()
-            bt_persist_field(mut app, win_id, "icons", app.cfg.icons.name(), true, now_ns)
-            bt_apply_config_all(mut app, mux, now_ns, false)
-        }
         .Guide(what) => if bt_guide_do(mut app, win_id, what, now_ns) is .Some(act) { bt_exec_action(mut app, win_id, act, mux, now_ns) },
         .CloseOverlay => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -5083,26 +5076,15 @@ priv fn bt_handle_msg(
                 app.wins[wi].model.dirty = true
             }
         }
-        .FindSetting => {
-            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                bt_drop_browser(mut app)
-                bt_open_palette(mut app.wins[wi], app.keymap)
-                let query: str = "Settings: "
-                app.wins[wi].model.palette_filtered = km_filter_palette(app.wins[wi].model.palette_entries.view_of(), query)
-                app.wins[wi].model.overlay = BtOverlay.Palette { query, selected: 0u64 }
-            }
-        }
+        .SettingsWrite => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_settings_write(mut app.wins[wi].model, true) },
+        .SettingsFilter => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_settings_write(mut app.wins[wi].model, false) },
+        .FoundSetting(n) => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_settings_show(mut app, wi, n, now_ns) },
         .SettingsTab(tab) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                app.wins[wi].model.setting_mark = 0u64
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
-                app.wins[wi].model.overlay = BtOverlay.Settings { tab }
-                bt_open_shortcuts(mut app, wi)
-                bt_editor_load(mut app, wi)
-                app.wins[wi].model.dirty = true
+                bt_settings_page(mut app, wi, tab)
             }
         }
-        .EditorKind(by) => bt_editor_kind(mut app, win_id, by),
         .EditorSet(change) => bt_editor_set(mut app, win_id, change),
         .PickTheme(idx) => {
             if idx < BT_THEME_NAMES.len() {
@@ -5159,32 +5141,14 @@ priv fn bt_handle_msg(
                 bt_apply_config_all(mut app, mux, now_ns, true)
             }
         }
-        .StepOpacity(dir) => {
-            let next: f32 = bt_round_2(ch_clamp_f32(app.cfg.background_opacity + dir.to_f32() * 0.05, 0.1, 1.0))
-            if next != app.cfg.background_opacity {
-                app.cfg.background_opacity = next
-                bt_persist_field(mut app, win_id, "background_opacity", bt_fmt_f32_toml(next), false, now_ns)
-                bt_apply_config_all(mut app, mux, now_ns, false)
-            }
+        .ToggleDim => {
+            app.cfg.unfocused_split_opacity = if app.cfg.unfocused_split_opacity < 0.999 { 1.0 } else { 0.85 }
+            bt_persist_field(mut app, win_id, "unfocused_split_opacity", bt_fmt_f32_toml(app.cfg.unfocused_split_opacity), false, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
         }
-        .StepBackdrop(dir) => {
-            let next: str = bt_backdrop_next(app.cfg.backdrop, dir)
-            bt_set_backdrop(mut app, win_id, next, mux, now_ns)
-        }
-        .GlowPick(dir) => {
-            let n: u64 = match bt_backdrop(app.cfg.backdrop) { .Some(b) => b.glows.len(), .None => 0u64 }
-            if n > 0u64 && bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                let at: u64 = std.num.min(app.wins[wi].model.glow_pick, n - 1u64)
-                app.wins[wi].model.glow_pick = (if dir < 0i32 { at + n - 1u64 } else { at + 1u64 }) % n
-                app.wins[wi].model.dirty = true
-            }
-        }
-        .GlowEdit(what, dir) => {
-            let at: u64 = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.glow_pick } else { 0u64 }
-            if bt_glow_step(app.cfg.backdrop, at, what, dir) is .Some(next) {
-                bt_set_backdrop(mut app, win_id, next, mux, now_ns)
-            }
-        }
+        .PickBackdrop(i) => bt_set_backdrop(mut app, win_id, bt_backdrop_picked(app.cfg, i), mux, now_ns),
+        .Glow(what) => bt_glow_do(mut app, win_id, what, mux, now_ns),
+        .Slide(what, kind, x) => bt_slide(mut app, win_id, what, kind, x, mux, now_ns),
         .PadDrag(pad, kind, x, y) => {
             let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
             if kind is .Start && pad == BtPad.Place && bt_backdrop(app.cfg.backdrop) is .Some(b) {
@@ -5199,15 +5163,7 @@ priv fn bt_handle_msg(
             // The file is written once, not at every step.
             if kind is .End | .Cancel {
                 let name: str = app.cfg.backdrop.clone()
-                bt_persist_field(mut app, win_id, "backdrop", name, true, now_ns)
-            }
-        }
-        .StepUnfocusedOpacity(dir) => {
-            let next: f32 = bt_round_2(ch_clamp_f32(app.cfg.unfocused_split_opacity + dir.to_f32() * 0.05, 0.1, 1.0))
-            if next != app.cfg.unfocused_split_opacity {
-                app.cfg.unfocused_split_opacity = next
-                bt_persist_field(mut app, win_id, "unfocused_split_opacity", bt_fmt_f32_toml(next), false, now_ns)
-                bt_apply_config_all(mut app, mux, now_ns, false)
+                bt_set_backdrop(mut app, win_id, name, mux, now_ns)
             }
         }
         .ToggleGlass => {
@@ -5284,8 +5240,8 @@ priv fn bt_handle_msg(
             bt_persist_field(mut app, win_id, "right_click_paste", if app.cfg.right_click_paste { "true" } else { "false" }, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
-        .CycleCursor => {
-            app.cfg.cursor_style = match app.cfg.cursor_style { .Bar => .Block, .Block => .Underline, .Underline => .Bar }
+        .SetCursor(style) => {
+            app.cfg.cursor_style = style
             for w in 0u64..app.wins.len() {
                 for p in 0u64..app.wins[w].model.panes.len() { app.wins[w].model.panes[p].state.term.feed_str(cfg_cursor_code(app.cfg.cursor_style)) }
             }
@@ -5297,6 +5253,9 @@ priv fn bt_handle_msg(
             bt_persist_field(mut app, win_id, "files_roomy", if app.cfg.files_roomy { "true" } else { "false" }, false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
+        .ToggleFollow => bt_follow_switch(mut app, win_id),
+        .CopyServer(i) => bt_server_key_copy(mut app, win_id, i, now_ns),
+        .ForgetServer(i) => bt_server_forget(mut app, win_id, i, now_ns),
         .ToggleSideRight => {
             app.cfg.sidebar_right = !app.cfg.sidebar_right
             bt_persist_field(mut app, win_id, "sidebar_right", if app.cfg.sidebar_right { "true" } else { "false" }, false, now_ns)
@@ -5767,6 +5726,7 @@ priv fn bt_handle_overlay_event(
     }
     if bt_shortcuts_event(mut app, win_id, wi, ev, now_ns) { return }
     if bt_port_typed(mut app, win_id, wi, ev, mux, now_ns) { return }
+    if bt_settings_typed(mut app, wi, ev, now_ns) { return }
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
         match km_match_event_full(app.keymap, ev, app.platform) {
             .Matched(action) => {
@@ -6983,6 +6943,10 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
 /// Uses backdrop `name` from now on.
 priv fn bt_set_backdrop(mut app: BtApp, win_id: u64, name: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Fs, std.sys.Process, std.Log } {
     app.cfg.backdrop = name.clone()
+    if bt_backdrop_choice(name) == 5u64 && app.cfg.own_backdrop != name {
+        app.cfg.own_backdrop = name.clone()
+        bt_persist_field(mut app, win_id, "own_backdrop", name, true, now_ns)
+    }
     bt_persist_field(mut app, win_id, "backdrop", name, true, now_ns)
     bt_apply_config_all(mut app, mux, now_ns, false)
 }
@@ -7413,6 +7377,7 @@ priv fn bt_run_app_inner(
         if wait_ms > BT_GLOW_FRAME_NS / 1000000u64 && bt_drifts(app) {
             wait_ms = BT_GLOW_FRAME_NS / 1000000u64
         }
+        if wait_ms > BT_SETTINGS_FRAME_MS && bt_settings_move(app) { wait_ms = BT_SETTINGS_FRAME_MS }
         if !app.update_check.is_empty() && wait_ms > BT_UPDATE_WAIT_MS { wait_ms = BT_UPDATE_WAIT_MS }
         if app.tunnel_check_ns > 0u64 && wait_ms > BT_TUNNEL_CHECK_NS / 1000000u64 {
             wait_ms = BT_TUNNEL_CHECK_NS / 1000000u64
@@ -7484,6 +7449,7 @@ priv fn bt_run_app_inner(
         bt_load_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
+        bt_settings_turn(mut app, post_ns)
         bt_guides_turn(mut app, post_ns)
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)

@@ -5,20 +5,19 @@ namespace amsterm
 @derive(Copy, Eq, Show)
 priv enum BtEditorChange { Numbers, Highlight, Map, Markdown, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults }
 
-/// What the page shows: the rules, and which of them.
+/// What the page shows.
 priv struct BtEditorPage {
     rules: Vec<settings.EditorRule> = [],
     numbers: bool = true,
     highlight: bool = true,
     map: bool = true,
     markdown: bool = true,
-    at: u64 = 0u64,
     /// Why the last change was not kept.
     problem: str = "",
 }
 
 /// `*` is for the files without a rule of their own.
-priv fn bt_rule_name(ext: str) -> str { if ext == "*" { "Any other" } else if ext == "makefile" { "Makefile" } else { ".$ext" } }
+priv fn bt_rule_name(ext: str) -> str { if ext == "*" { "* (default)" } else { ".$ext" } }
 
 /// Where rule `ext` is in the file, counting also those that are not understood.
 priv fn bt_rule_place(text: str, ext: str) -> Option<u64> {
@@ -59,7 +58,7 @@ priv fn bt_editor_changed(text: str, ext: str, change: BtEditorChange) -> Option
         let .Some(at) = bt_rule_place(full, ext) else { return .None }
         let rule: settings.EditorRule = settings.parse(full).editor_rule_for(if ext == "*" { "" } else { ext })
         let one: (str, str) = match change {
-            .Width(by) => ("tab_width", "${std.num.max(1i32, std.num.min(16i32, rule.tab_width.to_i32() + by))}"),
+            .Width(to) => ("tab_width", "${std.num.max(1i32, std.num.min(16i32, to))}"),
             .Spaces => ("use_spaces", "${!rule.use_spaces}"),
             .Indent => ("auto_indent", "${!rule.auto_indent}"),
             .Wrap => ("word_wrap", "${!rule.word_wrap}"),
@@ -70,39 +69,74 @@ priv fn bt_editor_changed(text: str, ext: str, change: BtEditorChange) -> Option
     } catch { _ => .None }
 }
 
+/// The rule for the files without one of their own: the one that the page changes.
+priv fn bt_default_rule(rules: [settings.EditorRule]) -> Option<u64> {
+    for i in 0u64..rules.len() { if rules[i].ext == "*" { return .Some(i) } }
+    .None
+}
+
 priv fn bt_settings_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    ch_section_label(mut v, "sec_all", pal, "ALL FILES")
-    v.col("grp_all", ch_group_box(mut v, pal)) { mut v =>
-        ch_settings_stepper(mut v, "size", pal, "Editor Font Size", "Also with Ctrl and the wheel over a file", ch_fmt_pt(m.cfg.editor_font_size), BtMsg.StepEditorFont(-1i32), BtMsg.StepEditorFont(1i32))
-        ch_hairline_h(mut v, "a0", pal, 0.06)
-        ch_settings_toggle(mut v, "numbers", pal, "Line Numbers", "", m.editor.numbers, BtMsg.EditorSet(.Numbers))
-        ch_hairline_h(mut v, "a1", pal, 0.06)
-        ch_settings_toggle(mut v, "highlight", pal, "Highlight the Current Line", "", m.editor.highlight, BtMsg.EditorSet(.Highlight))
-        ch_hairline_h(mut v, "a2", pal, 0.06)
-        ch_settings_toggle(mut v, "map", pal, "Map of the File", "Errors and bookmarks at the right side", m.editor.map, BtMsg.EditorSet(.Map))
-        ch_hairline_h(mut v, "a3", pal, 0.06)
-        ch_settings_toggle(mut v, "markdown", pal, "Open Markdown Rendered", "Show .md files as they look instead of their text. Ctrl+Shift+V switches.", m.editor.markdown, BtMsg.EditorSet(.Markdown))
-    }
-    if m.editor.at < m.editor.rules.len() {
-        let name: str = bt_rule_name(m.editor.rules[m.editor.at].ext)
-        ch_section_label(mut v, "sec_kind", pal, "EACH KIND OF FILE")
-        v.col("grp_kind", ch_group_box(mut v, pal)) { mut v =>
-            ch_settings_stepper(mut v, "kind", pal, "Files", "Choose which ones the rest is about", name, BtMsg.EditorKind(-1i32), BtMsg.EditorKind(1i32))
-            ch_hairline_h(mut v, "l1", pal, 0.06)
-            ch_settings_toggle(mut v, "spaces", pal, "Indent with Spaces", "Otherwise with tabs", m.editor.rules[m.editor.at].use_spaces, BtMsg.EditorSet(.Spaces))
-            ch_hairline_h(mut v, "l2", pal, 0.06)
-            ch_settings_stepper(mut v, "width", pal, "Indent Width", "", "${m.editor.rules[m.editor.at].tab_width}", BtMsg.EditorSet(.Width(-1i32)), BtMsg.EditorSet(.Width(1i32)))
-            ch_hairline_h(mut v, "l3", pal, 0.06)
-            ch_settings_toggle(mut v, "indent", pal, "Keep the Indentation on Enter", "", m.editor.rules[m.editor.at].auto_indent, BtMsg.EditorSet(.Indent))
-            ch_hairline_h(mut v, "l4", pal, 0.06)
-            ch_settings_toggle(mut v, "wrap", pal, "Wrap Long Lines", "", m.editor.rules[m.editor.at].word_wrap, BtMsg.EditorSet(.Wrap))
-            ch_hairline_h(mut v, "l5", pal, 0.06)
-            ch_settings_toggle(mut v, "trim", pal, "Trim Line Ends on Save", "Drops the spaces and tabs at the end of each line", m.editor.rules[m.editor.at].trim_trailing_ws, BtMsg.EditorSet(.Trim))
-            ch_hairline_h(mut v, "l6", pal, 0.06)
-            ch_settings_toggle(mut v, "final", pal, "End Files with a Line Break", "", m.editor.rules[m.editor.at].final_newline, BtMsg.EditorSet(.FinalNewline))
+    st_card(0u64, "Display", pal, mut v) { mut v =>
+        st_stepper("size", pal, "Font size", "Also: Ctrl + mouse wheel or Ctrl + / \u{2212} while the editor is focused.", ch_fmt_pt(m.cfg.editor_font_size), BtMsg.StepEditorFont(-1i32), BtMsg.StepEditorFont(1i32), mut v)
+        st_line("l1", pal, mut v)
+        st_toggle("numbers", pal, "Line numbers", "Show the line number gutter along the left edge.", m.editor.numbers, BtMsg.EditorSet(.Numbers), mut v)
+        st_line("l2", pal, mut v)
+        st_toggle("highlight", pal, "Highlight current line", "Subtly tint the active line where the cursor sits.", m.editor.highlight, BtMsg.EditorSet(.Highlight), mut v)
+        st_line("l3", pal, mut v)
+        st_toggle("map", pal, "Big-file minimap", "Show the quick-jump file overview strip on large windowed files.", m.editor.map, BtMsg.EditorSet(.Map), mut v)
+        st_line("l4", pal, mut v)
+        st_toggle("markdown", pal, "Open Markdown rendered", "Show .md files as they look instead of their text. Ctrl+Shift+V switches.", m.editor.markdown, BtMsg.EditorSet(.Markdown), mut v)
+        if bt_default_rule(m.editor.rules.view_of()) is .Some(i) {
+            st_line("l5", pal, mut v)
+            st_toggle("wrap", pal, "Word wrap by default", "Wrap long lines for generic files (overridable per extension in the status bar).", m.editor.rules[i].word_wrap, BtMsg.EditorSet(.Wrap), mut v)
         }
     }
-    let said_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if m.editor.problem.is_empty() { 0.5 } else { 0.95 })), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
-    v.text("said", if m.editor.problem.is_empty() { "For the files that you open from now on." } else { m.editor.problem }, said_st)
-    v.button_box("restore", "Restore the Original Rules", .Hug, .Fixed { pt: 30.0 }, ch_chip_style(mut v, pal, false), BtMsg.EditorSet(.Defaults))
+    if bt_default_rule(m.editor.rules.view_of()) is .Some(i) {
+        st_card(1u64, "Indentation & saving (default rule)", pal, mut v) { mut v =>
+            let spaces: bool = m.editor.rules[i].use_spaces
+            let width: u64 = m.editor.rules[i].tab_width.to_u64()
+            st_choice("style", pal, "Indent style", "Whether Tab inserts spaces or literal tab characters by default.", [("Spaces", if spaces { BtMsg.Noop } else { BtMsg.EditorSet(.Spaces) }), ("Tabs", if spaces { BtMsg.EditorSet(.Spaces) } else { BtMsg.Noop })], if spaces { 0u64 } else { 1u64 }, mut v)
+            st_line("l1", pal, mut v)
+            st_choice("width", pal, "Tab width", "Default columns per indentation level.", [("2", BtMsg.EditorSet(.Width(2i32))), ("4", BtMsg.EditorSet(.Width(4i32))), ("8", BtMsg.EditorSet(.Width(8i32)))], if width == 2u64 { 0u64 } else if width == 4u64 { 1u64 } else if width == 8u64 { 2u64 } else { 3u64 }, mut v)
+            st_line("l2", pal, mut v)
+            st_toggle("indent", pal, "Auto-indent on Enter", "Preserve leading whitespace and open blocks automatically.", m.editor.rules[i].auto_indent, BtMsg.EditorSet(.Indent), mut v)
+            st_line("l3", pal, mut v)
+            st_toggle("trim", pal, "Trim trailing whitespace", "Strip trailing spaces at line ends whenever saving files.", m.editor.rules[i].trim_trailing_ws, BtMsg.EditorSet(.Trim), mut v)
+            st_line("l4", pal, mut v)
+            st_toggle("final", pal, "Ensure final newline on save", "Keep a single trailing newline at EOF for clean diffs and configs.", m.editor.rules[i].final_newline, BtMsg.EditorSet(.FinalNewline), mut v)
+        }
+    }
+    st_card(2u64, "Per-file language rules", pal, mut v) { mut v =>
+        v.spacer("top", .Fill, .Fixed { pt: 4.0 })
+        v.text_box("about", "Language-specific indentation, wrap and save rules live in the status bar at the bottom of the editor whenever a file of that type is open.", .Fill, .Hug, st_text(mut v, 11.5, st_ink(pal.muted)))
+        v.spacer("room", .Fill, .Fixed { pt: 6.0 })
+        let chip: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(pal.back)), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 6.0 })
+        let mono: ui.StyleId = v.style(ui.Style { color: .Some(st_ink(pal.fg)), font: ui.Font.sized(10.5, ui.FACE_MONO), text_trim: .Cap })
+        // As many in each line as there is room for.
+        let sizes: Vec<f32> = []
+        for r in m.editor.rules { sizes.push(std.f32.ceil(v.measure_text(bt_rule_name(r.ext), ui.Font.sized(10.5, ui.FACE_MONO)) + 14.0)) }
+        let from: u64 = 0u64
+        let line: u64 = 0u64
+        while from < sizes.len() {
+            let end: u64 = bt_wrap_end(sizes.view_of(), from, bt_set_room(m), 5.0)
+            v.row_at("rules", line, ui.Box { w: .Fill, h: .Hug, gap: 5.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 5.0 } }) { mut v =>
+                for i in from..end { v.row_ix(i, ui.Box { style: chip, w: .Fixed { pt: sizes[i] }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v => v.text("name", bt_rule_name(m.editor.rules[i].ext), mono) } }
+            }
+            from = end
+            line += 1u64
+        }
+        st_line("l1", pal, mut v)
+        st_action("restore", pal, "Restore default rules", "Reset all file extension indentation, wrap and whitespace rules to factory defaults.", "Reset rules", BtMsg.EditorSet(.Defaults), mut v)
+        if !m.editor.problem.is_empty() { v.text_box("problem", m.editor.problem, .Fill, .Hug, st_text(mut v, 11.5, ch_danger(pal, 1.0))) }
+    }
+}
+
+/// The first of `sizes` that no longer fits in a line of `room` begun at `from`; at least one does.
+priv fn bt_wrap_end(sizes: [f32], from: u64, room: f32, gap: f32) -> u64 {
+    let used: f32 = 0.0
+    for i in from..sizes.len() {
+        used += sizes[i] + if i > from { gap } else { 0.0 }
+        if used > room && i > from { return i }
+    }
+    sizes.len()
 }

@@ -1,16 +1,7 @@
 namespace amsterm
 
-test "the backdrops go around, with none among them" {
-    let name: str = "none"
-    let seen: u64 = 0u64
-    loop {
-        name = bt_backdrop_next(name, 1i32)
-        if name == "none" { break }
-        assert bt_backdrop(name).is_some() && bt_backdrop_label(name) != "Custom"
-        assert bt_backdrop_next(bt_backdrop_next(name, 1i32), -1i32) == name
-        seen += 1u64
-    }
-    assert seen == BT_BACKDROPS.len()
+test "the backdrops of the library are all here" {
+    for name in BT_BACKDROPS { assert bt_backdrop(name).is_some() && bt_backdrop_label(name) != "Custom" }
     // Those of the library are all here.
     for known in backdrop.PRESETS { assert bt_backdrop_label(known) != "Custom" }
     assert BtConfig {}.backdrop == "blood" && bt_backdrop_label("blood") == "Blood"
@@ -20,23 +11,16 @@ test "the backdrops go around, with none among them" {
     assert bt_backdrop("none").is_none()
 }
 
-test "the editor changes one thing at a time and stops at the ends" {
+test "glows are added, dropped and slid, and stop at the ends" {
     let name: str = "#000000 #ff0000@50,50,50"
-    assert (bt_glow_step(name, 0u64, .Across, 1i32) ?? "") == "#000000 #ff0000@55,50,50"
-    assert (bt_glow_step(name, 0u64, .Down, -1i32) ?? "") == "#000000 #ff0000@50,45,50"
-    assert (bt_glow_step(name, 0u64, .Size, 1i32) ?? "") == "#000000 #ff0000@50,50,55"
-    assert (bt_glow_step(name, 0u64, .Motion, 1i32) ?? "") == "#000000 #ff0000@50,50,50 motion=10"
-    assert (bt_glow_step(name, 0u64, .Hue, 1i32) ?? "").starts_with("#000000 #ff")
-    assert bt_glow_step(name, 0u64, .Motion, -1i32).is_none()
-    assert bt_glow_step(name, 0u64, .Count, -1i32).is_none()
-    assert bt_glow_step(name, 3u64, .Hue, 1i32).is_none()
-    assert bt_glow_step("none", 0u64, .Hue, 1i32).is_none()
-    for _ in 0u64..4u64 {
-        name = bt_glow_step(name, 0u64, .Count, 1i32) ?? "stuck"
-    }
-    assert bt_backdrop(name).is_some() && bt_glow_step(name, 0u64, .Count, 1i32).is_none()
+    assert (bt_glow_slid(name, .Glow(0u64), 0.55) ?? "") == "#000000 #ff0000@50,50,55"
+    assert bt_glow_slid(name, .Glow(3u64), 0.55).is_none() && bt_glow_slid(name, .Dim, 0.5).is_none() && bt_glow_slid("none", .Motion, 0.5).is_none()
+    assert (bt_glow_slid(name, .Motion, 0.1) ?? "") == "#000000 #ff0000@50,50,50 motion=10"
+    assert bt_glow_dropped(name, 0u64).is_none() && bt_glow_added("none").is_none()
+    for _ in 1u64..backdrop.MAX_GLOWS { name = bt_glow_added(name) ?? "stuck" }
+    assert bt_backdrop(name).is_some() && bt_glow_added(name).is_none()
     // The chosen one goes.
-    assert !(bt_glow_step(name, 0u64, .Count, -1i32) ?? "#ff0000").contains("#ff0000")
+    assert !(bt_glow_dropped(name, 0u64) ?? "@50,50,50").contains("@50,50,50") && bt_glow_dropped(name, 99u64).is_none()
 }
 
 test "the glows and the colours are dragged" {

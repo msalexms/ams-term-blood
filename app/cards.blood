@@ -21,6 +21,7 @@ priv fn bt_palette_of(m: BtWinModel) -> ChPalette {
     let own: ChPalette = bt_plain_palette(m.theme, m.is_dark)
     own.focused = m.is_focused
     own.mark = m.setting_mark
+    own.mark_light = bt_mark_light(m)
     let .Some(i) = bt_theme_index(m.cfg.theme) else { return own }
     if i < BT_FIRST_AMS_THEME { return own }
     let t: settings.Theme = settings.theme(bt_ams_theme_name(i))
@@ -43,8 +44,12 @@ priv fn bt_palette_of(m: BtWinModel) -> ChPalette {
         is_dark: t.is_dark_ui,
         focused: m.is_focused,
         mark: m.setting_mark,
+        mark_light: bt_mark_light(m),
     }
 }
+
+/// The light over the setting that was looked for goes away little by little.
+priv fn bt_mark_light(m: BtWinModel) -> f32 { ch_clamp_f32(1.0 - m.frame_ns.saturating_sub(m.mark_ns).to_f32() / BT_LIT_NS.to_f32(), 0.0, 1.0) }
 
 priv fn bt_plain_palette(theme: ui.terminal.Theme, is_dark: bool) -> ChPalette {
     ChPalette {

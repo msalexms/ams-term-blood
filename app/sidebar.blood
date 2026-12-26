@@ -195,7 +195,8 @@ priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
     let own: f32 = m.cfg.sidebar_width
     if own != BT_SIDEBAR_W_PT { return if m.win_w > own * 2.0 { own } else { 0.0 } }
     let work: f32 = m.win_w - bt_rail_width(m) - bt_gap(m) * 2.0
-    ch_clamp_f32(work * BT_SIDE_SHARE, BT_SIDE_W_MIN, own)
+    // Whole points: part of one would leave a line of the edge see-through.
+    std.f32.floor(ch_clamp_f32(work * BT_SIDE_SHARE, BT_SIDE_W_MIN, own))
 }
 
 /// What the rail and the sidebar take.

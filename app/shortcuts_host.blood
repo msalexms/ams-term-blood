@@ -4,7 +4,7 @@ namespace amsterm
 @derive(Copy, Eq, Show)
 priv enum BtKeyChange { Set(BtChord), Clear, Reset, Restore }
 
-priv fn bt_on_shortcuts(m: BtWinModel) -> bool { m.overlay == .Settings { tab: .Keybindings } }
+priv fn bt_on_shortcuts(m: BtWinModel) -> bool { m.overlay == .Settings { tab: .Shortcuts } && !m.set_writing }
 
 priv fn bt_open_shortcuts(mut app: BtApp, wi: u64) {
     app.wins[wi].model.key_rows = km_rows(app.platform, app.keymap)

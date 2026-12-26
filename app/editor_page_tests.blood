@@ -2,7 +2,7 @@ namespace amsterm
 
 test "a rule changes and the rest of the settings stay" {
     let text: str = "# mine\ntheme = \"nord\" # keep\n\n[[editor_rules]]\next = \"*\"\ntab_width = 4\n\n[[editor_rules]]\next = \"rs\"\ntab_width = 4 # four\nuse_spaces = true\n\n[keybindings]\nhome = \"Ctrl+H\"\n"
-    let .Some(wide) = bt_editor_changed(text, "rs", .Width(1i32)) else { assert false; return }
+    let .Some(wide) = bt_editor_changed(text, "rs", .Width(5i32)) else { assert false; return }
     assert wide == text.replace("tab_width = 4 # four", "tab_width = 5 # four")
     let .Some(tabs) = bt_editor_changed(wide, "rs", .Spaces) else { assert false; return }
     assert !settings.parse(tabs).editor_rule_for("a.rs").use_spaces && settings.parse(tabs).editor_rule_for("a.zz").use_spaces
@@ -35,8 +35,7 @@ test "every change of the editor page" {
     let .Some(d) = bt_editor_changed(bt_editor_changed(text, "*", .Highlight) ?? "", "*", .Map) else { assert false; return }
     assert !settings.parse(d).editor_highlight_current_line && !settings.parse(d).editor_show_minimap && settings.parse(d).editor_line_numbers
     // The width stays where the editor takes it.
-    let narrow: str = text.clone()
-    for _ in 0u64..20u64 { narrow = bt_editor_changed(narrow, "sql", .Width(-1i32)) ?? "" }
+    let narrow: str = bt_editor_changed(text, "sql", .Width(-7i32)) ?? ""
     assert settings.parse(narrow).editor_rule_for("a.sql").tab_width == 1u8
 }
 

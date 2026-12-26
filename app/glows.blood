@@ -30,81 +30,40 @@ priv fn bt_backdrop_label(name: str) -> str {
     if backdrop.parse(name).is_some() { "Custom" } else { "None" }
 }
 
-/// The one `dir` places from `name`, going around; "none" is among them.
-priv fn bt_backdrop_next(name: str, dir: i32) -> str {
-    let n: u64 = BT_BACKDROPS.len() + 1u64
-    let at: u64 = n - 1u64
-    for i in 0u64..n - 1u64 {
-        if BT_BACKDROPS[i] == name {
-            at = i
-        }
-    }
-    let to: u64 = (if dir < 0i32 { at + n - 1u64 } else { at + 1u64 }) % n
-    if to == n - 1u64 { "none" } else { BT_BACKDROPS[to].clone() }
-}
-
-/// What the editor in Settings changes of a backdrop.
+/// What is done in the backdrop creator: another look to start from, a glow to change, the colour of
+/// one or of what is behind them to choose, one less and one more.
 @derive(Copy, Eq, Show)
-priv enum BtGlowEdit { Count, Hue, Across, Down, Size, Motion }
+priv enum BtGlowDo { Look(u64), Pick(u64), Ink(u64), Base, Drop(u64), Add }
 
-/// `b` with `what` one step up or down, of glow `at` when it belongs to one, as text for the
-/// settings; `.None` at the end of the range.
-priv fn bt_glow_step(name: str, at: u64, what: BtGlowEdit, dir: i32) -> Option<str> {
+/// `name` with another glow, as text for the settings; `.None` when it has all it can.
+priv fn bt_glow_added(name: str) -> Option<str> {
     let .Some(b) = bt_backdrop(name) else { return .None }
-    let by: f32 = if dir < 0i32 { -0.05 } else { 0.05 }
     let n: u64 = b.glows.len()
-    match what {
-        .Motion => b.motion = ch_clamp_f32(b.motion + by * 2.0, 0.0, 1.0),
-        .Count => {
-            if dir > 0i32 && n < backdrop.MAX_GLOWS {
-                // Not on top of another one.
-                let place: f32 = 0.15 + 0.17 * n.to_f32()
-                let ink: backdrop.Rgb = if n > 0u64 { b.glows[n - 1u64].color.turned(70.0) } else { backdrop.Rgb { r: 90u8, g: 110u8, b: 255u8 } }
-                b.glows.push(backdrop.Glow { color: ink, x: place, y: 1.0 - place, size: 0.45 })
-            } else if dir < 0i32 && n > 1u64 {
-                let _ = b.glows.try_remove(std.num.min(at, n - 1u64))
-            }
-        }
-        _ => {
-            if at >= n {
-                return .None
-            }
-            match what {
-                .Hue => b.glows[at].color = b.glows[at].color.turned(by * 300.0),
-                .Across => b.glows[at].x = ch_clamp_f32(b.glows[at].x + by, 0.0, 1.0),
-                .Down => b.glows[at].y = ch_clamp_f32(b.glows[at].y + by, 0.0, 1.0),
-                _ => b.glows[at].size = ch_clamp_f32(b.glows[at].size + by, 0.1, 2.0),
-            }
-        }
-    }
-    let next: str = b.text()
-    if next == name { .None } else { .Some(next) }
+    if n >= backdrop.MAX_GLOWS { return .None }
+    // Of the colours of the last one, in another order.
+    let ink: backdrop.Rgb = if n > 0u64 { backdrop.Rgb { r: b.glows[n - 1u64].color.b, g: b.glows[n - 1u64].color.r, b: b.glows[n - 1u64].color.g } } else { backdrop.Rgb { r: 120u8, g: 120u8, b: 255u8 } }
+    let x: f32 = 0.3 + n.to_f32() * 0.17
+    b.glows.push(backdrop.Glow { color: ink, x: if x >= 0.9 { x - 0.9 } else { x }, y: std.f32.abs(0.7 - n.to_f32() * 0.13), size: 0.4 })
+    .Some(b.text())
 }
 
-/// The editor's rows, under the backdrop's own in Settings.
-priv fn bt_draw_glow_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let .Some(b) = bt_backdrop(m.cfg.backdrop) else { return }
-    let n: u64 = b.glows.len()
-    let at: u64 = if m.glow_pick < n { m.glow_pick } else { 0u64 }
-    ch_section_label(mut v, "sec_glow", pal, "BACKDROP EDITOR: DRAG THE GLOWS")
-    v.col("grp_glow", ch_group_box(mut v, pal)) { mut v =>
-        bt_draw_glow_pads(b, at, pal, mut v)
-        ch_hairline_h(mut v, "gl0", pal, 0.06)
-        ch_settings_stepper(mut v, "g_motion", pal, "Movement", "Drifts only while the window is in front", ch_fmt_pct(b.motion), BtMsg.GlowEdit(.Motion, -1i32), BtMsg.GlowEdit(.Motion, 1i32))
-        ch_hairline_h(mut v, "gl1", pal, 0.06)
-        ch_settings_stepper(mut v, "g_count", pal, "Glows", "Taking one away takes the chosen one", "${n}", BtMsg.GlowEdit(.Count, -1i32), BtMsg.GlowEdit(.Count, 1i32))
-        if n > 0u64 {
-            let g: backdrop.Glow = b.glows[at]
-            ch_hairline_h(mut v, "gl2", pal, 0.06)
-            ch_settings_stepper(mut v, "g_pick", pal, "Glow to Change", "", "${at + 1u64} of ${n}", BtMsg.GlowPick(-1i32), BtMsg.GlowPick(1i32))
-            ch_hairline_h(mut v, "gl3", pal, 0.06)
-            ch_settings_stepper(mut v, "g_x", pal, "Across", "", ch_fmt_pct(g.x), BtMsg.GlowEdit(.Across, -1i32), BtMsg.GlowEdit(.Across, 1i32))
-            ch_hairline_h(mut v, "gl5", pal, 0.06)
-            ch_settings_stepper(mut v, "g_y", pal, "Down", "", ch_fmt_pct(g.y), BtMsg.GlowEdit(.Down, -1i32), BtMsg.GlowEdit(.Down, 1i32))
-            ch_hairline_h(mut v, "gl6", pal, 0.06)
-            ch_settings_stepper(mut v, "g_size", pal, "Size", "", ch_fmt_pct(g.size), BtMsg.GlowEdit(.Size, -1i32), BtMsg.GlowEdit(.Size, 1i32))
-        }
+/// `name` without glow `at`; the last one stays.
+priv fn bt_glow_dropped(name: str, at: u64) -> Option<str> {
+    let .Some(b) = bt_backdrop(name) else { return .None }
+    if b.glows.len() <= 1u64 || at >= b.glows.len() { return .None }
+    let _ = b.glows.try_remove(at)
+    .Some(b.text())
+}
+
+/// `name` with the movement or the size of a glow that a slider says.
+priv fn bt_glow_slid(name: str, what: BtSlide, to: f32) -> Option<str> {
+    let .Some(b) = bt_backdrop(name) else { return .None }
+    match what {
+        .Motion => b.motion = to,
+        .Glow(i) => { if i >= b.glows.len() { return .None }; b.glows[i].size = to }
+        _ => return .None,
     }
+    .Some(b.text())
 }
 
 /// The picture of a backdrop, and what it was made for.
