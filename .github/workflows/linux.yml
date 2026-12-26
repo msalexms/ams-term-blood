@@ -2,7 +2,7 @@ name: linux
 on:
   push:
     branches: [main]
-    paths-ignore: ["dashboard/**", "**.md", "**.ps1"]
+    paths-ignore: ["**.md", "**.ps1"]
   workflow_dispatch:
 permissions:
   contents: read

@@ -279,7 +279,7 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
     let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: BT_HEAD_SIDE_PT, bottom: 0.0 }, clip_children: true })
     v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_HEAD_PT } }) { mut v =>
         v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
-            if several { bt_draw_dots_grip(pal, mut v) }
+            if several { bt_draw_dots_grip(pal, m.head_over == .Some(pane), mut v) }
             let tabs_st: ui.StyleId = v.style(ui.Style { clip_children: true })
             v.row("docs", ui.Box { style: tabs_st, w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
                 for i in bt_docs_first(m, docs.view_of(), at, room)..docs.len() { bt_draw_doc(m, pal, docs[i], i == at, front, mut v) }
@@ -306,10 +306,10 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
 }
 
 /// Six dots: from there the editor is taken to another place.
-priv fn bt_draw_dots_grip(pal: ChPalette, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_dots_grip(pal: ChPalette, over: bool, mut v: ui.View<BtMsg>) {
     v.row("grip", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 20.0 }, gap: 3.0, align: .Center, justify: .Center }) { mut v =>
         v.decorative()
-        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.25)), radius: 1.4 })
+        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(if over { ch_accent(pal, 0.95) } else { ch_fg(pal, 0.35) }), radius: 1.4 })
         for x in 0u64..2u64 {
             v.col_ix(x, ui.Box { w: .Hug, h: .Hug, gap: 3.2 }) { mut v =>
                 for y in 0u64..3u64 { v.row_ix(y, ui.Box { style: dot, w: .Fixed { pt: 2.8 }, h: .Fixed { pt: 2.8 } }) { mut v => } }

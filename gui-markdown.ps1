@@ -60,7 +60,7 @@ $source += "## The end`n`nThat was all.`n"
 try {
     [IO.File]::WriteAllText($readme, $source.Replace("`r`n", "`n"))
     [IO.File]::WriteAllText("$root\home\other one.md", "# Another file`n`nIt was opened from a link.`n")
-    Copy-Item "$PSScriptRoot\..\assets\icon-256.png" "$root\home\docs\icon.png"
+    Copy-Item "$PSScriptRoot\assets\icon-256.png" "$root\home\docs\icon.png"
     $env:APPDATA = "$root\appdata"; $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\local"; $env:SHELL = $null
     try { $app = Start-Process $Exe -PassThru -WorkingDirectory "$root\home" }
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }

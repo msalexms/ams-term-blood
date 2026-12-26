@@ -1,0 +1,315 @@
+/// Taking a pane, or a file out of its editor, to another place with the mouse: where it would land,
+/// what is shown meanwhile, and the lines between the panes.
+namespace amsterm
+
+/// This close to the edge of the room for the panes, one takes that whole side.
+priv const BT_EDGE_BAND_PT: f32 = 24.0
+/// How much of the room it takes there.
+priv const BT_EDGE_SHARE: f32 = 0.34
+/// A file leaves its editor when the pointer is this far from the header.
+priv const BT_TEAR_PT: f32 = 14.0
+priv const BT_GRIP_LINE_PT: f32 = 44.0
+
+/// Where what is held would go.
+@derive(Copy, Eq, Show)
+priv enum LyLand {
+    On(PaneId, LyDrop),
+    Edge(LyDrop),
+    /// With the files of that editor.
+    Join(PaneId),
+    Tab,
+    Stay,
+}
+
+/// The pane that is held, or the file `alone` out of its editor. It moves once the pointer has.
+@derive(Copy)
+priv struct BtPaneGrab { pane: PaneId, x: f32, y: f32, moving: bool = false, alone: bool = false }
+
+/// What is drawn while something is held.
+priv struct BtDropShown { to: LyLand, rect: LyRect, name: str, x: f32, y: f32 }
+
+priv fn ly_copy(ws: LyWorkspace) -> LyWorkspace {
+    let tabs: Vec<LyTab> = []
+    for t in ws.tabs { tabs.push(LyTab { id: t.id, root: t.root, nodes: t.nodes.clone(), focused: t.focused, zoomed: t.zoomed, title: .None, unread: false, mru_seq: t.mru_seq }) }
+    let piles: Vec<Vec<PaneId>> = []
+    for p in ws.piles { piles.push(p.clone()) }
+    LyWorkspace { tabs: move tabs, active: ws.active, next_pane: ws.next_pane, next_tab: ws.next_tab, next_split: ws.next_split, next_seq: ws.next_seq, piles: move piles }
+}
+
+/// The side of `r` that is the nearest to a point, and how far.
+priv fn ly_near_side(r: LyRect, x: f32, y: f32) -> (LyDrop, f32) {
+    let zone: LyDrop = .Left
+    let best: f32 = std.f32.abs(x - r.x)
+    for side in [(std.f32.abs(r.x + r.w - x), LyDrop.Right), (std.f32.abs(y - r.y), LyDrop.Top), (std.f32.abs(r.y + r.h - y), LyDrop.Bottom)] {
+        if side.0 < best {
+            best = side.0
+            zone = side.1
+        }
+    }
+    (zone, best)
+}
+
+/// The pane at a point or, between two of them, the nearest.
+priv fn ly_near_pane(panes: [LyPaneRect], x: f32, y: f32) -> Option<LyPaneRect> {
+    let out: Option<LyPaneRect> = .None
+    let best: f32 = std.f32.MAX
+    for pr in panes {
+        let r: LyRect = pr.rect
+        let far: f32 = std.f32.max(0.0, std.f32.max(r.x - x, x - r.x - r.w)) + std.f32.max(0.0, std.f32.max(r.y - y, y - r.y - r.h))
+        if far < best {
+            best = far
+            out = .Some(pr)
+        }
+    }
+    out
+}
+
+/// Where `pane` would go from a point of `area`, the room for `panes`. Over itself it stays.
+priv fn ly_land_at(panes: [LyPaneRect], area: LyRect, pane: PaneId, x: f32, y: f32) -> LyLand {
+    let slack: f32 = 16.0
+    if x < area.x - slack || x > area.x + area.w + slack || y < area.y - slack || y > area.y + area.h + slack { return .Stay }
+    let .Some(over) = ly_near_pane(panes, x, y) else { return .Stay }
+    if over.pane == pane { return .Stay }
+    let side: (LyDrop, f32) = ly_near_side(area, x, y)
+    if panes.len() > 1u64 && side.1 <= BT_EDGE_BAND_PT { return .Edge(side.0) }
+    .On(over.pane, ly_drop_zone(over.rect, x, y))
+}
+
+/// Puts `pane`, of the active tab, along a whole side of it.
+priv fn ly_dock_edge(mut ws: LyWorkspace, pane: PaneId, side: LyDrop) -> bool {
+    let active: u64 = ws.active
+    if side == .Swap || active >= ws.tabs.len() || ly_pane_count(ws.tabs[active]) < 2u64 || ly_find_pane_in_tab(ws.tabs[active], pane).is_none() { return false }
+    if !ly_take_pane(mut ws, pane) { return false }
+    let id: SplitId = ly_alloc_split(mut ws)
+    let first: bool = side == .Left || side == .Top
+    let old: u64 = ws.tabs[active].root
+    let leaf: u64 = ws.tabs[active].nodes.len()
+    ws.tabs[active].nodes.push(LyNode.Leaf { pane })
+    ws.tabs[active].nodes.push(LyNode.Split {
+        id,
+        dir: if side == .Left || side == .Right { SplitDir.Horizontal } else { SplitDir.Vertical },
+        ratio: if first { BT_EDGE_SHARE } else { 1.0 - BT_EDGE_SHARE },
+        first: if first { leaf } else { old },
+        second: if first { old } else { leaf },
+    })
+    ly_compact_tab(mut ws.tabs[active], leaf + 1u64)
+    ly_focus_pane(mut ws, pane)
+}
+
+/// Takes `pane` to `to`; with `alone`, out of the files it shares its place with.
+priv fn ly_land(mut ws: LyWorkspace, pane: PaneId, alone: bool, to: LyLand) -> bool {
+    if to == .Stay { return false }
+    if to is .Join(other) { return ly_to_side(mut ws, pane, .Some(other)) }
+    let at: LyLand = to
+    if alone && ly_pile_of(ws, pane).len() > 1u64 {
+        let mate: PaneId = pane
+        for one in ly_pile_of(ws, pane) { if one != pane { mate = one } }
+        if !ly_to_side(mut ws, pane, .None) { return false }
+        if to is .On(over, zone) && over == pane { at = .On(ly_shown(ws, mate), zone) }
+    }
+    match at {
+        .On(over, zone) => ly_move_pane(mut ws, pane, over, zone),
+        .Edge(side) => ly_dock_edge(mut ws, pane, side),
+        .Tab => ly_focus_pane(mut ws, pane) && ly_pane_to_tab(mut ws),
+        _ => false,
+    }
+}
+
+/// Where the panes of `ws` would be with `pane` taken to `to`, when that changes anything.
+priv fn ly_landed(ws: LyWorkspace, area: LyRect, gap: f32, pane: PaneId, alone: bool, to: LyLand) -> Option<LyRect> {
+    let next: LyWorkspace = ly_copy(ws)
+    if !ly_land(mut next, pane, alone, to) { return .None }
+    let now: LyLayoutResult = ly_compute_rects(ws, area, gap)
+    let then: LyLayoutResult = ly_compute_rects(next, area, gap)
+    let same: bool = now.panes.len() == then.panes.len()
+    let place: Option<LyRect> = .None
+    for pr in then.panes {
+        if pr.pane == pane { place = .Some(pr.rect) }
+        let kept: bool = false
+        for old in now.panes { if old.pane == pr.pane && ly_near_rect(old.rect, pr.rect) { kept = true } }
+        if !kept { same = false }
+    }
+    if same { .None } else { place }
+}
+
+priv fn ly_near_rect(a: LyRect, b: LyRect) -> bool {
+    std.f32.abs(a.x - b.x) < 1.0 && std.f32.abs(a.y - b.y) < 1.0 && std.f32.abs(a.w - b.w) < 1.0 && std.f32.abs(a.h - b.h) < 1.0
+}
+
+/// What letting go there does.
+priv fn bt_land_label(to: LyLand) -> str {
+    match to {
+        .On(_, .Left) => "Split left",
+        .On(_, .Right) => "Split right",
+        .On(_, .Top) => "Split top",
+        .On(_, .Bottom) => "Split bottom",
+        .On(_, .Swap) => "Swap",
+        .Edge(.Left) => "Whole left side",
+        .Edge(.Right) => "Whole right side",
+        .Edge(.Top) => "Whole top",
+        .Edge(.Bottom) => "Whole bottom",
+        .Edge(.Swap) | .Stay => "Stays here",
+        .Join(_) => "Move to this editor",
+        .Tab => "New tab",
+    }
+}
+
+/// Where what is held would land with the pointer at a point, and the place that it would take.
+priv fn bt_landing(m: BtWinModel, grab: BtPaneGrab, x: f32, y: f32) -> (LyLand, LyRect) {
+    let area: LyRect = bt_ws_bounds(m)
+    let res: LyLayoutResult = bt_cards(m)
+    let bar: f32 = bt_chrome_bar_height(m)
+    let own: LyRect = area
+    for pr in res.panes { if pr.pane == ly_shown(m.ws, grab.pane) { own = pr.rect } }
+    let shared: bool = grab.alone && ly_pile_of(m.ws, grab.pane).len() > 1u64
+    if y < bar {
+        if (res.panes.len() > 1u64 || shared) && m.ws.tabs.len() < LY_MAX_TABS { return (.Tab, LyRect { x: area.x, y: 4.0, w: std.f32.max(80.0, area.w - if m.bare { bt_bar_end(m) + BT_BAR_GAP_PT } else { 0.0 }), h: std.f32.max(8.0, bar - 8.0) }) }
+        return (.Stay, own)
+    }
+    // A file over the header or the middle of an editor goes with the files there.
+    if grab.alone {
+        if ly_near_pane(res.panes.view_of(), x, y) is .Some(over) && bt_is_editor(m, over.pane) {
+            let r: LyRect = over.rect
+            if (y >= r.y && y < r.y + BT_HEAD_PT + 8.0) || ly_drop_zone(r, x, y) == .Swap {
+                return if over.pane == ly_shown(m.ws, grab.pane) { (.Stay, own) } else { (.Join(over.pane), r) }
+            }
+        }
+    }
+    // Out of an editor with more files, its own place is another one.
+    let to: LyLand = if shared && ly_near_pane(res.panes.view_of(), x, y) is .Some(over) && over.pane == grab.pane {
+        .On(over.pane, ly_drop_zone(over.rect, x, y))
+    } else {
+        ly_land_at(res.panes.view_of(), area, grab.pane, x, y)
+    }
+    match ly_landed(m.ws, area, bt_split_gap(m), grab.pane, grab.alone, to) {
+        .Some(r) => (to, r),
+        .None => (.Stay, own),
+    }
+}
+
+/// The pointer is at a point with a pane held.
+priv fn bt_pane_dragged(mut win: BtWin, x: f32, y: f32) {
+    let .Some(grab) = win.moving else { return }
+    if !grab.moving && std.f32.abs(x - grab.x) + std.f32.abs(y - grab.y) < BT_TAB_DRAG_PT { return }
+    win.moving = .Some(BtPaneGrab { moving: true, ..grab })
+    let land: (LyLand, LyRect) = bt_landing(win.model, grab, x, y)
+    let name: str = match bt_find_pane_idx(win.model.panes.view_of(), grab.pane) { .Some(pi) => bt_held_name(win.model, pi), .None => "" }
+    win.model.drop_shown = .Some(BtDropShown { to: land.0, rect: land.1, name, x, y })
+    win.model.head_over = .Some(ly_shown(win.model.ws, grab.pane))
+    win.model.dirty = true
+}
+
+priv fn bt_held_name(m: BtWinModel, pi: u64) -> str {
+    match bt_doc(m.panes[pi]) { .Some(d) => d.name.clone(), .None => bt_head_title(m, pi) }
+}
+
+/// Lets go of the pane that is held, without taking it anywhere. Whether there was one.
+priv fn bt_pane_let_go(mut win: BtWin) -> bool {
+    if win.moving is .None { return false }
+    win.moving = .None
+    win.model.drop_shown = .None
+    win.model.head_over = .None
+    win.model.dirty = true
+    true
+}
+
+/// The button went up at a point. Whether the panes changed.
+priv fn bt_pane_dropped(mut win: BtWin, x: f32, y: f32) -> bool {
+    let .Some(grab) = win.moving else { return false }
+    let _ = bt_pane_let_go(mut win)
+    if !grab.moving { return false }
+    let land: (LyLand, LyRect) = bt_landing(win.model, grab, x, y)
+    ly_land(mut win.model.ws, grab.pane, grab.alone, land.0)
+}
+
+/// The tab of a file is held and the pointer is at a point: far enough from its header it leaves it.
+priv fn bt_doc_torn(mut win: BtWin, x: f32, y: f32) -> bool {
+    let .Some(from) = win.doc_from else { return false }
+    let place: PaneId = ly_shown(win.model.ws, from.0)
+    for pr in bt_cards(win.model).panes {
+        if pr.pane != place { continue }
+        if y > pr.rect.y - BT_TEAR_PT && y < pr.rect.y + BT_HEAD_PT + BT_TEAR_PT { return false }
+        if bt_cards(win.model).panes.len() < 2u64 && ly_pile_of(win.model.ws, from.0).len() < 2u64 { return false }
+        win.doc_from = .None
+        win.doc_moving = false
+        win.bar_press_active = false
+        // Away from the tab, so that letting go doesn't count as a click.
+        let _ = bt_scene_input(mut win, ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: 0u32, a: -1600i32, b: -1600i32, t_ns: 0u64 }, -100.0, -100.0)
+        let _ = ly_focus_pane(mut win.model.ws, from.0)
+        win.moving = .Some(BtPaneGrab { pane: from.0, x, y, moving: true, alone: true })
+        bt_pane_dragged(mut win, x, y)
+        return true
+    }
+    false
+}
+
+/// How far from the start of its split the first part of a line's split ends, for the pointer at
+/// `pos` that took the line `off` from there.
+priv fn bt_split_ratio(d: LyDivider, off: f32, pos: f32) -> f32 {
+    let line: f32 = if d.dir == .Horizontal { d.rect.w } else { d.rect.h }
+    (pos - off - d.container_start) / std.f32.max(1.0, d.container_span - line)
+}
+
+/// Where the pointer took the line: how far past the end of the first part.
+priv fn bt_split_off(d: LyDivider, x: f32, y: f32) -> f32 { if d.dir == .Horizontal { x - d.rect.x } else { y - d.rect.y } }
+
+/// Marks the line between two panes that the pointer is over.
+priv fn bt_line_over(mut win: BtWin, x: f32, y: f32) {
+    let over: Option<SplitId> = match bt_hit_divider(bt_cards(win.model).dividers.view_of(), x, y) { .Some(d) => .Some(d.split), .None => .None }
+    if over != win.model.line_over {
+        win.model.line_over = over
+        win.model.dirty = true
+    }
+}
+
+/// The handle in the middle of the line that is pointed at or held.
+priv fn bt_draw_line_handle(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let .Some(split) = m.line_over else { return }
+    for d in bt_cards(m).dividers {
+        if d.split != split { continue }
+        let wide: bool = d.dir == .Vertical
+        let thick: f32 = 4.0
+        let long: f32 = std.f32.min(BT_GRIP_LINE_PT, (if wide { d.rect.w } else { d.rect.h }) * 0.5)
+        let w: f32 = if wide { long } else { thick }
+        let h: f32 = if wide { thick } else { long }
+        let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 0.9)), radius: 2.0 })
+        bt_draw_at(v.style(ui.Style { pad: ui.Insets { left: d.rect.x + (d.rect.w - w) * 0.5, top: d.rect.y + (d.rect.h - h) * 0.5, right: 0.0, bottom: 0.0 } }), "bt_line", st, w, h, mut v)
+    }
+}
+
+priv fn bt_draw_at(place: ui.StyleId, key: str, st: ui.StyleId, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    v.col(key, ui.Box { style: place, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.decorative()
+        v.rect("it", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+        v.decorative()
+    }
+}
+
+/// The place that what is held would take, what that is, and its name by the pointer.
+priv fn bt_draw_drop(m: BtWinModel, shown: BtDropShown, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let r: LyRect = shown.rect
+    let stays: bool = shown.to == .Stay
+    let round: f32 = if m.is_quick { 0.0 } else { std.f32.min(BT_CARD_RADIUS, r.h * 0.4) }
+    // The one that is held goes dim where it was.
+    if !stays {
+        for pr in bt_cards(m).panes {
+            if m.head_over != .Some(pr.pane) { continue }
+            let dim: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.back, 0.55)), radius: if m.is_quick { 0.0 } else { BT_CARD_RADIUS } })
+            bt_draw_at(v.style(ui.Style { pad: ui.Insets { left: pr.rect.x, top: pr.rect.y, right: 0.0, bottom: 0.0 } }), "bt_from", dim, pr.rect.w, pr.rect.h, mut v)
+        }
+    }
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    v.col("bt_drop", ui.Box { style: place, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        v.decorative()
+        // What it is, in the middle, and higher when the pointer is there.
+        let near: bool = r.h > 160.0 && std.f32.abs(shown.y - r.y - r.h * 0.5) < 48.0 && std.f32.abs(shown.x - r.x - r.w * 0.5) < 180.0
+        let to_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if near { r.h * 0.4 } else { 0.0 } }, bg: .Some(ch_accent(pal, if stays { 0.05 } else { 0.22 })), border: .Some(ch_accent(pal, if stays { 0.35 } else { 1.0 })), border_w: if stays { 1.0 } else { 3.0 }, radius: round })
+        v.col("to", ui.Box { style: to_st, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            let pill_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_surface(pal, 0.07, 1.0)), border: .Some(ch_accent(pal, if stays { 0.4 } else { 1.0 })), border_w: 1.0, radius: 13.0, pad: ui.Insets.xy(14.0, 0.0) })
+            let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if stays { 0.7 } else { 0.98 })), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), text_trim: .Cap })
+            v.row("pill", ui.Box { style: pill_st, w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center }) { mut v => v.text("what", bt_land_label(shown.to), text_st) }
+        }
+    }
+    bt_draw_held(shown.name, shown.x, shown.y, pal, mut v)
+}

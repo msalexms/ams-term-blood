@@ -5,7 +5,7 @@ namespace amsterm
 
 priv const BT_TABBAR_H_PT: f32 = 38.0
 priv const BT_DIVIDER_PT: f32 = 1.0
-priv const BT_DIVIDER_HIT_SLOP_PT: f32 = 3.0
+priv const BT_DIVIDER_HIT_SLOP_PT: f32 = 4.0
 
 priv const BT_FONT_PRESETS: [str; 6] = [
     "",
@@ -290,8 +290,12 @@ priv struct BtPaneEntry {
 }
 
 priv struct BtWinModel {
-    /// Where a pane being dragged would land, in window points.
-    drop_rect: Option<LyRect>,
+    /// The pane being dragged, and where it would land.
+    drop_shown: Option<BtDropShown> = .None,
+    /// The pane whose header is pointed at, or that is being dragged.
+    head_over: Option<PaneId> = .None,
+    /// The line between panes that is pointed at or held.
+    line_over: Option<SplitId> = .None,
     /// The pane whose header shows all its buttons, because the pointer is over them.
     head_open: Option<PaneId> = .None,
     /// Where the tab being dragged would go.
@@ -2377,15 +2381,8 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             if bt_dock_height(m) > 0.0 { bt_draw_foot(m, pal, mut v) }
         }
         if bt_floats(m) { bt_draw_floating(m, pal, mut v) }
-        if m.drop_rect is .Some(r) {
-            let pad_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
-            v.col("bt_drop", ui.Box { style: pad_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
-                v.decorative()
-                let drop_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 0.22)), border: .Some(ch_accent(pal, 0.8)), border_w: 2.0, radius: if m.is_quick { 0.0 } else { BT_CARD_RADIUS } })
-                v.rect("to", ui.Box { style: drop_st, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h } })
-                v.decorative()
-            }
-        }
+        if m.overlay is .None { bt_draw_line_handle(m, pal, mut v) }
+        if m.drop_shown is .Some(shown) { bt_draw_drop(m, shown, pal, mut v) }
         bt_draw_toasts(m, pal, bar_h, mut v)
         match m.overlay {
             .None => {}

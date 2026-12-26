@@ -1,7 +1,7 @@
 namespace amsterm
 
 priv fn upt_answer(tag: str, draft: str) -> str {
-    let base: str = "https://github.com/msalexms/ams-term-blood-releases/releases"
+    let base: str = "https://github.com/msalexms/ams-term-blood/releases"
     "{\"tag_name\":\"$tag\",\"draft\":$draft,\"prerelease\":false,\"html_url\":\"$base/tag/$tag\",\"body\":\"x\",\"assets\":[{\"name\":\"SHA256SUMS\",\"browser_download_url\":\"$base/download/$tag/SHA256SUMS\"},{\"name\":\"a\",\"browser_download_url\":\"$base/download/$tag/ams-term-blood-setup-x64.exe\"},{\"name\":\"b\",\"browser_download_url\":\"$base/download/$tag/ams-term-blood-linux-x86_64.tar.gz\"}]}"
 }
 

@@ -4,7 +4,7 @@
 namespace amsterm
 
 priv const BT_UPDATE_OWNER: str = "msalexms"
-priv const BT_UPDATE_REPO: str = "ams-term-blood-releases"
+priv const BT_UPDATE_REPO: str = "ams-term-blood"
 /// The longest answer that is read from the other process.
 priv const BT_UPDATE_MAX: u64 = 4096u64
 /// How often the window looks whether it has answered.

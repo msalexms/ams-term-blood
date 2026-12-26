@@ -114,6 +114,18 @@ priv fn bt_front_session(m: BtWinModel) -> Option<str> {
     if shell.id.starts_with("ssh:") { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None }
 }
 
+/// The files of the terminal in front. With an editor there, those of a terminal of its tab or, without
+/// one, of this computer.
+priv fn bt_files_beside(m: BtWinModel) -> Option<str> {
+    let .Some(front) = ly_active_pane(m.ws) else { return .None }
+    if !bt_is_editor(m, front) { return bt_front_files(m) }
+    for pane in ly_tab_panes(m.ws.tabs[m.ws.active]) {
+        if bt_is_editor(m, pane) { continue }
+        if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) && m.panes[pi].running && !m.panes[pi].exited_banner && bt_pane_files(m.panes[pi]) is .Some(session) { return .Some(session) }
+    }
+    .Some(BT_PC)
+}
+
 /// Opens the file panel for the server of the terminal in front, or closes it.
 priv fn bt_files_here(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -121,6 +133,6 @@ priv fn bt_files_here(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64)
         bt_handle_msg(mut app, win_id, BtMsg.FilesClose, mux, now_ns)
         return
     }
-    if bt_front_files(app.wins[wi].model) is .Some(session) { if bt_open_files_of(mut app, win_id, session, mux, now_ns) { return } }
+    if bt_files_beside(app.wins[wi].model) is .Some(session) { if bt_open_files_of(mut app, win_id, session, mux, now_ns) { return } }
     bt_set_toast(mut app, win_id, "Save this SSH session to see its files", now_ns)
 }

@@ -204,8 +204,8 @@ priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool
             let top_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 0.0 } })
             v.col("grip_at", ui.Box { style: top_st, w: .Fill, h: .Fill, align: .Center, justify: .Start }) { mut v =>
                 v.decorative()
-                let grip_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.14)), radius: 2.0 })
-                v.rect("grip", ui.Box { style: grip_st, w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 4.0 } })
+                let grip_st: ui.StyleId = v.style(ui.Style { bg: .Some(if m.head_over == .Some(pane) { ch_accent(pal, 0.95) } else { ch_fg(pal, 0.22) }), radius: 2.0 })
+                v.rect("grip", ui.Box { style: grip_st, w: .Fixed { pt: if m.head_over == .Some(pane) { 44.0 } else { 32.0 } }, h: .Fixed { pt: 4.0 } })
                 v.decorative()
             }
         }

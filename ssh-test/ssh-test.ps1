@@ -175,7 +175,7 @@ try {
     # A larger one comes in the background, of one that is too large there is the end, and a picture is shown.
     $lines = "one line of a log`n" * 90000
     [IO.File]::WriteAllText("$remote\largo.log", $lines, $utf8); [IO.File]::WriteAllText("$remote\enorme.log", $lines * 3 + "last`n", $utf8)
-    Copy-Item "$PSScriptRoot\..\..\assets\icon-256.png" "$remote\foto.png"
+    Copy-Item "$PSScriptRoot\..\assets\icon-256.png" "$remote\foto.png"
     Row (RowOf 'largo.log'); Shot 'coming'; Start-Sleep -Seconds 5; Shot 'large'; Keys 'x'; Keys '^s'
     Check 'a large file of the server is edited too' { (Get-Item "$remote\largo.log").Length -eq $lines.Length + 1 }
     Keys '^q'

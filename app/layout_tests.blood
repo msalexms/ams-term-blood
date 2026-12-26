@@ -650,7 +650,6 @@ test "a dragged pane lands beside the other one or takes its place" {
     assert ly_drop_zone(r, 300.0, 55.0) == .Top
     assert ly_drop_zone(r, 300.0, 245.0) == .Bottom
     assert ly_drop_zone(r, 300.0, 150.0) == .Swap
-    assert ly_drop_rect(r, .Right) == LyRect { x: 300.0, y: 50.0, w: 200.0, h: 200.0 }
 
     for zone in [LyDrop.Left, LyDrop.Right, LyDrop.Top, LyDrop.Bottom, LyDrop.Swap] {
         let (ws, a) = ly_workspace_new()

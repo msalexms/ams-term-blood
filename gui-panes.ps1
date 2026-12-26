@@ -119,7 +119,7 @@ try {
     Check 'by its header a pane goes to another place' { (Tabs) -ne $before }
 
     # The files in the editor come back with the tabs, a picture too.
-    [IO.File]::WriteAllText("$root\home\kept.txt", "kept`n"); Copy-Item "$PSScriptRoot\..\assets\icon-256.png" "$root\home\kept.png"
+    [IO.File]::WriteAllText("$root\home\kept.txt", "kept`n"); Copy-Item "$PSScriptRoot\assets\icon-256.png" "$root\home\kept.png"
     foreach ($name in 'kept.txt', 'kept.png') { Set-Clipboard "$root\home\$name"; Palette 'Edit File'; Start-Sleep -Seconds 1 }
     Check 'the open files are written with the tabs' { (Tabs) -match 'p:edit\|.*kept\.txt' -and (Tabs) -match 'p:edit\|.*kept\.png' }
     $before = Tabs

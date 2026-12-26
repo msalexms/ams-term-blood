@@ -1,5 +1,15 @@
 # Changes
 
+## 0.7.3
+
+- Panes are easier to take and to place. While you drag one by its header, the exact place that it will have is marked and named, the pane goes dim, and its name follows the pointer. Esc lets it go.
+- A pane can also take a whole side of the window, by its edge, or become a tab, over the tabs.
+- A file is dragged out of its editor to any place, or to another editor.
+- The line between two panes shows a handle, is easier to take and no longer jumps; pressed twice, both panes get the same room.
+- With an editor in front, F8 shows the files of the terminal beside it or, without one, of this computer.
+- A new icon, to tell it apart from the Rust program.
+- The code is now public, with the downloads, at github.com/msalexms/ams-term-blood. Updates are looked for there.
+
 ## 0.7.2
 
 - The list of open files is as in the Rust program: an icon, the name and the place of each one, a mark in the one in front, and a cross to close any of them without leaving the list. The middle button closes them too.

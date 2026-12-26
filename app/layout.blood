@@ -822,11 +822,11 @@ priv enum LyDrop {
     Swap,
 }
 
-/// The outer quarter of `rect` on each side splits it; the middle swaps.
+/// The outer third of `rect` on each side splits it; the middle swaps.
 priv fn ly_drop_zone(rect: LyRect, x: f32, y: f32) -> LyDrop {
     let fx: f32 = (x - rect.x) / std.f32.max(rect.w, 1.0)
     let fy: f32 = (y - rect.y) / std.f32.max(rect.h, 1.0)
-    let best: f32 = 0.26
+    let best: f32 = 0.33
     let zone: LyDrop = .Swap
     for side in [(fx, LyDrop.Left), (1.0 - fx, LyDrop.Right), (fy, LyDrop.Top), (1.0 - fy, LyDrop.Bottom)] {
         if side.0 < best {
@@ -835,19 +835,6 @@ priv fn ly_drop_zone(rect: LyRect, x: f32, y: f32) -> LyDrop {
         }
     }
     zone
-}
-
-/// The part of `rect` a pane dropped at `zone` takes.
-priv fn ly_drop_rect(rect: LyRect, zone: LyDrop) -> LyRect {
-    let w: f32 = rect.w * 0.5
-    let h: f32 = rect.h * 0.5
-    match zone {
-        .Left => LyRect { x: rect.x, y: rect.y, w, h: rect.h },
-        .Right => LyRect { x: rect.x + w, y: rect.y, w, h: rect.h },
-        .Top => LyRect { x: rect.x, y: rect.y, w: rect.w, h },
-        .Bottom => LyRect { x: rect.x, y: rect.y + h, w: rect.w, h },
-        .Swap => rect,
-    }
 }
 
 /// Moves `pane` to `zone` of `target`, both in the active tab, and focuses it.

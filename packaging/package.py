@@ -21,7 +21,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(HERE)
 ROOT = os.environ.get("BLOOD_PORT_ROOT") or os.path.expanduser("~/blood-port")
-REPOSITORY = "msalexms/ams-term-blood-releases"
+REPOSITORY = "msalexms/ams-term-blood"
 WINDOWS = os.name == "nt"
 PROGRAMS = [name + (".exe" if WINDOWS else "") for name in ("ams-term", "ams-term-ssh", "ams-term-mcp", "ams-term-edit")]
 

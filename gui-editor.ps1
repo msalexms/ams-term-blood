@@ -100,7 +100,7 @@ try {
 
     # A picture is shown, not edited, and its keys make it larger and put it back.
     function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count }
-    Copy-Item "$PSScriptRoot\..\assets\icon-256.png" "$root\home\photo.png"
+    Copy-Item "$PSScriptRoot\assets\icon-256.png" "$root\home\photo.png"
     Set-Clipboard "$root\home\a.log"; Palette 'Edit Beside'; Start-Sleep -Seconds 1
     Set-Clipboard "$root\home\photo.png"; Palette 'Edit Beside'; Start-Sleep -Seconds 1
     if ($Shots) { Shot 'picture' }

@@ -1750,14 +1750,16 @@ priv struct BtWin {
     /// The panel that is being taken to another place.
     panel_grab: Option<BtPanelGrab> = .None,
     dragging: bool = false,
-    drag_split: Option<SplitId> = .None,
     drag_dir: SplitDir = SplitDir.Horizontal,
-    drag_container_start: f32 = 0.0,
-    drag_container_span: f32 = 0.0,
+    /// The line that is held, and how far from its start.
+    drag_line: Option<LyDivider> = .None,
+    drag_off: f32 = 0.0,
+    /// The last line pressed, and when.
+    line_last: Option<(SplitId, u64)> = .None,
     bar_press_active: bool = false,
     pane_drag_active: bool = false,
-    /// The pane being moved with Ctrl+Alt and the mouse.
-    moving: Option<PaneId> = .None,
+    /// The pane held by its header, or anywhere with Ctrl+Alt.
+    moving: Option<BtPaneGrab> = .None,
     last_ptr_in_bar: bool = false,
     /// The tab with the button down over it, where it was pressed, and whether it is being dragged.
     tab_from: Option<(u64, f32)> = .None,
@@ -2611,16 +2613,16 @@ priv fn bt_clear_pending_clipboard_if_overlay(mut app: BtApp, wi: u64) {
 
 priv fn bt_clear_win_pointer_state(mut win: BtWin) needs { ui.WindowHost } {
     win.dragging = false
-    win.drag_split = .None
+    win.drag_line = .None
     win.bar_press_active = false
     win.tab_from = .None
     win.tab_moving = false
     win.doc_from = .None
     win.doc_moving = false
     win.model.tab_drop = .None
-    win.moving = .None
-    if win.model.drop_rect is .Some(_) {
-        win.model.drop_rect = .None
+    let _ = bt_pane_let_go(mut win)
+    if win.model.line_over is .Some(_) {
+        win.model.line_over = .None
         win.model.dirty = true
     }
     if win.pane_drag_active {
@@ -3310,7 +3312,6 @@ priv fn bt_open_window(
         config_path: app.cfg_store.path.clone(),
         has_ghostty: app.cfg_store.ghostty_path is .Some(_),
         toast: "",
-        drop_rect: .None,
         glow_pick: 0u64,
         bell_flash: false,
         native_title: dm_DEFAULT_TITLE.clone(),
@@ -6023,6 +6024,7 @@ priv fn bt_handle_host_event(
         }
         return true
     }
+    if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ESCAPE && bt_pane_let_go(mut app.wins[wi]) { return true }
     if bt_menu_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_panel_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if app.wins[wi].edge is .Some(panel) {
@@ -6044,24 +6046,18 @@ priv fn bt_handle_host_event(
             app.wins[wi].has_ptr = true
             app.wins[wi].pointer_x = px
             app.wins[wi].pointer_y = py
-            let span: f32 = app.wins[wi].drag_container_span
-            if span > 1.0 {
-                if app.wins[wi].drag_split is .Some(sid) {
-                    let pos: f32 = match app.wins[wi].drag_dir {
-                        .Horizontal => px,
-                        .Vertical => py,
-                    }
-                    let ratio: f32 = (pos - app.wins[wi].drag_container_start) / span
-                    if ly_resize_split(mut app.wins[wi].model.ws, sid, ratio) {
-                        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
-                    }
+            if app.wins[wi].drag_line is .Some(line) && line.container_span > 1.0 {
+                let ratio: f32 = bt_split_ratio(line, app.wins[wi].drag_off, if line.dir == .Horizontal { px } else { py })
+                if ly_resize_split(mut app.wins[wi].model.ws, line.split, ratio) {
+                    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
                 }
             }
             return true
         }
         if ev.kind == ui.engine.EV_UP {
             app.wins[wi].dragging = false
-            app.wins[wi].drag_split = .None
+            app.wins[wi].drag_line = .None
+            bt_line_over(mut app.wins[wi], ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
             app.wins[wi].model.dirty = true
             return true
         }
@@ -6173,17 +6169,25 @@ priv fn bt_handle_host_event(
         }
         let res: LyLayoutResult = bt_cards(app.wins[wi].model)
         if bt_hit_divider(res.dividers.view_of(), px, py) is .Some(div) {
+            let twice: bool = app.wins[wi].line_last is .Some(last) && last.0 == div.split && now_ns.saturating_sub(last.1) < BT_TWICE_NS
+            app.wins[wi].line_last = if twice { .None } else { .Some((div.split, now_ns)) }
+            if twice {
+                // Pressed twice, both sides get the same room.
+                if ly_resize_split(mut app.wins[wi].model.ws, div.split, LY_DEFAULT_RATIO) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
+                return true
+            }
             app.wins[wi].dragging = true
-            app.wins[wi].drag_split = .Some(div.split)
+            app.wins[wi].drag_line = .Some(div)
             app.wins[wi].drag_dir = div.dir
-            app.wins[wi].drag_container_start = div.container_start
-            app.wins[wi].drag_container_span = div.container_span
+            app.wins[wi].drag_off = bt_split_off(div, px, py)
+            app.wins[wi].model.line_over = .Some(div.split)
+            app.wins[wi].model.dirty = true
             return true
         }
         if bt_hit_pane(res.panes.view_of(), px, py) is .Some(pr) {
             let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
             if mods.ctrl && mods.alt && res.panes.len() > 1u64 {
-                app.wins[wi].moving = .Some(pr.pane)
+                app.wins[wi].moving = .Some(BtPaneGrab { pane: pr.pane, x: px, y: py })
                 return true
             }
             let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
@@ -6207,7 +6211,7 @@ priv fn bt_handle_host_event(
             let .Some(wi2) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
             if head {
                 // By its header a pane is taken to another place.
-                if res.panes.len() > 1u64 { app.wins[wi2].moving = .Some(pr.pane) }
+                if res.panes.len() > 1u64 { app.wins[wi2].moving = .Some(BtPaneGrab { pane: pr.pane, x: px, y: py }) }
                 return true
             }
             if bt_md_pressed(mut app, win_id, wi2, px, py, now_ns) { return true }
@@ -6224,15 +6228,12 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
-        if app.wins[wi].moving is .Some(pane) {
-            let to: Option<LyRect> = match bt_drop_at(app.wins[wi].model, pane, px, py) {
-                .Some(hit) => .Some(ly_drop_rect(hit.0.rect, hit.1)),
-                .None => .None,
-            }
-            if to != app.wins[wi].model.drop_rect {
-                app.wins[wi].model.drop_rect = to
-                app.wins[wi].model.dirty = true
-            }
+        if app.wins[wi].moving is .Some(_) {
+            bt_pane_dragged(mut app.wins[wi], px, py)
+            return true
+        }
+        if bt_doc_torn(mut app.wins[wi], px, py) {
+            bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             return true
         }
         if bt_doc_dragged(mut app.wins[wi], px, py) || bt_tab_dragged(mut app.wins[wi], px) || bt_session_dragged(mut app.wins[wi], px, py) || bt_files_dragged(mut app.wins[wi], px, py) { return true }
@@ -6250,6 +6251,12 @@ priv fn bt_handle_host_event(
             app.wins[wi].model.head_open = open
             app.wins[wi].model.dirty = true
         }
+        let over: Option<PaneId> = match head { .Some(one) => .Some(one.0), .None => .None }
+        if over != app.wins[wi].model.head_over {
+            app.wins[wi].model.head_over = over
+            app.wins[wi].model.dirty = true
+        }
+        bt_line_over(mut app.wins[wi], px, py)
         let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px) || bt_over_foot(app.wins[wi].model, py) || head.is_some()
         let bar_pressed: bool = app.wins[wi].bar_press_active
         if in_bar || bar_pressed || app.wins[wi].last_ptr_in_bar {
@@ -6278,15 +6285,8 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
-        if app.wins[wi].moving is .Some(pane) {
-            app.wins[wi].moving = .None
-            app.wins[wi].model.drop_rect = .None
-            app.wins[wi].model.dirty = true
-            if bt_drop_at(app.wins[wi].model, pane, px, py) is .Some(hit) {
-                if ly_move_pane(mut app.wins[wi].model.ws, pane, hit.0.pane, hit.1) {
-                    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
-                }
-            }
+        if app.wins[wi].moving is .Some(_) {
+            if bt_pane_dropped(mut app.wins[wi], px, py) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
             return true
         }
         if bt_session_dropped(mut app, win_id, wi, ev, now_ns) { return true }
@@ -6361,13 +6361,6 @@ priv fn bt_handle_host_event(
     false
 }
 
-/// The pane under the pointer, and the side of it where `moving` would land.
-priv fn bt_drop_at(m: BtWinModel, moving: PaneId, x: f32, y: f32) -> Option<(LyPaneRect, LyDrop)> {
-    let res: LyLayoutResult = bt_cards(m)
-    let pr: LyPaneRect = bt_hit_pane(res.panes.view_of(), x, y)?
-    if pr.pane == moving { .None } else { .Some((pr, ly_drop_zone(pr.rect, x, y))) }
-}
-
 priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.WindowHost } {
     let want_kind: u8 = 0u8
     let want_cursor: ui.PointerCursor = ui.PointerCursor.Default
@@ -6379,6 +6372,9 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
             want_kind = 2u8
             want_cursor = ui.PointerCursor.ResizeNS
         }
+    } else if win.model.drop_shown is .Some(_) {
+        want_kind = 4u8
+        want_cursor = ui.PointerCursor.Pointer
     } else if win.edge is .Some(_) || ((win.model.overlay is BtOverlay.None) && !win.pane_drag_active && win.has_ptr
         && win.pointer_y >= bt_chrome_bar_height(win.model) && bt_edge_at(win.model.cfg, bt_columns(win.model), win.pointer_x, bt_gap(win.model)) is .Some(_))
     {
