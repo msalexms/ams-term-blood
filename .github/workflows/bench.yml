@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       rust: { default: "0.7.1" }
-      blood: { default: "0.6.2" }
+      blood: { default: "0.7.0" }
       starts: { default: "15" }
       dev: { default: "false", description: "Blood's program from the prerelease dev of this repository" }
       still: { default: "false", description: "Rust without its moving backdrop" }
@@ -13,7 +13,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 50
     env:
       RUST_VERSION: ${{ inputs.rust }}
       BLOOD_VERSION: ${{ inputs.blood }}
