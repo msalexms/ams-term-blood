@@ -13,7 +13,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 80
     env:
       RUST_VERSION: ${{ inputs.rust }}
       BLOOD_VERSION: ${{ inputs.blood }}
@@ -32,7 +32,7 @@ jobs:
         if: inputs.dev == 'true'
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release download dev -R $env:GITHUB_REPOSITORY -p ams-term.exe -D C:\blood --clobber
+        run: gh release download dev -R $env:GITHUB_REPOSITORY -p blood.zip; Expand-Archive -Force blood.zip C:\blood
       - name: Measure
         shell: powershell
         run: .\bench\bench.ps1 -Rust C:\rust\ams-term.exe -Blood C:\blood\ams-term.exe -Out out -Starts ${{ inputs.starts }}
