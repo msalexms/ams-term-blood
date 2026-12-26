@@ -33,9 +33,9 @@ function Choose([int]$row) { Keys "{DOWN $($row + 1)}{ENTER}" }
 function Tab-Menu([int]$n) { Menu (240, 440)[$n - 1] 19 }
 # The field of the sidebar leaves only that session, always in the same place.
 function Side-Menu {
-    Click ([int](130 * $s)) ([int](60 * $s) + $top); Keys '{ESC}'
-    Click ([int](130 * $s)) ([int](60 * $s) + $top); Keys 'demo db'
-    Menu 120 125
+    Click ([int](130 * $s)) ([int](104 * $s) + $top); Keys '{ESC}'
+    Click ([int](130 * $s)) ([int](104 * $s) + $top); Keys 'demo db'
+    Menu 140 178
 }
 function Tabs { if (Test-Path "$state\tabs.txt") { [IO.File]::ReadAllText("$state\tabs.txt") } else { '' } }
 function Count-Tabs { ([regex]::Matches((Tabs), "(?m)^[01]\S*\t")).Count }
@@ -62,8 +62,8 @@ try {
         Click ([int]($mid * $s)) ([int]($low * $s) + $top) 'right'; Keys '{ENTER}'
         Check 'the right button pastes' { Test-Path "$root\home\right.txt" }
         # The first line of the terminal: some letters of it are selected with the left button.
-        $y = [int](58 * $s) + $top
-        Drag ([int](305 * $s)) $y ([int](385 * $s)) $y
+        $y = [int](93 * $s) + $top
+        Drag ([int](348 * $s)) $y ([int](430 * $s)) $y
         Click ([int]($mid * $s)) ([int]($low * $s) + $top) 'right'
         Check 'with a selection it copies' { 'Microsoft Windows'.Contains([Windows.Forms.Clipboard]::GetText()) -and [Windows.Forms.Clipboard]::GetText() }
     }
@@ -113,8 +113,8 @@ try {
 
     # The sidebar is made wider by its edge, and goes to the other side.
     function State-Config { [IO.File]::ReadAllText("$state\config.toml") }
-    Drag ([int](274 * $s)) ([int](300 * $s)) ([int](334 * $s)) ([int](300 * $s))
-    Check 'the edge of the sidebar is dragged' { (State-Config) -match 'sidebar_width = 270' }
+    Drag ([int](326 * $s)) ([int](300 * $s)) ([int](386 * $s)) ([int](300 * $s))
+    Check 'the edge of the sidebar is dragged' { (State-Config) -match 'sidebar_width = 3[56]\d' }
     if ($Shots) { Shot 'panels-wide' }
     # By its top it goes to the other side, and comes back.
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $far = $r.R - $r.L
@@ -126,7 +126,7 @@ try {
     Palette 'Sidebar on the Right'
     if ($Shots) { Shot 'panels-settings' }
     Keys '{ESC}'
-    Palette 'Movement'
+    Palette 'Ambient backdrop'; Shot 'glows-page'; Click ([int](780 * $s)) ([int](180 * $s))
     if ($Shots) { Shot 'glows' }
     Drag ([int](515 * $s)) ([int](191 * $s)) ([int](636 * $s)) ([int](253 * $s))
     Check 'a glow of the backdrop is dragged' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #[0-9a-f]{6}@(49|50|51),(49|50|51),' }

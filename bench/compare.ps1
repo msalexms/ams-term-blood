@@ -13,6 +13,8 @@ $e = [char]27
 [IO.File]::WriteAllText("$work\colours.txt", ((@("Plain text: the quick brown fox jumps over the lazy dog 0123456789", "$e[1mBold text$e[0m $e[3mItalic text$e[0m $e[4mUnderlined$e[0m $e[2mDim text$e[0m $e[9mStruck$e[0m", (-join (0..7 | ForEach-Object { "$e[3$($_)mcolour$_ $e[0m" })), (-join (0..7 | ForEach-Object { "$e[9$($_)mbright$_ $e[0m" })), 'il1I| O0 o B8 S5 {}[]() <= => != -> :: /* */ "quoted" ''single'' `tick` ~ @ # $ % & ^') -join "`r`n") + "`r`n"))
 [IO.File]::WriteAllText("$work\src\main.rs", "// A comment about what this does`nuse std::io;`n`n/// Adds two numbers.`nfn add(a: i32, b: i32) -> i32 {`n    let total = a + b; // the sum`n    println!(`"total {}`", total);`n    total`n}`n`nfn main() -> io::Result<()> {`n    add(2, 40);`n    Ok(())`n}`n")
 [IO.File]::WriteAllText("$work\README.md", "# Title`n`nSome text with **bold**, *italic* and ``code``.`n`n## Second`n`n- one`n- two`n`n| a | b |`n| --- | --- |`n| 1 | 2 |`n`n> A quote`n")
+[IO.File]::WriteAllBytes("$work\data.bin", [byte[]](0..255))
+$pic = New-Object Drawing.Bitmap 320, 200; $g = [Drawing.Graphics]::FromImage($pic); $g.Clear('DarkRed'); $g.FillEllipse([Drawing.Brushes]::Orange, 80, 40, 160, 120); $g.Dispose(); $pic.Save("$work\pic.png"); $pic.Dispose()
 $sessions = ''; $n = 0
 foreach ($s in @('web-01', 'web.example.com', 'Production'), @('db-01', 'db.example.com', 'Production'), @('staging', 'staging.example.com', 'Lab')) { $n++; $sessions += "[[sessions]]`nid = `"s$n`"`nname = `"$($s[0])`"`nhost = `"$($s[1])`"`nport = 22`nprotocol = `"ssh`"`nusername = `"deploy`"`nfolder = `"$($s[2])`"`n`n" }
 $scenes = Get-Content -Raw "$PSScriptRoot\compare.json" | ConvertFrom-Json
@@ -26,18 +28,19 @@ foreach ($k in 'Rust', 'Blood') {
     $app = Start-Process $(if ($k -eq 'Rust') { $Rust } else { $Blood }) -PassThru -WorkingDirectory $work
     for ($i = 0; $i -lt 150; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep 5; [void][Mv]::MoveWindow($app.MainWindowHandle, 60, 40, 1360, 860, $true); Start-Sleep 2
+    function Step($step) {
+        if ($step -is [string]) { if ($step -match '^wait (\d+)$') { Start-Sleep ([int]$Matches[1]) } else { Keys $step }; if ($k -eq 'Rust') { Start-Sleep 2 } }
+        else { $at = $step.at; Click $at[0] $at[1] $(if ($step.button) { $step.button } else { 'left' }); if ($step.double) { Click $at[0] $at[1] }; Start-Sleep -Milliseconds $(if ($k -eq 'Rust') { 3500 } else { 600 }) }
+    }
     foreach ($s in $scenes) {
         if ($Only -and $s.name -notmatch $Only) { continue }
         try {
-            foreach ($step in $s.steps) {
-                if ($step -is [string]) { if ($step -match '^wait (\d+)$') { Start-Sleep ([int]$Matches[1]) } elseif ($step -match '^clip (.*)$') { Set-Clipboard $Matches[1] } else { Keys $step }; if ($k -eq 'Rust') { Start-Sleep 3 } }
-                else { $at = if ($k -eq 'Rust') { $step.rust } else { $step.blood }; if ($at) { Click $at[0] $at[1] $(if ($step.button) { $step.button } else { 'left' }); if ($step.double) { Click $at[0] $at[1] }; Start-Sleep -Milliseconds $(if ($k -eq 'Rust') { 3500 } else { 600 }) } }
-            }
+            foreach ($step in $s.steps) { Step $step }
         } catch { "$k $($s.name): $_" }
         $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
         $b = New-Object Drawing.Bitmap 1360, 860; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $g.Dispose()
         $b.Save("$Out\$($s.name)-$k.png"); $b.Dispose()
-        foreach ($step in $s.after) { try { Keys $step; if ($k -eq 'Rust') { Start-Sleep 2 } } catch { } }
+        foreach ($step in $s.after) { try { Step $step } catch { } }
         if ($app.HasExited) { "$k ended in $($s.name)"; break }
     }
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

@@ -28,10 +28,10 @@ try {
     [void][Win]::SetCursorPos(0, 0)
     Keys '{F8}'; Start-Sleep 3; Shot 'files-open'
     Keys 'cd one{ENTER}'; Start-Sleep 2; Shot 'files-followed'
-    # Its rows: the folder above, "two", data.bin and note.txt.
-    Press 850 252; Start-Sleep 2; Keys 'zz^s'; Start-Sleep 1; Shot 'files-text'
+    # Its rows: "two", data.bin and note.txt.
+    Press 950 285; Start-Sleep 2; Keys 'zz^s'; Start-Sleep 1; Shot 'files-text'
     Check 'the panel follows the terminal, and a file of it is opened and saved itself' { (Get-Content -Raw "$home_\one\note.txt").StartsWith('zz') }
-    Press 850 224; Start-Sleep 2; Shot 'files-bytes'
+    Press 950 259; Start-Sleep 2; Shot 'files-bytes'
     Keys '^w'; Keys '^w'; Start-Sleep 1
     Keys '{F8}'; Start-Sleep 1
 
@@ -51,7 +51,7 @@ try {
     Start-Sleep 1; Keys 'cd \{ENTER}'; Start-Sleep 1; Keys 'cls{ENTER}'; Start-Sleep 1
     Keys 'echo keep gone > $env:USERPROFILE\er.txt'
     $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
-    [void][Win]::SetCursorPos($r.L + [int](447 * $k), $r.T + [int](59 * $k)); Start-Sleep -Milliseconds 700
+    [void][Win]::SetCursorPos($r.L + [int](515 * $k), $r.T + [int](93 * $k)); Start-Sleep -Milliseconds 700
     foreach ($i in 1, 2) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
     Start-Sleep -Milliseconds 400; Shot 'files-word'
     Keys '{BACKSPACE}'; Start-Sleep -Milliseconds 500; Shot 'files-erased'; Keys '{ENTER}'
