@@ -309,6 +309,13 @@ PATCHES = {
 """),
     ],
     ("pkg/ui/win", "shell_win.c"): [
+        # A window without the bar of the system has no edges to add: it is as big as what it shows.
+        ("""    (void)AdjustWindowRectExForDpi(&rc, style, FALSE, ex_style, dpi);
+    s->resizing_programmatic_depth++;""", """    RECT whole, inside;
+    bool bare = GetWindowRect(s->hwnd, &whole) && GetClientRect(s->hwnd, &inside)
+        && inside.right == whole.right - whole.left && inside.bottom == whole.bottom - whole.top;
+    if (!bare) (void)AdjustWindowRectExForDpi(&rc, style, FALSE, ex_style, dpi);
+    s->resizing_programmatic_depth++;"""),
         # A step of the wheel is 40 points for the terminal of Blood, and so it was in the Rust app; here it came as 24.
         ("double dy = ((double)delta / (double)WHEEL_DELTA) * 24.0;", "double dy = ((double)delta / (double)WHEEL_DELTA) * 40.0;"),
         ("double dx = -((double)delta / (double)WHEEL_DELTA) * 24.0;", "double dx = -((double)delta / (double)WHEEL_DELTA) * 40.0;"),

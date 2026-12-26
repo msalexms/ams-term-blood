@@ -19,6 +19,7 @@ priv fn bt_bare_turn(mut app: BtApp) needs { frameless.FrameSys, ui.WindowHost }
             if move frameless.Frame.take(window) is .Some(frame) {
                 app.frames.push(BtFrame { win_id, frame: move frame })
                 app.wins[wi].model.bare = true
+                if !app.sized { app.wins[wi].sh.set_logical_size(BT_WINDOW_PT.0.to_u32(), BT_WINDOW_PT.1.to_u32()) }
             }
             app.wins[wi].model.dirty = true
         }
