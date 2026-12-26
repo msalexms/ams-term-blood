@@ -404,7 +404,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
         clip_children: true,
     })
     let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.92)), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
-    let meta_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left) })
+    let meta_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
     let ink: ui.Color = bt_ink(pal, 0.66)
     v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: bt_side_row_height(row) }, gap: match row { .Live(_) => 3.0, .Folder(_, _, _, _) => 3.0, _ => 9.0 }, align: .Center }) { mut v =>
         if !still { v.on_click(msg) }
@@ -421,7 +421,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
             .Folder(g, name, count, open) => {
                 let title: str = bt_folder_title(name)
                 v.describe(0u8, "$title, $count. ${if open { "Fold this group" } else { "Show this group's sessions" }}")
-                bt_draw_chevron(open, ch_fg(pal, 0.5), mut v)
+                bt_draw_chevron(open, ui.terminal.srgb_to_ui(pal.muted, 1.0), mut v)
                 bt_draw_icon(m, mut v, "icon", if open { .FolderOpen } else { .Folder }, 14.0, bt_ink(pal, 0.55))
                 let head_pad: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 0.0 } })
                 v.row("title", ui.Box { style: head_pad, w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
@@ -430,7 +430,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                     v.text("name", ch_truncate_utf8(title, bt_letters_in(17u64, BT_SIDE_WAS_PT, width)), head_st)
                     v.text("count", "$count", count_st)
                 }
-                bt_files_button(m, "add", .Plus, if name.is_empty() { "New saved session" } else { "New session in $title" }, 22.0, true, BtMsg.SideNewIn(g), pal, mut v)
+                bt_quiet_button(m, "add", .Plus, if name.is_empty() { "New saved session" } else { "New session in $title" }, 22.0, BtMsg.SideNewIn(g), pal, mut v)
             }
             .Empty => {
                 let card: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.03)), border: .Some(ch_fg(pal, 0.08)), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(12.0, 0.0), clip_children: true })
@@ -451,7 +451,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                 v.text_box("name", ch_truncate_utf8(label, bt_letters_in(24u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, text_st)
             }
             .Live(i) => {
-                bt_draw_lamp(pal, if (m.panes[i].running && !m.panes[i].exited_banner) || bt_is_agent_view(m.panes[i].launch) { pal.ok } else { pal.danger }, mut v)
+                bt_draw_lamp(pal, if (m.panes[i].running && !m.panes[i].exited_banner) || bt_is_agent_view(m.panes[i].launch) { pal.ok } else { pal.danger }, false, mut v)
                 bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[i].program), 16.0, if front { ch_accent(pal, 1.0) } else { ink })
                 v.spacer("apart", .Fixed { pt: 1.0 }, .Fill)
                 v.text_box("name", ch_truncate_utf8(bt_head_title(m, i), bt_letters_in(18u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, text_st)
@@ -468,9 +468,10 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                 let letters: u64 = bt_letters_in(if over { 14u64 } else if ends { 21u64 } else { 25u64 }, BT_SIDE_WAS_PT, width)
                 // With no room for it, only the name.
                 let where: bool = !s.meta.is_empty() && width - BT_PANEL_PAD_PT * 2.0 >= 189.0
-                v.col("both", ui.Box { w: .Fill, h: .Fill, gap: 1.0, justify: .Center }) { mut v =>
-                    v.text("name", ch_truncate_utf8(s.name, letters), text_st)
-                    if where { v.text_box("meta", ch_truncate_utf8(s.meta, letters + letters / 5u64), .Fill, .Fixed { pt: 13.0 }, meta_st) }
+                let both: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: if where { 1.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } })
+                v.col("both", ui.Box { style: both, w: .Fill, h: .Fill, gap: 0.0, justify: .Center }) { mut v =>
+                    v.text_box("name", ch_truncate_utf8(s.name, letters), .Fill, .Fixed { pt: 12.0 }, text_st)
+                    if where { v.text_box("meta", ch_truncate_utf8(s.meta, letters + letters / 5u64), .Fill, .Fixed { pt: 11.0 }, meta_st) }
                 }
                 if ends {
                     v.row("ends", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>

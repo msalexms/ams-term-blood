@@ -119,7 +119,7 @@ priv fn bt_panel_row_height(row: BtPanelRow) -> f32 {
         .NoTunnel(_) => 76.0,
         .Notice(_, _) | .Jobs(_) | .Requests(_) => 24.0,
         .Call(_) | .Job(_) => 40.0,
-        .Quiet => 300.0,
+        .Quiet => 264.0,
     }
 }
 
@@ -370,15 +370,33 @@ priv fn bt_main_button(key: str, text: str, label: str, plus: bool, pal: ChPalet
 }
 
 /// A panel with nothing in it: what it is for, and how to start.
+/// `text` in as many lines as it needs to be `room` wide, cut between words.
+priv fn bt_lines_in(text: str, font: ui.Font, room: f32, mut v: ui.View<BtMsg>) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    for word in text.split(" ") {
+        let next: str = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && v.measure_text(next, font) > room {
+            out.push(line.clone())
+            line = word.clone()
+        } else { line = next.clone() }
+    }
+    if !line.is_empty() { out.push(line.clone()) }
+    out
+}
+
 priv fn bt_draw_nothing(m: BtWinModel, icon: icons.Icon, title: str, about: str, button: str, label: str, plus: bool, pal: ChPalette, move msg: BtMsg, mut v: ui.View<BtMsg>) {
     v.col("nothing", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
         bt_draw_icon(m, mut v, "icon", icon, 30.0, bt_ink(pal, 0.42))
-        v.spacer("a", .Fill, .Fixed { pt: 13.0 })
+        v.spacer("a", .Fill, .Fixed { pt: 10.0 })
         v.text("title", title, v.style(ui.Style { color: .Some(ch_fg(pal, 1.0)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }))
-        v.spacer("b", .Fill, .Fixed { pt: 6.0 })
-        v.text_box("about", about, .Fill, .Hug, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(11.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center) }))
+        v.spacer("b", .Fill, .Fixed { pt: 4.0 })
+        let font: ui.Font = ui.Font.sized(11.5, ui.FACE_REGULAR)
+        let told: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font, text_trim: .Cap })
+        let lines: Vec<str> = bt_lines_in(about, font, bt_side_panel_width(m) - BT_PANEL_PAD_PT * 2.0 - 8.0, mut v)
+        for n in 0u64..lines.len() { v.row_at("about", n, ui.Box { w: .Hug, h: .Fixed { pt: 15.0 }, align: .Center }) { mut v => v.text("text", lines[n], told) } }
         if !button.is_empty() {
-            v.spacer("c", .Fill, .Fixed { pt: 15.0 })
+            v.spacer("c", .Fill, .Fixed { pt: 12.0 })
             bt_main_button("start", button, label, plus, pal, msg, mut v)
         }
     }
@@ -516,9 +534,9 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
                 }
             }
             .Notice(text, tone) => {
-                v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center, pad: inside }) { mut v =>
-                    bt_draw_lamp(pal, bt_tone(pal, tone), mut v)
-                    v.text("says", text, bt_panel_text(pal, 11.0, ui.FACE_REGULAR, 0.7, mut v))
+                v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, pad: inside }) { mut v =>
+                    bt_draw_lamp(pal, bt_tone(pal, tone), false, mut v)
+                    v.text("says", text, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap }))
                 }
             }
             .Jobs(count) => {

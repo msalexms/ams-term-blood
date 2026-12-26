@@ -78,7 +78,8 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
     let menu: Vec<BtMenuRow> = bt_files_menu(app.browsers[0u64], app.cfg, act)
     if !menu.is_empty() {
         bt_fill_files(mut app, wi, "")
-        bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move menu)
+        // At the pointer, for what is pressed with its other button.
+        if act is .New | .Places | .Options { bt_menu_under(mut app.wins[wi], 0.0, move menu) } else { bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move menu) }
         return
     }
     match act {

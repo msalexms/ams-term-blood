@@ -6,6 +6,8 @@ namespace amsterm
 /// A menu is as wide as its widest row, and never narrower than this.
 priv const BT_MENU_W_PT: f32 = 212.0
 /// Where the text of a row starts, with an icon and without one.
+/// One whose rows say what they do.
+priv const BT_MENU_WIDE_PT: f32 = 270.0
 priv const BT_MENU_LEAD_PT: f32 = 32.0
 priv const BT_MENU_BARE_PT: f32 = 10.0
 /// What only names the rows after it.
@@ -73,6 +75,8 @@ priv struct BtMenu {
     rows: Vec<BtMenuRow>,
     /// The left, the right and the bottom of the button it hangs from, in the list of open files.
     pill: Option<(f32, f32, f32)> = .None,
+    /// The right side of the button it hangs from: that of the menu too, where there is no more room.
+    right: f32 = 0.0,
     /// The menus that open beside a row while the pointer is over it, by the number of the row.
     subs: Vec<(u64, Vec<BtMenuRow>)> = [],
 }
@@ -218,11 +222,12 @@ priv fn bt_menu_small_font() -> ui.Font { ui.Font.sized(10.5, ui.FACE_REGULAR) }
 priv fn bt_menu_width(rows: [BtMenuRow], mut v: ui.View<BtMsg>) -> f32 {
     let most: f32 = BT_MENU_W_PT
     for r in rows {
+        if !r.under.is_empty() { most = std.f32.max(most, BT_MENU_WIDE_PT) }
         let lead: f32 = if r.icon.is_some() || r.dot.is_some() { BT_MENU_LEAD_PT } else { BT_MENU_BARE_PT }
         let text: f32 = v.measure_text(r.text, if r.quiet { bt_menu_small_font() } else { bt_menu_font() })
         if !r.under.is_empty() { text = std.f32.max(text, v.measure_text(r.under, bt_menu_small_font())) }
         let keys: f32 = if r.keys.is_empty() { 0.0 } else { v.measure_text(r.keys, bt_menu_keys_font()) + 24.0 }
-        let tail: f32 = (if r.ticked || r.more { 22.0 } else { 0.0 }) + (if r.star.is_some() { 34.0 } else { 0.0 }) + (if r.step.is_some() { 60.0 } else { 0.0 })
+        let tail: f32 = (if r.ticked || r.more { 22.0 } else { 0.0 }) + (if r.star.is_some() { 34.0 } else { 0.0 }) + (if r.step.is_some() { 68.0 } else { 0.0 })
         most = std.f32.max(most, lead + text + keys + tail + 12.0)
     }
     std.f32.ceil(most) + BT_MENU_PAD_PT * 2.0
@@ -233,7 +238,7 @@ priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View
     let whole: f32 = bt_menu_height(menu.rows.view_of())
     // One that doesn't fit is scrolled.
     let tall: f32 = std.f32.min(if menu.pill.is_some() { std.f32.min(whole, BT_DOCS_LIST_PT + BT_DOCS_TITLE_PT + BT_MENU_PAD_PT * 2.0) } else { whole }, m.win_h - 8.0)
-    let left: f32 = if menu.pill is .Some(p) { bt_docs_menu_left(p, wide, m.win_w) } else { bt_menu_place(menu.x, wide, m.win_w) }
+    let left: f32 = if menu.pill is .Some(p) { bt_docs_menu_left(p, wide, m.win_w) } else if menu.right > wide && menu.x + wide > m.win_w - 4.0 { menu.right - wide } else { bt_menu_place(menu.x, wide, m.win_w) }
     let top: f32 = if menu.pill is .Some(p) { std.f32.max(4.0, std.f32.min(p.2, m.win_h - 4.0 - tall)) } else { bt_menu_place(menu.y, tall, m.win_h) }
     let over_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
     let hung: Vec<u64> = []
@@ -343,15 +348,15 @@ priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, msg: BtMsg, m: Bt
             v.text_box("text", row.text, .Fill, .Hug, text_st)
         } else {
             let under_st: ui.StyleId = v.style(ui.Style { color: .Some(muted), font: bt_menu_small_font(), text_trim: .Cap })
-            v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                v.text_box("text", row.text, .Fill, .Hug, text_st)
-                v.text_box("under", row.under, .Fill, .Hug, under_st)
+            v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text_box("text", row.text, .Fill, .Fixed { pt: 14.0 }, text_st)
+                v.text_box("under", row.under, .Fill, .Fixed { pt: 12.0 }, under_st)
             }
         }
         if row.step.is_some() {
             let sign: ui.StyleId = v.style(ui.Style { bg: .Some(clear), hover_bg: .Some(ground), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 5.0, pad: ui.Insets.zero(), color: .Some(ink), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap })
             let value: ui.StyleId = v.style(ui.Style { color: .Some(ink), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Center), text_align: .Some(.Center), text_trim: .Cap })
-            v.row("step", ui.Box { w: .Fixed { pt: 74.0 }, h: .Fill, align: .Center }) { mut v =>
+            v.row("step", ui.Box { w: .Fixed { pt: 82.0 }, h: .Fill, align: .Center }) { mut v =>
                 v.button_box("less", "\u{2212}", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, sign, BtMsg.MenuStep(n, false))
                 v.text_box("value", row.keys, .Fill, .Hug, value)
                 v.button_box("more", "+", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, sign, BtMsg.MenuStep(n, true))

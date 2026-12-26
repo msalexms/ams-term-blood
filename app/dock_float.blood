@@ -190,7 +190,7 @@ priv fn bt_draw_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
         } else {
             v.text("name", "Home", quiet)
         }
-        let panes: u64 = if some { ly_pane_count(m.ws.tabs[m.ws.active]) } else { 0u64 }
+        let panes: u64 = if some { bt_terminals(m, m.ws.active) } else { 0u64 }
         // The bar where it always is would be over the rest.
         let tight: bool = m.win_w < 900.0
         if panes > 1u64 {

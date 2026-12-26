@@ -83,6 +83,9 @@ priv fn bt_gap(m: BtWinModel) -> f32 { if m.is_quick { 0.0 } else { bt_gap_of(m.
 
 priv fn bt_gap_of(cfg: BtConfig) -> f32 { ch_clamp_f32(cfg.island_gap, BT_GAP_MIN, BT_GAP_MAX) }
 
+/// Under the cards, or between them and the strip at the foot.
+priv const BT_LOW_EDGE_PT: f32 = 8.0
+
 /// What there is between two terminals.
 priv fn bt_split_gap(m: BtWinModel) -> f32 { if m.is_quick { BT_DIVIDER_PT } else { bt_gap(m) } }
 
@@ -90,12 +93,27 @@ priv fn bt_split_gap(m: BtWinModel) -> f32 { if m.is_quick { BT_DIVIDER_PT } els
 /// Between the bar at the top and the cards.
 priv fn bt_bar_foot(m: BtWinModel) -> f32 { if m.is_quick { 0.0 } else { 6.0 } }
 
+/// What is left under the cards.
+priv fn bt_low_edge(m: BtWinModel) -> f32 { bt_dock_height(m) + if m.is_quick { 0.0 } else { BT_LOW_EDGE_PT } }
+
+/// How many terminals the tab `i` shows. A file that is open beside them isn't one.
+priv fn bt_terminals(m: BtWinModel, i: u64) -> u64 {
+    if i >= m.ws.tabs.len() { return 0u64 }
+    let n: u64 = ly_pane_count(m.ws.tabs[i])
+    if n < 2u64 { return n }
+    let out: u64 = 0u64
+    for one in ly_tab_panes(m.ws.tabs[i]) {
+        let doc: bool = match bt_find_pane_idx(m.panes.view_of(), one) { .Some(p) => bt_runs_editor(m.panes[p]), .None => false }
+        if !doc { out += 1u64 }
+    }
+    std.num.max(1u64, out)
+}
+
 priv fn bt_ws_bounds(m: BtWinModel) -> LyRect {
     let gap: f32 = bt_gap(m)
     let bar: f32 = bt_chrome_bar_height(m)
-    let dock: f32 = bt_dock_height(m)
     let top: f32 = if bar > 0.0 { bar + bt_bar_foot(m) } else { gap }
-    let low: f32 = if dock > 0.0 { dock } else { gap }
+    let low: f32 = bt_low_edge(m)
     let win_h: f32 = if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }
     let c: BtColumns = bt_columns(m)
     LyRect { x: c.work_x, y: top, w: c.work_w, h: std.f32.max(1.0, win_h - top - low) }
@@ -115,12 +133,15 @@ priv fn bt_has_head(m: BtWinModel, pane: PaneId, card_h: f32) -> bool {
 /// Whether a panel is beside the terminals.
 priv fn bt_beside(m: BtWinModel) -> bool { bt_side_panel_width(m) > 0.0 || bt_files_width(m) > 0.0 }
 
+/// What is left between the header of a terminal and its first line, when it is alone.
+priv fn bt_air(m: BtWinModel, pi: u64) -> f32 { if bt_runs_editor(m.panes[pi]) || bt_terminals(m, m.ws.active) > 1u64 { 0.0 } else { 4.0 } }
+
 /// Where the terminal is in its card.
 priv fn bt_inside(m: BtWinModel, pane: PaneId, card: LyRect) -> LyRect {
     if m.is_quick { return card }
     let pi: Option<u64> = bt_find_pane_idx(m.panes.view_of(), pane)
     let head: bool = bt_has_head(m, pane, card.h)
-    let top: f32 = if !head { BT_CARD_PAD_PT } else if pi is .Some(n) { bt_head_whole(m, n) } else { BT_HEAD_PT }
+    let top: f32 = if !head { BT_CARD_PAD_PT } else if pi is .Some(n) { bt_head_whole(m, n) + bt_air(m, n) } else { BT_HEAD_PT }
     let low: f32 = if head && pi is .Some(n) { bt_foot_height(m, n) } else { BT_CARD_PAD_PT }
     LyRect {
         x: card.x + BT_CARD_PAD_PT,
@@ -189,10 +210,11 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
     let pane: PaneId = m.panes[pi].id
     let several: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
     let front: bool = ly_active_pane(m.ws) == .Some(pane)
-    let typing: bool = m.broadcast && several && !m.panes[pi].skips_typing
+    let lit: bool = bt_terminals(m, m.ws.active) > 1u64
+    let typing: bool = m.broadcast && lit && !m.panes[pi].skips_typing
     let edge: ui.Color = if typing {
         ui.terminal.srgb_to_ui(pal.warn, 1.0)
-    } else if front && several {
+    } else if front && lit {
         ui.Color.over_srgb(ui.terminal.srgb_to_ui(pal.line, 1.0), ch_accent(pal, 1.0), 0.30)
     } else {
         ui.terminal.srgb_to_ui(pal.line, 1.0)
@@ -206,10 +228,10 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
         if head && bt_runs_editor(m.panes[pi]) { bt_draw_editor_head(m, pal, pi, w, front, several, mut v) } else if head { bt_draw_head(m, pal, pi, w, front, several, mut v) }
         let doc: bool = head && bt_runs_editor(m.panes[pi])
         if doc && bt_ask_height(m.panes[pi]) > 0.0 { bt_draw_ask(m, pal, pi, w, mut v) }
-        let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(BT_CARD_PAD_PT, 0.0), clip_children: true })
+        let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: BT_CARD_PAD_PT, top: if head { bt_air(m, pi) } else { 0.0 }, right: BT_CARD_PAD_PT, bottom: 0.0 }, clip_children: true })
         v.col("screen", ui.Box { style: side, w: .Fill, h: .Fill }) { mut v =>
             let sw: f32 = w - BT_CARD_PAD_PT * 2.0
-            let sh: f32 = h - pad.top - pad.bottom - (if head { bt_head_whole(m, pi) } else { 0.0 }) - (if doc { BT_DOC_FOOT_PT } else { 0.0 })
+            let sh: f32 = h - pad.top - pad.bottom - (if head { bt_head_whole(m, pi) + bt_air(m, pi) } else { 0.0 }) - (if doc { BT_DOC_FOOT_PT } else { 0.0 })
             v.stack("over", ui.Box.fill()) { mut v =>
                 bt_draw_screen(m, pal, pi, sw, sh, mut v)
                 if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
@@ -238,7 +260,7 @@ priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool
         }
         v.col("head_col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                bt_draw_lamp(pal, if (m.panes[pi].running && !m.panes[pi].exited_banner) || bt_is_agent_view(m.panes[pi].launch) { pal.ok } else { pal.danger }, mut v)
+                bt_draw_lamp(pal, if (m.panes[pi].running && !m.panes[pi].exited_banner) || bt_is_agent_view(m.panes[pi].launch) { pal.ok } else { pal.danger }, true, mut v)
                 bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[pi].program), 15.0, bt_ink(pal, if front { 0.7 } else { 0.5 }))
                 let title_st: ui.StyleId = v.style(ui.Style {
                     color: .Some(ch_fg(pal, if front { 0.96 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Left), text_align: .Some(.Left), text_trim: .Cap,
@@ -247,7 +269,8 @@ priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool
                 v.text_box("title", ch_truncate_utf8(bt_head_title(m, pi), std.f32.max(4.0, (w - used) / 6.8).to_u32().to_u64()), .Fill, .Hug, title_st)
                 if !mark.is_empty() { bt_draw_mark(pal, mark, pane, m.panes[pi].skips_typing, several && m.broadcast, mut v) }
                 if shown.is_empty() {
-                    bt_draw_dots(pal, front, mut v)
+                    // Only where there are more, or under the pointer.
+                    if several || m.head_over == .Some(pane) { bt_draw_dots(pal, front, mut v) } else { v.spacer("no_buttons", .Fixed { pt: BT_HEAD_BTN_PT }, .Fixed { pt: 1.0 }) }
                 } else {
                     v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: BT_HEAD_BTN_STEP - BT_HEAD_BTN_PT, align: .Center }) { mut v =>
                         let btn_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), pressed_bg: .Some(ch_fg(pal, 0.18)), radius: 7.0 })
@@ -273,8 +296,9 @@ priv fn bt_head_title(m: BtWinModel, pi: u64) -> str {
     if title.is_empty() || title == dm_DEFAULT_TITLE { m.panes[pi].program.clone() } else { title.clone() }
 }
 
-priv fn bt_draw_lamp(pal: ChPalette, color: ui.terminal.Srgb, mut v: ui.View<BtMsg>) {
-    let halo: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(color, 0.18)), radius: 5.0 })
+/// The light of a terminal, with a soft one around in its header.
+priv fn bt_draw_lamp(pal: ChPalette, color: ui.terminal.Srgb, soft: bool, mut v: ui.View<BtMsg>) {
+    let halo: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(color, if soft { 0.18 } else { 0.0 })), radius: 5.0 })
     v.row("lamp", ui.Box { style: halo, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center }) { mut v =>
         let light: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(color, 1.0)), radius: 3.0 })
         v.rect("light", ui.Box { style: light, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 } })

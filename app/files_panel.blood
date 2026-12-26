@@ -305,7 +305,7 @@ priv fn bt_crumbs(path: str, room: f32) -> Vec<(str, Option<u64>)> {
     let first: u64 = 0u64
     while first < parts.len() {
         let wide: f32 = 16.0 + if first > 0u64 { 26.0 } else { 0.0 }
-        for i in first..parts.len() { wide += bt_letters(parts[i]).to_f32() * 6.3 + 20.0 }
+        for i in first..parts.len() { wide += bt_letters(parts[i]).to_f32() * 6.3 + 26.0 }
         if wide <= room || first + 1u64 == parts.len() { break }
         first += 1u64
     }
@@ -387,6 +387,16 @@ priv fn bt_files_button(m: BtWinModel, key: str, icon: icons.Icon, what: str, si
     bt_tool_icon(m, key, icon, what, side, 13.0, on, msg, pal, mut v)
 }
 
+/// As it, but with less light: one for each group of a list.
+priv fn bt_quiet_button(m: BtWinModel, key: str, icon: icons.Icon, what: str, side: f32, msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.10)), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 7.0 })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, what)
+        bt_draw_icon(m, mut v, "icon", icon, 13.0, ui.terminal.srgb_to_ui(pal.muted, 1.0))
+    }
+}
+
 priv fn bt_tool_icon(m: BtWinModel, key: str, icon: icons.Icon, what: str, side: f32, size: f32, on: bool, msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style {
         bg: .Some(ui.Color.clear()),
@@ -441,7 +451,7 @@ priv fn bt_draw_crumbs(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                     text_trim: .Cap,
                 })
                 v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
-                    if i > 0u64 { v.text("sep", "\u{203A}", sep_st) }
+                    if i > 0u64 { v.row("apart", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("sep", "\u{203A}", sep_st) } } else { v.spacer("start", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 }) }
                     v.button_box("part", parts[i].0, .Hug, .Fixed { pt: 20.0 }, part_st, BtMsg.Files(match parts[i].1 { .Some(n) => .Crumb(n), .None => .Nothing }))
                 }
             }
@@ -543,7 +553,7 @@ priv fn bt_files_dated(m: BtWinModel) -> bool { bt_files_width(m) >= 396.0 }
 
 /// The titles of the columns, which sort by them.
 priv fn bt_draw_columns(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let pad: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 0.0, right: BT_FILES_ENDS_PT, bottom: 0.0 } })
+    let pad: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 3.0, right: BT_FILES_ENDS_PT, bottom: 0.0 } })
     v.row("columns", ui.Box { style: pad, w: .Fill, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v =>
         if m.panel_head.listing {
             let narrow_date: bool = !bt_files_dated(m) && m.panel_head.sort == BtFileSort.Date
@@ -625,7 +635,7 @@ priv fn bt_draw_file_row(m: BtWinModel, row: BtFileRow, n: u64, pal: ChPalette, 
         let letters: u64 = (std.f32.max(30.0, left) / (cfg.files_font_size * if cfg.files_mono { 0.6 } else { 0.54 })).to_u32().to_u64()
         v.text_box("name", ch_truncate_utf8(row.text, letters), .Fill, .Hug, name_st)
         let side_st: ui.StyleId = v.style(ui.Style {
-            color: .Some(ch_fg(pal, 0.45)), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), text_align: .Some(.Right), text_trim: .Cap,
+            color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), text_align: .Some(.Right), text_trim: .Cap,
         })
         if dated { v.text_box("date", row.date, .Fixed { pt: BT_FILES_DATE_PT }, .Hug, side_st) }
         if sized && (listed || !row.detail.is_empty()) { v.text_box("size", row.detail, .Fixed { pt: BT_FILES_SIZE_PT }, .Hug, side_st) }
@@ -764,7 +774,7 @@ priv fn bt_files_status(m: BtWinModel) -> str {
 
 priv fn bt_draw_files_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.03)), border: .Some(ch_fg(pal, 0.09)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
-    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(10.0, ui.FACE_MONO), text_trim: .Cap })
+    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.sized(10.0, ui.FACE_MONO), text_trim: .Cap })
     v.row("foot", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
         v.text("status", ch_truncate_utf8(bt_files_status(m), ((bt_files_width(m) - 34.0) / 6.05).to_u32().to_u64()), text_st)
     }

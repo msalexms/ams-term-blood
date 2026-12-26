@@ -186,6 +186,8 @@ OWN_BAR = """    if !(state.snap.screen is .Primary) { return }
             pin_y: .Start,
         })
 """
+DAMAGE = open(os.path.join(HERE, "tools", "damage_win.c"), encoding="utf8", newline="\n").read()
+
 PATCHES = {
     ("pkg/ui/terminal", "session.blood"): [
         ("let scrollbar_visible = !(state.scrollbar is .Hidden) || (state.overlay is .Find(_))", "let scrollbar_visible = true"),
@@ -257,7 +259,57 @@ PATCHES = {
         ("    float       shift_x, shift_y, loose, zoom, zoom_y;\n} EmitCtx;", "    float       shift_x, shift_y, loose, zoom, zoom_y;\n    uint32_t    on_dark;\n} EmitCtx;"),
         (POLARITY, POLARITY + ON_DARK),
     ],
+    # Only what changes is drawn: tools/damage_win.c.
+    ("pkg/ui/win", "d3d12_win.c"): [
+        ("struct UiGpu {\n", "struct UiSeen;\nstatic void seen_forget(struct UiSeen *s);\nstatic void seen_free(struct UiSeen *s);\n\nstruct UiGpu {\n    struct UiSeen              *seen;\n"),
+        ("void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {", DAMAGE + "void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {"),
+        ("scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;", "scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;"),
+        ("    for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) {\n        HRESULT hr = IDXGISwapChain3_GetBuffer(", "    seen_forget(g->seen);\n    for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) {\n        HRESULT hr = IDXGISwapChain3_GetBuffer("),
+        ("    COM_RELEASE(g->images[slot - 1u].tex);\n", "    seen_forget(g->seen);\n    COM_RELEASE(g->images[slot - 1u].tex);\n"),
+        ("    COM_RELEASE(g->images[image - 1u].tex);\n", "    seen_forget(g->seen);\n    COM_RELEASE(g->images[image - 1u].tex);\n"),
+        ("    // upload_rgba_to_tex already synchronized the queue before returning.\n    COM_RELEASE(g->externals[slot - 1u].tex);\n", "    seen_forget(g->seen);\n    COM_RELEASE(g->externals[slot - 1u].tex);\n"),
+        ("    wait_gpu_idle(g);\n    COM_RELEASE(g->externals[slot - 1u].tex);\n", "    wait_gpu_idle(g);\n    seen_forget(g->seen);\n    COM_RELEASE(g->externals[slot - 1u].tex);\n"),
+        ("    free(g->clips);\n", "    free(g->clips);\n    if (g->seen) seen_free(g->seen);\n    free(g->seen);\n"),
+        ("    D3D12_RECT scissor = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };\n", ""),
+        ("    ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 0u, NULL);\n", """
+    D3D12_RECT scissor = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
+    D3D12_RECT changed = scissor;
+    if (!g->seen) {
+        g->seen = calloc(1u, sizeof(UiSeen));
+        seen_forget(g->seen);
+    }
+    if (g->seen && !use_offscreen) {
+        // Letters that were thrown out of the atlas leave their place to others.
+        if (atlas_dirty && dy0 == 0u) g->seen->ready = false;
+        if (base_g_band_n == 0u) base_g_bands[base_g_band_n++] = (UiGlyphBand){ 0u, 0u, base_g };
+        if (ov_g_band_n == 0u) ov_g_bands[ov_g_band_n++] = (UiGlyphBand){ 0u, base_g, ov_g };
+        if (base_ig_band_n == 0u) base_ig_bands[base_ig_band_n++] = (UiGlyphBand){ 0u, base_g + ov_g, base_ig };
+        if (ov_ig_band_n == 0u) ov_ig_bands[ov_ig_band_n++] = (UiGlyphBand){ 0u, base_g + ov_g + base_ig, ov_ig };
+        const void *const from[5] = { g->quads, g->tris, g->imgs, s_src, g->glyphs };
+        const uint32_t count[5] = { qn, tn, in_n, sn, gn };
+        const uint32_t under[4] = { base_q, base_t, base_i, base_s };
+        const UiGlyphBand *const bands[4] = { base_g_bands, ov_g_bands, base_ig_bands, ov_ig_bands };
+        const uint32_t band_n[4] = { base_g_band_n, ov_g_band_n, base_ig_band_n, ov_ig_band_n };
+        UiDamage d = seen_change(g->seen, from, count, under, g->clips, cn, bands, band_n, g->scale);
+        for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) damage_add(&g->seen->due[i], d);
+        UINT here = IDXGISwapChain3_GetCurrentBackBufferIndex(g->swapchain);
+        changed = damage_px(d, g->scale, g->px_w, g->px_h);
+        scissor = damage_px(g->seen->due[here], g->scale, g->px_w, g->px_h);
+        g->seen->due[here] = (UiDamage){ 0.0f, 0.0f, 0.0f, 0.0f };
+    } else {
+        seen_forget(g->seen);
+    }
+    if (scissor.right > scissor.left) ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 1u, &scissor);
+"""),
+        ("        if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);\n        return 0uLL;", "        if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);\n        seen_forget(g->seen);\n        return 0uLL;"),
+        ("        HRESULT phr = IDXGISwapChain3_Present(g->swapchain, 1u, 0u);\n", """        // What hasn't changed is not put together again either, nor sent to who looks from another computer.
+        DXGI_PRESENT_PARAMETERS part = { .DirtyRectsCount = 1u, .pDirtyRects = &changed };
+        bool some = changed.right > changed.left && (changed.right - changed.left < (LONG)g->px_w || changed.bottom - changed.top < (LONG)g->px_h);
+        HRESULT phr = some ? IDXGISwapChain3_Present1(g->swapchain, 1u, 0u, &part) : IDXGISwapChain3_Present(g->swapchain, 1u, 0u);
+"""),
+    ],
     ("pkg/ui/linux", "text_linux.c"): [
+        ("#include <strings.h>\n", "#include <strings.h>\n#include <unistd.h>\n"),
         ("fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w), false, &t->faces[w]);", "fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w == 3 ? 3 : 0), false, &t->faces[w]);"),
         ("    if (!fc_find(FC_FAMILY, \"DejaVu Sans\"", """    // OpenMono comes beside the program.
     char own[PATH_CAP];
@@ -293,7 +345,7 @@ def patched(place, name, data):
     text = data.decode("utf8").replace("\r\n", "\n")
     for old, new in PATCHES[place, name]:
         if text.count(old) != 1:
-            sys.exit(f"{place}/{name} isn't that of Blood 0.0.23")
+            sys.exit(f"{place}/{name} isn't that of Blood 0.0.23: {text.count(old)} times {old[:90]!r}")
         text = text.replace(old, new)
     return text.encode("utf8")
 

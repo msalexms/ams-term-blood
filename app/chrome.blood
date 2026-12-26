@@ -1115,7 +1115,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                     left: if bt_rail_width(m) > 0.0 { 0.0 } else { gap },
                     top: if bar_h > 0.0 { bt_bar_foot(m) } else { gap },
                     right: gap,
-                    bottom: if bt_dock_height(m) > 0.0 { 0.0 } else { gap },
+                    bottom: bt_low_edge(m) - bt_dock_height(m),
                 },
             })
             v.row("bt_body", ui.Box { style: body_st, w: .Fill, h: .Fill, gap }) { mut v =>

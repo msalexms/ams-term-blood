@@ -132,7 +132,7 @@ priv fn bt_bar_right(m: BtWinModel) -> f32 {
 priv fn bt_tab_spans(m: BtWinModel) -> Vec<(f32, f32)> {
     let k: f32 = bt_bar_k(m)
     let need: Vec<f32> = []
-    for i in 0u64..m.ws.tabs.len() { need.push(bt_tab_needs(bt_tab_short(m, i), ly_pane_count(m.ws.tabs[i]))) }
+    for i in 0u64..m.ws.tabs.len() { need.push(bt_tab_needs(bt_tab_short(m, i), bt_terminals(m, i))) }
     let left: f32 = bt_tabs_left(m)
     bt_spans_of(need.view_of(), left, m.win_w - left - bt_bar_right(m) - BT_BAR_BTN_PT * k - BT_BAR_GAP_PT * 2.0, k)
 }
@@ -212,7 +212,7 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
         if !m.is_quick {
             if bt_load_in_bar(m) { bt_draw_load(m, pal, mut v) }
             if bt_dock_bar_width(m) > 0.0 { bt_draw_dock_row(m, pal, BT_DOCK_SMALL_PT * bt_bar_scale(m.cfg.dock_scale), mut v) }
-            let several: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
+            let several: bool = m.broadcast || bt_terminals(m, m.ws.active) > 1u64
             bt_bar_button(m, pal, "layout", .Grid, "Layout of the panes", true, several, BtMsg.LayoutMenu, mut v)
             // Otherwise it is with the buttons of the panels.
             if m.cfg.dock == .Hidden { bt_bar_button(m, pal, "settings", .Settings, "Settings", true, false, BtMsg.OpenSettings, mut v) }
@@ -232,7 +232,7 @@ priv fn bt_bar_button(m: BtWinModel, pal: ChPalette, key: str, icon: icons.Icon,
     v.row(key, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }) { mut v =>
         v.on_click(msg)
         v.describe(0u8, label)
-        bt_draw_icon(m, mut v, "icon", icon, (if big { 17.0 } else { 15.0 }) * k, if on { ch_accent(pal, 1.0) } else { bt_ink(pal, 0.76) })
+        bt_draw_icon(m, mut v, "icon", icon, (if big { 17.0 } else { 15.0 }) * k, if on { ch_accent(pal, 1.0) } else { ui.terminal.srgb_to_ui(pal.muted, 1.0) })
     }
 }
 
@@ -294,17 +294,17 @@ priv fn bt_draw_search(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     v.row("search", ui.Box { style: st, w: .Fixed { pt: BT_SEARCH_PT * k }, h: .Fixed { pt: BT_TAB_H_PT * k }, gap: 8.0, align: .Center }) { mut v =>
         v.on_click(BtMsg.OpenPalette)
         v.describe(0u8, "Search or run a command")
-        bt_draw_icon(m, mut v, "icon", .Search, 15.0 * k, bt_ink(pal, 0.6))
+        bt_draw_icon(m, mut v, "icon", .Search, 15.0 * k, ui.terminal.srgb_to_ui(pal.muted, 1.0))
         let hint: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(12.5 * k, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
         v.text_box("hint", "Search\u{2026}", .Fill, .Hug, hint)
         let key: ui.StyleId = v.style(ui.Style {
-            bg: .Some(ui.terminal.srgb_to_ui(pal.screen, 1.0)), radius: 6.0, pad: ui.Insets.xy(5.0, 0.0),
+            bg: .Some(ui.terminal.srgb_to_ui(pal.back, 1.0)), border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(6.0, 0.0),
             color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(10.0 * k, ui.FACE_MONO, .Center), text_align: .Some(.Center), text_trim: .Cap,
         })
         // Not when it was given other keys.
         let changed: bool = false
         for one in m.cfg.keys { if one.action == "toggle_command_palette" { changed = true } }
-        if !changed { v.text_box("keys", if m.platform is ui.terminal.HostPlatform.MacOs { "\u{2318}K" } else { "Ctrl K" }, .Hug, .Fixed { pt: 17.0 * k }, key) }
+        if !changed { v.text_box("keys", if m.platform is ui.terminal.HostPlatform.MacOs { "\u{2318}K" } else { "Ctrl K" }, .Hug, .Fixed { pt: 19.0 * k }, key) }
     }
 }
 
@@ -355,7 +355,7 @@ priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, bar_h: f32
     let session: Option<u64> = bt_tab_session(m, m.ws.tabs[i])
     let mark: Option<ui.Color> = match session { .Some(n) => if n < m.saved.len() { bt_session_color(m.saved[n].color) } else { .None }, .None => .None }
     let label: str = bt_tab_label(m, m.ws.tabs[i], i)
-    let panes: u64 = ly_pane_count(m.ws.tabs[i])
+    let panes: u64 = bt_terminals(m, i)
     let tab_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if into { ch_accent(pal, 0.18) } else if front { ui.terminal.srgb_to_ui(pal.bg, 1.0) } else { clear }),
         hover_bg: .Some(if into { ch_accent(pal, 0.18) } else { ui.terminal.srgb_to_ui(if front { pal.bg } else { pal.hover }, 1.0) }),

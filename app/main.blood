@@ -2307,6 +2307,12 @@ priv fn bt_bind_window_fonts(mut win: BtWin, cfg: BtConfig, now_ns: u64) -> bool
     true
 }
 
+/// The sizes of the letters of a terminal, or of an editor, which starts right under its header.
+priv fn bt_measure_for(sh: ui.Window, cfg: BtConfig, editor: bool, reg_face: u8, is_headless: bool) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let m: ui.terminal.CellMetrics = bt_measure_metrics(sh, cfg, bt_type_size(cfg, editor), reg_face, is_headless)
+    if editor { ui.terminal.CellMetrics { pad_y: 1.0, ..m } } else { m }
+}
+
 priv fn bt_measure_metrics(
     sh: ui.Window,
     cfg: BtConfig,
@@ -2828,7 +2834,7 @@ priv fn bt_apply_config_to_win(
     let do_measure: bool = force_remeasure || font_changed
     // Of the terminals, and of the editor.
     let sizes: Option<(ui.terminal.CellMetrics, ui.terminal.CellMetrics)> = if do_measure {
-        .Some((bt_measure_metrics(win.sh, cfg, bt_type_size(cfg, false), win.reg_face, is_headless), bt_measure_metrics(win.sh, cfg, bt_type_size(cfg, true), win.reg_face, is_headless)))
+        .Some((bt_measure_metrics(win.sh, cfg, bt_type_size(cfg, false), win.reg_face, is_headless), bt_measure_for(win.sh, cfg, true, win.reg_face, is_headless)))
     } else { .None }
     win.model.cfg = cfg_clone(cfg)
     win.model.theme = bt_clone_theme(theme)
@@ -3123,7 +3129,7 @@ priv fn bt_spawn_pane(
     let italic_face: u8 = app.wins[wi].italic_face
     let bold_italic_face: u8 = app.wins[wi].bold_italic_face
     let font_size: f32 = bt_type_size(app.cfg, bt_starts_editor(app.shells.view_of(), shell))
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, font_size, reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_starts_editor(app.shells.view_of(), shell), reg_face, app.is_headless)
     state.set_metrics(metrics, font_size)
     state.set_custom_theme(move theme, theme_kind)
     state.bg_alpha = bt_pane_bg_alpha(app.cfg, app.wins[wi].model.is_quick)
@@ -4285,7 +4291,7 @@ priv fn bt_open_tab_in(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return false }
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, bt_type_size(app.cfg, bt_starts_editor(app.shells.view_of(), shell)), app.wins[wi].reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_starts_editor(app.shells.view_of(), shell), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, shell, mux, now_ns) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
@@ -4344,7 +4350,7 @@ priv fn bt_split_with(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_split(mut app.wins[wi].model.ws, dir) else { return false }
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, new_pane)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, bt_type_size(app.cfg, bt_starts_editor(app.shells.view_of(), shell)), app.wins[wi].reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_starts_editor(app.shells.view_of(), shell), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, shell, mux, now_ns) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
@@ -4985,7 +4991,7 @@ priv fn bt_handle_msg(
         },
         .SideUnfolder(g) => bt_side_unfolder(mut app, win_id, g, now_ns),
         .SideExchange => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-            bt_menu_under(mut app.wins[wi], app.wins[wi].pointer_y + 14.0, bt_exchange_menu())
+            bt_menu_under(mut app.wins[wi], 0.0, bt_exchange_menu())
         },
         .EndedEdit(pane) => bt_edit_ended(mut app, win_id, pane, now_ns),
         .TakeControl(pane) => bt_take_control(mut app, win_id, pane, mux, now_ns),
@@ -6060,7 +6066,7 @@ priv fn bt_handle_host_event(
                 let pi: u64 = 0u64
                 while pi < app.wins[wi].model.panes.len() {
                     let font_size: f32 = bt_type_size(app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi]))
-                    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, font_size, app.wins[wi].reg_face, app.is_headless)
+                    let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi]), app.wins[wi].reg_face, app.is_headless)
                     app.wins[wi].model.panes[pi].state.set_metrics(metrics, font_size)
                     pi += 1u64
                 }
@@ -6961,7 +6967,7 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
     let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pane_id)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, bt_type_size(app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi])), app.wins[wi].reg_face, app.is_headless)
+    let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi]), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     let .Some(entry) = app.wins[wi].model.panes.try_remove(pi) else { return }
     let BtPaneEntry { state, mux_id, launch, cwd, tries, .. } = move entry

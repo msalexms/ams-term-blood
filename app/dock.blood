@@ -40,7 +40,7 @@ priv fn bt_dock_items(m: BtWinModel) -> Vec<BtDockItem> {
     out.push(BtDockItem { icon: .Snippets, label: "Snippets", act: .ManageSnippets, active: bt_side_shows(m, .Snippets) })
     out.push(BtDockItem { icon: .Tunnel, label: "SSH tunnels", act: .TunnelsPanel, active: bt_side_shows(m, .Tunnels) })
     out.push(BtDockItem { icon: .Robot, label: "AI Hub", act: .AiHub, active: bt_side_shows(m, .Agents) })
-    let panes: u64 = if m.ws.active < m.ws.tabs.len() { ly_pane_count(m.ws.tabs[m.ws.active]) } else { 0u64 }
+    let panes: u64 = bt_terminals(m, m.ws.active)
     let apart: bool = panes > 1u64 || m.broadcast
     if apart {
         out.push(BtDockItem { icon: .Broadcast, label: "Type in every pane", act: .Broadcast, active: m.broadcast, apart: true })
@@ -189,7 +189,14 @@ priv fn bt_flat(mut c: ui.canvas.Ctx, x0: f32, x1: f32, y: f32, thick: f32, ink:
 
 /// The icon of what runs in the terminal in front of a tab.
 priv fn bt_tab_icon(m: BtWinModel, tab: LyTab) -> icons.Icon {
-    match bt_find_pane_idx(m.panes.view_of(), tab.focused) { .Some(i) => bt_program_icon(m.panes[i].program), .None => .Console }
+    let at: Option<u64> = bt_find_pane_idx(m.panes.view_of(), tab.focused)
+    // That of the terminal, while a file is written beside it.
+    if at is .Some(i) && bt_runs_editor(m.panes[i]) {
+        for one in ly_tab_panes(tab) {
+            if bt_find_pane_idx(m.panes.view_of(), one) is .Some(n) { if !bt_runs_editor(m.panes[n]) { return bt_program_icon(m.panes[n].program) } }
+        }
+    }
+    match at { .Some(i) => bt_program_icon(m.panes[i].program), .None => .Console }
 }
 
 /// The icon of a launch target.

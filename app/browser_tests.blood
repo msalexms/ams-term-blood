@@ -419,7 +419,7 @@ test "sizes of files for people" {
     assert bt_file_size(812u64) == "812 B"
     assert bt_file_size(1536u64) == "1.5 KB"
     assert bt_file_size(1048576u64) == "1.0 MB"
-    assert bt_file_size(52428800u64) == "50 MB"
+    assert bt_file_size(52428800u64) == "50.0 MB"
 }
 
 /// The whole work of the panel against `program`: `own` when it is `ams-term-ssh`.
