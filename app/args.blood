@@ -4,7 +4,7 @@
 namespace amsterm
 
 priv const VERSION_TRIPLE: str = "0.7.1"
-priv const VERSION: str = "ams-term (Blood) 0.7.0"
+priv const VERSION: str = "ams-term (Blood) 0.7.1"
 
 priv const dm_DEFAULT_COLS: u64 = 100u64
 priv const dm_DEFAULT_ROWS: u64 = 30u64
