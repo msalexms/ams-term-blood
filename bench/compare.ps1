@@ -25,19 +25,19 @@ foreach ($k in 'Rust', 'Blood') {
     $env:PROMPT = '$P$G'
     $app = Start-Process $(if ($k -eq 'Rust') { $Rust } else { $Blood }) -PassThru -WorkingDirectory $work
     for ($i = 0; $i -lt 150; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
-    Start-Sleep 5; [void][Mv]::MoveWindow($app.MainWindowHandle, 60, 40, 1400, 900, $true); Start-Sleep 2
+    Start-Sleep 5; [void][Mv]::MoveWindow($app.MainWindowHandle, 60, 40, 1360, 860, $true); Start-Sleep 2
     foreach ($s in $scenes) {
         if ($Only -and $s.name -notmatch $Only) { continue }
         try {
             foreach ($step in $s.steps) {
-                if ($step -is [string]) { if ($step -match '^wait (\d+)$') { Start-Sleep ([int]$Matches[1]) } elseif ($step -match '^clip (.*)$') { Set-Clipboard $Matches[1] } else { Keys $step } }
-                else { $at = if ($k -eq 'Rust') { $step.rust } else { $step.blood }; if ($at) { Click $at[0] $at[1] $(if ($step.button) { $step.button } else { 'left' }); Start-Sleep -Milliseconds 500 } }
+                if ($step -is [string]) { if ($step -match '^wait (\d+)$') { Start-Sleep ([int]$Matches[1]) } elseif ($step -match '^clip (.*)$') { Set-Clipboard $Matches[1] } else { Keys $step }; if ($k -eq 'Rust') { Start-Sleep 3 } }
+                else { $at = if ($k -eq 'Rust') { $step.rust } else { $step.blood }; if ($at) { Click $at[0] $at[1] $(if ($step.button) { $step.button } else { 'left' }); if ($step.double) { Click $at[0] $at[1] }; Start-Sleep -Milliseconds $(if ($k -eq 'Rust') { 3500 } else { 600 }) } }
             }
         } catch { "$k $($s.name): $_" }
         $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
-        $b = New-Object Drawing.Bitmap 1400, 900; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $g.Dispose()
+        $b = New-Object Drawing.Bitmap 1360, 860; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size); $g.Dispose()
         $b.Save("$Out\$($s.name)-$k.png"); $b.Dispose()
-        foreach ($step in $s.after) { try { Keys $step } catch { } }
+        foreach ($step in $s.after) { try { Keys $step; if ($k -eq 'Rust') { Start-Sleep 2 } } catch { } }
         if ($app.HasExited) { "$k ended in $($s.name)"; break }
     }
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

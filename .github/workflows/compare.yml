@@ -10,7 +10,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       RUST_VERSION: ${{ inputs.rust }}
       GH_TOKEN: ${{ github.token }}
