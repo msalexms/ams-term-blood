@@ -98,7 +98,7 @@ priv fn km_action_name(km: BtKeymap, action: BtAction) -> str {
         .SettingsFolder => "settings_folder",
         .BackupsFolder => "backups_folder",
         .Snippet(n) => if n < km.snippet_ids.len() { "snippet:${km.snippet_ids[n]}" } else { "" },
-        .Unbound | .Setting(_) | .SendText(_) | .SnippetId(_) | .NewShell(_) | .Files(_) | .Browse(_) => "",
+        .Unbound | .Setting(_) | .SendText(_) | .SnippetId(_) | .NewShell(_) | .Dock(_) | .Icons(_) | .Files(_) | .Browse(_) => "",
     }
 }
 

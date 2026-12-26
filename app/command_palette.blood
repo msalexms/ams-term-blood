@@ -1,0 +1,212 @@
+/// The palette of commands: its lines, its icons and how it's drawn.
+namespace amsterm
+
+priv const BT_PAL_ROW_PT: f32 = 32.0
+priv const BT_PAL_HEAD_PT: f32 = 22.0
+priv const BT_PAL_LIST_PT: f32 = 336.0
+
+/// The tabs of the window, to go to one of them.
+priv fn bt_palette_tabs(mut m: BtWinModel) {
+    for i in 0u64..m.ws.tabs.len() {
+        let name: str = bt_tab_label(m, m.ws.tabs[i], i)
+        m.palette_entries.push(BtPaletteEntry { title: "Go to tab $name", category: "Tabs", shortcut: "", action: .SelectTab(i), theme_idx: .None })
+    }
+}
+
+/// The lines of the list: a row, or the heading of the group that starts there.
+priv fn bt_palette_lines(m: BtWinModel) -> Vec<(bool, u64)> {
+    let out: Vec<(bool, u64)> = []
+    let browsing: bool = m.overlay is .Palette { query, .. } && query.trim().is_empty()
+    let last: u64 = BT_PALETTE_GROUPS.len()
+    for i in 0u64..m.palette_filtered.len() {
+        let e: u64 = m.palette_filtered[i]
+        if e >= m.palette_entries.len() { continue }
+        if browsing && !(m.palette_entries[e].action is .Browse(_)) {
+            let group: u64 = km_palette_group(m.palette_entries[e])
+            if group != last { out.push((true, group)) }
+            last = group
+        }
+        out.push((false, i))
+    }
+    out
+}
+
+priv fn bt_palette_line_height(head: bool) -> f32 { (if head { BT_PAL_HEAD_PT } else { BT_PAL_ROW_PT }) + 2.0 }
+
+priv fn bt_palette_room(m: BtWinModel) -> f32 {
+    if m.win_h > 0.0 && std.f32.is_finite(m.win_h) { std.f32.max(68.0, std.f32.min(BT_PAL_LIST_PT, m.win_h - 74.0 - 122.0)) } else { BT_PAL_LIST_PT }
+}
+
+/// The highest `palette_top` that still fills the list.
+priv fn bt_palette_most(m: BtWinModel, lines: [(bool, u64)]) -> u64 {
+    let room: f32 = bt_palette_room(m)
+    let top: u64 = lines.len
+    let tall: f32 = 0.0
+    while top > 0u64 {
+        tall += bt_palette_line_height(lines[top - 1u64].0)
+        if tall > room + 2.0 { return top }
+        top -= 1u64
+    }
+    0u64
+}
+
+/// Leaves row `selected` in the middle, as far as the list allows it.
+priv fn bt_palette_show(mut m: BtWinModel, selected: u64) {
+    let lines: Vec<(bool, u64)> = bt_palette_lines(m)
+    let at: u64 = 0u64
+    while at < lines.len() && (lines[at].0 || lines[at].1 != selected) { at += 1u64 }
+    let room: f32 = (bt_palette_room(m) - BT_PAL_ROW_PT) / 2.0
+    while at > 0u64 {
+        room -= bt_palette_line_height(lines[at - 1u64].0)
+        if room < 0.0 { break }
+        at -= 1u64
+    }
+    m.palette_top = std.num.min(at, bt_palette_most(m, lines.view_of()))
+}
+
+priv fn bt_palette_wheel(mut m: BtWinModel, down: bool) {
+    let lines: Vec<(bool, u64)> = bt_palette_lines(m)
+    let most: u64 = bt_palette_most(m, lines.view_of())
+    m.palette_top = if down { std.num.min(most, m.palette_top + 3u64) } else { m.palette_top.saturating_sub(3u64) }
+    m.dirty = true
+}
+
+/// The icon at the start of a row.
+priv fn bt_palette_icon(m: BtWinModel, e: BtPaletteEntry) -> icons.Icon {
+    match e.action {
+        .NewShell(n) => bt_launch_icon(m, n),
+        .SelectTab(n) => if n < m.ws.tabs.len() { bt_tab_icon(m, m.ws.tabs[n]) } else { .Console },
+        .Files(_) | .FilesHere => .RemoteFolder,
+        .Browse(_) => .Folder,
+        .NewTab | .SaveSession | .PaneToTab | .NewWindow | .DuplicateTab => .Plus,
+        .Snippet(_) | .SaveSnippet | .ManageSnippets => .Snippets,
+        .Arrange(.Single) | .ToggleZoom => .Pane,
+        .Arrange(.Columns) | .SplitRight | .JoinPreviousTab | .EqualizeSplits | .ResetLayout => .SplitRight,
+        .Arrange(.Rows) | .SplitDown => .SplitDown,
+        .Arrange(.Grid) => .Grid,
+        .ToggleSidebar | .CycleDock | .Dock(_) | .SessionsPanel => .Sidebar,
+        .Broadcast | .BroadcastSkip => .Broadcast,
+        .OpenFind => .Search,
+        .EditFile | .EditBeside | .EditorSwitch | .EditorSide => .FileCode,
+        .ImportSshConfig | .TrustedServers => .Key,
+        .ImportSessions | .RestoreBackup | .CheckUpdates => .Download,
+        .ExportSessions | .SaveOutput | .RecordOutput => .Upload,
+        .DeleteSession | .Reconnect => .Server,
+        .OpenTunnel | .TunnelsPanel => .Tunnel,
+        .AiHub => .Robot,
+        .Home => .Home,
+        .Copy | .Paste => .Copy,
+        .CloseTab | .ClosePane | .CloseOtherTabs | .CloseWindow | .QuitApp => .Close,
+        .Icons(_) | .RandomBackdrop | .Welcome | .WhatsNew => .Spark,
+        .SettingsFolder | .BackupsFolder => .FolderOpen,
+        .ReloadConfig => .Refresh,
+        .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .SwapPane(_) => .Pane,
+        .Unbound | .Setting(_) | .OpenSettings => .Settings,
+        _ => .CommandPalette,
+    }
+}
+
+priv fn bt_pal_text(size: f32, ink: ui.terminal.Srgb, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), font: ui.Font.sized(size, ui.FACE_REGULAR), text_trim: .Cap })
+}
+
+priv fn bt_draw_palette(m: BtWinModel, pal: ChPalette, query: str, selected: u64, mut v: ui.View<BtMsg>) {
+    let scrim: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
+    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
+    let line: ui.Color = ui.terminal.srgb_to_ui(pal.line, 1.0)
+    let accent: ui.Color = ui.terminal.srgb_to_ui(pal.accent, 1.0)
+    let width: f32 = ch_clamp_dim(m.win_w, 620.0)
+    let room: f32 = bt_palette_room(m)
+    let count: u64 = m.palette_filtered.len()
+    v.stack("bt_pal_overlay", ui.Box { style: scrim, w: .Fill, h: .Fill }) { mut v =>
+        v.rect("backdrop", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }), w: .Fill, h: .Fill })
+        v.on_click(BtMsg.CloseOverlay)
+        v.decorative()
+        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start, pad: ui.Insets { left: 16.0, top: 74.0, right: 16.0, bottom: 16.0 } }) { mut v =>
+            let card: ui.StyleId = v.style(ui.Style {
+                overlay: true,
+                blocks_input: true,
+                bg: .Some(ground),
+                border: .Some(line),
+                border_w: 1.0,
+                radius: 16.0,
+                clip_children: true,
+                shadow_blur: 44.0,
+                shadow_dy: 18.0,
+                shadow_alpha: if pal.is_dark { 0.57 } else { 0.2 },
+            })
+            v.col("card", ui.Box { style: card, w: .Fixed { pt: width }, h: .Hug }) { mut v =>
+                v.describe_dialog()
+                v.describe(0u8, "Command Palette")
+                v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 49.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+                    bt_draw_icon(m, mut v, "icon", .Search, 19.0, accent)
+                    v.row("write", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+                        if !query.is_empty() { v.text("query", query, bt_pal_text(16.0, pal.fg, mut v)) }
+                        v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(accent) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 19.0 } })
+                        v.decorative()
+                        if query.is_empty() { v.text("hint", "Search sessions, shells, themes and actions\u{2026}", bt_pal_text(16.0, pal.muted, mut v)) }
+                    }
+                }
+                bt_draw_rule("above", line, mut v)
+                v.col("list", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fixed { pt: room + 16.0 }, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
+                    if count == 0u64 {
+                        v.col("none", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets.xy(0.0, 34.0) }) { mut v =>
+                            bt_draw_icon(m, mut v, "icon", .Search, 28.0, ui.Color.over_srgb(ground, ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.7))
+                            v.text("what", "No matching commands", bt_pal_text(13.5, pal.fg, mut v))
+                            v.text("try", "Try a shell name, action or theme", bt_pal_text(11.5, pal.muted, mut v))
+                        }
+                    }
+                    let left: f32 = room + 2.0
+                    let lines: Vec<(bool, u64)> = bt_palette_lines(m)
+                    for i in std.num.min(m.palette_top, lines.len())..lines.len() {
+                        left -= bt_palette_line_height(lines[i].0)
+                        if lines[i].0 {
+                            v.row_ix(100000u64 + lines[i].1, ui.Box { w: .Fill, h: .Fixed { pt: BT_PAL_HEAD_PT }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text("head", BT_PALETTE_GROUPS[lines[i].1], bt_pal_text(10.5, pal.muted, mut v)) }
+                        } else {
+                            bt_draw_palette_row(m, pal, query, lines[i].1, lines[i].1 == selected, width - 18.0, mut v)
+                        }
+                        // The last one may show only its upper part, which says that there is more.
+                        if left <= 0.0 { break }
+                    }
+                }
+                bt_draw_rule("below", line, mut v)
+                v.row("foot", ui.Box { style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)) }), w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                    v.text("keys", "\u{2191}\u{2193} Navigate   \u{21B5} Open   esc Close", bt_pal_text(10.5, pal.muted, mut v))
+                    v.text("count", "$count results", bt_pal_text(10.5, pal.muted, mut v))
+                }
+            }
+        }
+    }
+}
+
+priv fn bt_draw_rule(key: str, ink: ui.Color, mut v: ui.View<BtMsg>) {
+    v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(ink) }), w: .Fill, h: .Fixed { pt: 1.0 } })
+    v.decorative()
+}
+
+priv fn bt_draw_palette_row(m: BtWinModel, pal: ChPalette, query: str, i: u64, chosen: bool, width: f32, mut v: ui.View<BtMsg>) {
+    let n: u64 = m.palette_filtered[i]
+    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
+    let accent: ui.Color = ui.terminal.srgb_to_ui(pal.accent, 1.0)
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if chosen { ui.Color.over_srgb(ground, accent, 0.133) } else { ui.Color.clear() }),
+        hover_bg: .Some(if chosen { ui.Color.over_srgb(ground, accent, 0.133) } else { ui.terminal.srgb_to_ui(pal.hover, 1.0) }),
+        radius: 7.0,
+        pad: ui.Insets.xy(12.0, 0.0),
+        clip_children: true,
+    })
+    v.row_ix(i, ui.Box { style: st, w: .Fill, h: .Fixed { pt: BT_PAL_ROW_PT }, gap: 10.0, align: .Center }) { mut v =>
+        v.on_click(BtMsg.PalettePick(i))
+        v.describe(0u8, m.palette_entries[n].title)
+        bt_draw_icon(m, mut v, "icon", bt_palette_icon(m, m.palette_entries[n]), 15.0, if chosen { accent } else { ui.terminal.srgb_to_ui(pal.muted, 1.0) })
+        let kind: str = if query.trim().is_empty() || m.palette_entries[n].category.is_empty() { "" } else if m.palette_entries[n].action is .NewShell(_) || m.palette_entries[n].action is .Snippet(_) || m.palette_entries[n].action is .Files(_) { m.palette_entries[n].category.clone() } else { BT_PALETTE_GROUPS[km_palette_group(m.palette_entries[n])].clone() }
+        let small: ui.Font = ui.Font.sized(10.0, ui.FACE_REGULAR)
+        let keys: ui.Font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+        let font: ui.Font = ui.Font.sized(12.5, ui.FACE_REGULAR)
+        let taken: f32 = (if kind.is_empty() { 0.0 } else { v.measure_text(kind, small) + 12.0 }) + (if m.palette_entries[n].shortcut.is_empty() { 0.0 } else { v.measure_text(m.palette_entries[n].shortcut, keys) + 14.0 })
+        v.text("title", bt_elided(m.palette_entries[n].title, font, std.f32.max(40.0, width - 49.0 - taken), false, mut v), bt_pal_text(12.5, pal.fg, mut v))
+        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+        if !kind.is_empty() { v.text("kind", kind, v.style(ui.Style { color: .Some(ui.Color.over_srgb(ground, ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.75)), font: small, text_trim: .Cap })) }
+        if !m.palette_entries[n].shortcut.is_empty() { v.text("keys", m.palette_entries[n].shortcut, bt_pal_text(11.0, pal.muted, mut v)) }
+    }
+}

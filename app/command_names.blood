@@ -1,0 +1,48 @@
+/// What the commands are called in the palette, and the groups they are in.
+namespace amsterm
+
+priv const BT_PALETTE_GROUPS: [str; 10] = ["Open files", "Tabs", "Sessions", "Snippets", "Layout", "Terminal", "Editor", "View", "Settings", "Appearance"]
+
+/// What a command is called where it isn't its own name, and more words that find it.
+priv fn km_plain_name(action: BtAction) -> (str, str) {
+    match action {
+        .NewTab => ("New local shell", "powershell terminal"),
+        .SplitRight => ("Split right", "horizontal left"),
+        .SplitDown => ("Split down", "vertical top bottom"),
+        .Arrange(.Single) => ("Layout: one pane", "preset 1-pane"),
+        .Arrange(.Columns) => ("Layout: two columns", "preset 2-col"),
+        .Arrange(.Rows) => ("Layout: two rows", "preset 2-row"),
+        .Arrange(.Grid) => ("Layout: grid of four", "preset 4-grid"),
+        .PaneToTab => ("Move the terminal to a new tab", "separate detach split out"),
+        .ToggleZoom => ("Maximize or restore tile", "fullscreen pane"),
+        .CycleDock => ("Next dock position", "cycle toolbar"),
+        .Broadcast => ("Broadcast typing to all panes", "toggle multi exec multiexec"),
+        .ToggleSidebar => ("Show or hide the sidebar", "view"),
+        .OpenFind => ("Search the terminal", "scrollback"),
+        .EditFile => ("Open file\u{2026}", "editor local text code"),
+        .OpenSettings => ("Settings", "preferences options"),
+        _ => ("", ""),
+    }
+}
+
+/// A shell or a session as a command.
+priv fn km_shell_name(title: str) -> str {
+    if title.starts_with("New Tab: ") { return "Open ${title[9u64..title.len()]}" }
+    if title.starts_with("SSH: ") { return "Connect ${title[5u64..title.len()]}" }
+    title.clone()
+}
+
+/// Which of `BT_PALETTE_GROUPS` a row is under.
+priv fn km_palette_group(entry: BtPaletteEntry) -> u64 {
+    if entry.theme_idx.is_some() { return 9u64 }
+    match entry.action {
+        .Files(_) => 0u64,
+        .NewShell(_) | .NewTab | .SaveSession | .DeleteSession | .TrustedServers | .ImportSshConfig | .ImportSessions | .ExportSessions | .SessionsPanel | .Reconnect | .OpenTunnel | .TunnelsPanel => 2u64,
+        .Snippet(_) | .SaveSnippet | .ManageSnippets => 3u64,
+        .Copy | .Paste | .OpenFind | .ClearScrollback | .JumpPrevPrompt | .JumpNextPrompt | .Broadcast | .BroadcastSkip | .RecordOutput | .SaveOutput => 5u64,
+        .EditFile | .EditBeside | .EditorSwitch | .EditorSide => 6u64,
+        .Setting(_) => 8u64,
+        .Icons(_) | .RandomBackdrop => 9u64,
+        _ => if entry.category == "Tabs" { 1u64 } else if entry.category == "Panes" { 4u64 } else { 7u64 },
+    }
+}

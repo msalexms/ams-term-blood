@@ -2656,6 +2656,7 @@ priv fn bt_refresh_palette_entries_win(
     km: BtKeymap,
 ) {
     win.model.palette_entries = km_palette_entries_for(platform, km)
+    if km.browser_titles.is_empty() { bt_palette_tabs(mut win.model) }
     win.model.key_rows = km_rows(platform, km)
     let query: str = match win.model.overlay {
         .Palette { query: q, .. } => q.clone(),
@@ -4125,7 +4126,9 @@ priv fn bt_open_palette(mut win: BtWin, km: BtKeymap) needs { ui.WindowHost } {
         win.model.overlay = BtOverlay.None
     } else {
         bt_clear_win_pointer_state(mut win)
+        win.model.palette_top = 0u64
         win.model.palette_entries = km_palette_entries_for(win.model.platform, km)
+        if km.browser_titles.is_empty() { bt_palette_tabs(mut win.model) }
         win.model.palette_filtered = km_filter_palette(win.model.palette_entries.view_of(), "")
         win.model.overlay = BtOverlay.Palette { query: "", selected: 0u64 }
     }
@@ -4221,6 +4224,7 @@ priv fn bt_palette_append(mut win: BtWin, extra: str) {
             let clean: str = bt_sanitize_single_line(extra, rem)
             let next_q: str = if clean.len() > 0u64 { std.text.concat(query, clean) } else { move query }
             win.model.palette_filtered = km_filter_palette(win.model.palette_entries.view_of(), next_q)
+            win.model.palette_top = 0u64
             win.model.overlay = BtOverlay.Palette { query: move next_q, selected: 0u64 }
             win.model.dirty = true
         }
@@ -4456,6 +4460,17 @@ priv fn bt_exec_action(
     match action {
         .Unbound => {}
         .NewTab => bt_exec_new_tab(mut app, win_id, .None, mux, now_ns),
+        .Dock(way) => {
+            app.cfg.dock = way
+            bt_persist_field(mut app, win_id, "dock", cfg_dock_str(way), true, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+            bt_set_toast(mut app, win_id, "Buttons: ${bt_dock_label(way)}", now_ns)
+        }
+        .Icons(set) => {
+            app.cfg.icons = set
+            bt_persist_field(mut app, win_id, "icons", set.name(), true, now_ns)
+            bt_apply_config_all(mut app, mux, now_ns, false)
+        }
         .NewShell(idx) => bt_exec_new_tab(mut app, win_id, .Some(idx), mux, now_ns),
         .CloseTab => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -5784,8 +5799,7 @@ priv fn bt_handle_overlay_event(
                     .Palette { selected, .. } => selected,
                     _ => 0u64,
                 }
-                let total: u64 = app.wins[wi].model.palette_filtered.len()
-                let shown: u64 = if total > CH_PALETTE_MAX_ROWS { CH_PALETTE_MAX_ROWS } else { total }
+                let shown: u64 = app.wins[wi].model.palette_filtered.len()
                 if shown > 0u64 && sel < shown {
                     bt_handle_msg(mut app, win_id, BtMsg.PalettePick(sel), mux, now_ns)
                 }
@@ -5800,26 +5814,26 @@ priv fn bt_handle_overlay_event(
                 0i32
             }
             if ev.a == ui.engine.HOST_KEY_UP || norm_ctrl == 112i32 || norm_ctrl == 107i32 {
-                let total: u64 = app.wins[wi].model.palette_filtered.len()
-                let shown: u64 = if total > CH_PALETTE_MAX_ROWS { CH_PALETTE_MAX_ROWS } else { total }
+                let shown: u64 = app.wins[wi].model.palette_filtered.len()
                 if shown > 0u64 {
                     let prev: BtOverlay = std.mem.replace(mut app.wins[wi].model.overlay, BtOverlay.None)
                     if move prev is .Palette { query, selected } {
                         let next_sel: u64 = if selected == 0u64 { shown - 1u64 } else { selected - 1u64 }
                         app.wins[wi].model.overlay = BtOverlay.Palette { query: move query, selected: next_sel }
+                        bt_palette_show(mut app.wins[wi].model, next_sel)
                         app.wins[wi].model.dirty = true
                     }
                 }
                 return
             }
             if ev.a == ui.engine.HOST_KEY_DOWN || norm_ctrl == 110i32 || norm_ctrl == 106i32 {
-                let total: u64 = app.wins[wi].model.palette_filtered.len()
-                let shown: u64 = if total > CH_PALETTE_MAX_ROWS { CH_PALETTE_MAX_ROWS } else { total }
+                let shown: u64 = app.wins[wi].model.palette_filtered.len()
                 if shown > 0u64 {
                     let prev: BtOverlay = std.mem.replace(mut app.wins[wi].model.overlay, BtOverlay.None)
                     if move prev is .Palette { query, selected } {
                         let next_sel: u64 = if selected + 1u64 >= shown { 0u64 } else { selected + 1u64 }
                         app.wins[wi].model.overlay = BtOverlay.Palette { query: move query, selected: next_sel }
+                        bt_palette_show(mut app.wins[wi].model, next_sel)
                         app.wins[wi].model.dirty = true
                     }
                 }
@@ -5830,6 +5844,7 @@ priv fn bt_handle_overlay_event(
                 if move prev is .Palette { query, .. } {
                     let next_q: str = bt_pop_utf8_scalar(query)
                     app.wins[wi].model.palette_filtered = km_filter_palette(app.wins[wi].model.palette_entries.view_of(), next_q)
+                    app.wins[wi].model.palette_top = 0u64
                     app.wins[wi].model.overlay = BtOverlay.Palette { query: move next_q, selected: 0u64 }
                     app.wins[wi].model.dirty = true
                 }
@@ -6100,6 +6115,10 @@ priv fn bt_handle_host_event(
         if ev.kind == ui.engine.EV_MODS {
             bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
             return false
+        }
+        if ev.kind == ui.engine.EV_SCROLL && app.wins[wi].model.overlay is BtOverlay.Palette { .. } {
+            bt_palette_wheel(mut app.wins[wi].model, ev.b < 0i32)
+            return true
         }
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true

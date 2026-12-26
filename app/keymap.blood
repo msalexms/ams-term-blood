@@ -27,6 +27,8 @@ priv enum BtAction {
     /// Opens or closes the file panel, for the server of the terminal in front.
     FilesHere,
     CycleDock,
+    Dock(BtDock),
+    Icons(BtIcons),
     /// Connects the SSH session in front again.
     Reconnect,
     SplitRight,
@@ -155,6 +157,8 @@ priv struct BtPaletteEntry {
     shortcut: str,
     action: BtAction,
     theme_idx: Option<u64>,
+    /// Other words that find it.
+    also: str = "",
 }
 
 /// Returns `true` when `s` starts with ASCII `prefix`, compared without regard to ASCII case.
@@ -676,6 +680,8 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ClearScrollback
         | .SendText(_)
         | .NewShell(_)
+        | .Dock(_)
+        | .Icons(_)
         | .Snippet(_)
         | .SnippetId(_)
         | .Files(_)
@@ -837,8 +843,10 @@ priv fn km_push_palette_cmd(
     other_hint: str,
 ) {
     let shortcut: str = if is_mac { mac_hint.clone() } else { other_hint.clone() }
+    let (name, words): (str, str) = km_plain_name(action)
     out.push(BtPaletteEntry {
-        title: title.clone(),
+        title: if name.is_empty() { title.clone() } else { name.clone() },
+        also: if name.is_empty() { words.clone() } else { "$title $words" },
         category: category.clone(),
         shortcut,
         action,
@@ -933,6 +941,13 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
 
     km_push_palette_cmd(mut out, is_mac, "Open Settings", "Config", .OpenSettings, "⌘,", "Ctrl+,")
     km_push_palette_cmd(mut out, is_mac, "Reload Config", "Config", .ReloadConfig, "⌘⇧,", "Ctrl+Shift+,")
+
+    for (way, name) in [(BtDock.Floating, "Floating"), (.Top, "Tab bar"), (.Rail, "Left rail"), (.Hidden, "Hidden")] {
+        out.push(BtPaletteEntry { title: "Dock: $name", category: "View", shortcut: "", action: .Dock(way), theme_idx: .None, also: "position toolbar" })
+    }
+    for set in BT_ICONS {
+        out.push(BtPaletteEntry { title: "Icons: ${set.label()}", category: "Appearance", shortcut: "", action: .Icons(set), theme_idx: .None, also: "pixel art pack style" })
+    }
 
     let i: u64 = 0u64
     let theme_count: u64 = BT_THEME_NAMES.len()
@@ -1052,7 +1067,7 @@ priv fn km_palette_entries_for(
     let k: u64 = 0u64
     while k < n_snippets {
         let entry = BtPaletteEntry {
-            title: km.snippet_titles[k].clone(),
+            title: "Run snippet ${km.snippet_titles[k]}",
             category: "Snippet",
             shortcut: "",
             action: .Snippet(k),
@@ -1075,11 +1090,12 @@ priv fn km_palette_entries_for(
     while s < km.shell_titles.len() {
         // Right under "New Tab", in detection order.
         let entry = BtPaletteEntry {
-            title: km.shell_titles[s].clone(),
-            category: "Tabs",
+            title: km_shell_name(km.shell_titles[s]),
+            category: if km.shell_titles[s].starts_with("SSH: ") { "SSH" } else { "Shell" },
             shortcut: "",
             action: .NewShell(s),
             theme_idx: .None,
+            also: km.shell_titles[s].clone(),
         }
         // The index is always in range: the core entries come first.
         try { entries.insert(1u64 + s, move entry)? } catch { _ => {} }
@@ -1138,7 +1154,7 @@ priv fn km_entry_matches_query(entry: BtPaletteEntry, query: str) -> bool {
         }
         let in_title: bool = km_contains_ascii_ci(entry.title, query, tok_start, pos)
         let in_cat: bool = km_contains_ascii_ci(entry.category, query, tok_start, pos)
-        if !in_title && !in_cat && !km_contains_ascii_ci(words, query, tok_start, pos) {
+        if !in_title && !in_cat && !km_contains_ascii_ci(entry.also, query, tok_start, pos) && !km_contains_ascii_ci(words, query, tok_start, pos) {
             return false
         }
     }
@@ -1165,7 +1181,7 @@ priv fn km_entry_resembles(entry: BtPaletteEntry, query: str) -> bool {
 
 /// Filters `entries` with an ASCII case-insensitive multi-token substring match across each
 /// entry's `title` and `category`. Every whitespace-separated token must match at least one of
-/// the two fields; an empty or whitespace-only query returns every index in order.
+/// the two fields; an empty or whitespace-only query returns every index, by group.
 priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
     let n: u64 = entries.len()
     let hits: Vec<u64> = Vec.new<u64>()
@@ -1175,6 +1191,14 @@ priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
             hits.push(i)
         }
         i += 1u64
+    }
+    // Without anything to look for, by what they are about.
+    if query.trim().is_empty() {
+        hits.clear()
+        for group in 0u64..BT_PALETTE_GROUPS.len() {
+            for k in 0u64..n { if km_palette_group(entries[k]) == group { hits.push(k) } }
+        }
+        return hits
     }
     // What only resembles it goes after what says it.
     for k in 0u64..n {
