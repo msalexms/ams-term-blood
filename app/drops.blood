@@ -9,13 +9,14 @@ priv const BT_DROP_OPENS: u64 = 5u64
 priv enum BtDropTo { Panel, Server, Editor }
 
 /// Where a drop goes, over the panel or not. Over the terminal of a server nothing says
-/// whether to upload or to open, so it is asked to drop on the panel.
+/// whether to upload or to open, so it is asked.
 priv fn bt_drop_to(on_panel: bool, on_server: bool) -> BtDropTo {
     if on_panel { .Panel } else if on_server { .Server } else { .Editor }
 }
 
 /// Lets files be dropped on the windows, and does what was dropped on any.
 priv fn bt_drops_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { filedrop.DropSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    bt_drop_go(mut app)
     if !(std.os.target() is .Windows) || app.is_headless { return }
     for wi in 0u64..app.wins.len() {
         if app.wins[wi].native == 0u64 { continue }
@@ -43,21 +44,62 @@ priv fn bt_dropped(mut app: BtApp, win_id: u64, paths: [str], x: f32, mux: view 
             bt_show_files(mut app, win_id, notice)
         }
         .Server => {
-            if app.wins[wi].model.panel_rows.is_empty() { bt_files_here(mut app, win_id, mux, now_ns) }
-            bt_set_toast(mut app, win_id, "Drop them on the files panel to upload them", now_ns)
+            app.dropped = []
+            for path in paths { app.dropped.push(path.clone()) }
+            app.drop_goes = false
+            app.drop_session = bt_front_files(app.wins[wi].model) ?? ""
+            app.drop_dir = ""
+            if ly_active_pane(app.wins[wi].model.ws) is .Some(front) && bt_find_pane_idx(app.wins[wi].model.panes.view_of(), front) is .Some(pi) { app.drop_dir = app.wins[wi].model.panes[pi].far_cwd.clone() }
+            if app.drop_dir.is_empty() && !app.browsers.is_empty() && app.browsers[0u64].session == app.drop_session { app.drop_dir = app.browsers[0u64].dir.clone() }
+            let server: str = app.drop_session.clone()
+            for s in app.sessions { if s.id == app.drop_session || "ssh:${s.id}" == app.drop_session { server = s.name.clone() } }
+            app.wins[wi].model.asked = [(server, if app.drop_dir.is_empty() { "~" } else { app.drop_dir.clone() })]
+            app.wins[wi].model.overlay = BtOverlay.Confirm { kind: .Dropped, running_count: 0u64, title: if paths.len() == 1u64 { bt_last_part(paths[0u64]) } else { "${paths.len()} files" } }
+            app.wins[wi].model.dirty = true
         }
-        .Editor => {
-            let n: u64 = 0u64
-            for path in paths {
-                if n == BT_DROP_OPENS {
-                    bt_set_toast(mut app, win_id, "Only the first $n were opened", now_ns)
-                    return
-                }
-                bt_leave_home(mut app, win_id)
-                let said: str = bt_open_here(mut app, win_id, path, 0u64, mux, now_ns)
-                if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
-                n += 1u64
-            }
+        .Editor => bt_drop_open(mut app, win_id, paths, mux, now_ns),
+    }
+}
+
+/// Opens in the editor what was dropped.
+priv fn bt_drop_open(mut app: BtApp, win_id: u64, paths: [str], mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let n: u64 = 0u64
+    for path in paths {
+        if n == BT_DROP_OPENS {
+            bt_set_toast(mut app, win_id, "Only the first $n were opened", now_ns)
+            return
         }
+        bt_leave_home(mut app, win_id)
+        let said: str = bt_open_here(mut app, win_id, path, 0u64, mux, now_ns)
+        if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+        n += 1u64
+    }
+}
+
+/// Uploads it, connecting to the files of the server first when they aren't.
+priv fn bt_drop_upload(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    app.drop_goes = true
+    if !app.browsers.is_empty() && app.browsers[0u64].session == app.drop_session { return }
+    let session: str = app.drop_session.clone()
+    if !bt_open_files_of(mut app, win_id, session, mux, now_ns) { app.dropped = [] }
+}
+
+/// Starts the upload that was waiting for the files of its server.
+priv fn bt_drop_go(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
+    if !app.drop_goes || !app.dials.is_empty() { return }
+    app.drop_goes = false
+    let paths: Vec<str> = std.mem.replace(mut app.dropped, [])
+    if paths.is_empty() || app.browsers.is_empty() || app.browsers[0u64].session != app.drop_session { return }
+    let notice: str = ""
+    if !app.drop_dir.is_empty() {
+        let dir: str = bt_at_home(app.drop_dir, app.browsers[0u64].home)
+        if dir != app.browsers[0u64].dir { notice = bt_browser_go(mut app.browsers[0u64], dir) }
+    }
+    if notice.is_empty() { notice = bt_browser_upload(mut app.browsers[0u64], paths.view_of()) }
+    for w in 0u64..app.wins.len() {
+        if app.wins[w].model.panel_rows.is_empty() { continue }
+        let id: u64 = app.wins[w].model.win_id
+        bt_show_files(mut app, id, notice)
+        return
     }
 }

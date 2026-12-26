@@ -1,0 +1,347 @@
+/// What goes around the text of an editor: the row at its foot, and the bar under its header to look
+/// for something, to replace it or to go to a place. The editor says what they have in the title of its
+/// terminal, and what is written still goes to it. As in the Rust ams-term.
+namespace amsterm
+
+/// The header, the bar of the questions and the row at the foot.
+priv const BT_DOC_HEAD_PT: f32 = 46.0
+priv const BT_ASK_PT: f32 = 40.0
+priv const BT_DOC_FOOT_PT: f32 = 28.0
+
+/// Between the parts of what the editor says, and between the pieces of a part.
+priv const BT_FOOT_PART: str = "\u{241f}"
+priv const BT_FOOT_CUT: str = "\u{241e}"
+
+/// A piece: the letter of what it is and its text.
+priv struct BtFootBit { kind: u8, text: str }
+
+/// What the editor asks: the letter of the question, what is typed, what helps to answer it and whether
+/// capitals count.
+priv struct BtAsk { kind: u8, typed: str, more: str = "", exact: bool = false }
+
+priv struct BtFoot { left: Vec<BtFootBit> = [], right: Vec<BtFootBit> = [], ask: Option<BtAsk> = .None }
+
+/// The title of the terminal of an editor, and what comes after it for the foot.
+priv fn bt_foot_split(title: str) -> (str, str) {
+    for i in 0u64..title.len() {
+        if title[i..title.len()].starts_with(BT_FOOT_PART) { return (title[0u64..i].clone(), title[i + BT_FOOT_PART.len()..title.len()].clone()) }
+        // Its first byte is that of a character: the others are not at the start of one.
+        if title.byte(i) == 0xE2u8 { continue }
+    }
+    (title.clone(), "")
+}
+
+priv fn bt_foot_bits(text: str) -> Vec<BtFootBit> {
+    let out: Vec<BtFootBit> = []
+    for one in text.split(BT_FOOT_CUT) { if !one.is_empty() { out.push(BtFootBit { kind: one.byte(0u64), text: one[1u64..one.len()].clone() }) } }
+    out
+}
+
+priv fn bt_foot_read(text: str) -> BtFoot {
+    let parts: Vec<str> = []
+    for one in text.split(BT_FOOT_PART) { parts.push(one.clone()) }
+    if parts.len() != 3u64 { return BtFoot {} }
+    let ask: Option<BtAsk> = .None
+    if !parts[2u64].is_empty() {
+        let bits: Vec<str> = []
+        for one in parts[2u64].split(BT_FOOT_CUT) { bits.push(one.clone()) }
+        ask = .Some(BtAsk {
+            kind: bits[0u64].byte(0u64),
+            typed: bits[0u64][1u64..bits[0u64].len()].clone(),
+            more: if bits.len() > 1u64 { bits[1u64].clone() } else { "" },
+            exact: bits.len() > 2u64 && bits[2u64] == "=",
+        })
+    }
+    BtFoot { left: bt_foot_bits(parts[0u64]), right: bt_foot_bits(parts[1u64]), ask: move ask }
+}
+
+/// Whether what is shown are the bytes of the file.
+priv fn bt_foot_is_bytes(foot: str) -> bool { foot.starts_with("${BT_FOOT_CUT}H") }
+
+/// Whether the editor asks something: then its last part has something.
+priv fn bt_foot_asks(foot: str) -> bool { !foot.is_empty() && !foot.ends_with(BT_FOOT_PART) }
+
+/// What the header of a terminal takes, `card_h` tall, and what the bar under that of an editor does.
+priv fn bt_head_height(m: BtWinModel, pi: u64) -> f32 { if bt_runs_editor(m.panes[pi]) { BT_DOC_HEAD_PT } else { BT_HEAD_PT } }
+
+priv fn bt_ask_height(p: BtPaneEntry) -> f32 { if bt_runs_editor(p) && (bt_foot_asks(p.foot) || bt_foot_is_bytes(p.foot)) { BT_ASK_PT } else { 0.0 } }
+
+/// What of the card of a terminal is over it and under it, with a header.
+priv fn bt_head_whole(m: BtWinModel, pi: u64) -> f32 { bt_head_height(m, pi) + bt_ask_height(m.panes[pi]) }
+priv fn bt_foot_height(m: BtWinModel, pi: u64) -> f32 { if bt_runs_editor(m.panes[pi]) { BT_DOC_FOOT_PT } else { BT_CARD_PAD_PT } }
+
+/// The foot of what is drawn over an editor: a picture, a document, a player or the Markdown as it looks.
+priv fn bt_foot_of(m: BtWinModel, pi: u64) -> BtFoot {
+    let pane: PaneId = m.panes[pi].id
+    let foot: BtFoot = bt_foot_read(m.panes[pi].foot)
+    let kind: str = ""
+    let says: str = ""
+    if bt_picture_of(m, pane) is .Some(n) {
+        kind = "Quick Look"
+        says = if m.pictures[n].image.is_some() { bt_picture_facts(m.pictures[n]) } else { "" }
+    } else if bt_pdf_of(m, pane) is .Some(n) {
+        kind = "PDF"
+        says = if !m.pdfs[n].why.is_empty() { m.pdfs[n].why.clone() } else if m.pdfs[n].sizes.is_empty() { "Loading\u{2026}" } else { "Page ${bt_pdf_page(m.pdfs[n]) + 1u64} / ${m.pdfs[n].sizes.len()}  \u{b7}  ${(m.pdfs[n].zoom * 100.0 + 0.5).to_u32()} %" }
+    } else if bt_play_of(m, pane) is .Some(n) {
+        kind = "Media"
+        let p: mediaplay.Player = m.plays[n].player
+        says = if p.problem is .Some(why) { bt_play_problem(why) } else if !p.loaded { "Loading\u{2026}" } else { "${bt_play_time(p.at)} / ${bt_play_time(p.length)}" }
+    } else if bt_md_shown(m, pane).is_some() {
+        if !foot.left.is_empty() && foot.left[0u64].kind == 'P' { foot.left[0u64] = BtFootBit { kind: 'H', text: "Markdown" } }
+        return foot
+    } else {
+        return foot
+    }
+    foot.left = [BtFootBit { kind: 'H', text: kind }]
+    let from: str = match m.panes[pi].launch { .Some(shell) => bt_shell_option(shell, "--origin=") ?? "", .None => "" }
+    if !from.is_empty() { foot.left.push(BtFootBit { kind: 'O', text: from }) }
+    foot.right = [BtFootBit { kind: 'N', text: says }]
+    foot
+}
+
+/// Of what is at the right, what there is room for: the least useful goes first.
+priv fn bt_foot_fits(kind: u8, room: f32) -> bool {
+    match kind {
+        'Z' => room >= 640.0,
+        'C' => room >= 540.0,
+        'I' => room >= 460.0,
+        'W' => room >= 380.0,
+        _ => true,
+    }
+}
+
+priv fn bt_foot_does(kind: u8) -> Option<BtFileDo> {
+    match kind { 'B' => .Some(.Book), 'W' => .Some(.Wrap), 'E' => .Some(.Encoding), 'K' => .Some(.Keep), _ => .None }
+}
+
+/// The row at the foot, `w` wide.
+priv fn bt_draw_doc_foot(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.View<BtMsg>) {
+    let pane: PaneId = m.panes[pi].id
+    let foot: BtFoot = bt_foot_of(m, pi)
+    let mono: ui.Font = ui.Font.aligned(11.0, ui.FACE_MONO, .Left)
+    let small: ui.Font = ui.Font.aligned(10.5, ui.FACE_REGULAR, .Left)
+    let plain: ui.Font = ui.Font.aligned(11.0, ui.FACE_REGULAR, .Left)
+    let room: f32 = w - 24.0
+    // The bytes and what is not text say everything of them at the right.
+    let whole: bool = !foot.left.is_empty() && foot.left[0u64].kind == 'H' && foot.left[0u64].text != "Markdown"
+    v.col("foot", ui.Box { w: .Fill, h: .Fixed { pt: BT_DOC_FOOT_PT } }) { mut v =>
+        ch_hairline_h(mut v, "over", pal, 0.10)
+        v.row("in", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), clip_children: true }), w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            let used: f32 = 0.0
+            let ends: Vec<(BtFootBit, f32)> = []
+            if whole {
+                let text: str = ""
+                for bit in foot.right { text = if text.is_empty() { bit.text.clone() } else { "$text  \u{b7}  ${bit.text}" } }
+                let fits: str = bt_elided(text, mono, std.f32.max(40.0, room - 150.0), false, mut v)
+                used = v.measure_text(fits, mono) + 2.0
+                ends.push((BtFootBit { kind: 'P', text: fits }, used))
+            } else {
+                for bit in foot.right {
+                    if !bt_foot_fits(bit.kind, room) { continue }
+                    let wide: f32 = v.measure_text(bit.text, plain) + 17.0
+                    used += wide + 2.0
+                    ends.push((bit.clone(), wide))
+                }
+            }
+            let left: f32 = std.f32.max(0.0, room - used - 12.0)
+            v.row("left", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                let n: u64 = 0u64
+                for bit in foot.left {
+                    n += 1u64
+                    // The header has a button for it.
+                    if bit.kind == 'L' || left <= 8.0 { continue }
+                    let font: ui.Font = if bit.kind == 'P' || bit.kind == 'X' { mono } else if bit.kind == 'O' || bit.kind == 'M' { plain } else { small }
+                    let said: str = if bit.kind == 'O' { bit.text.replace("\u{25cf} ", "\u{25cf}  ") } else if bit.kind == 'X' { "\u{b7}  ${bit.text}" } else if bit.kind == 'B' { " ${bit.text} " } else { bit.text.clone() }
+                    let text: str = bt_elided(said, font, left, false, mut v)
+                    let wide: f32 = v.measure_text(text, font) + 1.0
+                    left -= wide + 6.0
+                    let ink: ui.Color = match bit.kind {
+                        'H' => ui.terminal.srgb_to_ui(pal.accent, 1.0),
+                        'M' | 'R' => ui.terminal.srgb_to_ui(pal.warn, 1.0),
+                        'B' => bt_rgb(0x7AA2F7u32),
+                        'N' => ui.terminal.srgb_to_ui(if bt_foot_is_bad(bit.text) { pal.danger } else { pal.ok }, 1.0),
+                        'O' => match bt_doc(m.panes[pi]) { .Some(d) => match d.ink { .Some(c) => bt_rgb(c), .None => bt_ink(pal, 0.6) }, .None => bt_ink(pal, 0.6) },
+                        _ => bt_ink(pal, 0.6),
+                    }
+                    let st: ui.StyleId = v.style(ui.Style { color: .Some(ink), bg: .Some(if bit.kind == 'B' { bt_rgb(0x7AA2F7u32).with_alpha(0.12) } else { ui.Color.clear() }), font, text_align: .Some(.Left), text_trim: .Cap, radius: 3.0 })
+                    v.row_ix(n, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
+                        if bt_foot_does(bit.kind) is .Some(act) {
+                            v.on_click(BtMsg.File(pane, act))
+                            v.describe(0u8, "The next bookmark \u{b7} F2")
+                        }
+                        v.text_box("text", text, .Fill, .Hug, st)
+                    }
+                }
+            }
+            for i in 0u64..ends.len() {
+                let (bit, wide): (BtFootBit, f32) = ends[i].clone()
+                if whole {
+                    v.text_box("says", bit.text, .Fixed { pt: wide }, .Hug, v.style(ui.Style { color: .Some(bt_ink(pal, 0.6)), font: mono, text_align: .Some(.Left), text_trim: .Cap }))
+                    continue
+                }
+                let does: Option<BtFileDo> = bt_foot_does(bit.kind)
+                let st: ui.StyleId = v.style(ui.Style { hover_bg: .Some(if does.is_some() { ch_fg(pal, 0.08) } else { ui.Color.clear() }), color: .Some(bt_ink(pal, 0.6)), hover_color: .Some(bt_ink(pal, if does.is_some() { 1.0 } else { 0.6 })), radius: 6.0, font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap })
+                if i > 0u64 { v.spacer("gap$i", .Fixed { pt: 2.0 }, .Fill) }
+                if does is .Some(act) {
+                    v.button_box("end$i", bit.text, .Fixed { pt: wide }, .Fixed { pt: 20.0 }, st, BtMsg.File(pane, act))
+                    v.describe(0u8, match bit.kind { 'W' => "Wrap long lines", 'E' => "Encoding: reopen the file with another one \u{b7} F3", _ => "Open the list in a tab of its own \u{b7} Ctrl+T" })
+                } else {
+                    v.text_box("end$i", bit.text, .Fixed { pt: wide }, .Hug, st)
+                }
+            }
+        }
+    }
+}
+
+/// Whether what the editor says is that something went wrong.
+priv fn bt_foot_is_bad(text: str) -> bool {
+    for one in ["can't", "Can't", "No match", "not ", "Nothing", "error", "Unsaved", "first", "changed"] { if text.contains(one) { return true } }
+    false
+}
+
+/// A field of the bar: what is typed, and the caret when it has the keyboard.
+priv fn bt_draw_ask_field(key: str, typed: str, hint: str, on: bool, wide: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let font: ui.Font = ui.Font.sized(12.5, ui.FACE_MONO)
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 1.0)), border: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { ch_fg(pal, 0.14) }), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(7.0, 0.0), clip_children: true })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: wide }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
+        v.describe(0u8, hint)
+        if !typed.is_empty() { v.text("typed", bt_elided(typed, font, std.f32.max(10.0, wide - 20.0), true, mut v), v.style(ui.Style { color: .Some(ch_fg(pal, if on { 1.0 } else { 0.7 })), font, text_trim: .Cap })) }
+        if on {
+            v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.accent, 1.0)) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 15.0 } })
+            v.decorative()
+        }
+        if typed.is_empty() { v.text("hint", bt_elided(hint, font, std.f32.max(10.0, wide - 20.0), false, mut v), v.style(ui.Style { color: .Some(bt_ink(pal, 0.4)), font, text_trim: .Cap })) }
+    }
+}
+
+priv fn bt_draw_ask_chip(pane: PaneId, key: str, text: str, what: str, on: bool, act: BtFileDo, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let font: ui.Font = ui.Font.aligned(11.5, ui.FACE_REGULAR, .Center)
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 0.16) } else { ch_fg(pal, 0.05) }), hover_bg: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 0.24) } else { ch_fg(pal, 0.10) }),
+        color: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { bt_ink(pal, 0.75) }), hover_color: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { bt_ink(pal, 1.0) }), radius: 7.0, font, text_align: .Some(.Center), text_trim: .Cap,
+    })
+    v.button_box(key, text, .Fixed { pt: bt_ask_chip_width(text, mut v) }, .Fixed { pt: 24.0 }, st, BtMsg.File(pane, act))
+    v.describe(0u8, what)
+}
+
+priv fn bt_ask_chip_width(text: str, mut v: ui.View<BtMsg>) -> f32 { std.f32.max(26.0, v.measure_text(text, ui.Font.sized(11.5, ui.FACE_REGULAR)) + 17.0) }
+
+/// The bar under the header, `w` wide.
+priv fn bt_draw_ask(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.View<BtMsg>) {
+    let pane: PaneId = m.panes[pi].id
+    let foot: str = m.panes[pi].foot.clone()
+    let ask: Option<BtAsk> = bt_foot_read(foot).ask
+    let quiet: ui.StyleId = v.style(ui.Style { color: .Some(bt_ink(pal, 0.6)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
+    v.col("ask", ui.Box { w: .Fill, h: .Fixed { pt: BT_ASK_PT } }) { mut v =>
+        v.row("in", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), clip_children: true }), w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            let room: f32 = w - 20.0
+            if bt_foot_is_bytes(foot) {
+                let typed: str = match ask { .Some(a) => a.typed.clone(), .None => "" }
+                v.text("label", "Go to offset", quiet)
+                v.row("where", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(BtMsg.File(pane, .Offset))
+                    bt_draw_ask_field("field", typed, "0x1F40 or 8000", ask.is_some(), 124.0, pal, mut v)
+                }
+                let help: ui.StyleId = v.style(ui.Style { color: .Some(bt_ink(pal, 0.48)), font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+                if room >= 300.0 { v.text("help", bt_elided("Ctrl+C copies the selection as hex", ui.Font.sized(11.0, ui.FACE_REGULAR), room - 215.0, false, mut v), help) }
+                return
+            }
+            let .Some(a) = ask else { return }
+            if a.kind == 'F' {
+                let chips: [(str, str, str, bool, BtFileDo); 5] = [
+                    ("case", if a.exact { "Aa \u{2713}" } else { "Aa" }, "Match case", a.exact, .AskCase), ("back", "\u{2191}", "Previous match \u{b7} Up", false, .AskBack), ("next", "\u{2193}", "Next match \u{b7} Down", false, .AskNext),
+                    ("filter", "Filter \u{25be}", "Keep only some lines in a new tab, or jump to the next error", false, .AskFilter), ("swap", "Replace \u{25b8}", "Replace it \u{b7} Ctrl+H", false, .AskReplace),
+                ]
+                let used: f32 = 0.0
+                for one in chips { used += bt_ask_chip_width(one.1, mut v) + 6.0 }
+                let count: f32 = if a.more.is_empty() { 0.0 } else { v.measure_text(a.more, ui.Font.sized(11.5, ui.FACE_REGULAR)) + 7.0 }
+                let shows: bool = room - used - count >= 90.0
+                bt_draw_ask_field("field", a.typed, "Find", true, ch_clamp_f32(room - used - (if shows { count } else { 0.0 }), 60.0, 220.0), pal, mut v)
+                if shows && count > 0.0 { v.text("count", a.more, quiet) }
+                for one in chips { bt_draw_ask_chip(pane, one.0, one.1, one.2, one.3, one.4, pal, mut v) }
+                return
+            }
+            if a.kind == 'R' || a.kind == 'W' {
+                let used: f32 = bt_ask_chip_width("Replace \u{25be}", mut v) + bt_ask_chip_width("Replace all", mut v) + bt_ask_chip_width("One by one", mut v) + 30.0
+                let one_by: bool = room - used >= 180.0
+                let each: f32 = ch_clamp_f32((room - used + (if one_by { 0.0 } else { bt_ask_chip_width("One by one", mut v) + 6.0 })) / 2.0, 60.0, 200.0)
+                bt_draw_ask_field("what", if a.kind == 'R' { a.typed } else { a.more }, "Find", a.kind == 'R', each, pal, mut v)
+                bt_draw_ask_chip(pane, "swap", "Replace \u{25be}", "Only look for it \u{b7} Ctrl+F", false, .AskReplace, pal, mut v)
+                bt_draw_ask_field("with", if a.kind == 'W' { a.typed } else { "" }, "Replace with", a.kind == 'W', each, pal, mut v)
+                bt_draw_ask_chip(pane, "every", "Replace all", "Replace every match", false, .AskEvery, pal, mut v)
+                if one_by { bt_draw_ask_chip(pane, "each", if a.kind == 'R' { "Next" } else { "One by one" }, "Enter", false, .AskEnter, pal, mut v) }
+                return
+            }
+            if a.kind == 'A' {
+                v.text("label", if room > 330.0 { "Replace this match?" } else { "Replace?" }, quiet)
+                bt_draw_ask_chip(pane, "yes", "Replace", "y", false, .AskYes, pal, mut v)
+                bt_draw_ask_chip(pane, "skip", "Skip", "n", false, .AskSkip, pal, mut v)
+                bt_draw_ask_chip(pane, "all", "All", "a", false, .AskAll, pal, mut v)
+                bt_draw_ask_chip(pane, "close", "\u{00d7}", "Close \u{b7} Esc", false, .AskClose, pal, mut v)
+                return
+            }
+            let (label, hint): (str, str) = match a.kind {
+                'G' => ("Go to", "line or time, as 06:55"),
+                'L' => ("Lines with", "text, or one | another"),
+                'O' => ("Reopen with", a.more),
+                _ => ("Save with", a.more),
+            }
+            v.text("label", label, quiet)
+            let used: f32 = v.measure_text(label, ui.Font.sized(11.5, ui.FACE_REGULAR)) + bt_ask_chip_width("OK", mut v) + 26.0 + 20.0 + (if a.kind == 'O' || a.kind == 'S' { 64.0 } else { 0.0 })
+            bt_draw_ask_field("field", a.typed, hint, true, ch_clamp_f32(room - used, 60.0, 260.0), pal, mut v)
+            if a.kind == 'O' || a.kind == 'S' {
+                bt_draw_ask_chip(pane, "back", "\u{2191}", "The encoding before \u{b7} Up", false, .AskBack, pal, mut v)
+                bt_draw_ask_chip(pane, "next", "\u{2193}", "The next encoding \u{b7} Down", false, .AskNext, pal, mut v)
+            }
+            bt_draw_ask_chip(pane, "ok", "OK", "Enter", false, .AskEnter, pal, mut v)
+            bt_draw_ask_chip(pane, "close", "\u{00d7}", "Close \u{b7} Esc", false, .AskClose, pal, mut v)
+        }
+        ch_hairline_h(mut v, "under", pal, 0.10)
+    }
+}
+
+/// The menu to keep only some lines, or to go to the next error.
+priv fn bt_filter_menu(pane: PaneId, typed: str) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = []
+    let what: str = typed.trim().clone()
+    let named: BtMenuRow = bt_menu_row(if what.is_empty() { "Lines with the search text" } else { "Lines with \u{201c}${ch_truncate_utf8(what, 24u64)}\u{201d}" }, .File(pane, .OnlyTyped))
+    named.quiet = what.is_empty()
+    out.push(move named)
+    out.push(bt_menu_title("Log levels"))
+    out.push(bt_menu_row("Errors only", .File(pane, .OnlyErrors)))
+    out.push(bt_menu_row("Errors and warnings", .File(pane, .OnlyWarnings)))
+    out.push(bt_menu_row("Errors, warnings and info", .File(pane, .OnlyInfo)))
+    out.push(bt_menu_row("Debug only", .File(pane, .OnlyDebug)))
+    out.push(bt_menu_title("Jump"))
+    out.push(BtMenuRow { keys: "F8", ..bt_menu_row("Next error", .File(pane, .NextError)) })
+    out.push(BtMenuRow { keys: "F7", ..bt_menu_row("Next warning", .File(pane, .NextWarning)) })
+    out
+}
+
+/// What is written to the editor for what its bar does.
+priv fn bt_ask_keys(act: BtFileDo, foot: str) -> str {
+    let ask: BtAsk = bt_foot_read(foot).ask ?? BtAsk { kind: 'E', typed: "" }
+    match act {
+        .AskCase => "\x05",
+        .AskBack => "\x1b[A",
+        .AskNext => "\x1b[B",
+        .AskReplace => if ask.kind == 'F' { "\x08" } else { "\x06" },
+        .AskEnter => "\r",
+        .AskEvery => "\x01",
+        .AskClose => "\x1b",
+        .AskYes => "y",
+        .AskSkip => "n",
+        .AskAll => "a",
+        .Offset => if ask.kind == 'B' { "" } else { "\x07" },
+        .Book => "\x1bOQ",
+        .Keep => "\x14",
+        .OnlyTyped => "\x0c${ask.typed}\r",
+        .OnlyErrors => "\x0cERROR\r",
+        .OnlyWarnings => "\x0cERROR | WARN\r",
+        .OnlyInfo => "\x0cERROR | WARN | INFO\r",
+        .OnlyDebug => "\x0cDEBUG\r",
+        .NextError => "\x1b[19~",
+        .NextWarning => "\x1b[18~",
+        _ => "",
+    }
+}

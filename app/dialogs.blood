@@ -1,0 +1,169 @@
+/// The small dialogs over the window: a title with what it is about, what they say or show, and
+/// their buttons at the right, as in the Rust ams-term.
+namespace amsterm
+
+/// A button of a dialog.
+@derive(Copy, Eq, Show)
+priv enum BtDialogLook { Main, Plain, Danger }
+
+priv const BT_DIALOG_SIDE: f32 = 16.0
+
+/// The space for what is inside of one this wide.
+priv fn bt_dialog_room(wide: f32) -> f32 { wide - BT_DIALOG_SIDE * 2.0 - 2.0 }
+
+/// `buttons` go from the right to the left. `close` is what the cross and a click outside do.
+priv fn bt_draw_dialog(m: BtWinModel, title: str, under: str, wide: f32, buttons: [(str, BtDialogLook, BtMsg)], close: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>, body: |mut ui.View<BtMsg>| -> ()) {
+    let scrim: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.59)) })
+    let line: ui.Color = bt_form_ink(pal.line)
+    v.stack("bt_dialog", ui.Box { style: scrim, w: .Fill, h: .Fill }) { mut v =>
+        v.rect("backdrop", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), w: .Fill, h: .Fill })
+        v.on_click(close)
+        v.decorative()
+        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("card", ui.Box { style: bt_modal_style(pal, mut v), w: .Fixed { pt: wide }, h: .Hug }) { mut v =>
+                v.describe_dialog()
+                v.describe(0u8, title)
+                v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 59.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(BT_DIALOG_SIDE, 0.0) }) { mut v =>
+                    v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                        v.text("title", title, v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font: ui.Font.sized(14.5, ui.FACE_SEMIBOLD) }))
+                        let mono: ui.Font = ui.Font.sized(11.0, ui.FACE_MONO)
+                        if !under.is_empty() { v.text("under", bt_elided(under, mono, bt_dialog_room(wide) - 32.0, false, mut v), v.style(ui.Style { color: .Some(bt_form_ink(pal.muted)), font: mono })) }
+                    }
+                    bt_tool_icon(m, "close", .Close, "Close", 24.0, 12.0, true, close, pal, mut v)
+                }
+                bt_draw_rule("above", line, mut v)
+                v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(BT_DIALOG_SIDE, 14.0) }) { mut v => body(mut v) }
+                bt_draw_rule("below", line, mut v)
+                v.row("foot", ui.Box { style: v.style(ui.Style { bg: .Some(bt_form_tint(pal, pal.fg, 0.031)) }), w: .Fill, h: .Fixed { pt: 50.0 }, gap: 8.0, align: .Center, justify: .End, pad: ui.Insets.xy(BT_DIALOG_SIDE, 0.0) }) { mut v =>
+                    for k in 0u64..buttons.len {
+                        let i: u64 = buttons.len - 1u64 - k
+                        let (text, look, msg) = buttons[i]
+                        v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => bt_draw_dialog_button(text, look, msg, pal, mut v) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn bt_draw_dialog_button(text: str, look: BtDialogLook, msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let font: ui.Font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+    let w: f32 = std.f32.max(76.0, v.measure_text(text, font) + 26.0)
+    let black: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let white: ui.Color = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+    let red: ui.Color = bt_form_ink(pal.danger)
+    let (bg, over, edge, ink) = match look {
+        .Main => (bt_form_ink(pal.accent), bt_form_tint(pal, pal.accent, 0.88), bt_form_ink(pal.accent), bt_form_ink(pal.on_accent)),
+        .Plain => (bt_form_tint(pal, pal.fg, 0.10), bt_form_tint(pal, pal.fg, 0.18), bt_form_tint(pal, pal.fg, 0.28), bt_form_ink(pal.fg)),
+        .Danger => (ui.Color.over_srgb(red, black, 0.18), ui.Color.over_srgb(red, black, 0.30), ui.Color.clear(), white),
+    }
+    v.button_box("press", text, .Fixed { pt: w }, .Fixed { pt: 30.0 }, v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(over), border: .Some(edge), border_w: 1.0, radius: 8.0,
+        color: .Some(ink), font, text_align: .Some(.Center), text_trim: .Cap,
+    }), msg)
+}
+
+/// A paragraph of a dialog.
+priv fn bt_dialog_text(key: str, text: str, size: f32, quiet: bool, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { color: .Some(bt_form_ink(if quiet { pal.muted } else { pal.fg })), font: ui.Font.sized(size, ui.FACE_REGULAR) }))
+}
+
+/// What is known of something, a name and a value in each row.
+priv fn bt_draw_facts(facts: [(str, str)], pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_tint(pal, pal.fg, 0.024)), border: .Some(bt_form_ink(pal.line)), border_w: 1.0, radius: 10.0, clip_children: true })
+    v.col("facts", ui.Box { style: st, w: .Fill, h: .Hug }) { mut v =>
+        for i in 0u64..facts.len {
+            let (name, value) = facts[i]
+            v.col_ix(i, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                if i > 0u64 { bt_draw_rule("line", bt_form_tint(pal, pal.line, 0.75), mut v) }
+                v.row("row", ui.Box { w: .Fill, h: .Hug, min_h: 32.0, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 7.0) }) { mut v =>
+                    v.text_box("name", name, .Fixed { pt: 88.0 }, .Hug, v.style(ui.Style { color: .Some(bt_form_ink(pal.muted)), font: ui.Font.sized(11.5, ui.FACE_REGULAR) }))
+                    let face: u8 = if name == "Path" || name == "Permissions" { ui.FACE_MONO } else { ui.FACE_REGULAR }
+                    v.text_box("value", value, .Fill, .Hug, v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font: ui.Font.sized(12.0, face) }))
+                }
+            }
+        }
+    }
+}
+
+/// A box to tick.
+priv fn bt_draw_tick(key: str, on: bool, what: str, msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let over: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(bt_form_ink(pal.hover)), radius: 7.0 })
+    v.row(key, ui.Box { style: over, w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(if on { ui.CHECKED } else { 0u8 }, what)
+        bt_draw_ticked(on, pal, mut v)
+    }
+}
+
+/// A box, ticked or not.
+priv fn bt_draw_ticked(on: bool, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if on { bt_form_ink(pal.accent) } else { bt_form_tint(pal, pal.fg, 0.04) }),
+        border: .Some(if on { bt_form_ink(pal.accent) } else { ui.Color.over_srgb(bt_form_ink(pal.muted), bt_form_ink(pal.fg), 0.35) }),
+        border_w: 1.5, radius: 5.0,
+    })
+    let ink: ui.Color = bt_form_ink(pal.on_accent)
+    v.stack("mark", ui.Box { style: st, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { mut v =>
+        if on {
+            v.canvas_static("tick", ui.Size { w: 16.0, h: 16.0 }, { (mut c: ui.canvas.Ctx) -> () =>
+                let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.8, ink, caps: ui.CAP_ROUND }
+                c.line(ui.canvas.Pt.new(4.5, 8.2), ui.canvas.Pt.new(7.0, 11.0), pen)
+                c.line(ui.canvas.Pt.new(7.0, 11.0), ui.canvas.Pt.new(12.0, 5.0), pen)
+            })
+        }
+        v.decorative()
+    }
+}
+
+/// The permissions of a file: a box for each one, and the number that they make.
+priv fn bt_draw_modes(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let buttons: [(str, BtDialogLook, BtMsg); 2] = [("Apply", .Main, BtMsg.FormPress(0u64)), ("Cancel", .Plain, BtMsg.FormCancel)]
+    let quiet: ui.Color = bt_form_ink(pal.muted)
+    let dir: bool = f.find("inside") is .Some(i) && f.fields[i].shown
+    bt_draw_dialog(m, "Permissions", f.under, 340.0, buttons, BtMsg.FormCancel, pal, mut v) { mut v =>
+        v.row("heads", ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, gap: 10.0, align: .Center }) { mut v =>
+            v.spacer("none", .Fixed { pt: 70.0 }, .Fixed { pt: 1.0 })
+            for name in ["Read", "Write", "Execute"] { v.text_box(name, name, .Fixed { pt: 70.0 }, .Hug, v.style(ui.Style { color: .Some(quiet), font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center) })) }
+        }
+        let who: [str; 3] = ["Owner", "Group", "Others"]
+        let what: [str; 3] = ["read", "write", "execute"]
+        for r in 0u64..3u64 {
+            v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 10.0, align: .Center }) { mut v =>
+                v.text_box("who", who[r], .Fixed { pt: 70.0 }, .Hug, v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+                for c in 0u64..3u64 {
+                    let i: u64 = r * 3u64 + c
+                    v.row_ix(c, ui.Box { w: .Fixed { pt: 70.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v => bt_draw_tick("bit", f.fields[i].value == "1", "${who[r]}: ${what[c]}", BtMsg.FormChoose(i, 0u64), pal, mut v) }
+                }
+            }
+        }
+        if f.find("octal") is .Some(i) {
+            v.row("number", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
+                v.text("name", "Octal", v.style(ui.Style { color: .Some(quiet), font: ui.Font.sized(11.5, ui.FACE_REGULAR) }))
+                v.row("octal", ui.Box { style: bt_strip_field(pal, mut v), w: .Fixed { pt: 60.0 }, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+                    v.on_click(BtMsg.FormFocus(i))
+                    v.describe(0u8, "Octal")
+                    bt_draw_typed(f.fields[i], f.focus == i, 42.0, pal, mut v)
+                }
+                let mode: u32 = 0u32
+                for b in 0u64..9u64 { mode = mode * 2u32 + (if f.fields[b].value == "1" { 1u32 } else { 0u32 }) }
+                v.text("text", "${if dir { "d" } else { "-" }}${bt_mode_text(mode)}", v.style(ui.Style { color: .Some(quiet), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            }
+        }
+        if f.find("owner") is .Some(i) && !f.fields[i].value.is_empty() {
+            v.row("owner", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("name", "Owner", v.style(ui.Style { color: .Some(quiet), font: ui.Font.sized(11.5, ui.FACE_REGULAR) }))
+                v.text("value", f.fields[i].value, v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+            }
+        }
+        if dir && f.find("inside") is .Some(i) {
+            bt_draw_rule("apart", bt_form_ink(pal.line), mut v)
+            v.row("inside", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center }) { mut v =>
+                bt_draw_tick("tick", f.fields[i].value == "1", "Apply to everything inside", BtMsg.FormChoose(i, 0u64), pal, mut v)
+                v.button_box("text", "Apply to everything inside (recursive)", .Hug, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(bt_form_ink(pal.fg)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap }), BtMsg.FormChoose(i, 0u64))
+                v.describe(0u8, "Files keep their own execute bits")
+            }
+        }
+        if bt_form_says(f) { bt_draw_form_error(f.message, pal, mut v) }
+    }
+}

@@ -49,7 +49,7 @@ priv fn bt_edit_fetch(mut b: BtBrowser, i: u64, folder: str, line: u64, outside:
 /// What follows the last `/` of a server's path.
 priv fn bt_last_part(path: str) -> str {
     let at: u64 = 0u64
-    for i in 0u64..path.len() { if path.byte(i) == '/' { at = i + 1u64 } }
+    for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1u64 } }
     path[at..path.len()].clone()
 }
 

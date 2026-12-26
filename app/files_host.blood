@@ -86,6 +86,13 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
             if bt_file_form(app.browsers[0u64], act) is .Some(form) { bt_open_form(mut app, win_id, form.clone()) }
             return
         },
+        .Info => {
+            if app.browsers[0u64].target.is_empty() { return }
+            app.wins[wi].model.asked = bt_entry_facts(app.browsers[0u64].target[0u64], !bt_no_modes(app.browsers[0u64].session))
+            app.wins[wi].model.asked_copied = false
+            app.wins[wi].model.overlay = BtOverlay.Confirm { kind: .Facts, running_count: 0u64, title: app.browsers[0u64].target[0u64].name.clone() }
+            app.browsers[0u64].view = .Listing
+        },
         .CopyPath => {
             let _ = app.wins[wi].sh.clipboard_write(std.text.join(bt_copied_paths(app.browsers[0u64]), "\n"))
             app.browsers[0u64].view = .Listing

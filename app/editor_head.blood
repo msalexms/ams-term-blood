@@ -4,9 +4,15 @@ namespace amsterm
 
 priv const BT_DOC_H_PT: f32 = 26.0
 priv const BT_DOC_NAME_MAX: u64 = 30u64
-priv const BT_DOC_LETTER_PT: f32 = 6.7
-priv const BT_DOC_EXTRA_PT: f32 = 58.0
-priv const BT_LOOK_PT: f32 = 60.0
+priv const BT_DOC_LETTER_PT: f32 = 7.0
+priv const BT_DOC_EXTRA_PT: f32 = 62.0
+/// A button of the header, and what there is between two.
+priv const BT_DOC_BTN_PT: f32 = 28.0
+priv const BT_DOC_GAP_PT: f32 = 7.0
+priv const BT_LOOK_PT: f32 = 64.0
+/// Those of a picture: smaller, as it fits and bigger.
+priv const BT_ZOOM_BTN_PT: f32 = 29.0
+priv const BT_ZOOM_FIT_PT: f32 = 48.0
 priv const BT_SAVE_PT: f32 = 48.0
 priv const BT_LIVE_PT: f32 = 54.0
 
@@ -49,6 +55,33 @@ priv enum BtFileDo {
     /// Only the terminal, and only the editor.
     Hide,
     Whole,
+    /// What the bar under the header does: see [[bt_ask_keys]].
+    AskCase,
+    AskBack,
+    AskNext,
+    AskReplace,
+    AskEnter,
+    AskEvery,
+    AskClose,
+    AskYes,
+    AskSkip,
+    AskAll,
+    AskFilter,
+    OnlyTyped,
+    OnlyErrors,
+    OnlyWarnings,
+    OnlyInfo,
+    OnlyDebug,
+    NextError,
+    NextWarning,
+    /// To a byte, to the next bookmark, and the list of lines in a tab of its own.
+    Offset,
+    Book,
+    Keep,
+    /// Of a picture.
+    Smaller,
+    Fits,
+    Bigger,
 }
 
 /// A file open in an editor, as its tab says it.
@@ -188,8 +221,7 @@ priv fn bt_has_look(d: BtDoc, w: f32) -> bool { w >= 260.0 && bt_is_markdown(d.p
 
 /// The room for the tabs in a header of width `w`.
 priv fn bt_docs_room(docs: [BtDoc], here: BtDoc, w: f32, several: bool) -> f32 {
-    let step: f32 = BT_DOC_H_PT + 2.0
-    w - 24.0 - step * (if bt_is_shown(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { bt_docs_pill_width(docs.len()) + 2.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 }) - (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
+    w - 30.0 - (bt_docs_after(here, w, docs.len()) - BT_DOC_GAP_PT) - (if several { 20.0 } else { 0.0 }) - (if docs.len() > 1u64 { bt_docs_pill_width(docs.len()) + BT_DOC_GAP_PT } else { 0.0 })
 }
 
 /// The rows of the list of files.
@@ -276,11 +308,11 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
     for i in 0u64..docs.len() { if docs[i].pane == pane { at = i } }
     let text: bool = !bt_is_shown(here.path)
     let room: f32 = bt_docs_room(docs.view_of(), here, w, several)
-    let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: BT_HEAD_SIDE_PT, bottom: 0.0 }, clip_children: true })
-    v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_HEAD_PT } }) { mut v =>
-        v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+    let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0 }, clip_children: true })
+    v.col("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_DOC_HEAD_PT } }) { mut v =>
+        v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: BT_DOC_GAP_PT, align: .Center }) { mut v =>
             if several { bt_draw_dots_grip(pal, m.head_over == .Some(pane), mut v) }
-            let tabs_st: ui.StyleId = v.style(ui.Style { clip_children: true })
+            let tabs_st: ui.StyleId = v.style(ui.Style { clip_children: true, pad: ui.Insets { left: 0.0, top: 0.0, right: 3.0, bottom: 0.0 } })
             v.row("docs", ui.Box { style: tabs_st, w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
                 for i in bt_docs_first(m, docs.view_of(), at, room)..docs.len() { bt_draw_doc(m, pal, docs[i], i == at, front, mut v) }
             }
@@ -291,9 +323,15 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
                 let looks: bool = bt_md_shown(m, pane).is_some()
                 bt_draw_head_pill("look", if looks { "Edit" } else { "Preview" }, if looks { "Show the text \u{b7} Ctrl+Shift+V" } else { "Show it as it looks \u{b7} Ctrl+Shift+V" }, pal.fg, BT_LOOK_PT, .File(pane, .Look), pal, mut v)
             }
-            if text { bt_draw_head_icon(m, pal, "find", .Search, "Find \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
+            if bt_is_picture(here.path) {
+                let fits: bool = match bt_picture_of(m, pane) { .Some(n) => m.pictures[n].fit, .None => true }
+                bt_draw_head_pill("smaller", "\u{2212}", "Smaller", pal.fg, BT_ZOOM_BTN_PT, .File(pane, .Smaller), pal, mut v)
+                bt_draw_head_pill("fits", if fits { "Fit" } else { "${((match bt_picture_of(m, pane) { .Some(n) => m.pictures[n].zoom, .None => 1.0 }) * 100.0 + 0.5).to_u32()}%" }, if fits { "See it at its own size" } else { "Fit it in the room there is" }, pal.fg, BT_ZOOM_FIT_PT, .File(pane, .Fits), pal, mut v)
+                bt_draw_head_pill("bigger", "+", "Bigger", pal.fg, BT_ZOOM_BTN_PT, .File(pane, .Bigger), pal, mut v)
+            }
+            if text { bt_draw_head_icon(m, pal, "find", .Search, "Find & Replace \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
             let more_st: ui.StyleId = bt_head_icon_style(pal, mut v)
-            v.row("more", ui.Box { style: more_st, w: .Fixed { pt: BT_DOC_H_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
+            v.row("more", ui.Box { style: more_st, w: .Fixed { pt: BT_DOC_BTN_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(BtMsg.File(pane, .More))
                 v.describe(0u8, "Editor options")
                 bt_draw_dots(pal, front, mut v)
@@ -309,7 +347,7 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
 priv fn bt_draw_dots_grip(pal: ChPalette, over: bool, mut v: ui.View<BtMsg>) {
     v.row("grip", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 20.0 }, gap: 3.0, align: .Center, justify: .Center }) { mut v =>
         v.decorative()
-        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(if over { ch_accent(pal, 0.95) } else { ch_fg(pal, 0.35) }), radius: 1.4 })
+        let dot: ui.StyleId = v.style(ui.Style { bg: .Some(if over { bt_ink(pal, 0.5) } else { bt_ink(pal, 0.2) }), radius: 1.4 })
         for x in 0u64..2u64 {
             v.col_ix(x, ui.Box { w: .Hug, h: .Hug, gap: 3.2 }) { mut v =>
                 for y in 0u64..3u64 { v.row_ix(y, ui.Box { style: dot, w: .Fixed { pt: 2.8 }, h: .Fixed { pt: 2.8 } }) { mut v => } }
@@ -325,13 +363,13 @@ priv fn bt_draw_doc(m: BtWinModel, pal: ChPalette, d: BtDoc, on: bool, front: bo
         radius: 8.0, pad: ui.Insets { left: 9.0, top: 0.0, right: 5.0, bottom: 0.0 }, clip_children: true,
     })
     let own: ui.Color = match d.ink { .Some(c) => bt_rgb(c), .None => bt_ink(pal, if on { 0.6 } else { 0.35 }) }
-    v.stack_ix(ly_pane_raw(d.pane), ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: BT_DOC_H_PT } }) { mut v =>
+    v.stack_ix(ly_pane_raw(d.pane), ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: 28.0 } }) { mut v =>
         v.on_click(BtMsg.File(d.pane, .Show))
         v.describe(0u8, bt_tip(d.path))
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, BT_DOC_H_PT - 2.5, w - 18.0, 2.0), fill: ui.Color.with_alpha(own, if on { 0.95 } else { 0.4 }), radius: 1.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, 25.5, w - 18.0, 2.0), fill: ui.Color.with_alpha(own, if on { 0.95 } else { 0.4 }), radius: 1.0 })
         v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
             bt_draw_file_icon(m, mut v, "icon", d.name, 14.0, if d.ink.is_some() { own } else { bt_ink(pal, if on { 1.0 } else { 0.6 }) })
-            let name_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if on && front { 0.96 } else if on { 0.8 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+            let name_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if on && front { 0.96 } else if on { 0.8 } else { 0.55 })), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
             v.text_box("name", ch_truncate_utf8(d.name, BT_DOC_NAME_MAX), .Fill, .Hug, name_st)
             let end_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), radius: 5.0 })
             v.row("end", ui.Box { style: end_st, w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
@@ -349,12 +387,12 @@ priv fn bt_draw_doc(m: BtWinModel, pal: ChPalette, d: BtDoc, on: bool, front: bo
 }
 
 priv fn bt_head_icon_style(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.10)), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 7.0 })
+    v.style(ui.Style { bg: .Some(ch_fg(pal, 0.045)), hover_bg: .Some(ch_fg(pal, 0.10)), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 7.0 })
 }
 
 priv fn bt_draw_head_icon(m: BtWinModel, pal: ChPalette, key: str, icon: icons.Icon, label: str, move msg: BtMsg, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = bt_head_icon_style(pal, mut v)
-    v.row(key, ui.Box { style: st, w: .Fixed { pt: BT_DOC_H_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: BT_DOC_BTN_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
         v.on_click(msg)
         v.describe(0u8, label)
         bt_draw_icon(m, mut v, "icon", icon, 14.0, bt_ink(pal, 0.7))
@@ -365,7 +403,7 @@ priv fn bt_draw_head_pill(key: str, text: str, label: str, ink: ui.terminal.Srgb
     let quiet: bool = ink == pal.fg
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.05 } else { 0.18 })), hover_bg: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.11 } else { 0.30 })), radius: 7.0 })
     let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.7 } else { 1.0 })), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), text_trim: .Cap })
-    v.row(key, ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
         v.on_click(msg)
         v.describe(0u8, label)
         v.text("text", text, text_st)

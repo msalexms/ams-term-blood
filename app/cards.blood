@@ -118,12 +118,15 @@ priv fn bt_beside(m: BtWinModel) -> bool { bt_side_panel_width(m) > 0.0 || bt_fi
 /// Where the terminal is in its card.
 priv fn bt_inside(m: BtWinModel, pane: PaneId, card: LyRect) -> LyRect {
     if m.is_quick { return card }
-    let top: f32 = if bt_has_head(m, pane, card.h) { BT_HEAD_PT } else { BT_CARD_PAD_PT }
+    let pi: Option<u64> = bt_find_pane_idx(m.panes.view_of(), pane)
+    let head: bool = bt_has_head(m, pane, card.h)
+    let top: f32 = if !head { BT_CARD_PAD_PT } else if pi is .Some(n) { bt_head_whole(m, n) } else { BT_HEAD_PT }
+    let low: f32 = if head && pi is .Some(n) { bt_foot_height(m, n) } else { BT_CARD_PAD_PT }
     LyRect {
         x: card.x + BT_CARD_PAD_PT,
         y: card.y + top,
         w: std.f32.max(1.0, card.w - BT_CARD_PAD_PT * 2.0),
-        h: std.f32.max(1.0, card.h - top - BT_CARD_PAD_PT),
+        h: std.f32.max(1.0, card.h - top - low),
     }
 }
 
@@ -138,7 +141,7 @@ priv fn bt_pane_rect_for(m: BtWinModel, pane: PaneId) -> LyRect {
 priv fn bt_head_at(m: BtWinModel, x: f32, y: f32) -> Option<(PaneId, bool)> {
     for pr in bt_cards(m).panes {
         let r: LyRect = pr.rect
-        if x < r.x || x > r.x + r.w || y < r.y || y >= r.y + BT_HEAD_PT || !bt_has_head(m, pr.pane, r.h) { continue }
+        if x < r.x || x > r.x + r.w || y < r.y || y >= r.y + BT_HEAD_PT || !bt_has_head(m, pr.pane, r.h) || bt_is_editor(m, pr.pane) { continue }
         let shown: u64 = if m.head_open == .Some(pr.pane) { bt_head_buttons(m).len() } else { 1u64 }
         let from: f32 = r.x + r.w - BT_HEAD_SIDE_PT - shown.to_f32() * BT_HEAD_BTN_STEP - 4.0
         return .Some((pr.pane, x >= from))
@@ -195,20 +198,23 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
         ui.terminal.srgb_to_ui(pal.line, 1.0)
     }
     let head: bool = bt_has_head(m, pane, h)
-    let pad: ui.Insets = ui.Insets { left: 0.0, top: if head { 0.0 } else { BT_CARD_PAD_PT }, right: 0.0, bottom: BT_CARD_PAD_PT }
+    let pad: ui.Insets = ui.Insets { left: 0.0, top: if head { 0.0 } else { BT_CARD_PAD_PT }, right: 0.0, bottom: if head && bt_runs_editor(m.panes[pi]) { 0.0 } else { BT_CARD_PAD_PT } }
     let card: ui.StyleId = ch_card_style(mut v, pal, pal.screen, edge, if typing { 2.0 } else { 1.0 }, pad)
     v.col("card", ui.Box { style: card, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
         if head && bt_runs_editor(m.panes[pi]) { bt_draw_editor_head(m, pal, pi, w, front, several, mut v) } else if head { bt_draw_head(m, pal, pi, w, front, several, mut v) }
+        let doc: bool = head && bt_runs_editor(m.panes[pi])
+        if doc && bt_ask_height(m.panes[pi]) > 0.0 { bt_draw_ask(m, pal, pi, w, mut v) }
         let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets.xy(BT_CARD_PAD_PT, 0.0), clip_children: true })
         v.col("screen", ui.Box { style: side, w: .Fill, h: .Fill }) { mut v =>
             let sw: f32 = w - BT_CARD_PAD_PT * 2.0
-            let sh: f32 = h - pad.top - pad.bottom - if head { BT_HEAD_PT } else { 0.0 }
+            let sh: f32 = h - pad.top - pad.bottom - (if head { bt_head_whole(m, pi) } else { 0.0 }) - (if doc { BT_DOC_FOOT_PT } else { 0.0 })
             v.stack("over", ui.Box.fill()) { mut v =>
                 bt_draw_screen(m, pal, pi, sw, sh, mut v)
                 if bt_finds(m.panes[pi]) { bt_draw_find(m, pal, pi, sw, mut v) }
                 if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
             }
         }
+        if doc { bt_draw_doc_foot(m, pal, pi, w, mut v) }
     }
 }
 

@@ -98,11 +98,7 @@ priv fn bt_picture_event(mut win: BtWin, ev: ui.engine.HostEvent) -> bool {
         }
         // The rest of the program sees it too: the terminal gets the focus.
         if ev.kind != ui.engine.EV_DOWN { return false }
-        if bt_picture_button(x - at.x, y - at.y, at.w, at.h) is .Some(act) {
-            bt_picture_do(mut win.model.pictures[n], act, at.w, at.h)
-        } else {
-            win.model.pictures[n].grab = .Some((x, y, win.model.pictures[n].x, win.model.pictures[n].y))
-        }
+        win.model.pictures[n].grab = .Some((x, y, win.model.pictures[n].x, win.model.pictures[n].y))
         win.model.dirty = true
         return false
     }

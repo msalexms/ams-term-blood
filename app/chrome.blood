@@ -60,6 +60,13 @@ priv enum BtConfirmKind {
     QuitApp,
     ImportGhostty,
     ClipboardWrite,
+    /// Of the sessions and snippets kept, the one with that number.
+    DeleteSession(u64),
+    DeleteSnippet(u64),
+    /// Files dropped over the terminal of a server.
+    Dropped,
+    /// What is known of a file; it only has to be closed.
+    Facts,
 }
 
 @derive(Eq, Show)
@@ -191,6 +198,8 @@ priv enum BtMsg {
     PalettePick(u64),
     ConfirmAccept,
     ConfirmCancel,
+    /// The button that some have between those two.
+    ConfirmOther,
     FormFocus(u64),
     /// Chooses a file for a field.
     FormBrowse(u64),
@@ -260,6 +269,8 @@ priv struct BtPaneEntry {
     recording: bool = false,
     /// The reason that our SSH client gave to end, if that is the last thing printed.
     last_words: str = "",
+    /// Of an editor: what goes at its foot and what it asks, as it says it in its title.
+    foot: str = "",
     /// How it ended, once it did, and the seconds until it connects again by itself.
     ended: BtEnded = BtEnded {},
     retry_in: u64 = 0u64,
@@ -348,6 +359,9 @@ priv struct BtWinModel {
     art_of: BtIcons = .Signal,
     /// The docked file panel: the session shown and the browser rows; empty when closed.
     panel_title: str,
+    /// What the dialog over the window says, by name.
+    asked: Vec<(str, str)> = [],
+    asked_copied: bool = false,
     panel_rows: Vec<BtFileRow>,
     panel_head: BtFilesHead = BtFilesHead {},
     panel_scroll: u64,
@@ -1004,107 +1018,45 @@ priv fn bt_draw_confirm(
     title: str,
     mut v: ui.View<BtMsg>,
 ) {
-    let heading: str = match kind {
-        .ClosePane(_) => "Close pane?",
-        .CloseFile(_) => "Close without saving?",
-        .CloseTab(_) => "Close tab?",
-        .CloseWindow => "Close window?",
-        .QuitApp => "Quit Blood Terminal?",
-        .ImportGhostty => "Replace existing config?",
-        .ClipboardWrite => "Allow clipboard write?",
+    let no: BtMsg = BtMsg.ConfirmCancel
+    if kind is .Facts {
+        let buttons: [(str, BtDialogLook, BtMsg); 2] = [("Close", .Main, no), (if m.asked_copied { "Copied!" } else { "Copy path" }, .Plain, BtMsg.ConfirmOther)]
+        bt_draw_dialog(m, "Properties", title, 430.0, buttons, no, pal, mut v) { mut v => bt_draw_facts(m.asked.view_of(), pal, mut v) }
+        return
     }
-    let action_label: str = match kind {
-        .QuitApp => "Quit",
-        .ImportGhostty => "Replace",
-        .ClipboardWrite => "Allow",
-        .ClosePane(_) | .CloseFile(_) | .CloseTab(_) | .CloseWindow => "Close",
+    if kind is .Dropped {
+        let buttons: [(str, BtDialogLook, BtMsg); 3] = [("Upload", .Main, BtMsg.ConfirmAccept), ("Open", .Plain, BtMsg.ConfirmOther), ("Cancel", .Plain, no)]
+        bt_draw_dialog(m, "Upload or open?", title, 440.0, buttons, no, pal, mut v) { mut v =>
+            bt_dialog_text("to", "Upload to", 11.0, true, pal, mut v)
+            for (server, dir) in m.asked { bt_dialog_text("place", "$server  \u{00B7}  $dir", 12.5, false, pal, mut v) }
+            bt_dialog_text("or", "Or open it here, in the editor.", 12.0, true, pal, mut v)
+        }
+        return
+    }
+    let (heading, action) = match kind {
+        .ClosePane(_) => ("Close pane?", "Close"),
+        .CloseFile(_) => ("Close without saving?", "Close"),
+        .CloseTab(_) => ("Close tab?", "Close"),
+        .CloseWindow => ("Close window?", "Close"),
+        .QuitApp => ("Quit ams-term?", "Quit"),
+        .ImportGhostty => ("Replace existing config?", "Replace"),
+        .ClipboardWrite => ("Allow clipboard write?", "Allow"),
+        .DeleteSession(_) => ("Delete this session?", "Delete"),
+        .DeleteSnippet(_) => ("Delete this snippet?", "Delete"),
+        .Dropped | .Facts => ("", ""),
     }
     let detail: str = match kind {
         .ImportGhostty => "Importing from Ghostty will back up your current config.toml to config.toml.bak and replace it.",
         .ClipboardWrite => std.text.concat("A terminal program asked to copy text to your clipboard: ", ch_truncate_utf8(title, 96u64)),
         .CloseFile(_) => "The changes in ${ch_truncate_utf8(title, 60u64)} are not saved, and will be lost.",
-        .ClosePane(_) | .CloseTab(_) | .CloseWindow | .QuitApp => ch_confirm_detail(running_count, title),
+        .DeleteSession(_) => "The saved connection and its stored password will be removed. This can't be undone.",
+        .DeleteSnippet(_) => "It will be removed from your snippets.",
+        _ => ch_confirm_detail(running_count, title),
     }
-    let scrim_st: ui.StyleId = v.style(ui.Style {
-        overlay: true,
-        blocks_input: true,
-        bg: .Some(ch_scrim(pal)),
-    })
-    let card_w: f32 = ch_clamp_dim(m.win_w, 380.0)
-    v.stack("bt_cfm_overlay", ui.Box { style: scrim_st, w: .Fill, h: .Fill }) { mut v =>
-        let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
-        v.rect("backdrop", ui.Box { style: clear_st, w: .Fill, h: .Fill })
-        v.on_click(BtMsg.ConfirmCancel)
-        v.decorative()
-        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            let card_st: ui.StyleId = v.style(ui.Style {
-                overlay: true,
-                blocks_input: true,
-                frost: 0.65,
-                bg: .Some(ch_surface(pal, 0.04, 1.0)),
-                border: .Some(ch_fg(pal, if pal.is_dark { 0.15 } else { 0.16 })),
-                border_w: 1.0,
-                radius: 14.0,
-                pad: ui.Insets.all(20.0),
-                clip_children: true,
-                shadow_blur: 28.0,
-                shadow_dy: 10.0,
-                shadow_alpha: 0.45,
-            })
-            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: card_w }, h: .Hug, gap: 12.0 }) { mut v =>
-                v.describe_dialog()
-                v.describe(0u8, heading)
-                let h_st: ui.StyleId = v.style(ui.Style {
-                    color: .Some(ch_fg(pal, 0.96)),
-                    font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD),
-                })
-                v.text("heading", heading, h_st)
-                let d_st: ui.StyleId = v.style(ui.Style {
-                    color: .Some(ch_fg(pal, 0.70)),
-                    font: ui.Font.sized(12.5, ui.FACE_REGULAR),
-                })
-                v.text_box("detail", detail, .Fill, .Hug, d_st)
-                let cancel_st: ui.StyleId = v.style(ui.Style {
-                    bg: .Some(ch_fg(pal, 0.08)),
-                    hover_bg: .Some(ch_fg(pal, 0.13)),
-                    pressed_bg: .Some(ch_fg(pal, 0.18)),
-                    border: .Some(ch_fg(pal, 0.12)),
-                    border_w: 1.0,
-                    radius: 7.0,
-                    pad: ui.Insets.xy(14.0, 0.0),
-                    color: .Some(ch_fg(pal, 0.90)),
-                    font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center),
-                    text_align: .Some(.Center),
-                    text_trim: .Cap,
-                })
-                let accept_st: ui.StyleId = v.style(ui.Style {
-                    bg: .Some(ch_accent(pal, 0.92)),
-                    hover_bg: .Some(ch_accent(pal, 1.0)),
-                    pressed_bg: .Some(ch_accent(pal, 0.75)),
-                    border: .Some(ch_accent(pal, 1.0)),
-                    border_w: 1.0,
-                    radius: 7.0,
-                    pad: ui.Insets.xy(14.0, 0.0),
-                    color: .Some(ui.terminal.srgb_to_ui(pal.on_accent, 0.98)),
-                    font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Center),
-                    text_align: .Some(.Center),
-                    text_trim: .Cap,
-                })
-                let act_box: ui.Box = ui.Box {
-                    w: .Fill,
-                    h: .Hug,
-                    gap: 8.0,
-                    align: .Center,
-                    justify: .End,
-                    pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 },
-                }
-                v.row("actions", act_box) { mut v =>
-                    v.button_box("cancel", "Cancel", .Hug, .Fixed { pt: 30.0 }, cancel_st, BtMsg.ConfirmCancel)
-                    v.button_box("accept", action_label, .Hug, .Fixed { pt: 30.0 }, accept_st, BtMsg.ConfirmAccept)
-                }
-            }
-        }
-    }
+    let under: str = if kind is .DeleteSession(_) | .DeleteSnippet(_) { title.clone() } else { "" }
+    let look: BtDialogLook = if kind is .DeleteSession(_) | .DeleteSnippet(_) | .CloseFile(_) { .Danger } else { .Main }
+    let buttons: [(str, BtDialogLook, BtMsg); 2] = [(action, look, BtMsg.ConfirmAccept), ("Cancel", .Plain, no)]
+    bt_draw_dialog(m, heading, under, 400.0, buttons, no, pal, mut v) { mut v => bt_dialog_text("detail", detail, 12.5, false, pal, mut v) }
 }
 
 /// Renders the complete window tree: root background, chrome bar, split panes, bell flash,
@@ -1195,7 +1147,10 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .None => {}
             .Home { .. } => {}
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
-            .Form => bt_draw_form(m, m.form, pal, mut v),
+            .Form => match m.form.purpose {
+                .File { act } => if act == BtFileAct.Modes { bt_draw_modes(m, m.form, pal, mut v) } else if !bt_form_in_panel(m) { bt_draw_form(m, m.form, pal, mut v) },
+                _ => bt_draw_form(m, m.form, pal, mut v),
+            },
             .Agent => bt_draw_agent_detail(m, pal, mut v),
             .Tour => bt_draw_tour(m, pal, mut v),
             .News => bt_draw_news(m, pal, mut v),

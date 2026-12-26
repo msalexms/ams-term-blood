@@ -29,6 +29,11 @@ priv fn bt_parse_octal(text: str) -> Option<u32> {
     .Some(mode)
 }
 
+/// Whose it is, by number, or `""`.
+priv fn bt_owner_text(e: sftp.Entry) -> str {
+    match e.attrs.owner { .Some((user, group)) => "$user:$group", .None => "" }
+}
+
 /// The form for the permissions of `e`: a switch for each one, and the number that they make.
 priv fn bt_modes_form(e: sftp.Entry) -> BtForm {
     let mode: u32 = (e.attrs.permissions ?? 0o644u32) & 0o7777u32
@@ -40,11 +45,14 @@ priv fn bt_modes_form(e: sftp.Entry) -> BtForm {
         d.beside = i % 3u32 != 0u32
         fields.push(move d)
     }
+    let owner: BtField = bt_field("owner", "Owner", .Note, bt_owner_text(e), "")
+    owner.shown = false
+    fields.push(move owner)
     fields.push(bt_field("octal", "NUMBER", .Text, bt_mode_octal(mode), "644"))
     let inside: BtField = bt_field("inside", "Also everything inside; files keep whether they can run", .Switch, "", "")
     inside.shown = e.attrs.is_dir()
     fields.push(move inside)
-    BtForm { purpose: .File { act: .Modes }, title: "Permissions of ${ch_truncate_utf8(e.name, 40u64)}", fields: move fields, focus: 0u64, buttons: ["Change"], message: "" }
+    BtForm { purpose: .File { act: .Modes }, title: "Permissions", under: e.name.clone(), fields: move fields, focus: 10u64, buttons: ["Apply"], message: "" }
 }
 
 /// Keeps the switches and the number saying the same.

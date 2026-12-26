@@ -258,7 +258,10 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
             if i >= app.snippets.len() { return }
             bt_drop_browser(mut app)
             app.delete_pick = i
-            bt_manage_show(mut app, win_id, 6u8, ["Delete ${bt_short_path(app.snippets[i].name, 18u64)}? (backup kept)", "No, keep it", "Yes, delete it"])
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                app.wins[wi].model.overlay = BtOverlay.Confirm { kind: .DeleteSnippet(i), running_count: 0u64, title: app.snippets[i].name.clone() }
+                app.wins[wi].model.dirty = true
+            }
         }
         .TunnelField(i) => {
             app.wins[wi].model.tunnel_at = i

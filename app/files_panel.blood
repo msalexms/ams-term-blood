@@ -144,6 +144,9 @@ priv struct BtFilesBar {
     lines: Vec<str>,
     chips: Vec<(str, BtFileAct)> = [],
     warn: bool = false,
+    /// It is about what is ticked, and whether anything is.
+    tick: Option<bool> = .None,
+    strong: bool = false,
 }
 
 /// What of the panels has the keyboard.
@@ -166,7 +169,7 @@ priv const BT_FILES_TOP_PT: f32 = 142.0
 
 priv fn bt_files_one_line(m: BtWinModel) -> bool { bt_files_width(m) - BT_PANEL_PAD_PT * 2.0 >= 360.0 }
 
-priv fn bt_files_top(m: BtWinModel) -> f32 { BT_FILES_TOP_PT + if bt_files_one_line(m) { 0.0 } else { BT_FILES_TOOL_PT + 8.0 } }
+priv fn bt_files_top(m: BtWinModel) -> f32 { BT_FILES_TOP_PT + if bt_files_one_line(m) { 0.0 } else { BT_FILES_TOOL_PT + 8.0 } + bt_form_strip(m) }
 
 /// Whether the panel has the files of some place, and not only why it doesn't.
 priv fn bt_files_live(m: BtWinModel) -> bool { !m.panel_head.path.is_empty() && !(m.overlay is .Home { .. }) }
@@ -182,32 +185,76 @@ priv const BT_FILES_DATE_PT: f32 = 114.0
 
 priv fn bt_file_row_height(cfg: BtConfig) -> f32 { if cfg.files_roomy { 31.0 } else { BT_SIDE_ROW_PT } }
 
-/// The buttons of a bar in lines that fit in `room` points: how many there are in each.
-priv fn bt_chip_lines(chips: [(str, BtFileAct)], room: f32) -> Vec<u64> {
+/// The buttons of a bar in lines that fit in `room` points: how many there are in each. What is
+/// said takes `used` of the first one.
+priv fn bt_chip_lines(chips: [(str, BtFileAct)], room: f32, said: f32) -> Vec<u64> {
+    let used: f32 = said
     let out: Vec<u64> = []
-    let used: f32 = 0.0
     for chip in chips {
-        let wide: f32 = bt_letters(chip.0).to_f32() * 6.6 + 24.0
+        let wide: f32 = bt_chip_wide(chip.0, chip.1)
         if out.is_empty() || used + wide > room {
+            if out.is_empty() { used += wide + 5.0 } else { used = wide + 5.0 }
             out.push(1u64)
-            used = wide
         } else {
             out[out.len() - 1u64] += 1u64
-            used += wide
+            used += wide + 5.0
         }
     }
     out
 }
 
+priv fn bt_chip_icon(act: BtFileAct) -> Option<icons.Icon> {
+    match act {
+        .Marked(.Download) => .Some(.Download),
+        .Marked(.Copy) => .Some(.Copy),
+        .Marked(.Delete) => .Some(.Trash),
+        .Unmark => .Some(.Close),
+        _ => .None,
+    }
+}
+
+priv fn bt_chip_wide(text: str, act: BtFileAct) -> f32 {
+    let letters: f32 = bt_letters(text).to_f32() * 6.2
+    if text.is_empty() { 28.0 } else if bt_chip_icon(act).is_some() { letters + 38.0 } else { letters + 20.0 }
+}
+
+/// What is said takes this much of the line of the first button, or nothing when it goes above.
+priv fn bt_bar_said(bar: BtFilesBar, room: f32) -> f32 {
+    if bar.lines.len() != 1u64 || bar.chips.is_empty() { return 0.0 }
+    let wide: f32 = bt_letters(bar.lines[0u64]).to_f32() * 6.4 + (if bar.tick.is_some() { 27.0 } else { 0.0 }) + 5.0
+    if wide + bt_chip_wide(bar.chips[0u64].0, bar.chips[0u64].1) <= room { wide } else { 0.0 }
+}
+
 priv fn bt_bar_height(bar: BtFilesBar, room: f32) -> f32 {
-    12.0 + bar.lines.len().to_f32() * 16.0 + bt_chip_lines(bar.chips.view_of(), room).len().to_f32() * 28.0
+    let said: f32 = bt_bar_said(bar, room)
+    let texts: f32 = if said > 0.0 { 0.0 } else { bar.lines.len().to_f32() * 16.0 }
+    let rows: f32 = bt_chip_lines(bar.chips.view_of(), room, said).len().to_f32()
+    14.0 + texts + (if texts > 0.0 && rows > 0.0 { 4.0 } else { 0.0 }) + (if rows > 0.0 { rows * 33.0 - 5.0 } else { 0.0 })
+}
+
+/// The room of a bar for what is in it.
+priv fn bt_bar_room(m: BtWinModel) -> f32 { bt_files_width(m) - BT_PANEL_PAD_PT * 2.0 - 18.0 }
+
+/// Whether what is being written goes in the panel, and not in a dialog.
+priv fn bt_form_in_panel(m: BtWinModel) -> bool {
+    if !(m.overlay is .Form) || bt_files_width(m) == 0.0 || !bt_files_live(m) { return false }
+    match m.form.purpose { .File { act } => act is .Rename | .NewFolder | .NewFile | .Search | .GoTo, _ => false }
+}
+
+priv fn bt_form_goes(m: BtWinModel) -> bool { bt_form_in_panel(m) && m.form.purpose == (BtFormFor.File { act: .GoTo }) }
+
+/// How far down the rows go for it.
+priv fn bt_form_strip(m: BtWinModel) -> f32 {
+    if !bt_form_in_panel(m) { return 0.0 }
+    let says: f32 = if m.form.message.is_empty() { 0.0 } else { 18.0 }
+    if bt_form_goes(m) { says } else { 46.0 + says }
 }
 
 /// How many rows are seen in a panel `height` tall.
 priv fn bt_files_fits(m: BtWinModel, height: f32) -> u64 {
     if !bt_files_live(m) { return 1u64 }
     let room: f32 = height - bt_files_top(m) - BT_FILES_FOOT_PT
-    for bar in m.panel_bars { room -= bt_bar_height(bar, bt_files_width(m) - 36.0) + 4.0 }
+    for bar in m.panel_bars { room -= bt_bar_height(bar, bt_bar_room(m)) + 4.0 }
     (std.f32.max(0.0, room) / bt_file_row_height(m.cfg)).to_u32().to_u64()
 }
 
@@ -304,6 +351,7 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
             v.spacer("path_gap", .Fill, .Fixed { pt: 4.0 })
             bt_draw_file_tools(m, pal, mut v)
             v.spacer("line_gap", .Fill, .Fixed { pt: 7.0 })
+            if bt_form_strip(m) > 0.0 { bt_draw_strip(m, pal, mut v) }
             ch_hairline_h(mut v, "tools_line", pal, 0.12)
             bt_draw_columns(m, pal, mut v)
         }
@@ -370,6 +418,12 @@ priv fn bt_draw_crumbs(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, gap: 8.0, align: .Center }) { mut v =>
         let frame: ui.StyleId = bt_files_frame(pal, false, false, mut v)
         v.row("crumbs", ui.Box { style: frame, w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+            if bt_form_goes(m) {
+                v.describe(0u8, "The folder to go to")
+                v.row("typed", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => bt_draw_typed(m.form.fields[0u64], true, bt_files_width(m) - 90.0, pal, mut v) }
+                bt_files_button(m, "write", .Close, "Cancel (Esc)", 22.0, true, BtMsg.FormCancel, pal, mut v)
+                return
+            }
             v.describe(0u8, m.panel_head.path)
             let parts: Vec<(str, Option<u64>)> = bt_crumbs(m.panel_head.path, bt_files_width(m) - 90.0)
             let sep_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.35)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
@@ -587,33 +641,117 @@ priv fn bt_draw_file_row(m: BtWinModel, row: BtFileRow, n: u64, pal: ChPalette, 
 }
 
 priv fn bt_draw_files_bar(m: BtWinModel, bar: BtFilesBar, n: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let edge: ui.Color = if bar.warn { ui.terminal.srgb_to_ui(pal.warn, 0.7) } else { ch_fg(pal, 0.14) }
-    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.06)), border: .Some(edge), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(9.0, 5.0), clip_children: true })
-    let room: f32 = bt_files_width(m) - 36.0
-    v.col_ix(5000u64 + n, ui.Box { style: st, w: .Fill, h: .Fixed { pt: bt_bar_height(bar, room) + 2.0 } }) { mut v =>
-        let line_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.88)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
-        for i in 0u64..bar.lines.len() {
-            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v => v.text("line", bar.lines[i], line_st) }
+    let room: f32 = bt_bar_room(m)
+    let said: f32 = bt_bar_said(bar, room)
+    let ink: ui.StyleId = v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font: if bar.tick.is_some() || bar.strong { ui.Font.sized(12.0, ui.FACE_MEDIUM) } else { ui.Font.sized(11.5, ui.FACE_REGULAR) }, text_trim: .Cap })
+    v.col_ix(5000u64 + n, ui.Box { style: bt_bar_style(pal, bar.warn, mut v), w: .Fill, h: .Fixed { pt: bt_bar_height(bar, room) } }) { mut v =>
+        if said == 0.0 {
+            for i in 0u64..bar.lines.len() {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, align: .Center }) { mut v => v.text("line", bar.lines[i], ink) }
+            }
+            if !bar.chips.is_empty() { v.spacer("apart", .Fill, .Fixed { pt: 4.0 }) }
         }
         let at: u64 = 0u64
-        let lines: Vec<u64> = bt_chip_lines(bar.chips.view_of(), room)
+        let lines: Vec<u64> = bt_chip_lines(bar.chips.view_of(), room, said)
         for k in 0u64..lines.len() {
+            if k > 0u64 { v.row_ix(200u64 + k, ui.Box { w: .Fill, h: .Fixed { pt: 5.0 } }) { mut v => {} } }
             v.row_ix(100u64 + k, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center }) { mut v =>
-                for i in at..at + lines[k] { bt_draw_files_chip(bar.chips[i].0, bar.chips[i].1, i, pal, mut v) }
+                if k == 0u64 && said > 0.0 {
+                    if bar.tick is .Some(on) { bt_draw_ticked(on, pal, mut v) }
+                    v.text("said", bar.lines[0u64], ink)
+                    v.spacer("then", .Fixed { pt: 1.0 }, .Fixed { pt: 1.0 })
+                }
+                for i in at..at + lines[k] { v.row_ix(i, ui.Box { w: .Hug, h: .Fill }) { mut v => bt_draw_files_chip(m, bar.chips[i].0, bar.chips[i].1, pal, mut v) } }
             }
             at += lines[k]
         }
     }
 }
 
-priv fn bt_draw_files_chip(text: str, act: BtFileAct, i: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let danger: bool = act == BtFileAct.Really || act == BtFileAct.Marked(.Delete)
-    let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_fg(pal, 0.07)), hover_bg: .Some(ch_fg(pal, 0.13)), pressed_bg: .Some(ch_fg(pal, 0.18)),
-        border: .Some(if danger { ch_danger(pal, 0.7) } else { ch_fg(pal, 0.14) }), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(9.0, 0.0),
-        color: .Some(if danger { ch_danger(pal, 1.0) } else { ch_fg(pal, 0.95) }), font: ui.Font.aligned(11.5, ui.FACE_MEDIUM, .Center), text_align: .Some(.Center), text_trim: .Cap,
-    })
-    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 } }) { mut v => v.button_box("chip", text, .Hug, .Fill, st, BtMsg.Files(act)) }
+priv fn bt_bar_style(pal: ChPalette, warn: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    let tone: ui.terminal.Srgb = if warn { pal.warn } else { pal.accent }
+    v.style(ui.Style { bg: .Some(bt_form_tint(pal, tone, 0.078)), border: .Some(bt_form_tint(pal, tone, 0.275)), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(8.0, 6.0), clip_children: true })
+}
+
+priv fn bt_draw_files_chip(m: BtWinModel, text: str, act: BtFileAct, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let look: BtDialogLook = if act is .Really || act is .Marked(.Delete) { .Danger } else if act is .Paste | .ReallyMove { .Main } else { .Plain }
+    let what: str = match act {
+        .Paste => "Into the folder that is open",
+        .Forget => "Forget what was cut or copied",
+        .Unmark => "Leave the selection",
+        .Marked(.Cut) | .Marked(.Copy) => "$text, then open a folder and paste",
+        _ => text.clone(),
+    }
+    bt_draw_strip_button(m, text, bt_chip_icon(act), look, what, BtMsg.Files(act), pal, mut v)
+}
+
+/// A button of the bars of the panel.
+priv fn bt_draw_strip_button(m: BtWinModel, text: str, icon: Option<icons.Icon>, look: BtDialogLook, what: str, msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let (bg, over, edge, edge_over, ink) = match look {
+        .Main => (bt_form_ink(pal.accent), bt_form_tint(pal, pal.accent, 0.88), bt_form_ink(pal.accent), bt_form_ink(pal.accent), pal.on_accent),
+        .Danger => (bt_form_ink(pal.surface), bt_form_tint(pal, pal.danger, 0.157), bt_form_ink(pal.line), bt_form_ink(pal.danger), pal.danger),
+        .Plain => (bt_form_ink(pal.surface), bt_form_ink(pal.hover), bt_form_ink(pal.line), bt_form_ink(pal.line), pal.fg),
+    }
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(over), border: .Some(edge), hover_border: .Some(edge_over), border_w: 1.0, radius: 8.0 })
+    let side: f32 = if text.is_empty() { 0.0 } else if icon.is_some() { 9.0 } else { 10.0 }
+    v.row("press", ui.Box { style: st, w: if text.is_empty() { .Fixed { pt: 28.0 } } else { .Hug }, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center, justify: .Center, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, what)
+        if icon is .Some(one) { bt_draw_icon(m, mut v, "icon", one, 14.0, bt_form_ink(ink)) }
+        if !text.is_empty() { v.text("text", text, v.style(ui.Style { color: .Some(bt_form_ink(ink)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })) }
+    }
+}
+
+/// The name of something new, the new name of what there is, or what to look for, under the buttons.
+priv fn bt_draw_strip(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let f: BtForm = m.form
+    let wrong: ui.StyleId = v.style(ui.Style { color: .Some(bt_form_ink(pal.danger)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
+    if bt_form_goes(m) {
+        v.row("strip", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v => v.text("wrong", bt_elided(f.message, ui.Font.sized(11.0, ui.FACE_REGULAR), bt_bar_room(m), false, mut v), wrong) }
+        return
+    }
+    let act: BtFileAct = match f.purpose { .File { act } => act, _ => .Nothing }
+    let room: f32 = bt_bar_room(m)
+    v.col("strip", ui.Box { style: bt_bar_style(pal, false, mut v), w: .Fill, h: .Fixed { pt: bt_form_strip(m) - 4.0 } }) { mut v =>
+        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
+            let narrow: bool = room < 245.0
+            let left: f32 = room
+            let inside: bool = f.text("where") != "names"
+            if act is .Search {
+                for (n, name) in [(0u64, "Content"), (1u64, "Files")] {
+                    let on: bool = inside == (n == 0u64)
+                    let font: ui.Font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+                    let wide: f32 = v.measure_text(name, font) + 14.0
+                    left -= wide + 6.0
+                    v.button_box(name, name, .Fixed { pt: wide }, .Fixed { pt: 24.0 }, v.style(ui.Style { bg: .Some(if on { bt_form_ink(pal.accent) } else { ui.Color.clear() }), hover_bg: .Some(if on { bt_form_ink(pal.accent) } else { bt_form_ink(pal.hover) }), radius: 7.0, color: .Some(bt_form_ink(if on { pal.on_accent } else { pal.fg })), font, text_align: .Some(.Center), text_trim: .Cap }), BtMsg.FormChoose(1u64, n))
+                }
+            } else if !narrow {
+                let font: ui.Font = ui.Font.sized(11.5, ui.FACE_REGULAR)
+                let name: str = if act is .Rename { "Rename" } else if act is .NewFolder { "New folder" } else { "New file" }
+                left -= v.measure_text(name, font) + 6.0
+                v.text("name", name, v.style(ui.Style { color: .Some(bt_form_ink(pal.muted)), font, text_trim: .Cap }))
+            }
+            let does: str = if act is .Search { "Go" } else if act is .Rename { "Rename" } else { "Create" }
+            let small: ui.Font = ui.Font.sized(11.5, ui.FACE_REGULAR)
+            let ends: f32 = if act is .Search { v.measure_text(does, small) + 20.0 + 28.0 } else if narrow { 56.0 } else { v.measure_text(does, small) + v.measure_text("Cancel", small) + 40.0 }
+            left = std.f32.max(40.0, left - ends - 12.0)
+            v.row("input", ui.Box { style: bt_strip_field(pal, mut v), w: .Fixed { pt: left }, h: .Fixed { pt: if act is .Search { 26.0 } else { 28.0 } }, align: .Center }) { mut v =>
+                v.on_click(BtMsg.FormFocus(0u64))
+                v.describe(0u8, does)
+                let d: BtField = f.fields[0u64].clone()
+                d.hint = if act is .Search { if inside { "grep text in folder\u{2026}" } else { "find filename (*glob*)\u{2026}" } } else if act is .NewFolder { "folder name" } else { "file name" }
+                bt_draw_typed(d, true, left - 18.0, pal, mut v)
+            }
+            v.row("do", ui.Box { w: .Hug, h: .Fill }) { mut v => bt_draw_strip_button(m, if narrow && !(act is .Search) { "\u{2713}" } else { does }, .None, if act is .Search { .Plain } else { .Main }, does, BtMsg.FormPress(0u64), pal, mut v) }
+            v.row("no", ui.Box { w: .Hug, h: .Fill }) { mut v => bt_draw_strip_button(m, if narrow || act is .Search { "" } else { "Cancel" }, if narrow || act is .Search { .Some(.Close) } else { .None }, .Plain, "Cancel (Esc)", BtMsg.FormCancel, pal, mut v) }
+        }
+        if !f.message.is_empty() { v.row("says", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v => v.text("wrong", bt_elided(f.message, ui.Font.sized(11.0, ui.FACE_REGULAR), room, false, mut v), wrong) } }
+    }
+    v.spacer("strip_gap", .Fill, .Fixed { pt: 2.0 })
+}
+
+priv fn bt_strip_field(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(bt_form_ink(pal.bg)), border: .Some(bt_form_ink(pal.accent)), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
 }
 
 /// What the foot says: about the row under the mouse or the keyboard, or about the folder.

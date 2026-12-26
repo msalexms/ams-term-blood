@@ -7,6 +7,13 @@
 - A file is dragged out of its editor to any place, or to another editor.
 - The line between two panes shows a handle, is easier to take and no longer jumps; pressed twice, both panes get the same room.
 - With an editor in front, F8 shows the files of the terminal beside it or, without one, of this computer.
+- It looks as the Rust program does: its letters (OpenMono, with leaning ones for italics), its panels, menus, dialogs and colours, down to the sizes.
+- Settings are the same pages with the same cards, and a field that finds any of them.
+- The backdrop is red now, and an older version gets it once. The one you had is kept in `backdrop-before-0.7.3.txt`, and Settings > Appearance has the others.
+- Light text on dark is drawn stronger, easier to read.
+- A bar at the right of a terminal says how much is above, and is dragged.
+- A colour or a folder for a session, and the shells as administrator, are in menus that open beside their row.
+- The panel of the tunnels opens one by itself, with the server in front.
 - A new icon, to tell it apart from the Rust program.
 - The code is now public, with the downloads, at github.com/msalexms/ams-term-blood. Updates are looked for there.
 

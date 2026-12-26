@@ -23,17 +23,18 @@ priv fn bt_docs_pill_at(m: BtWinModel, pane: PaneId) -> Option<(f32, f32, f32)> 
     let files: u64 = bt_docs(m, pane).len()
     for one in bt_cards(m).panes {
         if one.pane != pane { continue }
-        let right: f32 = one.rect.x + one.rect.w - BT_HEAD_SIDE_PT - bt_docs_after(here, one.rect.w, files)
-        return .Some((right - bt_docs_pill_width(files), right, one.rect.y + BT_HEAD_PT / 2.0 + BT_DOC_H_PT / 2.0))
+        let right: f32 = one.rect.x + one.rect.w - 10.0 - bt_docs_after(here, one.rect.w, files)
+        return .Some((right - bt_docs_pill_width(files), right, one.rect.y + BT_DOC_HEAD_PT / 2.0 + BT_DOC_H_PT / 2.0))
     }
     .None
 }
 
 /// What there is at the right of that button, with the gap before each thing.
 priv fn bt_docs_after(here: BtDoc, w: f32, files: u64) -> f32 {
-    let step: f32 = BT_DOC_H_PT + 2.0
+    let step: f32 = BT_DOC_BTN_PT + BT_DOC_GAP_PT
     step * (if bt_is_shown(here.path) { 2.0 } else { 3.0 }) + (if files > 1u64 { step } else { 0.0 })
-        + (if here.dirty { BT_SAVE_PT + 2.0 } else { 0.0 }) + (if here.live { BT_LIVE_PT + 2.0 } else { 0.0 }) + (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
+        + (if here.dirty { BT_SAVE_PT + BT_DOC_GAP_PT } else { 0.0 }) + (if here.live { BT_LIVE_PT + BT_DOC_GAP_PT } else { 0.0 }) + (if bt_has_look(here, w) { BT_LOOK_PT + BT_DOC_GAP_PT } else { 0.0 })
+        + (if bt_is_picture(here.path) { BT_ZOOM_BTN_PT * 2.0 + BT_ZOOM_FIT_PT + BT_DOC_GAP_PT * 3.0 } else { 0.0 })
 }
 
 /// Under the button and from its left; from its right where it wouldn't fit.

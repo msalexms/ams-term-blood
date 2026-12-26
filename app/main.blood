@@ -1793,6 +1793,8 @@ priv struct BtWin {
     panels_tab: Option<TabId> = .None,
     panels_pane: Option<PaneId> = .None,
     bell_until_ns: u64 = 0u64,
+    /// The panes are to be measured again.
+    lay_again: bool = false,
     toast_until_ns: u64 = 0u64,
     prev_app_pid: i32 = 0i32,
     pending_clipboard: str = "",
@@ -1881,6 +1883,12 @@ priv struct BtApp {
     tunnel_spec: str = "",
     /// The trusted server about to be forgotten.
     trusted_pick: str = "",
+    /// Files dropped over a server, waiting for the answer and then for its files to be connected:
+    /// they go to `drop_dir` of `drop_session`.
+    dropped: Vec<str> = [],
+    drop_session: str = "",
+    drop_dir: str = "",
+    drop_goes: bool = false,
     /// The connection being tried from a session's form, at most one.
     tests: Vec<BtTest> = [],
     /// The program that lists the distributions of WSL while it runs, and what it says.
@@ -3056,7 +3064,19 @@ priv fn bt_dispatch_pane_actions(
             .OscExt(ext) => {
                 dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf)
             }
-            .TitleChanged(raw_title) => {
+            .TitleChanged(whole_title) => {
+                let raw_title: str = whole_title.clone()
+                if bt_runs_editor(app.wins[wi].model.panes[pi]) {
+                    let (name, foot): (str, str) = bt_foot_split(whole_title)
+                    raw_title = name.clone()
+                    if foot != app.wins[wi].model.panes[pi].foot {
+                        let was: f32 = bt_ask_height(app.wins[wi].model.panes[pi])
+                        app.wins[wi].model.panes[pi].foot = move foot
+                        app.wins[wi].model.dirty = true
+                        // The text makes room for what is asked.
+                        if bt_ask_height(app.wins[wi].model.panes[pi]) != was { app.wins[wi].lay_again = true }
+                    }
+                }
                 if far && bt_remote_cwd(raw_title) is .Some(dir) { bt_far_at(mut app, wi, pi, dir, mux) }
                 if !far && is_windows { bt_pane_at(mut app.wins[wi], pi, bt_title_folder(raw_title)) }
                 let next_title: str = bt_tab_title(dm_sanitize_title(raw_title))
@@ -5506,6 +5526,10 @@ priv fn bt_handle_msg(
                             }
                         }
                     }
+                    .DeleteSession(n) => bt_delete_session(mut app, win_id, n),
+                    .DeleteSnippet(n) => bt_delete_snippet(mut app, win_id, n),
+                    .Dropped => bt_drop_upload(mut app, win_id, mux, now_ns),
+                    .Facts => {}
                     .ClipboardWrite => {
                         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                             let clip: str = std.mem.replace(mut app.wins[wi].pending_clipboard, "")
@@ -5527,10 +5551,23 @@ priv fn bt_handle_msg(
                         .ClipboardWrite => {
                             app.wins[wi].pending_clipboard = ""
                         }
-                        .ClosePane(_) | .CloseFile(_) | .CloseTab(_) | .CloseWindow | .QuitApp => {}
+                        .Dropped => { app.dropped = [] }
+                        .ClosePane(_) | .CloseFile(_) | .CloseTab(_) | .CloseWindow | .QuitApp | .DeleteSession(_) | .DeleteSnippet(_) | .Facts => {}
                     }
                 }
                 app.wins[wi].model.dirty = true
+            }
+        }
+        .ConfirmOther => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            if bt_overlay_is_confirm_kind(app.wins[wi].model.overlay, .Facts) {
+                if !app.wins[wi].model.asked.is_empty() { let _ = app.wins[wi].sh.clipboard_write(app.wins[wi].model.asked[0u64].1) }
+                app.wins[wi].model.asked_copied = true
+                app.wins[wi].model.dirty = true
+            } else if bt_overlay_is_confirm_kind(app.wins[wi].model.overlay, .Dropped) {
+                app.wins[wi].model.overlay = BtOverlay.None
+                app.wins[wi].model.dirty = true
+                let paths: Vec<str> = std.mem.replace(mut app.dropped, [])
+                bt_drop_open(mut app, win_id, paths.view_of(), mux, now_ns)
             }
         }
     }
@@ -6812,6 +6849,11 @@ priv fn bt_tick_windows(
     let wi: u64 = 0u64
     while wi < app.wins.len() {
         let win_id: u64 = app.wins[wi].model.win_id
+        if app.wins[wi].lay_again {
+            app.wins[wi].lay_again = false
+            bt_sync_window_layout(mut app, win_id, mux, now_ns, true)
+            if wi >= app.wins.len() { break }
+        }
         if app.wins[wi].model.bell_flash && now_ns >= app.wins[wi].bell_until_ns {
             app.wins[wi].model.bell_flash = false
             app.wins[wi].model.dirty = true
@@ -8333,21 +8375,29 @@ priv fn bt_copy_session(s: sessions.Session) -> str needs { std.sys.Env, std.sys
 }
 
 /// Asks whether to delete the session chosen in `delete_pick`.
-priv fn bt_ask_delete_session(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
-    bt_manage_show(mut app, win_id, 3u8, [
-        "Delete ${bt_short_path(app.sessions[app.delete_pick].name, 18u64)}? (backup kept)",
-        "No, keep it",
-        "Yes, delete it",
-    ])
+priv fn bt_ask_delete_session(mut app: BtApp, win_id: u64) {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    bt_clear_pending_clipboard_if_overlay(mut app, wi)
+    app.wins[wi].model.overlay = BtOverlay.Confirm { kind: .DeleteSession(app.delete_pick), running_count: 0u64, title: app.sessions[app.delete_pick].name.clone() }
+    app.wins[wi].model.dirty = true
+}
+
+/// Deletes it, with its password.
+priv fn bt_delete_session(mut app: BtApp, win_id: u64, n: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process, std.sys.Clock } {
+    if n >= app.sessions.len() { return }
+    let id: str = app.sessions[n].id.clone()
+    let name: str = app.sessions[n].name.clone()
+    let why: str = bt_change_session(bt_config_file("sessions.toml"), id, .Delete)
+    if why.is_empty() {
+        let _ = bt_secret("delete", id, "")
+        bt_reload_sessions(mut app)
+    }
+    bt_show_notice(mut app, win_id, if why.is_empty() { "Deleted $name" } else { why })
 }
 
 priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.Log, std.sys.Process, std.sys.Clock } {
     let step: u8 = app.delete_step
     app.delete_step = 0u8
-    if step >= 4u8 {
-        bt_delete_snippet(mut app, win_id, row)
-        return
-    }
     if step == 1u8 {
         if row == 0u64 || row > app.sessions.len() {
             return
@@ -8389,25 +8439,21 @@ priv fn bt_manage_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHo
         } else {
             return
         }
-    } else if row == 2u64 {
-        BtSessionChange.Delete
     } else {
         return
     }
     let why: str = bt_change_session(bt_config_file("sessions.toml"), id, change)
-    // Its password goes with it.
-    if why.is_empty() && change is .Delete { let _ = bt_secret("delete", id, "") }
     if why.is_empty() {
         bt_reload_sessions(mut app)
     }
     bt_show_notice(mut app, win_id, if why.is_empty() { "Saved changes to ${name}" } else { why })
 }
 
-/// The answer to whether to delete the snippet chosen in `delete_pick`.
-priv fn bt_delete_snippet(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Clock, sftp.WinPipeSys } {
-    if row != 2u64 || app.delete_pick >= app.snippets.len() { return }
-    let name: str = app.snippets[app.delete_pick].name.clone()
-    let why: str = bt_change_snippet(bt_config_file("snippets.toml"), app.snippets[app.delete_pick].id, .Delete)
+/// Deletes the snippet with that number.
+priv fn bt_delete_snippet(mut app: BtApp, win_id: u64, n: u64) needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.Log, std.sys.Clock, sftp.WinPipeSys } {
+    if n >= app.snippets.len() { return }
+    let name: str = app.snippets[n].name.clone()
+    let why: str = bt_change_snippet(bt_config_file("snippets.toml"), app.snippets[n].id, .Delete)
     if why.is_empty() {
         app.snippets = bt_load_snippets()
         bt_keymap_snippets(mut app.keymap, app.snippets.view_of())
@@ -8488,7 +8534,7 @@ priv fn bt_edit_file(mut app: BtApp, win_id: u64, beside: bool, mux: view BtMux,
 }
 
 /// Room, in points, that a terminal needs to be split in two.
-priv const BT_EDITOR_BESIDE_PT: f32 = 640.0
+priv const BT_EDITOR_BESIDE_PT: f32 = 530.0
 
 /// Opens `path` in a tab or, with `beside`, in half of the focused terminal when there is room.
 priv fn bt_open_editor(mut app: BtApp, win_id: u64, path: str, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
@@ -8498,7 +8544,14 @@ priv fn bt_open_editor(mut app: BtApp, win_id: u64, path: str, beside: bool, mux
 /// The colour behind the line of the cursor, `RRGGBB`: a little of the text over the background.
 priv fn bt_line_color(app: BtApp, win_id: u64) -> str {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return "202020" }
-    let c: ui.terminal.Srgb = bt_blend(app.wins[wi].model.theme.bg, app.wins[wi].model.theme.fg, 0.07)
+    let c: ui.terminal.Srgb = bt_blend(app.wins[wi].model.theme.bg, app.wins[wi].model.theme.fg, 0.035)
+    settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
+}
+
+/// That of the line between the numbers and the text.
+priv fn bt_edge_color(app: BtApp) -> str {
+    if app.wins.is_empty() { return "303030" }
+    let c: ui.terminal.Srgb = bt_blend(app.wins[0u64].model.theme.bg, app.wins[0u64].model.theme.fg, 0.14)
     settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
 }
 
@@ -8516,7 +8569,7 @@ priv fn bt_bar_args(app: BtApp, path: str, mut args: Vec<str>) {
             color = bt_session_rgb(s.color)
         }
     }
-    let out: Vec<str> = ["--bar", "--origin=\u{25cf} $from"]
+    let out: Vec<str> = if bt_is_shown(path) { ["--origin=\u{25cf} $from"] } else { ["--outside", "--rule-color=${bt_edge_color(app)}", "--origin=\u{25cf} $from"] }
     if color is .Some(c) { out.push("--origin-color=${settings.Rgb { r: (c >> 16u32).to_u8(), g: ((c >> 8u32) & 255u32).to_u8(), b: (c & 255u32).to_u8() }.hex()[1u64..7u64]}") }
     for a in args { out.push(a.clone()) }
     args = move out
@@ -8531,7 +8584,7 @@ priv fn bt_origin_label(name: str, who: str) -> str {
 priv fn bt_editor_shell(app: BtApp, win_id: u64, path: str, line: u64) -> Option<winshells.Shell> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let .Some(program) = bt_companion("ams-term-edit") else { return .None }
     let args: Vec<str> = if bt_is_shown(path) { ["--blank", path.clone()] } else { bt_editor_args(bt_line_color(app, win_id), path, line) }
-    if !bt_is_shown(path) { bt_bar_args(app, path, mut args) }
+    bt_bar_args(app, path, mut args)
     if !bt_is_shown(path) { try { args.insert(0u64, "$BT_MIRROR${bt_under(bt_scratch_dir(), "mirror-${std.sys.Clock.now()}")}")? } catch { _ => {} } }
     if !bt_is_shown(path) { try { args.insert(0u64, "$BT_LISTS${bt_under(bt_scratch_dir(), "lists/${std.sys.Clock.now()}")}")? } catch { _ => {} } }
     .Some(winshells.Shell { id: "edit", label: bt_short_path(path, 22u64), program, args: move args })

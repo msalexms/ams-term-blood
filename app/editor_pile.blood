@@ -204,8 +204,23 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
         .Server => bt_tab_server(mut app, win_id, app.wins[w].model.ws.active, mux, now_ns),
         .Whole => bt_exec_action(mut app, win_id, .ToggleZoom, mux, now_ns),
         .Hide => bt_editor_hide(mut app, win_id, mux, now_ns),
+        .Smaller | .Fits | .Bigger => if bt_picture_of(app.wins[w].model, pane) is .Some(n) {
+            let at: LyRect = bt_pane_rect_for(app.wins[w].model, pane)
+            bt_picture_do(mut app.wins[w].model.pictures[n], if act == .Smaller { .Smaller } else if act == .Fits { .Fit } else { .Bigger }, at.w, at.h)
+            app.wins[w].model.dirty = true
+        },
+        .AskFilter => {
+            let .Some(i) = bt_find_pane_idx(app.wins[w].model.panes.view_of(), pane) else { return }
+            let typed: str = match bt_foot_read(app.wins[w].model.panes[i].foot).ask { .Some(a) => a.typed.clone(), .None => "" }
+            bt_menu_show(mut app.wins[w].model, x, y, bt_filter_menu(pane, typed))
+        }
         _ => {
-            let keys: str = bt_doc_keys(act)
+            let .Some(i) = bt_find_pane_idx(app.wins[w].model.panes.view_of(), pane) else { return }
+            let foot: str = app.wins[w].model.panes[i].foot.clone()
+            let ask: Option<BtAsk> = bt_foot_read(foot).ask
+            // The same button shows the bar and takes it away; whatever else is asked is left first.
+            let keys: str = if act == .Find && ask is .Some(a) { if a.kind == 'F' { "\x1b" } else { "\x1b\x06" } } else { bt_doc_keys(act) }
+            if keys.is_empty() { keys = bt_ask_keys(act, foot) } else if act != .Find && ask.is_some() { keys = "\x1b$keys" }
             if !keys.is_empty() { bt_doc_send(mut app, win_id, pane, keys, mux) }
         }
     }

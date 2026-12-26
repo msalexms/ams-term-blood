@@ -170,7 +170,7 @@ priv fn bt_landing(m: BtWinModel, grab: BtPaneGrab, x: f32, y: f32) -> (LyLand, 
     if grab.alone {
         if ly_near_pane(res.panes.view_of(), x, y) is .Some(over) && bt_is_editor(m, over.pane) {
             let r: LyRect = over.rect
-            if (y >= r.y && y < r.y + BT_HEAD_PT + 8.0) || ly_drop_zone(r, x, y) == .Swap {
+            if (y >= r.y && y < r.y + BT_DOC_HEAD_PT + 8.0) || ly_drop_zone(r, x, y) == .Swap {
                 return if over.pane == ly_shown(m.ws, grab.pane) { (.Stay, own) } else { (.Join(over.pane), r) }
             }
         }
@@ -228,7 +228,7 @@ priv fn bt_doc_torn(mut win: BtWin, x: f32, y: f32) -> bool {
     let place: PaneId = ly_shown(win.model.ws, from.0)
     for pr in bt_cards(win.model).panes {
         if pr.pane != place { continue }
-        if y > pr.rect.y - BT_TEAR_PT && y < pr.rect.y + BT_HEAD_PT + BT_TEAR_PT { return false }
+        if y > pr.rect.y - BT_TEAR_PT && y < pr.rect.y + BT_DOC_HEAD_PT + BT_TEAR_PT { return false }
         if bt_cards(win.model).panes.len() < 2u64 && ly_pile_of(win.model.ws, from.0).len() < 2u64 { return false }
         win.doc_from = .None
         win.doc_moving = false

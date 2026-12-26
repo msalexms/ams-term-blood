@@ -194,7 +194,11 @@ priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
     if !m.sidebar_open || m.is_quick || m.win_w <= BT_PANELS_MIN_PT { return 0.0 }
     let own: f32 = m.cfg.sidebar_width
     if own != BT_SIDEBAR_W_PT { return if m.win_w > own * 2.0 { own } else { 0.0 } }
-    let work: f32 = m.win_w - bt_rail_width(m) - bt_gap(m) * 2.0
+    // The files take their part of it too.
+    let files: f32 = if m.panel_rows.is_empty() { 0.0 } else { m.cfg.files_width + bt_gap(m) }
+    let whole: f32 = m.win_w - bt_rail_width(m) - bt_gap(m) * 2.0
+    let work: f32 = if whole - files > 700.0 { whole - files } else { whole }
+    if work < whole { return std.f32.floor(ch_clamp_f32(work * BT_SIDE_SHARE, 200.0, own)) }
     // Whole points: part of one would leave a line of the edge see-through.
     std.f32.floor(ch_clamp_f32(work * BT_SIDE_SHARE, BT_SIDE_W_MIN, own))
 }
@@ -208,8 +212,27 @@ priv fn bt_window_side_rows(m: BtWinModel) -> Vec<BtSideRow> {
         for row in bt_panel_rows(m) { out.push(.Panel(row.clone())) }
         return out
     }
-    let live: u64 = if m.side_filter.trim().is_empty() { m.panes.len() } else { 0u64 }
-    bt_side_rows(m.side_titles.view_of(), m.saved.view_of(), live, m.side_filter, m.side_folders.view_of(), m.side_folded.view_of())
+    let live: Vec<u64> = if m.side_filter.trim().is_empty() { bt_live_panes(m) } else { [] }
+    let rows: Vec<BtSideRow> = bt_side_rows(m.side_titles.view_of(), m.saved.view_of(), live.len(), m.side_filter, m.side_folders.view_of(), m.side_folded.view_of())
+    for i in 0u64..rows.len() { if rows[i] is .Live(n) { rows[i] = .Live(live[n]) } }
+    rows
+}
+
+/// The open terminals: the editors are not among them.
+priv fn bt_live_panes(m: BtWinModel) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0u64..m.panes.len() { if !bt_runs_editor(m.panes[i]) { out.push(i) } }
+    out
+}
+
+/// The terminal that is in use: that of the tab in front when what has the focus is an editor, and none
+/// from the home.
+priv fn bt_live_front(m: BtWinModel) -> Option<PaneId> {
+    if m.overlay is .Home { .. } { return .None }
+    let .Some(front) = ly_active_pane(m.ws) else { return .None }
+    if !bt_is_editor(m, front) { return .Some(front) }
+    for one in ly_tab_panes(m.ws.tabs[m.ws.active]) { if !bt_is_editor(m, one) { return .Some(one) } }
+    .None
 }
 
 priv fn bt_side_row_height(row: BtSideRow) -> f32 {
@@ -347,7 +370,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
         return
     }
     let over: bool = m.side_over == .Some(n) && m.menu.is_none()
-    let front: bool = match row { .Live(i) => ly_active_pane(m.ws) == .Some(m.panes[i].id), _ => false }
+    let front: bool = match row { .Live(i) => bt_live_front(m) == .Some(m.panes[i].id), _ => false }
     let msg: BtMsg = match row {
         .Heading(_, _) | .Empty | .Panel(_) => .Noop,
         .Folder(g, _, _, _) => .SideFold(g),
@@ -374,7 +397,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
         clip_children: true,
     })
     let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.92)), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
-    let quiet_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
+    let meta_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left) })
     let ink: ui.Color = bt_ink(pal, 0.66)
     v.row_ix(n, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: bt_side_row_height(row) }, gap: match row { .Live(_) => 3.0, .Folder(_, _, _, _) => 3.0, _ => 9.0 }, align: .Center }) { mut v =>
         if !still { v.on_click(msg) }
@@ -436,9 +459,11 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
                 bt_draw_icon(m, mut v, "icon", bt_launch_icon(m, shell), 16.0, ink)
                 let ends: bool = over || s.starred
                 let letters: u64 = bt_letters_in(if over { 14u64 } else if ends { 21u64 } else { 25u64 }, BT_SIDE_WAS_PT, width)
-                v.col("both", ui.Box { w: .Fill, h: .Fill, gap: 4.0, justify: .Center }) { mut v =>
+                // With no room for it, only the name.
+                let where: bool = !s.meta.is_empty() && width - BT_PANEL_PAD_PT * 2.0 >= 189.0
+                v.col("both", ui.Box { w: .Fill, h: .Fill, gap: 1.0, justify: .Center }) { mut v =>
                     v.text("name", ch_truncate_utf8(s.name, letters), text_st)
-                    if !s.meta.is_empty() { v.text("meta", ch_truncate_utf8(s.meta, letters + letters / 5u64), quiet_st) }
+                    if where { v.text_box("meta", ch_truncate_utf8(s.meta, letters + letters / 5u64), .Fill, .Fixed { pt: 13.0 }, meta_st) }
                 }
                 if ends {
                     v.row("ends", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>

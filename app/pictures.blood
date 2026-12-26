@@ -7,8 +7,6 @@ priv const BT_PICTURE_MAX_BYTES: u64 = 16777216u64
 priv const BT_PICTURE_SIDE: u32 = 4096u32
 priv const BT_ZOOM_MIN: f32 = 0.1
 priv const BT_ZOOM_MAX: f32 = 8.0
-priv const BT_PICTURE_BTN_W_PT: f32 = 44.0
-priv const BT_PICTURE_BAR_PT: f32 = 34.0
 
 priv struct BtPicture {
     pane: PaneId,
@@ -60,14 +58,14 @@ priv fn bt_picture_of(m: BtWinModel, pane: PaneId) -> Option<u64> {
 /// How much bigger than it is a picture is drawn in a room of `w` x `h`.
 priv fn bt_picture_scale(p: BtPicture, w: f32, h: f32) -> f32 {
     if !p.fit { return p.zoom }
-    let one: f32 = std.f32.min(std.f32.max(40.0, w - 32.0) / std.f32.max(1.0, p.w), std.f32.max(40.0, h - 32.0 - BT_PICTURE_BAR_PT) / std.f32.max(1.0, p.h))
+    let one: f32 = std.f32.min(std.f32.max(40.0, w - 32.0) / std.f32.max(1.0, p.w), std.f32.max(40.0, h - 32.0) / std.f32.max(1.0, p.h))
     std.f32.max(0.05, std.f32.min(1.0, one))
 }
 
 /// How far it can go at each side, so that it is never lost.
 priv fn bt_picture_room(p: BtPicture, w: f32, h: f32) -> (f32, f32) {
     let k: f32 = bt_picture_scale(p, w, h)
-    (std.f32.max(0.0, (p.w * k + 32.0 - w) / 2.0), std.f32.max(0.0, (p.h * k + 32.0 + BT_PICTURE_BAR_PT - h) / 2.0))
+    (std.f32.max(0.0, (p.w * k + 32.0 - w) / 2.0), std.f32.max(0.0, (p.h * k + 32.0 - h) / 2.0))
 }
 
 priv fn bt_picture_move(mut p: BtPicture, x: f32, y: f32, w: f32, h: f32) {
@@ -76,7 +74,7 @@ priv fn bt_picture_move(mut p: BtPicture, x: f32, y: f32, w: f32, h: f32) {
     p.y = ch_clamp_f32(y, 0.0 - room.1, room.1)
 }
 
-/// The buttons under it, and the keys that do the same.
+/// The buttons of the header, and the keys that do the same.
 @derive(Copy, Eq, Show)
 priv enum BtPictureDo { Smaller, Fit, Bigger, Whole }
 
@@ -100,15 +98,7 @@ priv fn bt_picture_key(letter: i32) -> Option<BtPictureDo> {
     match letter { 43i32 | 61i32 => .Some(.Bigger), 45i32 => .Some(.Smaller), 48i32 => .Some(.Whole), 49i32 => .Some(.Fit), _ => .None }
 }
 
-/// The button at a point of the terminal.
-priv fn bt_picture_button(x: f32, y: f32, w: f32, h: f32) -> Option<BtPictureDo> {
-    if y < h - BT_PICTURE_BAR_PT || w < BT_PICTURE_BTN_W_PT * 3.0 { return .None }
-    let at: f32 = x - (w - BT_PICTURE_BTN_W_PT * 3.0)
-    if at < 0.0 || at >= BT_PICTURE_BTN_W_PT * 3.0 { return .None }
-    .Some(if at < BT_PICTURE_BTN_W_PT { .Smaller } else if at < BT_PICTURE_BTN_W_PT * 2.0 { .Fit } else { .Bigger })
-}
-
-priv fn bt_picture_facts(p: BtPicture, scale: f32) -> str { "${p.w.to_u32()} \u{00D7} ${p.h.to_u32()}  \u{00B7}  ${bt_file_size(p.bytes)}  \u{00B7}  ${(scale * 100.0 + 0.5).to_u32()}%" }
+priv fn bt_picture_facts(p: BtPicture) -> str { "${p.w.to_u32()} \u{00D7} ${p.h.to_u32()} px  \u{00B7}  ${bt_file_size(p.bytes)}" }
 
 /// Over the terminal, `w` x `h`.
 priv fn bt_draw_picture(p: BtPicture, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
@@ -123,24 +113,9 @@ priv fn bt_draw_picture(p: BtPicture, pal: ChPalette, w: f32, h: f32, mut v: ui.
         let size: ui.Size = ui.Size { w: std.f32.max(1.0, p.w * k), h: std.f32.max(1.0, p.h * k) }
         // Something centred can stick out at both sides. To take it away from the middle it gets empty room
         // at the other side.
-        let room: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: BT_PICTURE_BAR_PT } })
-        v.col("room", ui.Box { style: room, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("room", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: std.f32.max(0.0, p.x * 2.0), top: std.f32.max(0.0, p.y * 2.0), right: 0.0, bottom: 0.0 } })
             v.col("side", ui.Box { style: side, w: .Fixed { pt: size.w + std.f32.abs(p.x) * 2.0 }, h: .Fixed { pt: size.h + std.f32.abs(p.y) * 2.0 }, align: .Start, justify: .Start }) { mut v => v.image("image", size, image) }
-        }
-        v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
-            let bar: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.bg, 0.94)), pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } })
-            v.row("bar", ui.Box { style: bar, w: .Fill, h: .Fixed { pt: BT_PICTURE_BAR_PT }, align: .Center }) { mut v =>
-                v.text_box("facts", bt_picture_facts(p, k), .Fill, .Hug, v.style(ui.Style { color: .Some(ch_fg(pal, 0.6)), font: ui.Font.aligned(11.5, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap }))
-                let n: u64 = 0u64
-                for text in ["\u{2212}", if p.fit { "100%" } else { "Fit" }, "+"] {
-                    v.row_ix(n, ui.Box { w: .Fixed { pt: BT_PICTURE_BTN_W_PT }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        let st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.9)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM), text_trim: .Cap })
-                        v.text("text", text, st)
-                    }
-                    n += 1u64
-                }
-            }
         }
     }
 }

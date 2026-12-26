@@ -140,73 +140,43 @@ priv fn bt_tone(pal: ChPalette, tone: u8) -> ui.terminal.Srgb {
 }
 
 /// The height for its texts, and the part of the request.
-priv fn bt_detail_room(win_h: f32) -> f32 { std.num.clamp(win_h - 300.0, 120.0, 380.0) }
+priv fn bt_detail_room(win_h: f32) -> f32 { std.num.clamp(win_h - 330.0, 120.0, 340.0) }
 
 /// A call of an agent with its request and its answer, or the output of a job.
 priv fn bt_draw_agent_detail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let scrim_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
     let room: f32 = bt_detail_room(m.win_h)
-    v.stack("bt_agent_overlay", ui.Box { style: scrim_st, w: .Fill, h: .Fill }) { mut v =>
-        let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
-        v.rect("backdrop", ui.Box { style: clear_st, w: .Fill, h: .Fill })
-        v.on_click(BtMsg.CloseOverlay)
-        v.decorative()
-        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            let card_st: ui.StyleId = v.style(ui.Style {
-                overlay: true,
-                blocks_input: true,
-                frost: 0.65,
-                bg: .Some(ch_surface(pal, 0.04, 1.0)),
-                border: .Some(ch_fg(pal, 0.15)),
-                border_w: 1.0,
-                radius: 14.0,
-                pad: ui.Insets.all(20.0),
-                clip_children: true,
-                shadow_blur: 28.0,
-                shadow_dy: 10.0,
-                shadow_alpha: 0.45,
-            })
-            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: ch_clamp_dim(m.win_w, 720.0) }, h: .Hug, gap: 10.0 }) { mut v =>
-                v.describe_dialog()
-                v.describe(0u8, m.hub.open.title)
-                let quiet: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
-                v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                    v.text("title", m.hub.open.title, v.style(ui.Style { color: .Some(ch_fg(pal, 0.96)), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) }))
-                    v.text("meta", m.hub.open.meta, quiet)
-                }
-                let tone: ui.terminal.Srgb = bt_tone(pal, m.hub.open.tone)
-                v.row("state", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    let badge: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(tone, 0.16)), radius: 6.0, pad: ui.Insets.xy(7.0, 0.0) })
-                    let word: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(tone, 1.0)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), text_trim: .Cap })
-                    v.row("badge", ui.Box { style: badge, w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.text("word", m.hub.open.word, word) }
-                    v.text_box("what", ch_truncate_utf8(m.hub.open.text, 96u64), .Fill, .Hug, v.style(ui.Style { color: .Some(ch_fg(pal, 0.9)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap }))
-                }
-                if m.hub.open.job.is_empty() {
-                    match m.hub.open.request {
-                        .Some(text) => if text.trim() == "{}" { bt_detail_note("request", "REQUEST", "This tool was called without parameters.", pal, mut v) } else { bt_detail_text("request", "REQUEST", text, room * 0.35, 0u8, pal, mut v) },
-                        .None => bt_detail_note("request", "REQUEST", "Not recorded: only MCP tool calls keep their request and response.", pal, mut v),
-                    }
-                    if m.hub.open.response is .Some(text) {
-                        if text.trim().is_empty() { bt_detail_note("response", "RESPONSE", "The answer was empty.", pal, mut v) } else { bt_detail_text("response", "RESPONSE", text, room * 0.65, 1u8, pal, mut v) }
-                    }
-                } else {
-                    bt_detail_text("response", "OUTPUT", m.hub.open.response ?? "", room, 1u8, pal, mut v)
-                }
-                v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End }) { mut v =>
-                    if m.hub.open.running { v.button_box("stop", "Stop", .Hug, .Fixed { pt: 30.0 }, bt_form_button(pal, false, mut v), BtMsg.Side(.StopOpen)) }
-                    v.button_box("close", "Close", .Hug, .Fixed { pt: 30.0 }, bt_form_button(pal, true, mut v), BtMsg.CloseOverlay)
-                }
+    let wide: f32 = std.f32.max(320.0, std.f32.min(720.0, m.win_w - 32.0))
+    let buttons: Vec<(str, BtDialogLook, BtMsg)> = [("Close", .Main, BtMsg.CloseOverlay)]
+    if m.hub.open.running { buttons.push(("Stop", .Plain, BtMsg.Side(.StopOpen))) }
+    bt_draw_dialog(m, m.hub.open.title, m.hub.open.meta, wide, buttons.view_of(), BtMsg.CloseOverlay, pal, mut v) { mut v =>
+        let tone: ui.terminal.Srgb = bt_tone(pal, m.hub.open.tone)
+        v.row("state", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let badge: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_tint(pal, tone, 0.16)), radius: 6.0, pad: ui.Insets.xy(7.0, 0.0) })
+            let word: ui.StyleId = v.style(ui.Style { color: .Some(bt_form_ink(tone)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
+            let font: ui.Font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+            v.row("badge", ui.Box { style: badge, w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v => v.text("word", m.hub.open.word, word) }
+            v.text("what", bt_elided(m.hub.open.text, font, bt_dialog_room(wide) - 90.0, false, mut v), v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font, text_trim: .Cap }))
+        }
+        if m.hub.open.job.is_empty() {
+            match m.hub.open.request {
+                .Some(text) => if text.trim() == "{}" { bt_detail_note("request", "REQUEST", "This tool was called without parameters.", pal, mut v) } else { bt_detail_text("request", "REQUEST", text, room * 0.35, 0u8, pal, mut v) },
+                .None => bt_detail_note("request", "REQUEST", "Not recorded: only MCP tool calls keep their request and response.", pal, mut v),
             }
+            if m.hub.open.response is .Some(text) {
+                if text.trim().is_empty() { bt_detail_note("response", "RESPONSE", "The answer was empty.", pal, mut v) } else { bt_detail_text("response", "RESPONSE", text, room * 0.65, 1u8, pal, mut v) }
+            }
+        } else {
+            bt_detail_text("response", "OUTPUT", m.hub.open.response ?? "", room, 1u8, pal, mut v)
         }
     }
 }
 
-priv fn bt_detail_label(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId { v.style(ui.Style { color: .Some(ch_fg(pal, 0.45)), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD), text_trim: .Cap }) }
+priv fn bt_detail_label(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId { v.style(ui.Style { color: .Some(bt_form_ink(pal.muted)), font: ui.Font.sized(10.0, ui.FACE_REGULAR), text_trim: .Cap }) }
 
 priv fn bt_detail_note(key: str, title: str, text: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
         v.text("title", title, bt_detail_label(pal, mut v))
-        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(bt_form_ink(pal.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
     }
 }
 
@@ -216,7 +186,7 @@ priv fn bt_detail_text(key: str, title: str, text: str, height: f32, part: u8, p
             v.text_box("title", title, .Fill, .Hug, bt_detail_label(pal, mut v))
             v.button_box("copy", "Copy", .Hug, .Fixed { pt: 22.0 }, bt_agents_button(pal, false, true, mut v), BtMsg.Side(.CopyPart(part)))
         }
-        let frame: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.05)), border: .Some(ch_fg(pal, 0.10)), border_w: 1.0, radius: 9.0, clip_children: true })
+        let frame: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_ink(pal.bg)), border: .Some(bt_form_ink(pal.line)), border_w: 1.0, radius: 9.0, clip_children: true })
         // Short ones take what they need.
         let lines: f32 = std.num.min(bt_code_lines(text), 200u64).to_f32()
         v.col("frame", ui.Box { style: frame, w: .Fill, h: .Fixed { pt: std.num.min(height, lines * 15.0 + 22.0) } }) { mut v =>

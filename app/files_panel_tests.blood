@@ -28,6 +28,6 @@ test "the arrows go from entry to entry and stop at the ends" {
 
 test "the buttons of a bar go to another line when they don't fit" {
     let chips: Vec<(str, BtFileAct)> = [("Download", .Nothing), ("Cut", .Nothing), ("Copy", .Nothing), ("Delete", .Nothing), ("Done", .Nothing)]
-    assert bt_chip_lines(chips.view_of(), 264.0) == [4u64, 1u64]
-    assert bt_chip_lines(chips.view_of(), 60.0).len() == 5u64
+    assert bt_chip_lines(chips.view_of(), 264.0, 0.0) == [4u64, 1u64]
+    assert bt_chip_lines(chips.view_of(), 60.0, 0.0).len() == 5u64
 }
