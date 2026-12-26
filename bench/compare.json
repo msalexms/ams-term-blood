@@ -1,0 +1,14 @@
+[
+  {"name": "01-terminal", "steps": ["cls & type colours.txt{ENTER}", "wait 1"]},
+  {"name": "02-home", "steps": ["^+h", "wait 1"], "after": ["{ESC}"]},
+  {"name": "03-palette", "steps": ["^k"], "after": ["{ESC}"]},
+  {"name": "04-palette-search", "steps": ["^k", "split"], "after": ["{ESC}", "{ESC}"]},
+  {"name": "05-sessions", "steps": ["^+b"]},
+  {"name": "06-snippets", "steps": ["^+s"]},
+  {"name": "07-tunnels", "steps": ["^+u"]},
+  {"name": "08-ai", "steps": ["^+a"]},
+  {"name": "09-files", "steps": ["^+b", "{F8}", "wait 2"]},
+  {"name": "10-split", "steps": ["^+d", "wait 1"], "after": ["^w"]},
+  {"name": "11-find", "steps": ["^f", "text"], "after": ["{ESC}"]},
+  {"name": "12-settings", "steps": ["^{,}", "wait 1"], "after": ["{ESC}"]}
+]

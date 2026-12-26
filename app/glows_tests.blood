@@ -10,7 +10,10 @@ test "the backdrops go around, with none among them" {
         assert bt_backdrop_next(bt_backdrop_next(name, 1i32), -1i32) == name
         seen += 1u64
     }
-    assert seen == backdrop.PRESETS.len()
+    assert seen == BT_BACKDROPS.len()
+    // Those of the library are all here.
+    for known in backdrop.PRESETS { assert bt_backdrop_label(known) != "Custom" }
+    assert BtConfig {}.backdrop == "blood" && bt_backdrop_label("blood") == "Blood"
     assert bt_backdrop_label("none") == "None" && bt_backdrop_label("lava") == "Lava"
     let own: str = backdrop.random(7u64).text()
     assert bt_backdrop_label(own) == "Custom" && bt_backdrop(own).is_some()

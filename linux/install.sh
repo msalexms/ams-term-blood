@@ -13,7 +13,7 @@ icon=$data/icons/hicolor/scalable/apps/ams-term-blood.svg
 programs="ams-term ams-term-ssh ams-term-mcp ams-term-edit"
 
 if [ "${1:-}" = --uninstall ]; then
-  for name in $programs libwgpu_native.so; do rm -f "$dir/$name"; done
+  for name in $programs libwgpu_native.so OpenMono-Regular.ttf; do rm -f "$dir/$name"; done
   rmdir "$dir" 2>/dev/null || true
   [ -L "$link" ] && rm "$link"
   rm -f "$entry" "$icon"
@@ -28,6 +28,7 @@ mkdir -p "$dir" "$(dirname "$link")" "$(dirname "$entry")" "$(dirname "$icon")"
 for name in $programs; do install -m 755 "$from/$name" "$dir/$name"; done
 # The published package has its own.
 [ -e "$from/libwgpu_native.so" ] && install -m 644 "$from/libwgpu_native.so" "$dir/"
+[ -e "$from/OpenMono-Regular.ttf" ] && install -m 644 "$from/OpenMono-Regular.ttf" "$dir/"
 install -m 644 "$here/ams-term-blood.svg" "$icon"
 if [ ! -e "$link" ] || [ -L "$link" ]; then ln -sfn "$dir/ams-term" "$link"; fi
 cat > "$entry" <<EOF

@@ -9,20 +9,20 @@ priv const BT_DIVIDER_HIT_SLOP_PT: f32 = 4.0
 
 priv const BT_FONT_PRESETS: [str; 6] = [
     "",
-    "SF Mono",
+    "Cascadia Mono",
+    "Cascadia Code",
+    "Consolas",
     "JetBrains Mono",
-    "Berkeley Mono",
     "Fira Code",
-    "Menlo",
 ]
 
 priv const BT_FONT_PRESET_LABELS: [str; 6] = [
-    "System Mono",
-    "SF Mono",
+    "OpenMono",
+    "Cascadia Mono",
+    "Cascadia Code",
+    "Consolas",
     "JetBrains Mono",
-    "Berkeley Mono",
     "Fira Code",
-    "Menlo",
 ]
 
 priv const BT_HOTKEY_PRESETS: [str; 4] = [

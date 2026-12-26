@@ -6,7 +6,7 @@ test "cfg_default sets expected field defaults and field scopes" {
     let cfg: BtConfig = cfg_default()
     assert cfg.theme == "AMS Mono Ice"
     assert cfg.font_family == ""
-    assert cfg.font_size == 13.0
+    assert cfg.font_size == 14.0
     assert cfg.line_height == 1.0
     assert cfg.cell_width == 1.0
     assert cfg.font_features.len() == 0u64
@@ -134,7 +134,7 @@ test "cfg_parse_toml clamps out-of-range numbers and warns on non-finite or over
         .Ok(load) => {
             assert load.warnings.len() == 4u64
             assert load.config.scrollback_lines == 10_000_000u64
-            assert load.config.font_size == 13.0
+            assert load.config.font_size == 14.0
             assert load.config.line_height == 1.0
             assert load.config.font_features.len() == 16u64
             assert load.config.font_features[0u64] == "f01"

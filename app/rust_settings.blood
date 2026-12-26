@@ -71,6 +71,8 @@ priv fn bt_take_rust_settings(mut cfg: BtConfig, theirs: settings.Settings, plat
 priv fn bt_rust_backdrop(theirs: settings.Settings) -> str {
     let style: str = theirs.backdrop_style.clone()
     if style == "solid" { return "none" }
+    // The one that nobody chose there gives way to the one of this program.
+    if style == "midnight" { return "blood" }
     if style != "custom" { return if backdrop.preset(style) is .Some(_) { style } else { "midnight" } }
     let own: settings.Backdrop = theirs.custom_backdrop
     let text: str = own.base.hex()

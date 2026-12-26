@@ -18,6 +18,7 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,16 @@ SLOTS = """        v.col("term_grid", ui.Box {
             let r: u64 = 0u64
             while r < rows {
 """
+# The letters as the Rust ams-term has them: OpenMono, one weight for the interface, and light text on
+# dark with the edges that egui gives it (2c - c*c), which would look thin otherwise.
+BOLDER = """        for (uint32_t c = 0u; (subbin & 4u) != 0u && c < gw; c++) {
+            uint8_t *px = t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax + c;
+            *px = (uint8_t)(2u * *px - ((uint32_t)*px * *px + 127u) / 255u);
+        }
+"""
+POLARITY = "        em.clip_ix = clip_ix | (pol << 30);\n"
+ON_DARK = """        em.on_dark = pol == 2u || (pol == 0u && 54u * tr->rgba[0] + 183u * tr->rgba[1] + 19u * tr->rgba[2] > 128u * 256u) ? 4u : 0u;
+"""
 PATCHES = {
     ("pkg/ui/terminal", "session.blood"): [
         ("    snap: vt.Snapshot,\n    snap_palette", "    snap: vt.Snapshot,\n    row_slots: Vec<i64>,\n    snap_palette"),
@@ -121,6 +132,66 @@ PATCHES = {
                     line = slot + 1i64
                 }
 """)],
+    ("pkg/ui/win", "text_win.c"): [
+        ("""        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_MEDIUM,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_BOLD
+""", """        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_REGULAR,
+        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_BOLD
+"""),
+        ("    init_default_slot(t, UI_FACE_ICON,", """    // OpenMono comes beside the program.
+    WCHAR own[MAX_PATH + 32];
+    DWORD own_n = GetModuleFileNameW(NULL, own, MAX_PATH);
+    while (own_n > 0u && own[own_n - 1u] != L'\\\\') own_n--;
+    if (own_n > 0u) {
+        static const WCHAR own_name[] = L"OpenMono-Regular.ttf";
+        memcpy(own + own_n, own_name, sizeof(own_name));
+        const uint32_t own_slots[2] = { UI_FACE_MONO, UI_FACE_TABULAR_MONO };
+        for (uint32_t i = 0u; i < 2u; i++) {
+            FaceSlot found;
+            memset(&found, 0, sizeof(found));
+            if (GetFileAttributesW(own) == INVALID_FILE_ATTRIBUTES || !resolve_font_file(t, own, DWRITE_FONT_WEIGHT_REGULAR, &found)) continue;
+            if (t->slots[own_slots[i]].set) drop_slot(&t->slots[own_slots[i]]);
+            t->slots[own_slots[i]] = found;
+        }
+    }
+    init_default_slot(t, UI_FACE_ICON,"""),
+        ("""                   ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
+""", """                   ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u) | ((uint64_t)(subbin >> 2) << 48);
+"""),
+        ("""        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, t->scratch + (size_t)r * gw, gw);
+""", """        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, t->scratch + (size_t)r * gw, gw);
+""" + BOLDER),
+        ("raster_glyph(t, face, face_id, em_q4, gid, subbin);", "raster_glyph(t, face, face_id, em_q4, gid, subbin | em->on_dark);"),
+        ("    float       shift_x, shift_y, loose, zoom, zoom_y;\n} EmitCtx;", "    float       shift_x, shift_y, loose, zoom, zoom_y;\n    uint32_t    on_dark;\n} EmitCtx;"),
+        (POLARITY, POLARITY + ON_DARK),
+    ],
+    ("pkg/ui/linux", "text_linux.c"): [
+        ("fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w), false, &t->faces[w]);", "fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w == 3 ? 3 : 0), false, &t->faces[w]);"),
+        ("    if (!fc_find(FC_FAMILY, \"DejaVu Sans\"", """    // OpenMono comes beside the program.
+    char own[PATH_CAP];
+    ssize_t own_n = readlink("/proc/self/exe", own, sizeof(own) - 32u);
+    while (own_n > 0 && own[own_n - 1] != '/') own_n--;
+    if (own_n > 0) {
+        FT_Face probe = NULL;
+        memcpy(own + own_n, "OpenMono-Regular.ttf", sizeof("OpenMono-Regular.ttf"));
+        if (FT_New_Face(t->ft, own, 0, &probe) == 0) {
+            FT_Done_Face(probe);
+            FaceFile found = { .set = true };
+            snprintf(found.path, sizeof(found.path), "%s", own);
+            t->faces[UI_FACE_MONO] = found;
+            t->faces[UI_FACE_TABULAR_MONO] = found;
+        }
+    }
+    if (!fc_find(FC_FAMILY, \"DejaVu Sans\""""),
+        ("((uint64_t)(gid & 0xFFFFFFu) << 2) | (uint64_t)(subbin & 3u);", "((uint64_t)(gid & 0xFFFFFFu) << 2) | (uint64_t)(subbin & 3u) | ((uint64_t)(subbin >> 2) << 60);"),
+        ("    FT_Vector delta = { (FT_Pos)(subbin * 16u), 0 };", "    FT_Vector delta = { (FT_Pos)((subbin & 3u) * 16u), 0 };"),
+        ("""        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, bm->buffer + row, gw);
+""", """        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, bm->buffer + row, gw);
+""" + BOLDER),
+        ("raster(t, f, gid, subbin);", "raster(t, f, gid, subbin | em->on_dark);"),
+        ("    float       shift_x, shift_y, loose, zoom, zoom_y;\n} Emit;", "    float       shift_x, shift_y, loose, zoom, zoom_y;\n    uint32_t    on_dark;\n} Emit;"),
+        (POLARITY, POLARITY + ON_DARK),
+    ],
 }
 
 
@@ -156,8 +227,7 @@ def lay_out(workspace):
                 if name == "package.blood":
                     # Here they are all siblings.
                     data = re.sub(rb", source: \.Blood|, source: \.Git \{[^}]*\}", b"", data)
-                if inside == ".":
-                    data = patched(place, name, data)
+                data = patched(place if inside == "." else place + "/" + inside.replace("\\", "/"), name, data)
                 if os.path.exists(target):
                     with open(target, "rb") as f:
                         if f.read() == data:
@@ -249,6 +319,7 @@ def main():
             return code
         if WINDOWS and name == "ams-term":
             no_console(os.path.join(out, name + EXE))
+    shutil.copyfile(os.path.join(HERE, "assets", "OpenMono-Regular.ttf"), os.path.join(out, "OpenMono-Regular.ttf"))
     for name, about in ABOUT.items() if WINDOWS else ():
         if args.only in (None, name):
             code = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "set-resources.ps1"),

@@ -66,6 +66,7 @@ def licenses(folder):
     for source, name in [(os.path.join(TOP, "app", "LICENSE-blood"), "blood-LICENSE.txt"),
                          (os.path.join(blood, "THIRD-PARTY-NOTICES.md"), "blood-THIRD-PARTY-NOTICES.md"),
                          (os.path.join(blood, "UNICODE-LICENSE.txt"), "UNICODE-LICENSE.txt"),
+                         (os.path.join(HERE, "licenses", "OpenMono-OFL.txt"), "OpenMono-OFL.txt"),
                          (os.path.join(HERE, "licenses", "ams-term-MIT.txt"), "ams-term-MIT.txt")]:
         shutil.copyfile(source, os.path.join(folder, name))
     if not WINDOWS:
@@ -90,6 +91,7 @@ def pack_linux(programs, stage, out, wanted):
     # Hardly any distribution has it, so it goes with the program, that looks for it beside.
     shutil.copy("/usr/local/lib/libwgpu_native.so", stage)
     subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", os.path.join(stage, "ams-term")], check=True)
+    shutil.copy(os.path.join(TOP, "assets", "OpenMono-Regular.ttf"), stage)
     for name in ("install.sh", "ams-term-blood.svg"):
         shutil.copy(os.path.join(TOP, "linux", name), stage)
     target = names(wanted)[1]

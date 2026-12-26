@@ -48,7 +48,7 @@ priv const BT_EDITOR_FONT_MAX: f32 = 28.0
 priv struct BtConfig {
     theme: str = "AMS Mono Ice",
     font_family: str = "",
-    font_size: f32 = 13.0,
+    font_size: f32 = 14.0,
     line_height: f32 = 1.0,
     /// How big the buttons of the panels and the bar at the top are.
     dock_scale: f32 = 1.0,
@@ -85,8 +85,8 @@ priv struct BtConfig {
     /// Opens the tabs of the last time.
     restore_tabs: bool = true,
     auto_reconnect: bool = true,
-    /// `none`, a name of `backdrop.PRESETS`, or one's own as `backdrop.parse` reads it.
-    backdrop: str = "aurora",
+    /// `none`, a name of `BT_BACKDROPS`, or one's own as `backdrop.parse` reads it.
+    backdrop: str = "blood",
     cursor_blink: bool = true,
     cursor_smooth: bool = true,
     cursor_style: BtCursor = .Bar,

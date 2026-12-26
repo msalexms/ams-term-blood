@@ -7,8 +7,13 @@ priv const BT_GLOW_ROWS: u64 = 35u64
 /// Between two frames of a backdrop that moves: about 15 a second.
 priv const BT_GLOW_FRAME_NS: u64 = 66000000u64
 
+/// The backdrops to choose from: this program's own, and those of the library.
+priv const BT_BACKDROPS: [str; 9] = ["blood", "midnight", "nebula", "ember", "aurora", "sunset", "ocean", "lava", "forest"]
+priv const BT_BLOOD_BACKDROP: str = "#080304 #d00a16@18,24,62 #8c0612@82,82,66 #5a0410@62,8,52"
+
 /// The backdrop `name` in the settings, or `.None` for a plain background.
 priv fn bt_backdrop(name: str) -> Option<backdrop.Backdrop> {
+    if name == "blood" { return backdrop.parse(BT_BLOOD_BACKDROP) }
     match backdrop.preset(name) {
         .Some(b) => .Some(move b),
         .None => backdrop.parse(name),
@@ -17,7 +22,7 @@ priv fn bt_backdrop(name: str) -> Option<backdrop.Backdrop> {
 
 /// The names to choose from in Settings; one's own shows as "Custom".
 priv fn bt_backdrop_label(name: str) -> str {
-    for known in backdrop.PRESETS {
+    for known in BT_BACKDROPS {
         if known == name {
             return "${std.text.ascii_upper_str(name[0u64..1u64].clone())}${name[1u64..name.len()]}"
         }
@@ -27,15 +32,15 @@ priv fn bt_backdrop_label(name: str) -> str {
 
 /// The one `dir` places from `name`, going around; "none" is among them.
 priv fn bt_backdrop_next(name: str, dir: i32) -> str {
-    let n: u64 = backdrop.PRESETS.len() + 1u64
+    let n: u64 = BT_BACKDROPS.len() + 1u64
     let at: u64 = n - 1u64
     for i in 0u64..n - 1u64 {
-        if backdrop.PRESETS[i] == name {
+        if BT_BACKDROPS[i] == name {
             at = i
         }
     }
     let to: u64 = (if dir < 0i32 { at + n - 1u64 } else { at + 1u64 }) % n
-    if to == n - 1u64 { "none" } else { backdrop.PRESETS[to].clone() }
+    if to == n - 1u64 { "none" } else { BT_BACKDROPS[to].clone() }
 }
 
 /// What the editor in Settings changes of a backdrop.

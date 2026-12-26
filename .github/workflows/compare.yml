@@ -1,0 +1,33 @@
+# The same pictures of the Rust and the Blood programs, to see where they are not alike.
+name: compare
+on:
+  workflow_dispatch:
+    inputs:
+      rust: { default: "0.7.1" }
+      only: { default: "", description: "Only the scenes whose name matches" }
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      RUST_VERSION: ${{ inputs.rust }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Both programs
+        shell: pwsh
+        run: |
+          curl.exe -fsSLo rust-setup.exe "https://github.com/msalexms/ams-term/releases/download/v$env:RUST_VERSION/ams-term-setup-$env:RUST_VERSION-x64.exe"
+          Start-Process -Wait .\rust-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\rust"
+          gh release download dev -R $env:GITHUB_REPOSITORY -p blood.zip; Expand-Archive blood.zip C:\blood
+      - name: Pictures
+        shell: powershell
+        run: .\bench\compare.ps1 -Rust C:\rust\ams-term.exe -Blood C:\blood\ams-term.exe -Out out -Only '${{ inputs.only }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compare
+          path: out
+          retention-days: 14
