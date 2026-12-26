@@ -323,6 +323,14 @@ CHECKLISTS = [
         ("Probar a copiar desde vim y tmux por SSH", False),
         ("Probar la descarga desde el aviso de versión nueva", False),
     ]),
+    ("Blood 0.0.23", [
+        ("La app compila y pasa sus 305 pruebas en Windows", True),
+        ("Las 36 librerías, con versión para 0.0.23 y para 0.0.19", True),
+        ("Pruebas de ventana en Windows", True),
+        ("Pruebas en Linux", True),
+        ("Publicar la versión 0.7.1", True),
+        ("Medir otra vez junto a la de Rust", False),
+    ]),
     ("Lo nuevo de Rust 0.7", [
         ("Visita guiada", True),
         ("Sugerir comandos ya usados, en gris", True),
@@ -336,7 +344,7 @@ CHECKLISTS = [
         ("Espacio alrededor de los comandos", True),
         ("Panel de archivos en todos los terminales locales", True),
         ("Reabrir los terminales en su carpeta", True),
-        ("Importar de MobaXterm y X11 por SSH (en Linux el X11 aún no dibuja)", True),
+        ("Importar de MobaXterm y X11 por SSH", True),
         ("Las 14 herramientas MCP nuevas y elegir cuáles se dan", True),
         ("Un icono para cada tipo de archivo", True),
         ("Imágenes ICO y TIFF, y el logotipo en Home", True),
@@ -347,6 +355,8 @@ CHECKLISTS = [
 ]
 
 LOG = [
+    "Publicada la versión 0.7.1, hecha con Blood 0.0.23, para Windows y Linux. Las 36 librerías tienen una versión para Blood 0.0.23 y otra para 0.0.19, y el título dice cuál es cada una. Corregido en blood-frameless: en Linux a veces la ventana no recuperaba su barra de título.",
+    "Publicada la versión 0.7.0 para Windows y Linux, con todo lo de Rust 0.7. Medida en un Windows limpio sin tarjeta gráfica: escribe texto entre 3 y 5 veces antes, con 20 veces menos procesador, y ocupa menos de la mitad. La primera imagen de la ventana tarda lo mismo, y en reposo Rust gasta menos si su fondo está quieto.",
     "Todo lo que añadió Rust 0.7 ya está en Blood. Lo último: PDF, vídeo y audio dentro del editor, con dos librerías nuevas (blood-winpdf y blood-mediaplay), e imágenes ICO y TIFF. En equipos sin tarjeta gráfica, los programas que escriben mucho terminan hasta siete veces antes.",
     "Publicada la versión 0.6.2: en Windows ya no se abre una consola detrás de la ventana, y las novedades están al día. Medida junto a la de Rust en un Windows limpio. El port sigue a Rust 0.6.4; lo que añadió la 0.7 está apuntado como pendiente.",
     "Publicada la versión 0.6.1 para Windows y Linux. En Linux con X11 la ventana tampoco lleva la barra de título del sistema, con blood-frameless 0.2.0: se mueve, se maximiza y cambia de tamaño como las demás. El menú del editor marca si los logs se mueven a la vez.",
