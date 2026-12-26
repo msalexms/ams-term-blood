@@ -1838,6 +1838,7 @@ priv struct BtApp {
     piles: Vec<(str, Vec<str>, str)> = [],
     is_headless: bool,
     default_cols: u64,
+    sized: bool,
     default_rows: u64,
     initial_cmd: str,
     initial_cwd: str,
@@ -3290,6 +3291,10 @@ priv fn bt_open_window(
     }
     let win_w: f32 = cols.to_f32() * defaults.cell_w + (defaults.pad_x + app.cfg.padding_x) * 2.0 + side_w
     let win_h: f32 = rows.to_f32() * defaults.cell_h + (defaults.pad_y + app.cfg.padding_y) * 2.0 + init_bar_h
+    if !is_quick && !app.sized {
+        win_w = BT_WINDOW_PT.0
+        win_h = BT_WINDOW_PT.1
+    }
     let surface_mode: ui.SurfaceMode = if app.is_headless {
         ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x }
     } else if is_quick {
@@ -3383,8 +3388,8 @@ priv fn bt_open_window(
     let _ = bt_bind_window_fonts(mut win, app.cfg, now_ns)
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(win.sh, app.cfg, bt_type_size(app.cfg, false), win.reg_face, app.is_headless)
     if !app.is_headless && !is_quick {
-        let want_w_u32: u32 = dm_ceil_u32(cols.to_f32() * metrics.cell_w + metrics.pad_x * 2.0 + side_w)
-        let want_h_u32: u32 = dm_ceil_u32(rows.to_f32() * metrics.cell_h + metrics.pad_y * 2.0 + init_bar_h)
+        let want_w_u32: u32 = dm_ceil_u32(if app.sized { cols.to_f32() * metrics.cell_w + metrics.pad_x * 2.0 + side_w } else { win_w })
+        let want_h_u32: u32 = dm_ceil_u32(if app.sized { rows.to_f32() * metrics.cell_h + metrics.pad_y * 2.0 + init_bar_h } else { win_h })
         win.sh.set_logical_size(want_w_u32, want_h_u32)
         win.model.win_w = want_w_u32.to_f32()
         win.model.win_h = want_h_u32.to_f32()
@@ -7684,6 +7689,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         is_demo,
         is_headless,
         default_cols: parsed.cols,
+        sized: parsed.sized || is_headless,
         default_rows: parsed.rows,
         initial_cmd,
         initial_cwd,

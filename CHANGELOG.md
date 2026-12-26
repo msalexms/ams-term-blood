@@ -1,5 +1,9 @@
 # Changes
 
+## 0.7.4
+
+- A new window opens at 1360 x 860, the size of the Rust program. It was smaller. `--cols` and `--rows` still set another one.
+
 ## 0.7.3
 
 - Panes are easier to take and to place. While you drag one by its header, the exact place that it will have is marked and named, the pane goes dim, and its name follows the pointer. Esc lets it go.

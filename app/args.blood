@@ -3,11 +3,13 @@
 /// the GUI host loop.
 namespace amsterm
 
-priv const VERSION_TRIPLE: str = "0.7.3"
-priv const VERSION: str = "ams-term (Blood) 0.7.3"
+priv const VERSION_TRIPLE: str = "0.7.4"
+priv const VERSION: str = "ams-term (Blood) 0.7.4"
 
 priv const dm_DEFAULT_COLS: u64 = 100u64
 priv const dm_DEFAULT_ROWS: u64 = 30u64
+/// The size of a new window of the app, in points.
+priv const BT_WINDOW_PT: (f32, f32) = (1360.0, 860.0)
 
 @derive(Eq, Show)
 priv enum DmMode {
@@ -40,6 +42,8 @@ priv struct DmArgs {
     theme: ui.terminal.ThemeKind,
     theme_override: bool = false,
     cols: u64,
+    /// Whether the size came as columns or rows; otherwise a window opens at BT_WINDOW_PT.
+    sized: bool,
     rows: u64,
     config_path: Option<str> = .None,
     cwd: Option<str> = .None,
@@ -111,6 +115,7 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
     let theme: ui.terminal.ThemeKind = ui.terminal.ThemeKind.Dark
     let theme_override: bool = false
     let cols: u64 = dm_DEFAULT_COLS
+    let sized: bool = false
     let rows: u64 = dm_DEFAULT_ROWS
     let config_path: Option<str> = .None
     let cwd: Option<str> = .None
@@ -180,6 +185,7 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
                 error = .Some("missing value for --cols")
             } else if dm_parse_u64(words[i + 1u64]) is .Some(v) && v >= 1u64 && v <= 1000u64 {
                 cols = v
+                sized = true
                 i += 2u64
             } else {
                 error = .Some("invalid value for --cols")
@@ -189,6 +195,7 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
                 error = .Some("missing value for --rows")
             } else if dm_parse_u64(words[i + 1u64]) is .Some(v) && v >= 1u64 && v <= 500u64 {
                 rows = v
+                sized = true
                 i += 2u64
             } else {
                 error = .Some("invalid value for --rows")
@@ -253,6 +260,7 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
         theme,
         theme_override,
         cols,
+        sized,
         rows,
         config_path,
         cwd,
