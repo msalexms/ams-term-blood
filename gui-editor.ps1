@@ -59,11 +59,11 @@ try {
     Check 'and so does the list of files' { (Place 'b.log') -eq 9 -and (Place 'a.log') -eq 7 }
     Keys '{F9}'
     if ($Shots) { Shot 'files-side' }
-    More 1160 11 'more'
+    More 1192 11 'more'
     Typed '6'
     if ($Shots) { Start-Sleep 1; Shot 'sync' }
     Check 'moving in one log moves the other to the same time' { (Place 'b.log') -eq 6 -and (Place 'a.log') -eq 16 }
-    More 1160 11 'more-ticked'; Typed '11'
+    More 1192 11 'more-ticked'; Typed '11'
     Check 'asked again, it leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
     Keys '{F9}'; Keys '{F6}'; Keys 'echo here> there.txt{ENTER}'
     if ($Shots) { Shot 'only-terminal' }
@@ -110,7 +110,7 @@ try {
     function Tab-Do([int]$row, [string]$name) { Click ([int](282 * $s)) ([int](19 * $s)) 'right'; if ($Shots) { Shot $name }; Keys "{DOWN $($row + 1)}{ENTER}" }
     Set-Clipboard 'none'; Tab-Do 3 'menu-picture'
     Check 'the menu of the tab copies the path of the picture' { (Get-Clipboard) -eq "$root\home\photo.png" }
-    Head 876; $before = Editors
+    Head 989; Keys '{DOWN 1}{ENTER}'; $before = Editors
     Tab-Do 3 'menu-file'
     Check 'and shows a file twice' { (Editors) -eq $before + 1 }
     if ($Shots) { Shot 'twice' }

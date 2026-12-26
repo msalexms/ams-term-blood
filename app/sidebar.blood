@@ -191,7 +191,7 @@ priv fn bt_session_rgb(n: i64) -> Option<u32> {
 }
 
 priv fn bt_side_panel_width(m: BtWinModel) -> f32 {
-    if !m.sidebar_open || m.is_quick || m.win_w <= BT_PANELS_MIN_PT { return 0.0 }
+    if !m.sidebar_open || m.is_quick || m.win_w <= BT_PANELS_MIN_PT || bt_alone(m) { return 0.0 }
     let own: f32 = m.cfg.sidebar_width
     if own != BT_SIDEBAR_W_PT { return if m.win_w > own * 2.0 { own } else { 0.0 } }
     // The files take their part of it too.

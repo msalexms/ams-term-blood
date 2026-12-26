@@ -34,7 +34,7 @@ priv fn bt_set_type_size(mut app: BtApp, win_id: u64, editor: bool, next: f32, m
     if editor { app.cfg.editor_font_size = now } else { app.cfg.font_size = now }
     bt_persist_field(mut app, win_id, if editor { "editor_font_size" } else { "font_size" }, bt_fmt_f32_toml(now), false, now_ns)
     bt_apply_config_all(mut app, mux, now_ns, true)
-    bt_set_toast(mut app, win_id, "${if editor { "Editor font size" } else { "Font size" }} ${ch_fmt_pt(now)} pt", now_ns)
+    bt_set_toast(mut app, win_id, "${if editor { "Editor font size" } else { "Font size" }} ${ch_fmt_pt(now)}", now_ns)
 }
 
 /// The keys: a step of what has the focus, or the size that it has at first.

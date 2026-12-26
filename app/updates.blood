@@ -91,6 +91,16 @@ priv fn bt_update_fetch(url: str) -> BtUpdateSaid needs { std.sys.Net, std.sys.P
     } catch { _ => .Failed("GitHub could not be reached") }
 }
 
+/// The same, as the page About says it beside its button.
+priv enum BtUpdateWord { Unknown, Checking, Latest, Failed(str), New(str) }
+
+priv fn bt_update_tell(mut app: BtApp, word: BtUpdateWord) {
+    for i in 0u64..app.wins.len() {
+        app.wins[i].model.update_word = word.clone()
+        app.wins[i].model.dirty = true
+    }
+}
+
 /// Starts a check, unless one is under way. `asked`: somebody wants to know the answer whatever it is.
 priv fn bt_update_ask(mut app: BtApp, win_id: u64, asked: bool, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Process } {
     if !app.update_check.is_empty() {
@@ -100,6 +110,7 @@ priv fn bt_update_ask(mut app: BtApp, win_id: u64, asked: bool, now_ns: u64) nee
     try {
         let proc: sftp.Process = sftp.Process.spawn(std.sys.Process.self_path()?, ["--check-update"])?
         app.update_check.push(BtUpdateCheck { proc, asked, said: std.bytes.Bytes.new() })
+        bt_update_tell(mut app, .Checking)
         if asked { bt_set_toast(mut app, win_id, "Looking for a new version...", now_ns) }
     } catch { _ => if asked { bt_set_bad_toast(mut app, win_id, "The check could not start", now_ns) } }
 }
@@ -123,6 +134,7 @@ priv fn bt_update_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, sftp.
     let said: BtUpdateSaid = bt_update_read(std.text.from_utf8_lossy(app.update_check[0u64].said.view_of()))
     app.update_check.truncate(0u64)
     let win_id: u64 = app.focused_win_id
+    bt_update_tell(mut app, match said { .Latest => .Latest, .Failed(why) => .Failed(why.clone()), .New(found) => .New(found.version.clone()) })
     match said {
         .Latest => if asked { bt_set_toast(mut app, win_id, "You have the latest version", now_ns) },
         .Failed(why) => if asked { bt_set_bad_toast(mut app, win_id, "Couldn't check for updates: $why", now_ns) },

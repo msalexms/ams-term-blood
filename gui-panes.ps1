@@ -52,7 +52,7 @@ try {
     if ($Shots) { Shot 'shortcuts-set' }
     Keys '{ESC}'; Keys '{ESC}'; Keys '^%b'
     Check 'and they work at once' { (Read-Config 'config.toml') -match 'backdrop = "#' }
-    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Click 753 245
+    Palette 'Keyboard Shortcuts'; Keys 'random backdrop'; Press 779 232
     Check 'the original keys come back' { (Read-Config 'config.toml') -notmatch 'random_backdrop' }
     Keys '{ESC}'; Keys '{ESC}'
 

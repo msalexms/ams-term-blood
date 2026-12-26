@@ -38,5 +38,7 @@
   {"name": "32-broadcast", "steps": [{"hold": "ctrl+shift+I"}], "after": [{"hold": "ctrl+shift+I"}]},
   {"name": "33-zoom", "steps": [{"hold": "ctrl+shift+M"}], "after": [{"hold": "ctrl+shift+M"}]},
   {"name": "34-home-tab", "steps": [{"hold": "ctrl+shift+H"}, "wait 1"]},
-  {"name": "35-new-local", "steps": [{"at": [286, 107]}, "wait 1", {"at": [680, 107]}], "after": ["{ESC}"]}
+  {"name": "35-new-local", "steps": [{"at": [286, 107]}, "wait 1", {"at": [680, 107]}], "after": ["{ESC}"]},
+  {"name": "36-tour", "steps": [{"hold": "ctrl+K"}, "tour", "{ENTER}", "wait 2"], "after": ["{ESC}"]},
+  {"name": "37-news", "steps": [{"hold": "ctrl+K"}, "what's new", "{ENTER}", "wait 2"], "after": ["{ESC}"]}
 ]

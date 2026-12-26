@@ -440,6 +440,8 @@ priv struct BtWinModel {
     has_ghostty: bool,
     toast: str,
     toast_bad: bool,
+    /// What the last look for a new version said, for the page About.
+    update_word: BtUpdateWord = .Unknown,
     bell_flash: bool,
     native_title: str,
     dirty: bool,

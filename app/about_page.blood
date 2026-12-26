@@ -9,7 +9,17 @@ priv fn bt_settings_about(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) 
         st_line("l1", pal, mut v)
         st_toggle("check", pal, "Check for updates on startup", "Queries GitHub public releases only; no telemetry leaves your machine.", m.cfg.check_updates, BtMsg.ToggleCheckUpdates, mut v)
         st_line("l2", pal, mut v)
-        v.row("now", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(2.0, 6.0) }) { mut v => st_button("do", "Check now", "Check for updates now", 96.0, false, true, pal, BtMsg.Act(.CheckUpdates), mut v) }
+        v.row("now", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(2.0, 6.0), align: .Center }) { mut v =>
+            st_button("do", if m.update_word is .Checking { "Checking\u{2026}" } else { "Check now" }, "Check for updates now", 96.0, false, true, pal, BtMsg.Act(.CheckUpdates), mut v)
+            let (word, ink): (str, ui.terminal.Srgb) = match m.update_word {
+                .Unknown => ("", pal.muted),
+                .Checking => ("Contacting GitHub\u{2026}", pal.muted),
+                .Latest => ("You are on the latest version.", pal.muted),
+                .Failed(why) => ("Check failed: $why", pal.danger),
+                .New(one) => ("Version $one available", pal.accent),
+            }
+            if !word.is_empty() { v.text("word", word, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })) }
+        }
     }
     st_card(1u64, "Help & local data", pal, mut v) { mut v =>
         st_action("tour", pal, "Guided tour", "A minute through what the app can do, with shortcuts to try.", "Start tour", BtMsg.Act(.Welcome), mut v)
