@@ -19,7 +19,8 @@ It does what version 0.7.1 of the Rust program does.
 - A connection that fails says why, and can be edited to try again.
 - Agents have 33 tools and a window with what they have asked for. Each tool can be turned off, and what an agent runs goes to a tab of its own that you can take over.
 - Light themes made again, and Aurora from the start.
-- Without a graphics card, a program that prints a lot ends several times sooner, and the window uses about half of the processor when nothing happens.
+- Without a graphics card, a program that prints a lot ends several times sooner, and the window rests when nothing happens: a backdrop that moves stays still there.
+- It starts sooner when it opens the terminals of the last time, and uses less of the processor all the time.
 
 ## 0.6.2
 

@@ -1801,6 +1801,8 @@ priv struct BtWin {
     drawn_poured: u64 = 0u64,
     /// How long the drawings take where they are slow.
     slow_ns: u64 = 0u64,
+    /// How many have been slow, one after the other.
+    slow_run: u64 = 0u64,
 }
 
 /// A window whose title bar is ours.
@@ -6953,7 +6955,7 @@ priv fn bt_drift(mut app: BtApp, now_ns: u64) {
         if app.wins[i].model.is_focused {
             app.wins[i].model.dirty = true
             // It is the last thing that a slow computer has to draw.
-            app.drift_ns = std.num.max(app.drift_ns, now_ns + bt_drift_ns(app.wins[i].pace_ns, app.wins[i].slow_ns))
+            app.drift_ns = std.num.max(app.drift_ns, now_ns + bt_drift_ns(app.wins[i].pace_ns, app.wins[i].slow_ns, app.wins[i].slow_run))
         }
     }
 }
@@ -7067,6 +7069,8 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
         return 0u64
     }
     let wait: u64 = if w.scene.wants_frame() && cur_wait > 16u64 { 16u64 } else { cur_wait }
+    // How long a drawing took is known by looking often.
+    if w.drawing { wait = std.num.min(wait, 4u64) }
     if bt_hint_deadline(w) is .Some(at) { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(at)) }
     if w.model.dock.ticked_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.dock.ticked_ns + dm_MIN_FRAME_NS)) }
     if w.model.bell_flash {

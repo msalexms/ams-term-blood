@@ -11,9 +11,10 @@ priv fn bt_pace_ns(draw_ns: u64, poured: u64) -> u64 {
     std.num.clamp(draw_ns.saturating_mul(if poured > 65_536u64 { 8u64 } else { 2u64 }), dm_MIN_FRAME_NS, if draw_ns > BT_SLOW_DRAW_NS { 1_500_000_000u64 } else { 600_000_000u64 })
 }
 
-/// How long a backdrop that moves waits for its next drawing: a tenth of the time is for it.
-priv fn bt_drift_ns(pace_ns: u64, slow_ns: u64) -> u64 {
-    std.num.max(BT_GLOW_FRAME_NS, std.num.max(pace_ns * 2u64, slow_ns * 10u64))
+/// How long a backdrop that moves waits for its next drawing. Where they are slow, `run` of them
+/// already, it stays as it is and is tried again now and then: the computer may only have been busy.
+priv fn bt_drift_ns(pace_ns: u64, slow_ns: u64, run: u64) -> u64 {
+    if run > 2u64 { 10_000_000_000u64 } else if slow_ns > 0u64 { std.num.max(BT_GLOW_FRAME_NS, slow_ns * 10u64) } else { std.num.max(BT_GLOW_FRAME_NS, pace_ns * 2u64) }
 }
 
 /// Sees whether the last drawing of a window is on the screen, and how long it took.
@@ -26,6 +27,7 @@ priv fn bt_draw_seen(mut win: BtWin, now_ns: u64) needs { ui.WindowHost } {
     }
     win.drawing = false
     win.slow_ns = if took > BT_SLOW_DRAW_NS { took } else { 0u64 }
+    win.slow_run = if win.slow_ns > 0u64 { win.slow_run + 1u64 } else { 0u64 }
     if win.slow_ns > 0u64 { win.pace_ns = std.num.max(win.pace_ns, bt_pace_ns(took, win.drawn_poured)) }
 }
 
