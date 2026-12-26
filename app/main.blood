@@ -287,10 +287,12 @@ priv fn dm_try_bind_bold(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
     ui.FACE_MONO
 }
 
-priv fn dm_try_bind_italic(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
+/// `own` is the file of the leaning letters that comes with the program, empty without it.
+priv fn dm_try_bind_italic(mut sh: ui.Window, own: str) -> u8 needs { ui.WindowHost } {
     let slot: u8 = ui.FACE_USER + 1u8
     // PostScript names force exact matching in CoreText (kCTFontNameAttribute) and Fontconfig
     // (FC_POSTSCRIPT_NAME), so missing faces return false instead of binding an upright fallback.
+    if !own.is_empty() && sh.font(slot, own, 0u8) { return slot }
     if !(std.os.target() is .MacOs) { return ui.FACE_MONO }
     if sh.font(slot, "SFMono-RegularItalic", 0u8) { return slot }
     if sh.font(slot, "Menlo-Italic", 0u8) { return slot }
@@ -299,8 +301,9 @@ priv fn dm_try_bind_italic(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
     ui.FACE_MONO
 }
 
-priv fn dm_try_bind_bold_italic(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
+priv fn dm_try_bind_bold_italic(mut sh: ui.Window, own: str) -> u8 needs { ui.WindowHost } {
     let slot: u8 = ui.FACE_USER + 2u8
+    if !own.is_empty() && sh.font(slot, own, 0u8) { return slot }
     if !(std.os.target() is .MacOs) { return ui.FACE_MONO }
     if sh.font(slot, "SFMono-BoldItalic", 0u8) { return slot }
     if sh.font(slot, "Menlo-BoldItalic", 0u8) { return slot }
@@ -1284,8 +1287,8 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
 
     let metrics: ui.terminal.CellMetrics = dm_measure_metrics(sh, defaults, is_headless)
     let bold_face: u8 = dm_try_bind_bold(mut sh)
-    let italic_face: u8 = dm_try_bind_italic(mut sh)
-    let bold_italic_face: u8 = dm_try_bind_bold_italic(mut sh)
+    let italic_face: u8 = dm_try_bind_italic(mut sh, "")
+    let bold_italic_face: u8 = dm_try_bind_bold_italic(mut sh, "")
     let want_w_u32: u32 = dm_ceil_u32(parsed.cols.to_f32() * metrics.cell_w + metrics.pad_x * 2.0)
     let want_h_u32: u32 = dm_ceil_u32(parsed.rows.to_f32() * metrics.cell_h + metrics.pad_y * 2.0 + top_inset)
     if !is_headless {
@@ -1736,6 +1739,8 @@ priv struct BtWin {
     bare_asked: bool = false,
     bare_told: Option<(i32, (i32, i32), (i32, i32))> = .None,
     bound_font_family: str,
+    /// The file of the leaning letters, or nothing.
+    oblique: str,
     bound_font_features: str = "",
     bound_font_features_raw: str = "",
     ime_scratch: buf<u8>,
@@ -2250,7 +2255,7 @@ priv fn bt_bind_window_fonts(mut win: BtWin, cfg: BtConfig, now_ns: u64) -> bool
             let bold: u8 = if win.sh.font(ui.FACE_USER, want, 3u8) { ui.FACE_USER } else { dm_try_bind_bold(mut win.sh) }
             let italic: u8 = if reg == ui.FACE_MONO {
                 let tried: u8 = bt_try_bind_family_style(mut win.sh, ui.FACE_USER + 1u8, want, "Italic", "Oblique", ui.FACE_MONO)
-                if tried == ui.FACE_MONO { dm_try_bind_italic(mut win.sh) } else { tried }
+                if tried == ui.FACE_MONO { dm_try_bind_italic(mut win.sh, win.oblique) } else { tried }
             } else {
                 bt_try_bind_family_style(mut win.sh, ui.FACE_USER + 1u8, want, "Italic", "Oblique", reg)
             }
@@ -2262,8 +2267,8 @@ priv fn bt_bind_window_fonts(mut win: BtWin, cfg: BtConfig, now_ns: u64) -> bool
         } else {
             win.reg_face = ui.FACE_MONO
             win.bold_face = dm_try_bind_bold(mut win.sh)
-            win.italic_face = dm_try_bind_italic(mut win.sh)
-            win.bold_italic_face = dm_try_bind_bold_italic(mut win.sh)
+            win.italic_face = dm_try_bind_italic(mut win.sh, win.oblique)
+            win.bold_italic_face = dm_try_bind_bold_italic(mut win.sh, win.oblique)
         }
         if was_bound && prev_reg != win.reg_face && prev_reg == ui.FACE_MONO {
             let _ = win.sh.font_features(ui.FACE_MONO, "")
@@ -3333,6 +3338,7 @@ priv fn bt_open_window(
         italic_face: ui.FACE_MONO,
         bold_italic_face: ui.FACE_MONO,
         bound_font_family: "",
+        oblique: bt_beside_program("ams-term-oblique.ttf"),
         ime_scratch: std.buf.filled<u8>(dm_IME_BUF_CAP, 0u8),
         tracker: ui.terminal.InputTracker.new(),
         last_ime: DmCursorIme {},
@@ -8412,6 +8418,16 @@ priv fn bt_manage_show(mut app: BtApp, win_id: u64, step: u8, move rows: Vec<str
 }
 
 /// `name`, a program of ours: beside this program, else where the installer puts it.
+/// The path of `file` in the folder of this program, or nothing when it isn't there.
+priv fn bt_beside_program(file: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let own: str = try { std.sys.Process.self_path()? } catch { _ => return "" }
+    let cut: u64 = 0u64
+    for i in 0u64..own.len() { if own.byte(i) == '\\' || own.byte(i) == '/' { cut = i } }
+    if cut == 0u64 { return "" }
+    let path: str = bt_under(own[0u64..cut].clone(), file)
+    if try { std.sys.Fs.exists(path)? } catch { _ => false } { path } else { "" }
+}
+
 priv fn bt_companion(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let candidates: Vec<str> = []
     let own: str = try { std.sys.Process.self_path()? } catch { _ => "" }

@@ -39,6 +39,7 @@ Source: "{#Programs}\ams-term-ssh.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Programs}\ams-term-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Programs}\ams-term-edit.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\OpenMono-Regular.ttf"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\ams-term-oblique.ttf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Licenses}\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]

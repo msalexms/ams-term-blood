@@ -92,6 +92,7 @@ def pack_linux(programs, stage, out, wanted):
     shutil.copy("/usr/local/lib/libwgpu_native.so", stage)
     subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", os.path.join(stage, "ams-term")], check=True)
     shutil.copy(os.path.join(TOP, "assets", "OpenMono-Regular.ttf"), stage)
+    shutil.copy(os.path.join(TOP, "assets", "ams-term-oblique.ttf"), stage)
     for name in ("install.sh", "ams-term-blood.svg"):
         shutil.copy(os.path.join(TOP, "linux", name), stage)
     target = names(wanted)[1]

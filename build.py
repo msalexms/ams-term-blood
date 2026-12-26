@@ -331,7 +331,8 @@ def main():
             return code
         if WINDOWS and name == "ams-term":
             no_console(os.path.join(out, name + EXE))
-    shutil.copyfile(os.path.join(HERE, "assets", "OpenMono-Regular.ttf"), os.path.join(out, "OpenMono-Regular.ttf"))
+    for letters in "OpenMono-Regular.ttf", "ams-term-oblique.ttf":
+        shutil.copyfile(os.path.join(HERE, "assets", letters), os.path.join(out, letters))
     for name, about in ABOUT.items() if WINDOWS else ():
         if args.only in (None, name):
             code = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "set-resources.ps1"),
