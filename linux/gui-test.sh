@@ -87,12 +87,16 @@ over() { # X Y ACTION... : in the window, wherever it is
 place() { xdotool getwindowgeometry --shell "$(xdotool search --onlyvisible --pid $app | tail -1)" | grep -E '^(X|Y|WIDTH|HEIGHT)=' | cut -d= -f2 | tr '\n' ' '; }
 palette() { keys ctrl+k; typed "$1"; keys Return; }
 start() {
-  (cd "$HOME" && exec "$exe") >"$shots/app.log" 2>&1 & app=$!
+  (cd "$HOME" && exec "$exe" "${@:2}") >"$shots/app.log" 2>&1 & app=$!
   check "$1" xdotool search --onlyvisible --pid $app
   sleep 2; xdotool search --onlyvisible --pid $app windowfocus --sync 2>/dev/null
 }
 
 start 'the window opens'
+read -r x y w h <<< "$(place)"
+check "no bigger than the screen ($w x $h)" test "$w" -gt 1200 -a "$w" -le 1280 -a "$h" -gt 700 -a "$h" -le 800
+shot whole; kill $app; wait $app 2>/dev/null
+start 'and with the columns that it is given' --cols 100
 shot start
 keys Escape
 typed 'echo typed > ~/typed.txt'; keys Return

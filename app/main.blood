@@ -3388,6 +3388,13 @@ priv fn bt_open_window(
     bt_sync_config_meta_win(mut win, app.cfg_store)
     let _ = bt_bind_window_fonts(mut win, app.cfg, now_ns)
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(win.sh, app.cfg, bt_type_size(app.cfg, false), win.reg_face, app.is_headless)
+    if !app.sized && !is_quick && !bt_windows() {
+        // Windows already keeps a window inside of the screen.
+        if win.sh.window_display() is .Some(screen) && screen.visible.lane(2) >= 320.0 && screen.visible.lane(3) >= 240.0 {
+            win_w = std.f32.min(win_w, screen.visible.lane(2))
+            win_h = std.f32.min(win_h, screen.visible.lane(3))
+        }
+    }
     if !app.is_headless && !is_quick {
         let want_w_u32: u32 = dm_ceil_u32(if app.sized { cols.to_f32() * metrics.cell_w + metrics.pad_x * 2.0 + side_w } else { win_w })
         let want_h_u32: u32 = dm_ceil_u32(if app.sized { rows.to_f32() * metrics.cell_h + metrics.pad_y * 2.0 + init_bar_h } else { win_h })
