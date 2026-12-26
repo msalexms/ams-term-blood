@@ -1,6 +1,6 @@
 # ams-term en Blood
 
-Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.19 (pre-alpha; Windows experimental).
+Port en curso de ams-term a [Blood](https://github.com/anomalyco/blood) 0.0.23 (pre-alpha; Windows experimental).
 
 | Carpeta | Contenido |
 | --- | --- |
@@ -48,7 +48,7 @@ llega, la copia se conserva en `%LOCALAPPDATA%\ams-term-blood\remote`.
 En Ubuntu 24.04 o posterior:
 
 ```sh
-linux/setup.sh                                          # paquetes, clang, wgpu-native, Blood 0.0.19 y las librerías
+linux/setup.sh                                          # paquetes, clang, wgpu-native, Blood 0.0.23 y las librerías
 export BLOOD_CC=clang-19 BLOOD_LIBS=~/blood-port/libs
 python3 build.py                                        # los cuatro programas, en esta carpeta
 linux/install.sh                                        # para tu usuario, con entrada en el menú (--uninstall la quita)
@@ -62,7 +62,7 @@ Soltar archivos desde el explorador y el cristal esmerilado solo funcionan en Wi
 
 ## Compilar en Windows
 
-Hace falta una copia de Blood 0.0.19 ya construida en `%USERPROFILE%\blood-port\blood`
+Hace falta una copia de Blood 0.0.23 ya construida en `%USERPROFILE%\blood-port\blood`
 (o `BLOOD_PORT_ROOT`), con `env.ps1` junto a ella.
 
 ```powershell

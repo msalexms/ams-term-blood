@@ -7,7 +7,7 @@
     python build.py --out DIR       somewhere else
     python build.py -- VERB ...     anything else for `blood`, in the same workspace
 
-It needs a checkout of Blood 0.0.19 with its `blood` program (BLOOD_PORT_ROOT/blood, by default
+It needs a checkout of Blood 0.0.23 with its `blood` program (BLOOD_PORT_ROOT/blood, by default
 ~/blood-port/blood) and the library repositories (BLOOD_LIBS, by default ../../blood-libs).
 
 The app is built in a small workspace, BLOOD_PORT_ROOT/mini (or BLOOD_MINI), with copies of the app, its libraries
@@ -91,9 +91,12 @@ def packages():
 
 
 # What the app needs of Blood's terminal and it doesn't offer: a line of the view for each row, to leave
-# space around commands. Each text is there once in Blood 0.0.19; the build stops if it isn't.
+# space around commands. Each text is there once in Blood 0.0.23; the build stops if it isn't.
 SLOTS = """        v.col("term_grid", ui.Box {
-            style: grid_st,
+            style: v.style(ui.Style {
+                pad: ui.Insets.xy(pad_x, pad_y),
+                clip_children: true,
+            }),
             w: .Fill,
             h: .Fill,
             gap: 0.0,
@@ -127,7 +130,7 @@ def patched(place, name, data):
     text = data.decode("utf8").replace("\r\n", "\n")
     for old, new in PATCHES[place, name]:
         if text.count(old) != 1:
-            sys.exit(f"{place}/{name} isn't that of Blood 0.0.19")
+            sys.exit(f"{place}/{name} isn't that of Blood 0.0.23")
         text = text.replace(old, new)
     return text.encode("utf8")
 

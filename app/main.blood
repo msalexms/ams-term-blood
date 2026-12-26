@@ -1679,9 +1679,11 @@ priv const bt_TOAST_NS: u64 = 2_800_000_000u64
 priv const bt_FACE_REG_CUSTOM: u8 = ui.FACE_USER + 3u8
 priv const bt_RESIZE_FLUSH_NS: u64 = 100_000_000u64
 priv const bt_IDLE_POLL_MS: u64 = 250u64
-/// The terminals are looked at often while something is happening, and less when nothing was for this long.
-priv const BT_BUSY_NS: u64 = 2_000_000_000u64
-priv const BT_QUIET_POLL_MS: u64 = 30u64
+/// How often the terminals are looked at when nothing has happened for `quiet_ns`: a key or the mouse
+/// wakes the window at once, so only what a program says by itself waits for this.
+priv fn bt_poll_ms(quiet_ns: u64) -> u64 {
+    if quiet_ns < 2_000_000_000u64 { 4u64 } else if quiet_ns < 5_000_000_000u64 { 30u64 } else { 100u64 }
+}
 priv const bt_PALETTE_MAX_QUERY_BYTES: u64 = 128u64
 
 priv const bt_SCROLLBACK_PRESETS: [u64; 10] = [
@@ -7111,7 +7113,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
 }
 
 priv fn bt_compute_wait_ms(app: BtApp, now_ns: u64) -> u64 {
-    let wait: u64 = if app.inline_locals.len() == 0u64 { bt_IDLE_POLL_MS } else if dm_elapsed_ns(app.busy_ns, now_ns) < BT_BUSY_NS { 4u64 } else { BT_QUIET_POLL_MS }
+    let wait: u64 = if app.inline_locals.len() == 0u64 { bt_IDLE_POLL_MS } else { bt_poll_ms(dm_elapsed_ns(app.busy_ns, now_ns)) }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
         wait = bt_win_wait_ms(app.wins[wi], now_ns, wait)

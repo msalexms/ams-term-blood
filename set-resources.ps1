@@ -1,5 +1,5 @@
 # Puts inside a built .exe its icon (resource 1) and what Windows shows in its properties: Blood
-# 0.0.19 has no way to do it.
+# 0.0.23 has no way to do it.
 #   set-resources.ps1 -Exe ams-term.exe -Icon icon.ico -About 'What it is' -Version 1.2.3
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Icon,
     [Parameter(Mandatory)][string]$About, [Parameter(Mandatory)][version]$Version)

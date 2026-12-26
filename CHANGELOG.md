@@ -1,5 +1,10 @@
 # Changes
 
+## 0.7.1
+
+- Made with Blood 0.0.23. Version 0.7.0 is the last one made with Blood 0.0.19.
+- When nothing happens in the terminals they are looked at less often, which uses less of the processor.
+
 ## 0.7.0
 
 It does what version 0.7.1 of the Rust program does.

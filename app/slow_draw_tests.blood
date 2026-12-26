@@ -1,5 +1,9 @@
 namespace amsterm
 
+test "the terminals are looked at less when nothing happens" {
+    assert bt_poll_ms(0u64) == 4u64 && bt_poll_ms(3_000_000_000u64) == 30u64 && bt_poll_ms(60_000_000_000u64) == 100u64
+}
+
 test "the drawings leave time for the programs that print" {
     assert bt_pace_ns(1_000_000u64, 0u64) == dm_MIN_FRAME_NS
     assert bt_pace_ns(10_000_000u64, 0u64) == 20_000_000u64
