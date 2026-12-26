@@ -26,6 +26,7 @@ trap end EXIT
 
 # A server of this same user, with keys to throw away.
 port=20222; server=$root/server; config=$XDG_CONFIG_HOME/ams-term; mkdir -p "$server" "$config"; chmod 700 "$server"
+printf '9.9.9\n1' > "$config/welcomed"  # Without the tour of the first time.
 ssh-keygen -q -t ed25519 -N '' -f "$server/host"; ssh-keygen -q -t ed25519 -N '' -f "$server/id"
 cat > "$server/config" <<EOF
 Port $port
@@ -106,11 +107,11 @@ keys ctrl+comma; sleep 1; shot settings; keys Escape; sleep 2
 
 # The bar at the top is the title bar: it moves the window, and has its buttons.
 read -r x y w h <<< "$(place)"
-over 550 19 sleep .1 mousedown 1 sleep .1; for _ in 1 2 3 4 5; do xdotool mousemove_relative --sync -- -8 6 sleep .05; done; xdotool mouseup 1; sleep .5
+over 800 19 sleep .1 mousedown 1 sleep .1; for _ in 1 2 3 4 5; do xdotool mousemove_relative --sync -- -8 6 sleep .05; done; xdotool mouseup 1; sleep .5
 check 'the bar moves the window' test "$(place)" = "$((x - 40)) $((y + 30)) $w $h "
 over $((w - 69)) 19 click 1; sleep 1; shot maximized
 check 'its button maximizes it' test "$(place)" = "0 0 1280 800 "
-over 550 19 click --repeat 2 --delay 80 1; sleep 1
+over 800 19 click --repeat 2 --delay 80 1; sleep 1
 check 'and two clicks put it back' test "$(place)" = "$((x - 40)) $((y + 30)) $w $h "
 
 # The right button: over the terminal it pastes, and with Shift, and over a tab, it opens a menu.

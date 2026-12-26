@@ -1,10 +1,9 @@
-/// The coloured glows behind everything (the `backdrop` library), painted as a grid of triangles.
+/// The coloured glows behind everything (the `backdrop` library), painted as a small picture that is stretched.
 namespace amsterm
 
-priv const BT_GLOW_COLS: u64 = 32u64
-priv const BT_GLOW_ROWS: u64 = 16u64
-/// Rows in one canvas, which holds 128 triangles.
-priv const BT_GLOW_BAND: u64 = 2u64
+/// The points of the picture, one less than those that `backdrop` gives.
+priv const BT_GLOW_COLS: u64 = 63u64
+priv const BT_GLOW_ROWS: u64 = 35u64
 /// Between two frames of a backdrop that moves: about 15 a second.
 priv const BT_GLOW_FRAME_NS: u64 = 66000000u64
 
@@ -103,17 +102,41 @@ priv fn bt_draw_glow_editor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>
     }
 }
 
-/// Paints the backdrop over `w` x `h`, with its colours subdued where they would hide what is written on it.
-priv fn bt_draw_backdrop(b: backdrop.Backdrop, pal: ChPalette, w: f32, h: f32, alpha: f32, now_ns: u64, mut v: ui.View<BtMsg>) {
+/// The picture of a backdrop, and what it was made for.
+priv struct BtGlowArt {
+    image: Option<ui.ImageId> = .None,
+    of: str = "",
+    /// When it was made, for those that move.
+    since_ns: u64 = 0u64,
+}
+
+/// The points of the backdrop of a window of `w` x `h`, with its colours subdued where they would hide
+/// what is written on it.
+priv fn bt_glow_points(b: backdrop.Backdrop, pal: ChPalette, w: f32, h: f32, alpha: f32, now_ns: u64) -> Vec<u8> {
     // Whole hours are dropped so that the sines keep their precision.
     let seconds: f64 = (now_ns / 1000000u64 % 36000000u64).to_f64() / 1000.0
     let raw: Vec<backdrop.Rgb> = b.suited(backdrop.Rgb { r: pal.back.r, g: pal.back.g, b: pal.back.b }, pal.is_dark).grid(w, h, BT_GLOW_COLS, BT_GLOW_ROWS, seconds)
-    let inks: Vec<ui.Color> = Vec.with_capacity<ui.Color>(raw.len())
+    let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() * 4u64)
+    let a: u8 = (ch_clamp_f32(alpha, 0.0, 1.0) * 255.0 + 0.5).to_u8()
     for c in raw {
-        inks.push(ui.Color.srgb(c.r, c.g, c.b, alpha))
+        out.push(c.r)
+        out.push(c.g)
+        out.push(c.b)
+        out.push(a)
     }
-    v.col("bt_glows", ui.Box.fill()) { mut v =>
-        v.decorative()
-        bt_draw_inks(inks.view_of(), w, h, BT_GLOW_COLS, BT_GLOW_ROWS, BT_GLOW_BAND, mut v)
-    }
+    out
+}
+
+/// Makes the picture again when the backdrop, the theme or the window are others, or it has moved.
+priv fn bt_glow_make(mut win: BtWin) needs { ui.WindowHost } {
+    let .Some(b) = bt_backdrop(win.model.cfg.backdrop) else { return }
+    let pal: ChPalette = bt_palette_of(win.model)
+    let alpha: f32 = bt_effective_bg_alpha(win.model.cfg)
+    let of: str = "${win.model.cfg.backdrop} ${pal.back.r} ${pal.back.g} ${pal.back.b} ${pal.is_dark} $alpha ${win.model.win_w} ${win.model.win_h}"
+    let now_ns: u64 = win.model.frame_ns
+    if win.model.glows.of == of && (b.motion <= 0.001 || now_ns < win.model.glows.since_ns + BT_GLOW_FRAME_NS * 9u64 / 10u64) { return }
+    let points: Vec<u8> = bt_glow_points(b, pal, std.f32.max(1.0, win.model.win_w), std.f32.max(1.0, win.model.win_h), alpha, now_ns)
+    let old: ui.ImageId = win.model.glows.image ?? ui.ImageId.none()
+    let id: ui.ImageId = if old.is_none() { win.sh.upload_image(points.view_of(), BT_GLOW_COLS + 1u64, BT_GLOW_ROWS + 1u64) } else { win.sh.replace_image(old, points.view_of(), BT_GLOW_COLS + 1u64, BT_GLOW_ROWS + 1u64) }
+    win.model.glows = BtGlowArt { image: if id.is_none() { .None } else { .Some(id) }, of, since_ns: now_ns }
 }

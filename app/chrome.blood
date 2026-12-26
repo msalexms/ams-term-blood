@@ -306,6 +306,7 @@ priv struct BtWinModel {
     /// When the frame being drawn started: the scene of `ui` has no clock of its own here.
     frame_ns: u64 = 0u64,
     logo: Option<ui.ImageId> = .None,
+    glows: BtGlowArt = BtGlowArt {},
     /// The setting that was looked for, plus one; 0 for none.
     setting_mark: u64 = 0u64,
     win_id: u64,
@@ -2330,12 +2331,13 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
     let root_alpha: f32 = bt_effective_bg_alpha(m.cfg)
     let glows: Option<backdrop.Backdrop> = bt_backdrop(m.cfg.backdrop)
     let root_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if glows.is_some() { ui.Color.clear() } else { ui.terminal.srgb_to_ui(if m.is_quick { pal.screen } else { pal.back }, root_alpha) }),
+        bg: .Some(if glows.is_some() && m.glows.image.is_some() { ui.Color.clear() } else { ui.terminal.srgb_to_ui(if m.is_quick { pal.screen } else { pal.back }, root_alpha) }),
         clip_children: true,
     })
     v.stack("bt_root", ui.Box { style: root_st, w: .Fill, h: .Fill }) { mut v =>
-        if glows is .Some(b) {
-            bt_draw_backdrop(b, pal, avail_w, std.f32.max(1.0, m.win_h), root_alpha, m.frame_ns, mut v)
+        if glows.is_some() && m.glows.image is .Some(art) {
+            v.image("bt_glows", ui.Size { w: avail_w, h: std.f32.max(1.0, m.win_h) }, art)
+            v.decorative()
         }
         v.col("bt_main", ui.Box.fill()) { mut v =>
             if bar_h > 0.0 {

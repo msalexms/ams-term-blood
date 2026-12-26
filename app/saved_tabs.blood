@@ -214,6 +214,8 @@ priv fn bt_workspace_file() -> str needs { std.sys.Env } {
 /// quitting leaves the last ones.
 priv fn bt_workspace_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Env, std.sys.Fs } {
     if app.is_headless || !app.cfg.restore_tabs || now_ns < app.workspace_ns { return }
+    // Not while it starts: writing may take long where an antivirus looks at it.
+    if app.workspace_ns == 0u64 { app.workspace_ns = now_ns + 3000000000u64; return }
     app.workspace_ns = now_ns + 1000000000u64
     let text: str = bt_workspace_text(app)
     if text == app.workspace { return }

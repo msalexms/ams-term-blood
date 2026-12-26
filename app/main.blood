@@ -1679,6 +1679,9 @@ priv const bt_TOAST_NS: u64 = 2_800_000_000u64
 priv const bt_FACE_REG_CUSTOM: u8 = ui.FACE_USER + 3u8
 priv const bt_RESIZE_FLUSH_NS: u64 = 100_000_000u64
 priv const bt_IDLE_POLL_MS: u64 = 250u64
+/// The terminals are looked at often while something is happening, and less when nothing was for this long.
+priv const BT_BUSY_NS: u64 = 2_000_000_000u64
+priv const BT_QUIET_POLL_MS: u64 = 30u64
 priv const bt_PALETTE_MAX_QUERY_BYTES: u64 = 128u64
 
 priv const bt_SCROLLBACK_PRESETS: [u64; 10] = [
@@ -1881,6 +1884,8 @@ priv struct BtApp {
     /// The tabs as they were last written, and when to look again.
     workspace: str = "",
     workspace_ns: u64 = 0u64,
+    /// The last time that a terminal said something, or that who uses it did.
+    busy_ns: u64 = 0u64,
     /// Forms covered by a question about a server's key.
     under: Vec<BtForm> = [],
     /// When to look next for those questions.
@@ -4322,6 +4327,7 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
     if !app.cfg.restore_tabs { return false }
     let file: str = bt_workspace_file()
     let text: str = try { std.sys.Fs.read_text(file)? } catch { _ => return false }
+    app.workspace = text.clone()
     let front: u64 = 0u64
     let opened: u64 = 0u64
     for line in text.split("\n") {
@@ -6483,6 +6489,8 @@ priv fn bt_step_present_window(
     }
     if !offscreen && bt_draw_waits(win) { return }
     let _ = bt_dock_tick(mut win.model, now_ns)
+    // Before anything else: a program that prints a lot comes here many times for each drawing.
+    if !offscreen && !force_draw && win.has_presented && !win.model.dirty && !win.input_dirty && !win.first_frame && !win.pending_show && !win.sh.has_pending_submit() && dm_elapsed_ns(win.last_present_ns, now_ns) < win.pace_ns { return }
     let any_pane_dirty: bool = false
     let i: u64 = 0u64
     while i < win.model.panes.len() {
@@ -6494,7 +6502,7 @@ priv fn bt_step_present_window(
                 win.model.panes[i].state.sync_gpu_media(mut win.sh)
             }
             bt_look_tick(mut win.model.panes[i], win.model.cfg)
-            bt_caret_tick(mut win.model.panes[i], win.model.cfg.cursor_smooth, win.model.cfg.cursor_blink, now_ns)
+            bt_caret_tick(mut win.model.panes[i], win.model.cfg.cursor_smooth, win.model.cfg.cursor_blink && win.slow_ns == 0u64, now_ns)
             if win.model.panes[i].state.dirty {
                 any_pane_dirty = true
             }
@@ -6515,6 +6523,7 @@ priv fn bt_step_present_window(
     if need_draw {
         win.model.frame_ns = now_ns
         bt_mds_lay(mut win)
+        bt_glow_make(mut win)
         win.model.dirty = false
         win.input_dirty = false
         win.first_frame = false
@@ -7073,7 +7082,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
             wait = std.num.min(dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].retry_at_ns)), 250u64)
         }
         if in_active {
-            if w.model.panes[pi].caret.next_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].caret.next_ns)) }
+            if w.model.panes[pi].caret.next_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(std.num.max(w.model.panes[pi].caret.next_ns, w.last_present_ns.saturating_add(w.pace_ns)))) }
             wait = dm_clamp_deadline_ms(wait, now_ns, w.model.panes[pi].state.next_animation_deadline_ns())
         }
         pi += 1u64
@@ -7088,7 +7097,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
 }
 
 priv fn bt_compute_wait_ms(app: BtApp, now_ns: u64) -> u64 {
-    let wait: u64 = if app.inline_locals.len() > 0u64 { 4u64 } else { bt_IDLE_POLL_MS }
+    let wait: u64 = if app.inline_locals.len() == 0u64 { bt_IDLE_POLL_MS } else if dm_elapsed_ns(app.busy_ns, now_ns) < BT_BUSY_NS { 4u64 } else { BT_QUIET_POLL_MS }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
         wait = bt_win_wait_ms(app.wins[wi], now_ns, wait)
@@ -7301,6 +7310,7 @@ priv fn bt_run_app_inner(
             bt_poll_inline_locals(mut app, now_ns, mut mux_events)
         }
         if mux_events.len() > 0u64 {
+            app.busy_ns = now_ns
             bt_apply_mux_events(mut app, move mux_events, mux, now_ns)
         }
         bt_reconcile_hotkey_and_liveness(mut app, mux, now_ns)
@@ -7349,6 +7359,7 @@ priv fn bt_run_app_inner(
         let polled: Vec<(u64, Vec<(ui.engine.HostEvent, str)>)> = Vec.new<(u64, Vec<(ui.engine.HostEvent, str)>)>()
         bt_poll_all_windows(mut app, wait_ms, mut polled)
         let ev_now_ns: u64 = std.sys.Clock.now()
+        if !polled.is_empty() { app.busy_ns = ev_now_ns }
         for pair in move polled {
             let (wid, evs) = move pair
             let win_had_input: bool = false

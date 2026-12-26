@@ -278,10 +278,10 @@ priv fn bt_draw_stage(ink: BtInks, w: f32, h: f32, t: f32, light: Option<(f32, f
         glows.push(backdrop.Glow { color: backdrop.Rgb { r: c.r, g: c.g, b: c.b }, x: at.0, y: at.1, size: at.2 * 2.4 / std.f32.max(w, h) })
     }
     let inks: Vec<ui.Color> = []
-    for c in (backdrop.Backdrop { base, glows, motion: 0.0 }).grid(w, h, BT_GLOW_COLS, BT_GLOW_ROWS, 0.0f64) { inks.push(ui.Color.srgb(c.r, c.g, c.b, 1.0)) }
+    for c in (backdrop.Backdrop { base, glows, motion: 0.0 }).grid(w, h, 32u64, 16u64, 0.0f64) { inks.push(ui.Color.srgb(c.r, c.g, c.b, 1.0)) }
     v.col("pools", ui.Box.fill()) { mut v =>
         v.decorative()
-        bt_draw_inks(inks.view_of(), w, h, BT_GLOW_COLS, BT_GLOW_ROWS, BT_GLOW_BAND, mut v)
+        bt_draw_inks(inks.view_of(), w, h, 32u64, 16u64, 2u64, mut v)
     }
     let step: f32 = w / 34.0
     let speck: ui.Color = bt_soft(ink.muted, 0.17)

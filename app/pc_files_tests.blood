@@ -10,7 +10,8 @@ test "paths of this computer in the panel" {
 }
 
 test "the folder of a shell that doesn't say it" {
-    assert bt_shell_folder("PS C:\\src\\a b> cd one", true, "", "") == "C:\\src\\a b" && bt_shell_folder("C:\\>", true, "", "") == "C:\\"
+    // Only Windows has these paths.
+    if bt_windows() { assert bt_shell_folder("PS C:\\src\\a b> cd one", true, "", "") == "C:\\src\\a b" && bt_shell_folder("C:\\>", true, "", "") == "C:\\" }
     assert bt_shell_folder("building a > b", true, "", "") == ""
     assert bt_shell_folder("me@box:~/src$ ls", false, "/home/me", "box") == "/home/me/src" && bt_shell_folder("me@box:/etc$", false, "/home/me", "box") == "/etc"
     // One that connects to another computer by itself.
