@@ -211,7 +211,7 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
     let several: bool = m.ws.active < m.ws.tabs.len() && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64
     let front: bool = ly_active_pane(m.ws) == .Some(pane)
     let lit: bool = bt_terminals(m, m.ws.active) > 1u64
-    let typing: bool = m.broadcast && lit && !m.panes[pi].skips_typing
+    let typing: bool = m.broadcast && lit && !m.panes[pi].skips_typing && !bt_runs_editor(m.panes[pi])
     let edge: ui.Color = if typing {
         ui.terminal.srgb_to_ui(pal.warn, 1.0)
     } else if front && lit {
@@ -245,7 +245,9 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
 
 priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool, several: bool, mut v: ui.View<BtMsg>) {
     let pane: PaneId = m.panes[pi].id
-    let mark: str = bt_pane_mark(m.broadcast, if several { 2u64 } else { 1u64 }, m.panes[pi].skips_typing, m.panes[pi].recording)
+    let shares: bool = m.broadcast && bt_terminals(m, m.ws.active) > 1u64
+    let over: bool = m.head_over == .Some(pane)
+    let mark: str = bt_pane_mark(shares && over, 2u64, m.panes[pi].skips_typing, m.panes[pi].recording)
     let shown: Vec<BtHeadButton> = if m.head_open == .Some(pane) { bt_head_buttons(m) } else { [] }
     let row_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 0.0, right: BT_HEAD_SIDE_PT, bottom: 0.0 }, clip_children: true })
     v.stack("head", ui.Box { w: .Fill, h: .Fixed { pt: BT_HEAD_PT } }) { mut v =>
@@ -265,9 +267,9 @@ priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool
                 let title_st: ui.StyleId = v.style(ui.Style {
                     color: .Some(ch_fg(pal, if front { 0.96 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Left), text_align: .Some(.Left), text_trim: .Cap,
                 })
-                let used: f32 = 86.0 + std.num.max(1u64, shown.len()).to_f32() * BT_HEAD_BTN_STEP + bt_letters(mark).to_f32() * 7.5
+                let used: f32 = 86.0 + std.num.max(1u64, shown.len()).to_f32() * BT_HEAD_BTN_STEP + bt_letters(mark).to_f32() * 7.5 + (if shares { 28.0 } else { 0.0 })
                 v.text_box("title", ch_truncate_utf8(bt_head_title(m, pi), std.f32.max(4.0, (w - used) / 6.8).to_u32().to_u64()), .Fill, .Hug, title_st)
-                if !mark.is_empty() { bt_draw_mark(pal, mark, pane, m.panes[pi].skips_typing, several && m.broadcast, mut v) }
+                if shares || !mark.is_empty() { bt_draw_mark(m, pal, mark, pane, m.panes[pi].skips_typing, shares, mut v) }
                 if shown.is_empty() {
                     // Only where there are more, or under the pointer.
                     if several || m.head_over == .Some(pane) { bt_draw_dots(pal, front, mut v) } else { v.spacer("no_buttons", .Fixed { pt: BT_HEAD_BTN_PT }, .Fixed { pt: 1.0 }) }
@@ -313,21 +315,23 @@ priv fn bt_draw_dots(pal: ChPalette, front: bool, mut v: ui.View<BtMsg>) {
 }
 
 /// What is going on in the pane. While typing goes to all of them, a click leaves it out or back in.
-priv fn bt_draw_mark(pal: ChPalette, mark: str, pane: PaneId, skips: bool, switches: bool, mut v: ui.View<BtMsg>) {
-    let ink: ui.terminal.Srgb = if skips { pal.fg } else { pal.warn }
+priv fn bt_draw_mark(m: BtWinModel, pal: ChPalette, mark: str, pane: PaneId, skips: bool, switches: bool, mut v: ui.View<BtMsg>) {
+    let ink: ui.terminal.Srgb = if skips { pal.muted } else { pal.warn }
     let pill: ui.StyleId = v.style(ui.Style {
         bg: .Some(ui.terminal.srgb_to_ui(ink, 0.18)),
         hover_bg: .Some(ui.terminal.srgb_to_ui(ink, if switches { 0.28 } else { 0.18 })),
         border: .Some(ui.terminal.srgb_to_ui(ink, 0.7)),
         border_w: 1.0,
         radius: 5.0,
-        pad: ui.Insets.xy(7.0, 3.0),
+        pad: ui.Insets.xy(if switches { 5.0 } else { 7.0 }, 0.0),
     })
-    v.row("mark", ui.Box { style: pill, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+    v.row("mark", ui.Box { style: pill, w: .Hug, h: .Fixed { pt: 18.0 }, gap: 5.0, align: .Center }) { mut v =>
         if switches {
             v.on_click(BtMsg.PaneDo(pane, .BroadcastSkip))
-            v.describe(0u8, if skips { "Type in this pane too" } else { "Leave this pane out" })
+            v.describe(0u8, if skips { "This pane ignores broadcast typing \u{2014} click to include it" } else { "Typing goes to every pane \u{2014} click to leave this one out" })
+            bt_draw_icon(m, mut v, "icon", .Broadcast, 12.0, ui.terminal.srgb_to_ui(ink, 1.0))
         }
+        if mark.is_empty() { return }
         let text: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), font: ui.Font.sized(9.5, ui.FACE_SEMIBOLD), text_trim: .Cap })
         v.text("lbl", mark, text)
     }

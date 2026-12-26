@@ -3,6 +3,8 @@ namespace amsterm
 
 priv const BT_PAL_ROW_PT: f32 = 32.0
 priv const BT_PAL_HEAD_PT: f32 = 22.0
+/// Around the list: the field, the two lines and the foot.
+priv const BT_PAL_ELSE_PT: f32 = 151.0
 priv const BT_PAL_LIST_PT: f32 = 336.0
 
 /// The tabs of the window, to go to one of them.
@@ -31,10 +33,16 @@ priv fn bt_palette_lines(m: BtWinModel) -> Vec<(bool, u64)> {
     out
 }
 
-priv fn bt_palette_line_height(head: bool) -> f32 { (if head { BT_PAL_HEAD_PT } else { BT_PAL_ROW_PT }) + 2.0 }
+priv fn bt_palette_line_height(m: BtWinModel, lines: [(bool, u64)], i: u64) -> f32 {
+    if lines[i].0 { return if i == 0u64 { BT_PAL_HEAD_PT } else { BT_PAL_HEAD_PT + 4.0 } }
+    BT_PAL_ROW_PT + bt_palette_gap(m)
+}
+
+/// Between the rows when something is looked for; by groups they touch.
+priv fn bt_palette_gap(m: BtWinModel) -> f32 { if m.overlay is .Palette { query, .. } && query.trim().is_empty() { 0.0 } else { 2.0 } }
 
 priv fn bt_palette_room(m: BtWinModel) -> f32 {
-    if m.win_h > 0.0 && std.f32.is_finite(m.win_h) { std.f32.max(68.0, std.f32.min(BT_PAL_LIST_PT, m.win_h - 74.0 - 122.0)) } else { BT_PAL_LIST_PT }
+    if m.win_h > 0.0 && std.f32.is_finite(m.win_h) { std.f32.max(68.0, std.f32.min(BT_PAL_LIST_PT, m.win_h - 74.0 - BT_PAL_ELSE_PT - 16.0)) } else { BT_PAL_LIST_PT }
 }
 
 /// The highest `palette_top` that still fills the list.
@@ -43,11 +51,18 @@ priv fn bt_palette_most(m: BtWinModel, lines: [(bool, u64)]) -> u64 {
     let top: u64 = lines.len
     let tall: f32 = 0.0
     while top > 0u64 {
-        tall += bt_palette_line_height(lines[top - 1u64].0)
+        tall += bt_palette_line_height(m, lines, top - 1u64)
         if tall > room + 2.0 { return top }
         top -= 1u64
     }
     0u64
+}
+
+/// How tall are the lines above the last ones, those that `most` leaves out.
+priv fn bt_palette_hidden(m: BtWinModel, lines: [(bool, u64)], most: u64) -> f32 {
+    let tall: f32 = 0.0
+    for i in 0u64..std.num.min(most, lines.len) { tall += bt_palette_line_height(m, lines, i) }
+    tall
 }
 
 /// Leaves row `selected` in the middle, as far as the list allows it.
@@ -57,7 +72,7 @@ priv fn bt_palette_show(mut m: BtWinModel, selected: u64) {
     while at < lines.len() && (lines[at].0 || lines[at].1 != selected) { at += 1u64 }
     let room: f32 = (bt_palette_room(m) - BT_PAL_ROW_PT) / 2.0
     while at > 0u64 {
-        room -= bt_palette_line_height(lines[at - 1u64].0)
+        room -= bt_palette_line_height(m, lines.view_of(), at - 1u64)
         if room < 0.0 { break }
         at -= 1u64
     }
@@ -138,17 +153,22 @@ priv fn bt_draw_palette(m: BtWinModel, pal: ChPalette, query: str, selected: u64
             v.col("card", ui.Box { style: card, w: .Fixed { pt: width }, h: .Hug }) { mut v =>
                 v.describe_dialog()
                 v.describe(0u8, "Command Palette")
-                v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 49.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+                v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 54.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
                     bt_draw_icon(m, mut v, "icon", .Search, 19.0, accent)
                     v.row("write", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
                         if !query.is_empty() { v.text("query", query, bt_pal_text(16.0, pal.fg, mut v)) }
                         v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(accent) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 19.0 } })
                         v.decorative()
-                        if query.is_empty() { v.text("hint", "Search sessions, shells, themes and actions\u{2026}", bt_pal_text(16.0, pal.muted, mut v)) }
+                        if query.is_empty() { v.text("hint", "Search sessions, shells, themes and actions\u{2026}", bt_pal_text(13.0, pal.muted, mut v)) }
                     }
                 }
+                v.spacer("under_field", .Fill, .Fixed { pt: 10.0 })
                 bt_draw_rule("above", line, mut v)
-                v.col("list", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fixed { pt: room + 16.0 }, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
+                let lines: Vec<(bool, u64)> = bt_palette_lines(m)
+                let most: u64 = bt_palette_most(m, lines.view_of())
+                let long: bool = most > 0u64
+                v.stack("results", ui.Box { w: .Fill, h: .Fixed { pt: room + 32.0 } }) { mut v =>
+                v.col("list", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fixed { pt: room + 32.0 }, gap: bt_palette_gap(m), pad: ui.Insets { left: 8.0, top: 16.0, right: if long { 32.0 } else { 14.0 }, bottom: 16.0 } }) { mut v =>
                     if count == 0u64 {
                         v.col("none", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets.xy(0.0, 34.0) }) { mut v =>
                             bt_draw_icon(m, mut v, "icon", .Search, 28.0, ui.Color.over_srgb(ground, ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.7))
@@ -157,20 +177,30 @@ priv fn bt_draw_palette(m: BtWinModel, pal: ChPalette, query: str, selected: u64
                         }
                     }
                     let left: f32 = room + 2.0
-                    let lines: Vec<(bool, u64)> = bt_palette_lines(m)
                     for i in std.num.min(m.palette_top, lines.len())..lines.len() {
-                        left -= bt_palette_line_height(lines[i].0)
+                        left -= bt_palette_line_height(m, lines.view_of(), i)
                         if lines[i].0 {
-                            v.row_ix(100000u64 + lines[i].1, ui.Box { w: .Fill, h: .Fixed { pt: BT_PAL_HEAD_PT }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text("head", BT_PALETTE_GROUPS[lines[i].1], bt_pal_text(10.5, pal.muted, mut v)) }
+                            v.row_ix(100000u64 + lines[i].1, ui.Box { w: .Fill, h: .Fixed { pt: bt_palette_line_height(m, lines.view_of(), i) }, align: .End, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 6.0 } }) { mut v => v.text("head", BT_PALETTE_GROUPS[lines[i].1], bt_pal_text(10.5, pal.muted, mut v)) }
                         } else {
-                            bt_draw_palette_row(m, pal, query, lines[i].1, lines[i].1 == selected, width - 18.0, mut v)
+                            bt_draw_palette_row(m, pal, query, lines[i].1, lines[i].1 == selected, width - (if long { 42.0 } else { 24.0 }), mut v)
                         }
                         // The last one may show only its upper part, which says that there is more.
                         if left <= 0.0 { break }
                     }
                 }
+                if long {
+                    let bar: f32 = std.f32.max(28.0, room * room / (room + bt_palette_hidden(m, lines.view_of(), most)))
+                    let at: f32 = (room - bar) * std.num.min(m.palette_top, most).to_f32() / most.to_f32()
+                    v.row("side", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 0.0, top: 16.0 + at, right: 8.0, bottom: 0.0 } }) { mut v =>
+                        v.decorative()
+                        v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.muted, 0.55)), radius: 3.0 }), w: .Fixed { pt: 7.0 }, h: .Fixed { pt: bar } })
+                        v.decorative()
+                    }
+                }
+                }
                 bt_draw_rule("below", line, mut v)
-                v.row("foot", ui.Box { style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)) }), w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                v.spacer("over_foot", .Fill, .Fixed { pt: 7.0 })
+                v.row("foot", ui.Box { style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)) }), w: .Fill, h: .Fixed { pt: 45.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                     v.text("keys", "\u{2191}\u{2193} Navigate   \u{21B5} Open   esc Close", bt_pal_text(10.5, pal.muted, mut v))
                     v.text("count", "$count results", bt_pal_text(10.5, pal.muted, mut v))
                 }

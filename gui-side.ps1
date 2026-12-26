@@ -50,17 +50,17 @@ try {
     Palette 'New Tab: Command'; Start-Sleep 1; Keys '^+d'; Start-Sleep 2
     # Points of the window: the rows of the panels don't depend on its size.
     Keys '^+s'; if ($Shots) { Shot 'snippets' }
-    Press 179 179
+    Press 263 197
     Check 'a snippet runs in the terminal in front' { (Test-Path "$root\one") -and -not (Test-Path "$root\two") }
-    Remove-Item "$root\one"; Press 200 179
+    Remove-Item "$root\one"; Press 289 197; if ($Shots) { Shot 'snippet-menu' }; Keys '{DOWN}{ENTER}'
     Check 'and in all the panes' { (Test-Path "$root\one") -and (Test-Path "$root\two") }
-    Press 184 121; Press 221 179; if ($Shots) { Shot 'snippet-edit' }; Fill 'Folder'; Keys '{TAB}'; Fill 'chdir'; Keys '{ENTER}'
+    Press 156 134; if ($Shots) { Shot 'snippets-shell' }; Press 289 197; Keys '{DOWN 2}{ENTER}'; if ($Shots) { Shot 'snippet-edit' }; Fill 'Folder'; Keys '{TAB 2}'; Fill 'chdir'; Keys '^{ENTER}'
     Check 'a group is chosen and its snippet edited' { $t = Read-Config 'snippets.toml'; $t -match 'name = "Folder"' -and $t -match 'command = "chdir"' -and $t -match 'name = "Mark"' }
-    Press 84 121; Press 150 89; Keys 'mark'; if ($Shots) { Shot 'snippets-found' }
-    Press 242 179; Keys '{DOWN 2}{ENTER}'; Keys '{ESC}'
+    Press 84 134; Press 170 100; Keys 'mark'; if ($Shots) { Shot 'snippets-found' }
+    Press 289 197; Keys '{DOWN 4}{ENTER}'; Keys '{ESC}'
     Check 'the one found is deleted' { $t = Read-Config 'snippets.toml'; $t -match 'name = "Folder"' -and $t -notmatch 'name = "Mark"' }
 
-    Keys '^+u'; Press 163 94; if ($Shots) { Shot 'tunnel-form' }
+    Palette 'Demo'; Start-Sleep 2; Keys '^+u'; Press 192 155; if ($Shots) { Shot 'tunnel-form' }
     Fill '18080'; Keys '{TAB}'; Fill 'db.lan'; Keys '{TAB}'; Fill '5432'; Keys '{ENTER}'
     Check 'a tunnel is opened from its panel' { (Title) -like 'Tunnel 18080 > db.lan:5432*' }
     if ($Shots) { Shot 'tunnel-open' }

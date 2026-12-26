@@ -279,12 +279,13 @@ priv fn bt_side_row_at(m: BtWinModel, x: f32, y: f32) -> Option<u64> {
 }
 
 /// Scrolls the sidebar by one row, staying within the list.
-priv fn bt_sidebar_scroll(mut m: BtWinModel, down: bool) {
+priv fn bt_sidebar_scroll(mut m: BtWinModel, moved: i32) {
     let rows: Vec<BtSideRow> = bt_window_side_rows(m)
-    if !down {
-        m.side_scroll = m.side_scroll.saturating_sub(1u64)
-    } else if m.side_scroll + bt_side_seen(m, rows.view_of(), bt_ws_bounds(m).h).len() < rows.len() {
+    let left: i64 = bt_wheel_rows(mut m, moved, 31.0)
+    if left < 0i64 { m.side_scroll = m.side_scroll.saturating_sub((0i64 - left).to_u64()) }
+    while left > 0i64 && m.side_scroll + bt_side_seen(m, rows.view_of(), bt_ws_bounds(m).h).len() < rows.len() {
         m.side_scroll += 1u64
+        left -= 1i64
     }
     m.dirty = true
 }

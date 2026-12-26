@@ -54,7 +54,7 @@ try {
         Keys '^v'; Keys '{ENTER}'
         Check 'Ctrl+V pastes' { Test-Path "$root\home\pasted.txt" }
         Keys 'cls & echo copiedword{ENTER}'
-        Click (322 * $s) (60 * $s); Start-Sleep -Milliseconds 700
+        Click (350 * $s) (99 * $s); Start-Sleep -Milliseconds 700
         foreach ($n in 1, 2) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80 }
         Start-Sleep -Milliseconds 300
         if ($Shots) { Shot 'keys-selected' }

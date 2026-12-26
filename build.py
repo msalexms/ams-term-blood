@@ -308,6 +308,11 @@ PATCHES = {
         HRESULT phr = some ? IDXGISwapChain3_Present1(g->swapchain, 1u, 0u, &part) : IDXGISwapChain3_Present(g->swapchain, 1u, 0u);
 """),
     ],
+    ("pkg/ui/win", "shell_win.c"): [
+        # A step of the wheel is 40 points for the terminal of Blood, and so it was in the Rust app; here it came as 24.
+        ("double dy = ((double)delta / (double)WHEEL_DELTA) * 24.0;", "double dy = ((double)delta / (double)WHEEL_DELTA) * 40.0;"),
+        ("double dx = -((double)delta / (double)WHEEL_DELTA) * 24.0;", "double dx = -((double)delta / (double)WHEEL_DELTA) * 40.0;"),
+    ],
     ("pkg/ui/linux", "text_linux.c"): [
         ("#include <strings.h>\n", "#include <strings.h>\n#include <unistd.h>\n"),
         ("fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w), false, &t->faces[w]);", "fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w == 3 ? 3 : 0), false, &t->faces[w]);"),

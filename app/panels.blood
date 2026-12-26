@@ -42,7 +42,13 @@ priv fn bt_columns_of(cfg: BtConfig, win_w: f32, rail: f32, sessions: f32, files
 }
 
 priv fn bt_columns(m: BtWinModel) -> BtColumns {
-    bt_columns_of(m.cfg, m.win_w, bt_rail_width(m), bt_side_panel_width(m), bt_files_width(m), bt_gap(m))
+    bt_columns_of(m.cfg, m.win_w, bt_rail_width(m), bt_side_panel_width(m), if bt_alone(m) { 0.0 } else { bt_files_width(m) }, bt_gap(m))
+}
+
+/// Whether a pane takes the place of the others, and that of the files with it.
+priv fn bt_alone(m: BtWinModel) -> bool {
+    if m.ws.active >= m.ws.tabs.len() || m.overlay is .Home { .. } { return false }
+    m.ws.tabs[m.ws.active].zoomed is .Some(z) && ly_find_pane_in_tab(m.ws.tabs[m.ws.active], z).is_some()
 }
 
 priv fn bt_over_sessions(c: BtColumns, x: f32) -> bool { c.sessions_w > 0.0 && x >= c.sessions_x && x < c.sessions_x + c.sessions_w }

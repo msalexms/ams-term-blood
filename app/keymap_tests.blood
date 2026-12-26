@@ -299,9 +299,8 @@ test "km_palette_entries includes all 36 themes and km_filter_palette matches mu
     assert all_empty.len() == mac_entries.len()
     let k: u64 = 0u64
     while k < all_empty.len() {
-        // By group, and in the order they had inside of it.
+        // By group.
         assert k == 0u64 || km_palette_group(mac_entries[all_empty[k - 1u64]]) <= km_palette_group(mac_entries[all_empty[k]])
-        assert k == 0u64 || km_palette_group(mac_entries[all_empty[k - 1u64]]) < km_palette_group(mac_entries[all_empty[k]]) || all_empty[k - 1u64] < all_empty[k]
         k += 1u64
     }
     let all_ws: Vec<u64> = km_filter_palette(mac_entries.view_of(), "   \t  ")
@@ -427,8 +426,12 @@ test "the palette also finds a title by the first letters of its words" {
     let entries: Vec<BtPaletteEntry> = km_palette_entries(ui.terminal.HostPlatform.Other)
     let found: Vec<u64> = km_filter_palette(entries.view_of(), "duptab")
     assert found.len() == 1u64 && entries[found[0u64]].title == "Duplicate Tab"
-    // Those that say it come first.
-    let tabs: Vec<u64> = km_filter_palette(entries.view_of(), "tab")
-    assert entries[tabs[0u64]].action == BtAction.NewTab
+    // The shorter names come first, and what only its other words say, last.
+    let splits: Vec<u64> = km_filter_palette(entries.view_of(), "split")
+    assert entries[splits[0u64]].action == BtAction.SplitDown && entries[splits[1u64]].action == BtAction.SplitRight
+    let all: Vec<u64> = km_filter_palette(entries.view_of(), "")
+    let arranged: Vec<u64> = []
+    for k in all { if km_palette_group(entries[k]) == 4u64 { arranged.push(k) } }
+    assert entries[arranged[0u64]].action == BtAction.Arrange(.Single) && entries[arranged[7u64]].action == BtAction.ToggleZoom
     assert km_filter_palette(entries.view_of(), "zzzz").is_empty()
 }

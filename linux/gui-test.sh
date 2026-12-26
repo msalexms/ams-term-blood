@@ -144,8 +144,8 @@ keys F8 ctrl+w; keys ctrl+w; keys ctrl+w; sleep 1
 if [ -n "$locked" ]; then
   # The password is written in the form of the session, and then nothing asks for it.
   # The field of the sidebar leaves only that session.
-  over 142 61 click 1; sleep .5; typed locked; sleep .5
-  over 142 126 click 3; sleep 1; shot session-menu
+  over 150 104 click 1; sleep .5; typed locked; sleep .5
+  over 142 177 click 3; sleep 1; shot session-menu
   keys Down Down Down Down Down Down Return; sleep 1
   keys shift+Tab; typed "$secret"; shot session-form; keys Return; sleep 2
   keys ctrl+Return; sleep 2; shot locked
@@ -179,7 +179,7 @@ fi
 palette 'Files: Real'; sleep 2; shot files
 # The first line of the menu of the button New. The folder is made where the server starts: the real home of this user.
 made=$(getent passwd "$(id -u)" | cut -d: -f6)/ams-term-gui-$$
-over 927 117 click 1; sleep .6; keys Down Return; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
+over 1096 145 click 1; sleep .6; keys Down Return; sleep .6; typed "$(basename "$made")"; shot new-folder; keys Return
 check 'the file panel makes a folder on the server' test -d "$made"
 rmdir "$made" 2>/dev/null
 check 'it is still running' kill -0 $app

@@ -1,7 +1,7 @@
 /// What the commands are called in the palette, and the groups they are in.
 namespace amsterm
 
-priv const BT_PALETTE_GROUPS: [str; 10] = ["Open files", "Tabs", "Sessions", "Snippets", "Layout", "Terminal", "Editor", "View", "Settings", "Appearance"]
+priv const BT_PALETTE_GROUPS: [str; 10] = ["Open files", "Tabs", "Sessions", "Snippets", "Layout", "Terminal", "Editor", "View", "Appearance", "Settings"]
 
 /// What a command is called where it isn't its own name, and more words that find it.
 priv fn km_plain_name(action: BtAction) -> (str, str) {
@@ -34,15 +34,65 @@ priv fn km_shell_name(title: str) -> str {
 
 /// Which of `BT_PALETTE_GROUPS` a row is under.
 priv fn km_palette_group(entry: BtPaletteEntry) -> u64 {
-    if entry.theme_idx.is_some() { return 9u64 }
+    if entry.theme_idx.is_some() { return 8u64 }
     match entry.action {
-        .Files(_) => 0u64,
-        .NewShell(_) | .NewTab | .SaveSession | .DeleteSession | .TrustedServers | .ImportSshConfig | .ImportSessions | .ExportSessions | .SessionsPanel | .Reconnect | .OpenTunnel | .TunnelsPanel => 2u64,
+        .Files(_) | .NewShell(_) | .NewTab | .SaveSession | .DeleteSession | .TrustedServers | .ImportSshConfig | .ImportSessions | .ExportSessions | .SessionsPanel | .Reconnect | .OpenTunnel | .TunnelsPanel => 2u64,
         .Snippet(_) | .SaveSnippet | .ManageSnippets => 3u64,
         .Copy | .Paste | .OpenFind | .ClearScrollback | .JumpPrevPrompt | .JumpNextPrompt | .Broadcast | .BroadcastSkip | .RecordOutput | .SaveOutput => 5u64,
         .EditFile | .EditBeside | .EditorSwitch | .EditorSide => 6u64,
-        .Setting(_) => 8u64,
-        .Icons(_) | .RandomBackdrop => 9u64,
+        .Setting(_) => 9u64,
+        .Icons(_) | .RandomBackdrop => 8u64,
         _ => if entry.category == "Tabs" { 1u64 } else if entry.category == "Panes" { 4u64 } else { 7u64 },
     }
+}
+
+/// The place of a row in its group: first those of the Rust app, in its order, and then the rest.
+priv fn km_palette_place(entry: BtPaletteEntry) -> u64 {
+    match entry.action {
+        .SelectTab(_) | .Snippet(_) | .Broadcast | .Dock(_) => 0u64,
+        .NewShell(_) => if entry.category == "SSH" { 2u64 } else { 0u64 },
+        .NewTab | .OpenFind | .CycleDock | .EditFile => 1u64,
+        .Files(_) => 3u64,
+        .Arrange(.Single) => 0u64,
+        .Arrange(.Columns) => 1u64,
+        .Arrange(.Rows) => 2u64,
+        .Arrange(.Grid) => 3u64,
+        .SplitRight => 4u64,
+        .SplitDown => 5u64,
+        .PaneToTab => 6u64,
+        .ToggleZoom => 7u64,
+        .ToggleSidebar => 2u64,
+        .OpenSettings => 3u64,
+        _ => if entry.theme_idx.is_some() { 0u64 } else { 9u64 },
+    }
+}
+
+/// How well `text` says `query`, both in lower case; 0 when it doesn't.
+priv fn km_says(query: str, text: str) -> i64 {
+    if text == query { return 2400i64 }
+    let long: i64 = std.num.min(text.len(), 200u64).to_i64()
+    let at: u64 = try { text.find(query)? } catch { _ => return 0i64 }
+    if at == 0u64 { return 2000i64 - long }
+    1500i64 - std.num.min(at, 150u64).to_i64() * 2i64 - long / 4i64
+}
+
+/// How well a row answers to `query`: its name before its group, and that before its other words.
+priv fn km_palette_score(entry: BtPaletteEntry, query: str) -> i64 {
+    let best: i64 = km_says(query, entry.title.ascii_lower_str())
+    let kind: i64 = km_says(query, BT_PALETTE_GROUPS[km_palette_group(entry)].ascii_lower_str()) - 120i64
+    let also: i64 = km_says(query, entry.also.ascii_lower_str()) - 200i64
+    std.num.max(best, std.num.max(kind, also))
+}
+
+/// Puts the rows of `hits` with more points first, and leaves in their order those with the same.
+priv fn km_by_points(hits: [u64], points: [i64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let given: Vec<i64> = []
+    for k in 0u64..hits.len {
+        let at: u64 = given.len()
+        while at > 0u64 && given[at - 1u64] < points[k] { at -= 1u64 }
+        try { out.insert(at, hits[k])? } catch { _ => {} }
+        try { given.insert(at, points[k])? } catch { _ => {} }
+    }
+    out
 }

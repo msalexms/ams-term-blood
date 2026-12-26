@@ -331,8 +331,13 @@ priv fn bt_files_follow(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs, std
     let win_id: u64 = app.focused_win_id
     let cwd: str = bt_followed_cwd(app, win_id)
     if cwd.is_empty() || cwd == app.browsers[0u64].followed { return }
+    let first: bool = app.browsers[0u64].followed.is_empty()
     app.browsers[0u64].followed = cwd.clone()
     if cwd == app.browsers[0u64].dir { return }
     // A folder that can't be read is only not followed.
-    if bt_browser_go(mut app.browsers[0u64], cwd).is_empty() { bt_show_files(mut app, win_id, "") }
+    if bt_browser_go(mut app.browsers[0u64], cwd).is_empty() {
+        // Where the panel starts is not a place to go back from.
+        if first { app.browsers[0u64].past = [cwd.clone()]; app.browsers[0u64].at = 0u64 }
+        bt_show_files(mut app, win_id, "")
+    }
 }

@@ -4698,10 +4698,14 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if ly_toggle_zoom(mut app.wins[wi].model.ws) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+                    if bt_alone(app.wins[wi].model) {
+                        let keys: str = bt_menu_act("", .ToggleZoom, app.wins[wi].model.palette_entries.view_of()).keys
+                        bt_set_toast(mut app, win_id, "Tile maximized${if keys.is_empty() { "" } else { " \u{2014} $keys to restore the layout" }}", now_ns)
+                    }
                 }
             }
         }
-        .Broadcast => bt_toggle_broadcast(mut app, win_id, now_ns),
+        .Broadcast => bt_toggle_broadcast(mut app, win_id),
         .BroadcastSkip => bt_toggle_skip(mut app, win_id, now_ns),
         .RecordOutput => {
             bt_toggle_recording(mut app, win_id, now_ns)
@@ -6399,13 +6403,13 @@ priv fn bt_handle_host_event(
         if app.wins[wi].has_ptr && py >= bar_h && bt_over_sessions(bt_columns(app.wins[wi].model), px)
             && (app.wins[wi].model.overlay is BtOverlay.None)
         {
-            bt_sidebar_scroll(mut app.wins[wi].model, ev.b < 0i32)
+            bt_sidebar_scroll(mut app.wins[wi].model, ev.b)
             return true
         }
         if app.wins[wi].has_ptr && py >= bar_h && bt_over_files(bt_columns(app.wins[wi].model), px)
             && (app.wins[wi].model.overlay is BtOverlay.None)
         {
-            bt_files_scroll(mut app.wins[wi].model, ev.b < 0i32)
+            bt_files_scroll(mut app.wins[wi].model, ev.b)
             return true
         }
         if app.wins[wi].has_ptr && (app.wins[wi].model.overlay is BtOverlay.None) && bt_head_at(app.wins[wi].model, px, py) is .Some(head) {

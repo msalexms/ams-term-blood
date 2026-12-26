@@ -1197,10 +1197,17 @@ priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
     if query.trim().is_empty() {
         hits.clear()
         for group in 0u64..BT_PALETTE_GROUPS.len() {
-            for k in 0u64..n { if km_palette_group(entries[k]) == group { hits.push(k) } }
+            let some: Vec<u64> = []
+            let points: Vec<i64> = []
+            for k in 0u64..n { if km_palette_group(entries[k]) == group { some.push(k); points.push(0i64 - km_palette_place(entries[k]).to_i64()) } }
+            for k in km_by_points(some.view_of(), points.view_of()) { hits.push(k) }
         }
         return hits
     }
+    let asked: str = query.trim().ascii_lower_str()
+    let points: Vec<i64> = []
+    for k in hits { points.push(km_palette_score(entries[k], asked)) }
+    hits = km_by_points(hits.view_of(), points.view_of())
     // What only resembles it goes after what says it.
     for k in 0u64..n {
         if !hits.contains(k) && km_entry_resembles(entries[k], query) { hits.push(k) }

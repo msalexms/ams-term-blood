@@ -329,7 +329,7 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
                 bt_draw_head_pill("fits", if fits { "Fit" } else { "${((match bt_picture_of(m, pane) { .Some(n) => m.pictures[n].zoom, .None => 1.0 }) * 100.0 + 0.5).to_u32()}%" }, if fits { "See it at its own size" } else { "Fit it in the room there is" }, pal.fg, BT_ZOOM_FIT_PT, .File(pane, .Fits), pal, mut v)
                 bt_draw_head_pill("bigger", "+", "Bigger", pal.fg, BT_ZOOM_BTN_PT, .File(pane, .Bigger), pal, mut v)
             }
-            if text { bt_draw_head_icon(m, pal, "find", .Search, "Find & Replace \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
+            if text { bt_draw_find_icon(m, pal, bt_foot_read(m.panes[bt_find_pane_idx(m.panes.view_of(), pane) ?? 0u64].foot).ask is .Some(_), "Find & Replace \u{b7} Ctrl+F", .File(pane, .Find), mut v) }
             let more_st: ui.StyleId = bt_head_icon_style(pal, mut v)
             v.row("more", ui.Box { style: more_st, w: .Fixed { pt: BT_DOC_BTN_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(BtMsg.File(pane, .More))
@@ -396,6 +396,17 @@ priv fn bt_draw_head_icon(m: BtWinModel, pal: ChPalette, key: str, icon: icons.I
         v.on_click(msg)
         v.describe(0u8, label)
         bt_draw_icon(m, mut v, "icon", icon, 14.0, bt_ink(pal, 0.7))
+    }
+}
+
+/// The button to look for a text, with a line around while its bar is open.
+priv fn bt_draw_find_icon(m: BtWinModel, pal: ChPalette, on: bool, label: str, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+    if !on { bt_draw_head_icon(m, pal, "find", .Search, label, msg, mut v); return }
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 0.16)), hover_bg: .Some(ch_accent(pal, 0.24)), border: .Some(ch_accent(pal, 0.85)), border_w: 1.0, radius: 7.0 })
+    v.row("find", ui.Box { style: st, w: .Fixed { pt: BT_DOC_BTN_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe(0u8, label)
+        bt_draw_icon(m, mut v, "icon", .Search, 14.0, ch_accent(pal, 1.0))
     }
 }
 

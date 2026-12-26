@@ -30,7 +30,7 @@ try {
         foreach ($i in 1, 2) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
         Start-Sleep -Milliseconds 300; Set-Clipboard '-'; Keys '^+c'; "$(Get-Clipboard -Raw)".Trim()
     }
-    $word = Twice 385 110; Shot 'word'
+    $word = Twice 455 149; Shot 'word'
     Check 'the pointer finds a word below the space' { $word -eq 'zebra' }
     Palette 'Settings: Space Around Commands'; Shot 'settings'; Keys '{ESC}'
 }

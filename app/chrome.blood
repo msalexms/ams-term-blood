@@ -369,6 +369,8 @@ priv struct BtWinModel {
     panel_rows: Vec<BtFileRow>,
     panel_head: BtFilesHead = BtFilesHead {},
     panel_scroll: u64,
+    /// What the wheel has moved and is less than a row yet, in points.
+    wheel_left: f32 = 0.0,
     /// What it says under the rows: with buttons, and in its last line.
     panel_bars: Vec<BtFilesBar> = [],
     panel_status: str = "",
@@ -736,7 +738,7 @@ priv fn ch_hairline_h(mut v: ui.View<BtMsg>, key: str, pal: ChPalette, alpha: f3
 
 /// What is going on in a pane besides its program: typing in all of them, or recording.
 priv fn bt_pane_mark(broadcast: bool, panes: u64, skips: bool, recording: bool) -> str {
-    let typing: str = if !broadcast || panes < 2u64 { "" } else if skips { "SKIPPED" } else { "TYPING IN ALL" }
+    let typing: str = if !broadcast || panes < 2u64 { "" } else if skips { "SKIPPED" } else { "BROADCAST" }
     if !recording { typing } else if typing.is_empty() { "REC" } else { "REC   $typing" }
 }
 
@@ -819,34 +821,26 @@ priv fn bt_draw_workspace(
         if ly_find_pane_in_tab(m.ws.tabs[active], zp) is .Some(_) {
             v.stack("bt_zoom_stack", ui.Box.fill()) { mut v =>
                 v.col_ix(ly_pane_raw(zp), ui.Box.fill()) { mut v => bt_draw_pane(m, pal, zp, avail_w, avail_h, mut v) }
-                let wrap_st: ui.StyleId = v.style(ui.Style {
-                    pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 10.0 },
-                })
-                let wrap_box: ui.Box = ui.Box {
-                    style: wrap_st,
-                    w: .Fill,
-                    h: .Fill,
-                    align: .End,
-                    justify: .End,
-                }
-                v.col("bt_zoom_wrap", wrap_box) { mut v =>
+                // How many are hidden, and a click that brings them back.
+                let hidden: u64 = ly_pane_count(m.ws.tabs[active]) - 1u64 + (if bt_files_width(m) > 0.0 { 1u64 } else { 0u64 })
+                let keys: str = bt_menu_act("", .ToggleZoom, m.palette_entries.view_of()).keys
+                let says: str = "Maximized \u{b7} $hidden tile${if hidden == 1u64 { "" } else { "s" }} hidden  \u{b7}  Restore${if keys.is_empty() { "" } else { "  $keys" }}"
+                let top: f32 = if bt_find_pane_idx(m.panes.view_of(), zp) is .Some(pi) && bt_runs_editor(m.panes[pi]) { 9.0 } else { 7.0 }
+                v.col("bt_zoom_wrap", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }), w: .Fill, h: .Fill, align: .Center, justify: .Start }) { mut v =>
                     v.decorative()
-                    let pill_bg: ui.Color = ui.Color.over_srgb(ch_bg(pal, 0.90), ch_accent(pal, 1.0), 0.18)
+                    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
                     let pill_st: ui.StyleId = v.style(ui.Style {
-                        bg: .Some(pill_bg),
-                        border: .Some(ch_accent(pal, 0.50)),
+                        bg: .Some(ui.Color.over_srgb(ground, ch_accent(pal, 1.0), 0.14)),
+                        hover_bg: .Some(ui.Color.over_srgb(ground, ch_accent(pal, 1.0), 0.28)),
+                        border: .Some(ch_accent(pal, 0.55)),
                         border_w: 1.0,
-                        radius: 6.0,
-                        pad: ui.Insets.xy(7.0, 3.0),
+                        radius: 10.0,
+                        pad: ui.Insets.xy(11.0, 0.0),
                     })
-                    v.row("bt_zoom_pill", ui.Box { style: pill_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
-                        v.decorative()
-                        let txt_st: ui.StyleId = v.style(ui.Style {
-                            color: .Some(ch_accent(pal, 0.96)),
-                            font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD),
-                            text_trim: .Cap,
-                        })
-                        v.text("lbl", "ZOOM", txt_st)
+                    v.row("bt_zoom_pill", ui.Box { style: pill_st, w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
+                        v.on_click(BtMsg.Act(.ToggleZoom))
+                        v.describe(0u8, "Restore tiles")
+                        v.text("lbl", says, v.style(ui.Style { color: .Some(ch_fg(pal, 1.0)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap }))
                     }
                 }
             }

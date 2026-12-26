@@ -217,7 +217,7 @@ priv fn bt_draw_ask_field(key: str, typed: str, hint: str, on: bool, wide: f32, 
 priv fn bt_draw_ask_chip(pane: PaneId, key: str, text: str, what: str, on: bool, act: BtFileDo, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let font: ui.Font = ui.Font.aligned(11.5, ui.FACE_REGULAR, .Center)
     let st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 0.16) } else { ch_fg(pal, 0.05) }), hover_bg: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 0.24) } else { ch_fg(pal, 0.10) }),
+        bg: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 0.16) } else { ui.Color.clear() }), hover_bg: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 0.24) } else { ch_fg(pal, 0.10) }),
         color: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { bt_ink(pal, 0.75) }), hover_color: .Some(if on { ui.terminal.srgb_to_ui(pal.accent, 1.0) } else { bt_ink(pal, 1.0) }), radius: 7.0, font, text_align: .Some(.Center), text_trim: .Cap,
     })
     v.button_box(key, text, .Fixed { pt: bt_ask_chip_width(text, mut v) }, .Fixed { pt: 24.0 }, st, BtMsg.File(pane, act))
@@ -281,7 +281,7 @@ priv fn bt_draw_ask(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.Vi
                 return
             }
             let (label, hint): (str, str) = match a.kind {
-                'G' => ("Go to", "line or time, as 06:55"),
+                'G' => ("Go to line or time", "1234 \u{b7} 06:55 \u{b7} 17/12/2026 06:55"),
                 'L' => ("Lines with", "text, or one | another"),
                 'O' => ("Reopen with", a.more),
                 _ => ("Save with", a.more),

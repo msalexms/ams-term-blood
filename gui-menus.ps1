@@ -126,7 +126,7 @@ try {
     Palette 'Sidebar on the Right'
     if ($Shots) { Shot 'panels-settings' }
     Keys '{ESC}'
-    Palette 'Ambient backdrop'; Shot 'glows-page'; Click ([int](782 * $s)) ([int](362 * $s))
+    Palette 'Ambient backdrop'; Press 782 362; Wheel ([int](600 * $s)) ([int](460 * $s)) -3
     if ($Shots) { Shot 'glows' }
     Drag ([int](515 * $s)) ([int](191 * $s)) ([int](636 * $s)) ([int](253 * $s))
     Check 'a glow of the backdrop is dragged' { (State-Config) -match 'backdrop = "#[0-9a-f]{6} #[0-9a-f]{6}@(49|50|51),(49|50|51),' }

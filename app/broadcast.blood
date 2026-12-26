@@ -12,12 +12,14 @@ priv fn bt_broadcast_input(mut app: BtApp, win_id: u64, from: PaneId, inp: ui.te
         _ => false,
     }
     if !typed { return }
+    // An editor is not a terminal: its text is its own, and what is typed in the terminals isn't for it.
+    if bt_is_editor(app.wins[wi].model, from) { return }
     let .Some(at) = ly_find_pane(app.wins[wi].model.ws, from) else { return }
     let others: Vec<PaneId> = ly_tab_panes(app.wins[wi].model.ws.tabs[at.tab_idx])
     for pid in others {
         if pid == from { continue }
         let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { continue }
-        if app.wins[wi].model.panes[pi].skips_typing || app.wins[wi].model.panes[pi].agent_only || !app.wins[wi].model.panes[pi].running { continue }
+        if bt_runs_editor(app.wins[wi].model.panes[pi]) || app.wins[wi].model.panes[pi].skips_typing || app.wins[wi].model.panes[pi].agent_only || !app.wins[wi].model.panes[pi].running { continue }
         if !(app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.None) { continue }
         if app.wins[wi].model.panes[pi].state.has_pending_snapshot() { app.wins[wi].model.panes[pi].state.flush_snapshot() }
         app.wins[wi].model.panes[pi].watch.input()
@@ -30,12 +32,12 @@ priv fn bt_broadcast_input(mut app: BtApp, win_id: u64, from: PaneId, inp: ui.te
     }
 }
 
-priv fn bt_toggle_broadcast(mut app: BtApp, win_id: u64, now_ns: u64) {
+priv fn bt_toggle_broadcast(mut app: BtApp, win_id: u64) {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let on: bool = !app.wins[wi].model.broadcast
     app.wins[wi].model.broadcast = on
     if !on { for pi in 0u64..app.wins[wi].model.panes.len() { app.wins[wi].model.panes[pi].skips_typing = false } }
-    bt_set_toast(mut app, win_id, if on { "What you type goes to every pane of the tab" } else { "What you type goes only to the pane with the focus" }, now_ns)
+    app.wins[wi].model.dirty = true
 }
 
 priv fn bt_toggle_skip(mut app: BtApp, win_id: u64, now_ns: u64) {
@@ -48,5 +50,5 @@ priv fn bt_toggle_skip(mut app: BtApp, win_id: u64, now_ns: u64) {
     }
     let skips: bool = !app.wins[wi].model.panes[pi].skips_typing
     app.wins[wi].model.panes[pi].skips_typing = skips
-    bt_set_toast(mut app, win_id, if skips { "This pane no longer gets what you type in others" } else { "This pane gets what you type in others again" }, now_ns)
+    bt_set_toast(mut app, win_id, if skips { "This pane no longer gets broadcast typing \u{2014} click its broadcast icon to include it again" } else { "This pane gets broadcast typing again" }, now_ns)
 }
