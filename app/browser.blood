@@ -173,7 +173,6 @@ priv fn bt_browser_status(b: BtBrowser) -> str {
 }
 
 priv fn bt_listing_rows(b: BtBrowser, mut out: Vec<BtFileRow>) needs { std.sys.Clock } {
-    if b.dir != "/" { out.push(BtFileRow { text: "..", act: .Up, look: .Folder }) }
     for i in 0u64..b.entries.len() {
         if !bt_shown(b, i) { continue }
         let dir: bool = b.entries[i].attrs.is_dir()

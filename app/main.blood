@@ -5019,6 +5019,7 @@ priv fn bt_handle_msg(
         .FormPress(n) => bt_form_press(mut app, win_id, n, mux, now_ns),
         .FormCancel => bt_form_cancel(mut app, win_id),
         .MenuStar(n) => bt_menu_star(mut app, win_id, n, mux, now_ns),
+        .MenuStep(n, up) => bt_menu_adjust(mut app, win_id, n, up, mux, now_ns),
         .MenuPick(n) => bt_menu_pick(mut app, win_id, n, mux, now_ns),
         .MenuClose => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_hide(mut app.wins[wi].model) },
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
@@ -7259,7 +7260,6 @@ priv fn bt_run_headless_demo(
                 app.wins[wi].model.panel_title = "Web server"
                 app.wins[wi].model.panel_head = BtFilesHead { path: "/home/demo", back: true, starred: true }
                 app.wins[wi].model.panel_rows = [
-                    BtFileRow { text: "..", act: .Up, look: .Folder },
                     BtFileRow { text: "docs", act: .Open(0u64), look: .Folder, entry: .Some(0u64) },
                     BtFileRow { text: "site", act: .Open(1u64), look: .Folder, entry: .Some(1u64) },
                     BtFileRow { text: "backup.tar.gz", detail: "1.4 MB", act: .EditAt(2u64), entry: .Some(2u64) },

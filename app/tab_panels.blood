@@ -96,6 +96,7 @@ priv fn bt_tab_panels_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs {
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
         }
         // Only when another terminal comes to the front: the panel can also show a server without one.
+        if bt_files_shown(app.wins[wi].model) && app.wins[wi].model.panel_head.path.is_empty() && app.wins[wi].model.panel_rows[0u64].text.is_empty() { open = true }
         if app.wins[wi].panels_pane != front || open {
             app.wins[wi].panels_pane = front
             if open || (bt_files_shown(app.wins[wi].model) && win_id == app.focused_win_id) {

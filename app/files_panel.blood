@@ -168,8 +168,11 @@ priv fn bt_files_one_line(m: BtWinModel) -> bool { bt_files_width(m) - BT_PANEL_
 
 priv fn bt_files_top(m: BtWinModel) -> f32 { BT_FILES_TOP_PT + if bt_files_one_line(m) { 0.0 } else { BT_FILES_TOOL_PT + 8.0 } }
 
-/// The same before there is a server.
-priv const BT_FILES_BARE_PT: f32 = 36.0
+/// Whether the panel has the files of some place, and not only why it doesn't.
+priv fn bt_files_live(m: BtWinModel) -> bool { !m.panel_head.path.is_empty() && !(m.overlay is .Home { .. }) }
+
+/// The row of the panel while it connects.
+priv const BT_FILES_WAIT: str = "Connecting..."
 priv const BT_FILES_FOOT_PT: f32 = 34.0
 priv const BT_FILES_TOOL_PT: f32 = 28.0
 /// The buttons at the end of a row, which only the row under the mouse shows.
@@ -202,19 +205,19 @@ priv fn bt_bar_height(bar: BtFilesBar, room: f32) -> f32 {
 
 /// How many rows are seen in a panel `height` tall.
 priv fn bt_files_fits(m: BtWinModel, height: f32) -> u64 {
-    if m.panel_head.path.is_empty() { return 1u64 }
+    if !bt_files_live(m) { return 1u64 }
     let room: f32 = height - bt_files_top(m) - BT_FILES_FOOT_PT
     for bar in m.panel_bars { room -= bt_bar_height(bar, bt_files_width(m) - 36.0) + 4.0 }
-    (std.f32.max(0.0, room) / (bt_file_row_height(m.cfg) + 2.0)).to_u32().to_u64()
+    (std.f32.max(0.0, room) / bt_file_row_height(m.cfg)).to_u32().to_u64()
 }
 
 /// The row at a point of the window.
 priv fn bt_file_row_at(m: BtWinModel, x: f32, y: f32) -> Option<u64> {
-    if !bt_over_files(bt_columns(m), x) || m.panel_head.path.is_empty() { return .None }
+    if !bt_over_files(bt_columns(m), x) || !bt_files_live(m) { return .None }
     let room: LyRect = bt_ws_bounds(m)
     let down: f32 = y - room.y - bt_files_top(m)
     if down < 0.0 { return .None }
-    let n: u64 = (down / (bt_file_row_height(m.cfg) + 2.0)).to_u32().to_u64()
+    let n: u64 = (down / bt_file_row_height(m.cfg)).to_u32().to_u64()
     let row: u64 = m.panel_scroll + n
     if n >= bt_files_fits(m, room.h) || row >= m.panel_rows.len() { .None } else { .Some(row) }
 }
@@ -283,7 +286,7 @@ priv fn bt_crumb_path(path: str, n: u64) -> str {
 
 priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
     let panel_st: ui.StyleId = bt_panel_style(mut v, pal)
-    let connected: bool = !m.panel_head.path.is_empty()
+    let connected: bool = bt_files_live(m)
     let fits: u64 = bt_files_fits(m, height)
     let gap: f32 = 2.0
     v.col("bt_files", ui.Box { style: panel_st, w: .Fixed { pt: bt_files_width(m) }, h: .Fill, gap }) { mut v =>
@@ -304,9 +307,17 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
             ch_hairline_h(mut v, "tools_line", pal, 0.12)
             bt_draw_columns(m, pal, mut v)
         }
-        for n in m.panel_scroll..m.panel_rows.len() {
-            if n - m.panel_scroll >= fits { break }
-            bt_draw_file_row(m, m.panel_rows[n], n, pal, mut v)
+        if connected {
+            v.col("rows", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                for n in m.panel_scroll..m.panel_rows.len() {
+                    if n - m.panel_scroll >= fits { break }
+                    bt_draw_file_row(m, m.panel_rows[n], n, pal, mut v)
+                }
+            }
+        } else {
+            let (title, about) = bt_files_why(m)
+            v.spacer("above", .Fill, .Fixed { pt: std.f32.max(16.0, std.f32.min(120.0, (height - 40.0) * 0.28)) })
+            bt_draw_nothing(m, .RemoteFolder, title, about, "New SSH session\u{2026}", "Add a server and connect to it", true, pal, BtMsg.Act(.SaveSession), mut v)
         }
         if connected {
             v.spacer("rest", .Fill, .Fill)
@@ -314,6 +325,13 @@ priv fn bt_draw_files(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View
             bt_draw_files_foot(m, pal, mut v)
         }
     }
+}
+
+/// What the panel says when it has no files.
+priv fn bt_files_why(m: BtWinModel) -> (str, str) {
+    if m.overlay is .Home { .. } || m.panel_rows.is_empty() || m.panel_rows[0u64].text.is_empty() { return ("No session open", "Files shows the folders of the focused terminal.") }
+    if m.panel_rows[0u64].text == BT_FILES_WAIT { return ("Connecting to the server\u{2026}", "Its folders appear here as soon as the connection is ready.") }
+    ("Files aren't available here", m.panel_rows[0u64].text.clone())
 }
 
 /// A button with only its icon.
@@ -553,7 +571,7 @@ priv fn bt_draw_file_row(m: BtWinModel, row: BtFileRow, n: u64, pal: ChPalette, 
         let letters: u64 = (std.f32.max(30.0, left) / (cfg.files_font_size * if cfg.files_mono { 0.6 } else { 0.54 })).to_u32().to_u64()
         v.text_box("name", ch_truncate_utf8(row.text, letters), .Fill, .Hug, name_st)
         let side_st: ui.StyleId = v.style(ui.Style {
-            color: .Some(ch_fg(pal, 0.45)), font: ui.Font.aligned(10.5, ui.FACE_MONO, .Right), text_align: .Some(.Right), text_trim: .Cap,
+            color: .Some(ch_fg(pal, 0.45)), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), text_align: .Some(.Right), text_trim: .Cap,
         })
         if dated { v.text_box("date", row.date, .Fixed { pt: BT_FILES_DATE_PT }, .Hug, side_st) }
         if sized && (listed || !row.detail.is_empty()) { v.text_box("size", row.detail, .Fixed { pt: BT_FILES_SIZE_PT }, .Hug, side_st) }

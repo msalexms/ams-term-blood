@@ -281,6 +281,23 @@ priv fn bt_menu_star(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_n
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { bt_menu_show(mut app.wins[w].model, x, y, bt_places_menu(app.browsers[0u64])) }
 }
 
+/// Less or more of the number that row `n` has. The menu stays open.
+priv fn bt_menu_adjust(mut app: BtApp, win_id: u64, n: u64, up: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(menu) = app.wins[wi].model.menu else { return }
+    if n >= menu.rows.len() { return }
+    let .Some(step) = menu.rows[n].step else { return }
+    let (x, y) = (menu.x, menu.y)
+    bt_handle_msg(mut app, win_id, if up { step.1 } else { step.0 }, mux, now_ns)
+    bt_view_again(mut app, win_id, x, y)
+}
+
+/// The menu of how the files are shown, again in its place with what is now.
+priv fn bt_view_again(mut app: BtApp, win_id: u64, x: f32, y: f32) needs { ui.WindowHost } {
+    if app.browsers.is_empty() { return }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { bt_menu_show(mut app.wins[w].model, x, y, bt_view_menu(app.browsers[0u64], app.cfg)) }
+}
+
 /// Row `n` of the open menu, which goes away.
 priv fn bt_menu_pick(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -295,6 +312,11 @@ priv fn bt_menu_pick(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_n
         .Saved(i, .Folders) => {
             let now: str = if i < app.sessions.len() { app.sessions[i].folder.trim().clone() } else { "" }
             bt_menu_show(mut app.wins[wi].model, x, y, bt_folder_menu(i, now, bt_known_folders(app).view_of()))
+        }
+        // What is on or off is seen to change.
+        .ToggleFilesRoomy | .ToggleFilesMono | .Files(.Follow) | .Files(.Hidden) => {
+            bt_handle_msg(mut app, win_id, msg, mux, now_ns)
+            bt_view_again(mut app, win_id, x, y)
         }
         _ => bt_handle_msg(mut app, win_id, msg, mux, now_ns),
     }

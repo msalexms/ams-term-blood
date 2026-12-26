@@ -260,7 +260,12 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
             app.delete_pick = i
             bt_manage_show(mut app, win_id, 6u8, ["Delete ${bt_short_path(app.snippets[i].name, 18u64)}? (backup kept)", "No, keep it", "Yes, delete it"])
         }
-        .Tunnel => bt_choose_tunnel(mut app, win_id),
+        .TunnelField(i) => {
+            app.wins[wi].model.tunnel_at = i
+            app.wins[wi].model.typing = .Side
+            app.wins[wi].model.dirty = true
+        }
+        .TunnelStart => bt_tunnel_start(mut app, win_id, wi, mux, now_ns),
         .Access(mode) => bt_agent_set(mut app, mode),
         .NeedToken => {
             let on: bool = !app.mcp.needs_token

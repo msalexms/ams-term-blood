@@ -70,24 +70,23 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert bt_browser_go(mut b, remote) == ""
     // Folders come first.
     let rows = bt_browser_rows(b)
-    assert rows.len() == 3u64
-    assert rows[0u64].act == BtFileAct.Up
-    assert rows[1u64].text == "docs" && bt_browser_status(b) == "1 folder \u{00B7} 1 file"
-    assert rows[2u64].text == "note.txt" && rows[2u64].detail == "5 B"
+    assert rows.len() == 2u64
+    assert rows[0u64].text == "docs" && bt_browser_status(b) == "1 folder \u{00B7} 1 file"
+    assert rows[1u64].text == "note.txt" && rows[1u64].detail == "5 B"
 
     // Downloads never overwrite, and one work at a time.
     assert bt_press(mut b, "note.txt", false, local) == ""
-    assert bt_press(mut b, "Download", false, local) == ""
+    assert bt_browser_do(mut b, .Download, local) == ""
     let _ = bt_press(mut b, "note.txt", false, local)
-    assert bt_press(mut b, "Download", false, local) == "Wait for the current work"
+    assert bt_browser_do(mut b, .Download, local) == "Wait for the current work"
     assert bt_browser_wait(mut b).starts_with("Saved in $local")
     let _ = bt_press(mut b, "note.txt", false, local)
-    let _ = bt_press(mut b, "Download", false, local)
+    let _ = bt_browser_do(mut b, .Download, local)
     let _ = bt_browser_wait(mut b)
 
     // Upload, and stop one half way.
     assert bt_press(mut b, "docs", false, local) == ""
-    assert bt_browser_rows(b).len() == 2u64 && bt_browser_status(b) == "Empty folder"
+    assert bt_browser_rows(b).len() == 1u64 && bt_browser_status(b) == "Empty folder"
     assert bt_browser_change(mut b, .Folder(sftp.join(b.dir, "up"))) == ""
     assert bt_press(mut b, "up", false, local) == ""
     let here: str = b.dir.clone()

@@ -120,6 +120,47 @@ priv fn bt_side_enter(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now
     }
 }
 
+/// Opens the tunnel that the fields of the panel say.
+priv fn bt_tunnel_start(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(via) = bt_tunnel_via(app.wins[wi].model) else { return }
+    let part: Vec<str> = app.wins[wi].model.tunnel_draft.clone()
+    let spec: str = "${part[0u64].trim()}:${part[1u64].trim()}:${part[2u64].trim()}:${part[3u64].trim()}"
+    app.wins[wi].model.dirty = true
+    if tunnel.parse(spec).is_none() {
+        app.wins[wi].model.tunnel_wrong = "Invalid port or remote host"
+        return
+    }
+    app.wins[wi].model.tunnel_wrong = ""
+    app.wins[wi].model.typing = .Nowhere
+    for i in 0u64..app.sessions.len() {
+        if app.sessions[i].id == via && app.sessions[i].protocol == "ssh" {
+            app.tunnel_spec = spec.clone()
+            bt_open_tunnel(mut app, win_id, i + 1u64, mux, now_ns)
+            return
+        }
+    }
+    app.wins[wi].model.tunnel_wrong = "Save this SSH session first"
+}
+
+/// The same for the fields of the tunnel to open. Tab goes to the next one.
+priv fn bt_tunnel_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, ime_text: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let at: u64 = std.num.min(app.wins[wi].model.tunnel_at, 3u64)
+    app.wins[wi].model.dirty = true
+    if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_TAB {
+        let back: bool = ui.terminal.mods_from_host_for(ev.mods, app.platform).shift
+        app.wins[wi].model.tunnel_at = (at + if back { 3u64 } else { 1u64 }) % 4u64
+        return true
+    }
+    match bt_field_typed(mut app.wins[wi], app.wins[wi].model.tunnel_draft[at].clone(), ev, ime_text, app.platform) {
+        .NotHere => return false,
+        .Same => {}
+        .Leave => app.wins[wi].model.typing = .Nowhere,
+        .Enter => bt_tunnel_start(mut app, win_id, wi, mux, now_ns),
+        .Now(text) => app.wins[wi].model.tunnel_draft[at] = text.clone(),
+    }
+    true
+}
+
 /// Whether the key or the text of `ev` was for the field of the sidebar.
 priv fn bt_side_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, ime_text: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if app.wins[wi].model.typing != BtTyping.Side { return false }
@@ -127,6 +168,7 @@ priv fn bt_side_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
         app.wins[wi].model.typing = .Nowhere
         return false
     }
+    if app.wins[wi].model.side_tab == .Tunnels { return bt_tunnel_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) }
     match bt_field_typed(mut app.wins[wi], app.wins[wi].model.side_filter.clone(), ev, ime_text, app.platform) {
         .NotHere => return false,
         .Same => {}

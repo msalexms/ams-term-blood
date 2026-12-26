@@ -50,7 +50,7 @@ priv fn bt_open_files(mut app: BtApp, win_id: u64, session: str, title: str, mux
         bt_show_notice(mut app, win_id, notice)
     } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         app.wins[wi].model.panel_title = title.clone()
-        app.wins[wi].model.panel_rows = [bt_quiet_row("Connecting...")]
+        app.wins[wi].model.panel_rows = [bt_quiet_row(BT_FILES_WAIT)]
         app.wins[wi].model.panel_head = BtFilesHead {}
         app.wins[wi].model.dirty = true
         bt_sync_window_layout(mut app, win_id, mux, now_ns, false)

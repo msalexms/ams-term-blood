@@ -53,6 +53,8 @@ priv struct BtMenuRow {
     under: str = "",
     /// It ends in a star, that is pressed on its own: whether it is on, and what it does.
     star: Option<(bool, BtMsg)> = .None,
+    /// It has a number in `keys`, with a button for less of it and another for more.
+    step: Option<(BtMsg, BtMsg)> = .None,
     /// It is an open file, drawn in open_files.blood.
     doc: Option<BtDoc> = .None,
     /// How high it is, when it isn't as high as the others.
@@ -216,7 +218,7 @@ priv fn bt_menu_width(rows: [BtMenuRow], mut v: ui.View<BtMsg>) -> f32 {
         let text: f32 = v.measure_text(r.text, if r.quiet { bt_menu_small_font() } else { bt_menu_font() })
         if !r.under.is_empty() { text = std.f32.max(text, v.measure_text(r.under, bt_menu_small_font())) }
         let keys: f32 = if r.keys.is_empty() { 0.0 } else { v.measure_text(r.keys, bt_menu_keys_font()) + 24.0 }
-        let tail: f32 = (if r.ticked || r.more { 22.0 } else { 0.0 }) + (if r.star.is_some() { 34.0 } else { 0.0 })
+        let tail: f32 = (if r.ticked || r.more { 22.0 } else { 0.0 }) + (if r.star.is_some() { 34.0 } else { 0.0 }) + (if r.step.is_some() { 60.0 } else { 0.0 })
         most = std.f32.max(most, lead + text + keys + tail + 12.0)
     }
     std.f32.ceil(most) + BT_MENU_PAD_PT * 2.0
@@ -309,7 +311,15 @@ priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, m: BtWinModel, pa
                 v.text_box("under", row.under, .Fill, .Hug, under_st)
             }
         }
-        if !row.keys.is_empty() {
+        if row.step.is_some() {
+            let sign: ui.StyleId = v.style(ui.Style { bg: .Some(clear), hover_bg: .Some(ground), pressed_bg: .Some(ch_fg(pal, 0.16)), radius: 5.0, pad: ui.Insets.zero(), color: .Some(ink), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap })
+            let value: ui.StyleId = v.style(ui.Style { color: .Some(ink), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Center), text_align: .Some(.Center), text_trim: .Cap })
+            v.row("step", ui.Box { w: .Fixed { pt: 74.0 }, h: .Fill, align: .Center }) { mut v =>
+                v.button_box("less", "\u{2212}", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, sign, BtMsg.MenuStep(n, false))
+                v.text_box("value", row.keys, .Fill, .Hug, value)
+                v.button_box("more", "+", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 }, sign, BtMsg.MenuStep(n, true))
+            }
+        } else if !row.keys.is_empty() {
             let keys_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.Color.over_srgb(ground, muted, 0.9)), font: bt_menu_keys_font(), text_trim: .Cap })
             v.text("keys", row.keys, keys_st)
         }

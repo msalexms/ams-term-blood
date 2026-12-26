@@ -148,7 +148,13 @@ priv fn st_choices(key: str, pal: ChPalette, options: [(str, BtMsg)], now: u64, 
 }
 
 priv fn st_choice(key: str, pal: ChPalette, title: str, about: str, options: [(str, BtMsg)], now: u64, mut v: ui.View<BtMsg>) {
-    st_row(key, pal, title, about, mut v) { mut v => st_choices("all", pal, options, now, mut v) }
+    if options.len() < 7u64 {
+        st_row(key, pal, title, about, mut v) { mut v => st_choices("all", pal, options, now, mut v) }
+        return
+    }
+    // Beside the text they would leave it no room.
+    st_row(key, pal, title, about, mut v) { mut _v => {} }
+    v.row("under_$key", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 2.0, top: 0.0, right: 2.0, bottom: 8.0 } }) { mut v => st_choices("all", pal, options, now, mut v) }
 }
 
 /// The line and the knob that are dragged.

@@ -203,6 +203,8 @@ priv enum BtMsg {
     /// A row of the menu of the right button.
     MenuPick(u64),
     MenuStar(u64),
+    /// Less or more of what a row of the menu has a number for.
+    MenuStep(u64, bool),
     MenuClose,
     /// Something done with a tab, which may not be the one in front.
     TabDo(u64, BtAction),
@@ -369,6 +371,11 @@ priv struct BtWinModel {
     side_drop: Option<u64> = .None,
     /// What is written in the field of the sidebar, and the row under the mouse.
     side_filter: str = "",
+    /// The tunnel to open: where it listens and its port, and the machine and the port where it comes
+    /// out; the field that the keyboard writes in, and what is wrong with them.
+    tunnel_draft: Vec<str> = ["127.0.0.1", "8080", "127.0.0.1", "80"],
+    tunnel_at: u64 = 0u64,
+    tunnel_wrong: str = "",
     side_over: Option<u64> = .None,
     /// How busy the server of the terminal in front is; empty when it isn't known.
     load_text: str = "",
