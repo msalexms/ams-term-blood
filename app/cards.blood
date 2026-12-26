@@ -197,6 +197,7 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
             let sh: f32 = h - pad.top - pad.bottom - if head { BT_HEAD_PT } else { 0.0 }
             v.stack("over", ui.Box.fill()) { mut v =>
                 bt_draw_screen(m, pal, pi, sw, sh, mut v)
+                if bt_finds(m.panes[pi]) { bt_draw_find(m, pal, pi, sw, mut v) }
                 if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
             }
         }

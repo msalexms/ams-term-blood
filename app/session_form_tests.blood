@@ -57,7 +57,7 @@ test "only what goes with the choices is shown" {
     f.put("key_path", "C:\\k\\id_ed25519")
     f.put("auth", "auto")
     bt_form_changed(mut f)
-    assert form_shows(f, "key_path") && f.fields[f.find("key_path") ?? 0u64].label == "KEY FILE (OPTIONAL)"
+    assert form_shows(f, "key_path") && f.fields[f.find("key_path") ?? 0u64].label == "Key file (optional)"
     f.put("auth", "key_file")
     bt_form_changed(mut f)
     let secret: u64 = f.find("passphrase") ?? 0u64
@@ -73,9 +73,9 @@ test "only what goes with the choices is shown" {
 test "the row of the focus is known, to scroll to it" {
     let f: BtForm = form_for(sessions.Session { id: "x" }, true)
     f.focus = f.find("kind") ?? 0u64
-    assert bt_form_focus_span(f) == (0.0, BT_FORM_ROW)
+    assert bt_form_focus_span(f) == (0.0, BT_FORM_PICK + 14.0)
     f.focus = f.find("port") ?? 0u64
-    assert bt_form_focus_span(f) == (BT_FORM_ROW, BT_FORM_ROW * 2.0)
+    assert bt_form_focus_span(f) == (BT_FORM_PICK + 14.0, BT_FORM_PICK + 14.0 + BT_FORM_ROW)
     f.focus = f.find("more") ?? 0u64
     let (_, end) = bt_form_focus_span(f)
     assert end == bt_form_height(f)
@@ -107,9 +107,18 @@ test "keys move the focus, the caret and the choices" {
 
 test "a secret is never drawn" {
     let d: BtField = bt_field("p", "P", .Secret, "clavé", "")
-    assert !bt_field_shown(d, true, 40u64).contains("c") && bt_letters(bt_field_shown(d, true, 40u64)) == 6u64
-    let long: BtField = bt_field("t", "T", .Text, "abcdefghij", "")
-    assert bt_field_shown(long, true, 5u64) == "ghij|"
+    d.caret = 3u64
+    assert bt_field_parts(d) == ("\u{2022}\u{2022}\u{2022}", "\u{2022}\u{2022}")
+}
+
+test "a command can have several lines" {
+    let f = BtForm { purpose: .SnippetEdit { id: "x" }, title: "", fields: [bt_field("command", "C", .Area, "", "")], focus: 0u64, buttons: ["Save"], message: "" }
+    f.type_in("one\r\ntwo")
+    assert f.text("command") == "one\ntwo"
+    assert f.press_key(ui.engine.HOST_KEY_ENTER, false, false) == BtFormDone.Nothing && f.text("command") == "one\ntwo\n"
+    assert f.press_key(ui.engine.HOST_KEY_ENTER, false, true) == BtFormDone.Press(0u64)
+    assert f.by_line(true) && f.fields[0u64].caret == 4u64 && f.by_line(true) && f.fields[0u64].caret == 0u64 && !f.by_line(true)
+    assert bt_area_lines("abcdef\n\ngh", 4u64) == ["abcd", "ef", "", "gh"]
 }
 
 test "a server's key is only trusted on purpose" {
@@ -118,7 +127,7 @@ test "a server's key is only trusted on purpose" {
         assert false
         return
     }
-    assert f.title.contains("CHANGED") && f.text("key").contains("SHA256:old")
+    assert f.danger && f.text("before") == "SHA256:old" && f.text("key") == "SHA256:new"
     assert f.press_key(ui.engine.HOST_KEY_ENTER, false, false) == BtFormDone.Nothing
     assert f.press_key(ui.engine.HOST_KEY_ENTER, false, true) == BtFormDone.Press(0u64)
     assert bt_trust_form("f", "unknown\n").is_none()
@@ -170,7 +179,7 @@ test "a folder is chosen or written" {
 
 test "the fields of a row share what is left" {
     let f: BtForm = form_for(sessions.Session { id: "x" }, true)
-    assert bt_field_width(f, f.find("port") ?? 0u64, 480.0) == 64.0
-    assert bt_field_width(f, f.find("host") ?? 0u64, 480.0) == 480.0 - 64.0 - 124.0 - BT_FORM_GAP * 2.0
+    assert bt_field_width(f, f.find("port") ?? 0u64, 480.0) == 68.0
+    assert bt_field_width(f, f.find("host") ?? 0u64, 480.0) == 480.0 - 68.0 - 134.0 - BT_FORM_GAP * 2.0
     assert bt_field_width(f, f.find("password") ?? 0u64, 480.0) == 480.0
 }

@@ -174,7 +174,8 @@ priv fn km_rows(platform: ui.terminal.HostPlatform, km: BtKeymap) -> Vec<BtKeyRo
     let out: Vec<BtKeyRow> = []
     let add = Vec.new<(str, str, BtAction)>()
     for e in km_palette_entries(platform) {
-        if e.theme_idx is .None { add.push((e.title.clone(), e.category.clone(), e.action)) }
+        // The place of the buttons and the icons are chosen, not switched to with keys.
+        if e.theme_idx is .None && !(e.action is .Dock(_) || e.action is .Icons(_)) { add.push((e.title.clone(), e.category.clone(), e.action)) }
     }
     add.push(("Command Palette", "View", .OpenPalette))
     for n in 0u64..9u64 { add.push(("Go to Tab ${n + 1u64}", "Tabs", .SelectTab(n))) }

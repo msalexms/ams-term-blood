@@ -18,19 +18,19 @@ priv struct BtSessionLists {
 /// The fields for `s`. What every session needs is always seen; the rest waits under "More options".
 priv fn bt_session_form(s: sessions.Session, is_new: bool, lists: BtSessionLists, has_secret: bool) -> BtForm {
     let kind: str = if s.protocol != "local" { "ssh" } else if s.shell.starts_with("wsl") { "wsl" } else { "local" }
-    let key_path: BtField = bt_field("key_path", "KEY FILE", .Text, s.key_path, "~/.ssh/id_ed25519")
+    let key_path: BtField = bt_field("key_path", "Key file", .Text, s.key_path, "~/.ssh/id_ed25519")
     key_path.browse = true
     key_path.drop = !lists.keys.is_empty()
     for (name, path) in lists.keys { key_path.options.push((path.clone(), name.clone())) }
-    let way: BtField = bt_field("jump_host", "CONNECT THROUGH (JUMP HOST)", .Text, s.jump_host, "Direct, or user@bastion:22")
+    let way: BtField = bt_field("jump_host", "Connect through (jump host)", .Text, s.jump_host, "Direct, or user@bastion:22")
     way.options.push(("", "Direct"))
     for name in lists.others { way.options.push((name.clone(), name.clone())) }
     way.drop = way.options.len() > 1u64
-    let distro: BtField = bt_field("distro", "DISTRIBUTION", .Text, if s.shell.starts_with("wsl:") { s.shell[4u64..s.shell.len()].clone() } else { "" }, "The default one")
+    let distro: BtField = bt_field("distro", "Distribution", .Text, if s.shell.starts_with("wsl:") { s.shell[4u64..s.shell.len()].clone() } else { "" }, "The default one")
     distro.options.push(("", "Default distribution"))
     for name in lists.distros { distro.options.push((name.clone(), name.clone())) }
     distro.drop = distro.options.len() > 1u64
-    let folder: BtField = bt_choice("folder", "FOLDER", s.folder.trim(), [("", "No folder")])
+    let folder: BtField = bt_choice("folder", "Folder", s.folder.trim(), [("", "No folder")])
     let known: bool = s.folder.trim().is_empty()
     for name in lists.folders {
         folder.options.push((name.clone(), name.clone()))
@@ -40,47 +40,50 @@ priv fn bt_session_form(s: sessions.Session, is_new: bool, lists: BtSessionLists
     folder.options.push((BT_NEW_FOLDER, "New folder\u{2026}"))
     folder.drop = true
     folder.beside = true
-    folder.wide = 150.0
-    let color: BtField = bt_choice("color", "COLOR", "${s.color}", [("0", "None"), ("1", "Red"), ("2", "Orange"), ("3", "Yellow"), ("4", "Green"), ("5", "Blue"), ("6", "Purple")])
+    folder.wide = 243.0
+    let color: BtField = bt_choice("color", "", "${s.color}", [("0", "None"), ("1", "Red"), ("2", "Orange"), ("3", "Yellow"), ("4", "Green"), ("5", "Blue"), ("6", "Purple")])
     color.drop = true
     color.beside = true
-    color.wide = 96.0
-    let user: BtField = bt_field("username", "USERNAME", .Text, if is_new && s.username.is_empty() { "root" } else { s.username.clone() }, "root")
+    color.wide = 30.0
+    let user: BtField = bt_field("username", "Username", .Text, if is_new && s.username.is_empty() { "root" } else { s.username.clone() }, "root")
     user.beside = true
-    user.wide = 124.0
-    let port: BtField = bt_field("port", "PORT", .Text, "${s.port}", "22")
+    user.wide = 134.0
+    let port: BtField = bt_field("port", "Port", .Text, "${s.port}", "22")
     port.beside = true
-    port.wide = 64.0
-    let cwd: BtField = bt_field("cwd", "START IN", .Text, s.cwd, "Home folder")
+    port.wide = 68.0
+    let favorite: BtField = bt_field("favorite", "Pin to the top", .Switch, if s.favorite { "1" } else { "" }, "")
+    favorite.shown = false
+    let cwd: BtField = bt_field("cwd", "Start in", .Text, s.cwd, "Home folder")
     let kept: str = if has_secret { "Saved. Leave empty to keep it" } else if bt_windows() { "Kept in Windows Credential Manager" } else { "Kept in the keyring of your desktop" }
     let f = BtForm {
         purpose: .Session { id: s.id.clone() },
         title: "",
         fields: [
-            bt_choice("kind", "TYPE", kind, [("ssh", "SSH"), ("local", "Local shell"), ("wsl", "WSL")]),
-            bt_field("host", "HOST", .Text, s.host, "server.example.com or user@host:port"),
+            bt_choice("kind", "", kind, [("ssh", "SSH"), ("local", "Local shell"), ("wsl", "WSL")]),
+            bt_field("host", "Host", .Text, s.host, "server.example.com or user@host:port"),
             user,
             port,
-            bt_choice("auth", "SIGN IN WITH", if s.auth_method == "agent" { "auto" } else { s.auth_method.clone() }, [("auto", "Automatic"), ("password", "Password"), ("key_file", "Private key")]),
+            bt_choice("auth", "Sign in with", if s.auth_method == "agent" { "auto" } else { s.auth_method.clone() }, [("auto", "Automatic"), ("password", "Password"), ("key_file", "Private key")]),
             key_path,
-            bt_field("password", "PASSWORD", .Secret, "", kept),
-            bt_field("passphrase", "PASSPHRASE", .Secret, "", if has_secret { kept } else { "Only if the key has one" }),
-            bt_choice("shell", "SHELL", if s.shell.is_empty() || kind == "wsl" { "powershell" } else { s.shell.clone() }, [("powershell", "PowerShell"), ("pwsh", "PowerShell 7"), ("cmd", "Command Prompt"), ("bash", "Git Bash")]),
+            bt_field("password", "Password", .Secret, "", kept),
+            bt_field("passphrase", "Passphrase", .Secret, "", if has_secret { kept } else { "Only if the key has one" }),
+            bt_choice("shell", "Shell", if s.shell.is_empty() || kind == "wsl" { "powershell" } else { s.shell.clone() }, [("powershell", "PowerShell"), ("pwsh", "PowerShell 7"), ("cmd", "Command Prompt"), ("bash", "Git Bash")]),
             distro,
             cwd,
-            bt_field("name", "NAME", .Text, if is_new { "" } else { s.name.clone() }, "Optional"),
-            folder,
+            bt_field("name", "Name", .Text, if is_new { "" } else { s.name.clone() }, "Optional"),
             color,
-            bt_field("new_folder", "NEW FOLDER", .Text, "", "Its name"),
-            bt_field("favorite", "Pin to the top", .Switch, if s.favorite { "1" } else { "" }, ""),
+            folder,
+            bt_field("new_folder", "New folder", .Text, "", "Its name"),
+            favorite,
             bt_field("more", "More options", .Fold, "", ""),
-            bt_field("startup", "RUN AFTER CONNECTING", .Text, s.startup_command, "Optional command"),
+            bt_field("startup", "Run after connecting", .Text, s.startup_command, "Optional command"),
             way,
             bt_field("agent", "Forward SSH agent", .Switch, if s.agent_forwarding { "1" } else { "" }, "Lets this server sign in to others with the keys in your SSH agent."),
             bt_field("x11", "Forward X11 applications", .Switch, if s.x11_forwarding { "1" } else { "" }, "Shows the server's windows here. Trusted hosts only: they can reach your display. Needs an X server."),
         ],
         focus: 0u64,
-        buttons: ["Save & connect", "Save", "Test connection"],
+        wide: 540.0,
+        buttons: ["Save & Connect", "Save", "Test connection"],
         message: "",
     }
     f.focus = f.find(if !is_new { "name" } else if kind == "ssh" { "host" } else { "cwd" }) ?? 0u64
@@ -170,6 +173,12 @@ priv fn bt_form_split(mut f: BtForm) {
 /// Shows what goes with the choices, after a change in the field with the focus.
 priv fn bt_form_changed(mut f: BtForm) {
     if f.purpose == (BtFormFor.File { act: .Modes }) { bt_modes_changed(mut f); return }
+    if f.purpose is .Snippet { .. } && f.find("command shown") is .Some(at) {
+        let values: Map<str, str> = Map.new()
+        for d in f.fields { if d.kind is .Text { values.insert(d.key.clone(), d.value.clone()) } }
+        f.fields[at].value = snippets.render(f.fields[at].hint, values)
+        return
+    }
     if !(f.purpose is .Session { .. }) || f.focus >= f.fields.len() { return }
     let touched: str = f.fields[f.focus].key.clone()
     if touched != "host" { bt_form_split(mut f) }
@@ -181,9 +190,9 @@ priv fn bt_form_changed(mut f: BtForm) {
     let more: bool = f.on("more")
     for key in ["host", "username", "port", "auth"] { f.show(key, remote) }
     f.show("key_path", remote && (by_key || f.key_in_use))
-    f.name_field("key_path", if by_key { "KEY FILE" } else { "KEY FILE (OPTIONAL)" })
+    f.name_field("key_path", if by_key { "Key file" } else { "Key file (optional)" })
     f.show("password", remote && !by_key)
-    f.name_field("password", if auth == "auto" { "PASSWORD (OPTIONAL)" } else { "PASSWORD" })
+    f.name_field("password", if auth == "auto" { "Password (optional)" } else { "Password" })
     if !f.has_secret && f.find("password") is .Some(i) {
         f.fields[i].hint = if auth == "auto" { "Leave empty to use the keys in ~/.ssh" } else if bt_windows() { "Kept in Windows Credential Manager" } else { "Kept in the keyring of your desktop" }
     }
@@ -197,11 +206,11 @@ priv fn bt_form_changed(mut f: BtForm) {
     if f.find("name") is .Some(i) { f.fields[i].hint = if remote && !host.is_empty() && !host.contains("@") { "$user@$host" } else { "Optional" } }
     f.show("new_folder", f.text("folder") == BT_NEW_FOLDER)
     f.show("startup", more)
-    f.name_field("startup", if remote { "RUN AFTER CONNECTING" } else { "RUN ON START" })
+    f.name_field("startup", if remote { "Run after connecting" } else { "Run on start" })
     for key in ["jump_host", "agent", "x11"] { f.show(key, remote && more) }
     if f.find("more") is .Some(i) { f.fields[i].hint = bt_more_summary(f) }
     f.title = "${if f.is_new { "New" } else { "Edit" }} ${if remote { "SSH" } else { "local" }} session"
-    f.buttons = if remote { ["Save & connect", "Save", "Test connection"] } else { ["Save & open", "Save"] }
+    f.buttons = if remote { ["Save & Connect", "Save", "Test connection"] } else { ["Save & Open", "Save"] }
 }
 
 /// The session written in the form, over the one there was. As an error, what to say.
@@ -293,21 +302,28 @@ priv fn bt_trust_form(file: str, text: str) -> Option<BtForm> {
     if lines.len() < 6u64 { return .None }
     let changed: bool = lines[0u64] == "changed"
     let server: str = "${lines[1u64]}:${lines[2u64]}"
-    let key: str = "${lines[3u64]} key\n${lines[4u64]}"
+    let fields: Vec<BtField> = if changed {
+        [
+            bt_field("advice", "", .Alarm, "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! Someone could be intercepting this connection (MITM), or the server was reinstalled.", ""),
+            bt_field("before", "EXPECTED (SAVED)", .Card, lines[5u64], ""),
+            bt_field("key", "PRESENTED BY SERVER  \u{B7}  ${lines[3u64]}", .Alarm, lines[4u64], ""),
+        ]
+    } else {
+        [
+            bt_field("advice", "", .Note, "First time connecting to this server. Confirm its SHA-256 fingerprint matches before trusting it:", ""),
+            bt_field("key", "SERVER FINGERPRINT  \u{B7}  ${lines[3u64]}", .Card, lines[4u64], ""),
+        ]
+    }
     .Some(BtForm {
         purpose: .Trust { file: file.clone() },
-        title: if changed { "The key of this server has CHANGED" } else { "First time connecting to this server" },
-        fields: [
-            bt_field("server", "", .Note, server, ""),
-            bt_field("key", "", .Note, if changed { "Now: $key\nBefore: ${lines[5u64]}" } else { key }, ""),
-            bt_field("advice", "", .Note, if changed {
-                "Somebody could be in the middle, listening. Go on only if you know that the server was reinstalled or its keys were changed."
-            } else {
-                "Check that this fingerprint is the server's. It will be remembered, and you will be told if it changes. Ctrl+Enter accepts it."
-            }, ""),
-        ],
+        title: if changed { "Host key changed!" } else { "Verify SSH host key" },
+        fields,
         focus: 0u64,
-        buttons: [if changed { "Trust the new key" } else { "Trust and connect" }],
+        icon: .Some(.Server),
+        under: "$server  \u{B7}  ${lines[3u64]}",
+        wide: 510.0,
+        danger: changed,
+        buttons: [if changed { "Replace Key & Connect" } else { "Trust & Connect" }],
         message: "",
     })
 }

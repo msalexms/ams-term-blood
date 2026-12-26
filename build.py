@@ -119,8 +119,19 @@ PATCHES = {
     ("pkg/ui/terminal", "session.blood"): [
         ("    snap: vt.Snapshot,\n    snap_palette", "    snap: vt.Snapshot,\n    row_slots: Vec<i64>,\n    snap_palette"),
         ("        snap: move snap,\n", "        snap: move snap,\n        row_slots: Vec.new<i64>(),\n"),
+        # What is looked for is found from the end, where the terminal is, and not from its first line.
+        ("    let .Some((pr, pc)) = prev_pos else { return 0u64 }", "    let .Some((pr, pc)) = prev_pos else { return n - 1u64 }"),
+        ("se_run_search(state.term, query, case_sensitive)\n    let first_row: Option<u64> = if matches.len() > 0u64 { .Some(matches[0u64].abs_row)",
+         "se_run_search(state.term, query, case_sensitive)\n    let last: u64 = matches.len().saturating_sub(1u64)\n    let first_row: Option<u64> = if matches.len() > 0u64 { .Some(matches[last].abs_row)"),
+        ("        query: query.clone(),\n        matches: move matches,\n        active: 0u64,", "        query: query.clone(),\n        matches: move matches,\n        active: last,"),
+        ("se_run_search(state.term, fb.query, next_cs)\n            let first_row: Option<u64> = if matches.len() > 0u64 { .Some(matches[0u64].abs_row)",
+         "se_run_search(state.term, fb.query, next_cs)\n            let last: u64 = matches.len().saturating_sub(1u64)\n            let first_row: Option<u64> = if matches.len() > 0u64 { .Some(matches[last].abs_row)"),
+        ("                matches: move matches,\n                active: 0u64,\n                case_sensitive: next_cs,", "                matches: move matches,\n                active: last,\n                case_sensitive: next_cs,"),
     ],
-    ("pkg/ui/terminal", "render.blood"): [(SLOTS, SLOTS.replace("            let r: u64", "            let line: i64 = 0i64\n            let r: u64") + """                if state.row_slots.len() == rows {
+    ("pkg/ui/terminal", "render.blood"): [
+        # The app draws its own bar to look for text, with buttons.
+        ("            .Find(find_bar) => {\n                emit_find_pill(mut v, state, find_bar, pane_width)\n            }", "            .Find(_) => {}"),
+        (SLOTS, SLOTS.replace("            let r: u64", "            let line: i64 = 0i64\n            let r: u64") + """                if state.row_slots.len() == rows {
                     let slot: i64 = state.row_slots[r]
                     if slot < 0i64 || slot >= rows.to_i64() {
                         r += 1u64

@@ -4987,6 +4987,7 @@ priv fn bt_handle_msg(
         .FormChoose(i, n) => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if i < app.wins[wi].model.form.fields.len() {
+                    let was: u64 = app.wins[wi].model.form.focus
                     app.wins[wi].model.form.focus = i
                     if app.wins[wi].model.form.fields[i].kind is .Switch | .Fold {
                         let _ = app.wins[wi].model.form.press_key(ui.engine.HOST_KEY_SPACE, false, false)
@@ -4999,6 +5000,8 @@ priv fn bt_handle_msg(
                             app.wins[wi].model.form.focus = app.wins[wi].model.form.find("new_folder") ?? i
                         }
                     }
+                    // The star is in the title, not among the fields.
+                    if !app.wins[wi].model.form.fields[i].shown { app.wins[wi].model.form.focus = was }
                     bt_form_changed(mut app.wins[wi].model.form)
                     app.wins[wi].model.dirty = true
                 }
@@ -5062,6 +5065,11 @@ priv fn bt_handle_msg(
         .Saved(i, what) => bt_saved_do(mut app, win_id, i, what, mux, now_ns),
         .Files(act) => bt_files_act(mut app, win_id, act, mux, now_ns),
         .Act(action) => bt_exec_action(mut app, win_id, action, mux, now_ns),
+        .Find(pane, act) => {
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) is .Some(pi) { bt_find_do(mut app.wins[wi].model.panes[pi], act) }
+            app.wins[wi].model.dirty = true
+        }
         .CycleIcons => {
             app.cfg.icons = app.cfg.icons.next()
             bt_persist_field(mut app, win_id, "icons", app.cfg.icons.name(), true, now_ns)
@@ -6241,9 +6249,9 @@ priv fn bt_handle_host_event(
                 return true
             }
             let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
-            let ended: bool = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(e) { app.wins[wi].model.panes[e].exited_banner || app.wins[wi].model.panes[e].agent_only } else { false }
+            let ended: bool = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(e) { app.wins[wi].model.panes[e].exited_banner || app.wins[wi].model.panes[e].agent_only || bt_finds(app.wins[wi].model.panes[e]) } else { false }
             let under: Option<BtMsg> = if head || ended { bt_msg_under(mut app.wins[wi], px, py) } else { .None }
-            if under is .Some(.PaneDo(_, _) | .File(_, _) | .EndedEdit(_) | .TakeControl(_)) {
+            if under is .Some(.PaneDo(_, _) | .File(_, _) | .EndedEdit(_) | .TakeControl(_) | .Find(_, _)) {
                 if under is .Some(.File(one, .Show)) { app.wins[wi].doc_from = .Some((one, px)) }
                 app.wins[wi].bar_press_active = true
                 app.wins[wi].last_ptr_in_bar = true

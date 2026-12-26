@@ -1,0 +1,85 @@
+/// The bar to look for text in what a terminal has printed, over its top right corner.
+namespace amsterm
+
+@derive(Copy, Eq, Show)
+priv enum BtFind { Case, Back, Next, Close }
+
+priv const BT_FIND_PT: f32 = 44.0
+
+priv fn bt_finds(p: BtPaneEntry) -> bool { p.state.overlay is ui.terminal.Overlay.Find(_) }
+
+/// `w` is the width of the terminal.
+priv fn bt_draw_find(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.View<BtMsg>) {
+    let pane: PaneId = m.panes[pi].id
+    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
+    let accent: ui.Color = ui.terminal.srgb_to_ui(pal.accent, 1.0)
+    let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
+    let width: f32 = std.f32.min(436.0, std.f32.max(260.0, w - 24.0))
+    v.col("find", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Start, pad: ui.Insets { left: 0.0, top: 12.0, right: 14.0, bottom: 0.0 } }) { mut v =>
+        let bar: ui.StyleId = v.style(ui.Style {
+            overlay: true,
+            blocks_input: true,
+            bg: .Some(ground),
+            border: .Some(ui.Color.over_srgb(ground, accent, 0.55)),
+            border_w: 1.0,
+            radius: 12.0,
+            pad: ui.Insets.xy(12.0, 0.0),
+            clip_children: true,
+            shadow_blur: 24.0,
+            shadow_dy: 8.0,
+            shadow_alpha: if pal.is_dark { 0.43 } else { 0.14 },
+        })
+        v.row("bar", ui.Box { style: bar, w: .Fixed { pt: width }, h: .Fixed { pt: BT_FIND_PT }, gap: 6.0, align: .Center }) { mut v =>
+            if m.panes[pi].state.overlay is ui.terminal.Overlay.Find(f) {
+                v.describe(0u8, "Find in the terminal")
+                bt_draw_icon(m, mut v, "icon", .Search, 16.0, muted)
+                v.row("write", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
+                    let text: ui.StyleId = v.style(ui.Style {
+                        bg: .Some(if f.all_selected { ui.Color.over_srgb(ground, accent, 0.35) } else { ui.Color.clear() }),
+                        color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)),
+                        font: ui.Font.sized(13.0, ui.FACE_REGULAR),
+                    })
+                    if !f.query.is_empty() { v.text("query", f.query, text) }
+                    v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(accent) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 16.0 } })
+                    v.decorative()
+                    if f.query.is_empty() { v.text("hint", "Find in scrollback\u{2026}", v.style(ui.Style { color: .Some(muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })) }
+                }
+                bt_draw_find_button(pal, "case", "Aa", "Match case", 28.0, f.case_sensitive, BtMsg.Find(pane, .Case), mut v)
+                let n: u64 = f.matches.len()
+                let lost: bool = n == 0u64 && !f.query.is_empty()
+                let at: u64 = if n == 0u64 { 0u64 } else { std.num.min(f.active, n - 1u64) + 1u64 }
+                v.text("count", "$at/$n", v.style(ui.Style { color: .Some(if lost { ui.terminal.srgb_to_ui(pal.danger, 1.0) } else { muted }), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+                bt_draw_find_button(pal, "back", "\u{2191}", "Previous match", 26.0, false, BtMsg.Find(pane, .Back), mut v)
+                bt_draw_find_button(pal, "next", "\u{2193}", "Next match", 26.0, false, BtMsg.Find(pane, .Next), mut v)
+                bt_draw_find_button(pal, "close", "\u{00D7}", "Close", 26.0, false, BtMsg.Find(pane, .Close), mut v)
+            }
+        }
+    }
+}
+
+priv fn bt_draw_find_button(pal: ChPalette, key: str, text: str, what: str, w: f32, on: bool, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let ground: ui.Color = ui.terminal.srgb_to_ui(pal.surface, 1.0)
+    let accent: ui.Color = ui.terminal.srgb_to_ui(pal.accent, 1.0)
+    let st: ui.StyleId = v.style(ui.Style {
+        bg: .Some(if on { ui.Color.over_srgb(ground, accent, 0.22) } else { ui.Color.clear() }),
+        hover_bg: .Some(if on { ui.Color.over_srgb(ground, accent, 0.30) } else { ui.terminal.srgb_to_ui(pal.hover, 1.0) }),
+        radius: 7.0,
+        color: .Some(if on { accent } else { ui.terminal.srgb_to_ui(pal.muted, 1.0) }),
+        hover_color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)),
+        font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center),
+        text_align: .Some(.Center),
+        text_trim: .Cap,
+    })
+    v.button_box(key, text, .Fixed { pt: w }, .Fixed { pt: 26.0 }, st, msg)
+    v.describe(0u8, what)
+}
+
+priv fn bt_find_do(mut p: BtPaneEntry, act: BtFind) {
+    match act {
+        .Case => p.state.toggle_find_case(),
+        .Back => p.state.find_next(-1i64),
+        .Next => p.state.find_next(1i64),
+        .Close => p.state.cancel_overlay(),
+    }
+    p.state.dirty = true
+}

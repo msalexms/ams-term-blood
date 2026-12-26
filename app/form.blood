@@ -27,12 +27,18 @@ pub enum BtFieldKind {
     Text,
     /// Never drawn.
     Secret,
+    /// A text of several lines.
+    Area,
     /// One of `options`; `value` is the chosen one's.
     Choice,
     /// `value` is "1" or "".
     Switch,
     /// Only to read.
     Note,
+    /// The same in a box, with its label at the top.
+    Card,
+    /// A `Card` that warns.
+    Alarm,
     /// Opens and closes what is under it; `hint` says what there is inside while it is closed.
     Fold,
 }
@@ -65,8 +71,14 @@ pub struct BtForm {
     fields: Vec<BtField>,
     /// The field that takes what is typed.
     focus: u64,
-    /// The first one is what Enter does.
+    /// The first one is what Enter does; one that is third stands apart, as a quieter thing to do.
     buttons: Vec<str>,
+    /// What goes with the title: its icon, a line under it, and how wide all of it is.
+    icon: Option<icons.Icon> = .None,
+    under: str = "",
+    wide: f32 = 500.0,
+    /// The first button does something that can't be recommended.
+    danger: bool = false,
     message: str,
     /// The message is good news.
     good: bool = false,
@@ -121,7 +133,7 @@ pub fn BtForm.put(mut f: BtForm, key: str, value: str) {
     }
 }
 
-pub fn BtForm.takes_focus(f: BtForm, i: u64) -> bool { f.fields[i].shown && !(f.fields[i].kind is .Note) }
+pub fn BtForm.takes_focus(f: BtForm, i: u64) -> bool { f.fields[i].shown && !(f.fields[i].kind is .Note | .Card | .Alarm) }
 
 /// The first field that can be filled gets the focus.
 pub fn BtForm.settle(mut f: BtForm) {
@@ -146,9 +158,9 @@ priv fn bt_field_width(f: BtForm, i: u64, width: f32) -> f32 {
     if f.fields[i].wide > 0.0 { return f.fields[i].wide }
     let first: u64 = i
     while first > 0u64 && f.fields[first].beside { first -= 1u64 }
-    let (free, shared) = (width + BT_FORM_GAP, 0.0f32)
+    let (free, shared) = (width, 0.0f32)
     for k in bt_form_row(f, first) {
-        free -= f.fields[k].wide + BT_FORM_GAP
+        free -= f.fields[k].wide + if k == first { 0.0 } else { BT_FORM_GAP }
         if f.fields[k].wide == 0.0 { shared += 1.0 }
     }
     std.f32.max(40.0, free / std.f32.max(1.0, shared))
@@ -196,12 +208,14 @@ priv fn bt_caret_on(text: str, at: u64) -> u64 {
     i
 }
 
-/// Types `text` where the caret is. Only its first line: a field has one.
+/// Types `text` where the caret is. Only its first line, where there is room for one.
 pub fn BtForm.type_in(mut f: BtForm, text: str) {
-    if f.focus >= f.fields.len() || !(f.fields[f.focus].kind is .Text | .Secret) { return }
+    if f.focus >= f.fields.len() || !(f.fields[f.focus].kind is .Text | .Secret | .Area) { return }
+    let tall: bool = f.fields[f.focus].kind is .Area
     let line = std.bytes.Bytes.new()
     for b in std.bytes.of_str(text) {
-        if b == 10u8 || b == 13u8 {
+        if tall && b == 10u8 { line.push_byte(b); continue }
+        if !tall && (b == 10u8 || b == 13u8) {
             if line.is_empty() { continue }
             break
         }
@@ -217,18 +231,39 @@ pub fn BtForm.type_in(mut f: BtForm, text: str) {
     f.message = ""
 }
 
+/// Moves the caret to the line above or below, in a field that has them. Whether there was one.
+pub fn BtForm.by_line(mut f: BtForm, up: bool) -> bool {
+    if f.focus >= f.fields.len() || !(f.fields[f.focus].kind is .Area) { return false }
+    let text: str = f.fields[f.focus].value.clone()
+    let at: u64 = f.fields[f.focus].caret
+    let start: u64 = at
+    while start > 0u64 && text.byte(start - 1u64) != 10u8 { start -= 1u64 }
+    let end: u64 = at
+    while end < text.len() && text.byte(end) != 10u8 { end += 1u64 }
+    if up && start == 0u64 || !up && end == text.len() { return false }
+    let to: u64 = if up { start - 1u64 } else { end + 1u64 }
+    if up { while to > 0u64 && text.byte(to - 1u64) != 10u8 { to -= 1u64 } }
+    for _ in 0u64..bt_letters(text[start..at]) { if to < text.len() && text.byte(to) != 10u8 { to = bt_caret_on(text, to) } }
+    f.fields[f.focus].caret = to
+    true
+}
+
 /// Does what a key asks for. `word` is Ctrl held: whole words.
 pub fn BtForm.press_key(mut f: BtForm, key: i32, shift: bool, word: bool) -> BtFormDone {
     if key == ui.engine.HOST_KEY_ESCAPE { return .Cancel }
     // A key is trusted on purpose, not with an Enter that was meant for the terminal.
     if key == ui.engine.HOST_KEY_ENTER {
+        if !word && f.focus < f.fields.len() && f.fields[f.focus].kind is .Area {
+            f.type_in("\n")
+            return .Nothing
+        }
         if f.purpose is .Trust { .. } { return if word { .Press(0u64) } else { .Nothing } }
         // With Ctrl, the second button: save without connecting.
         return .Press(if word && f.buttons.len() > 1u64 { 1u64 } else { 0u64 })
     }
     if key == ui.engine.HOST_KEY_TAB { f.step(shift) }
-    if key == ui.engine.HOST_KEY_DOWN { f.step(false) }
-    if key == ui.engine.HOST_KEY_UP { f.step(true) }
+    if key == ui.engine.HOST_KEY_DOWN && !f.by_line(false) { f.step(false) }
+    if key == ui.engine.HOST_KEY_UP && !f.by_line(true) { f.step(true) }
     if f.focus >= f.fields.len() { return .Nothing }
     let i: u64 = f.focus
     let left: bool = key == ui.engine.HOST_KEY_LEFT
@@ -237,8 +272,8 @@ pub fn BtForm.press_key(mut f: BtForm, key: i32, shift: bool, word: bool) -> BtF
         .Choice => { if left || right || key == ui.engine.HOST_KEY_SPACE { f.fields[i].turn(left) } },
         .Fold => { if left || right || key == ui.engine.HOST_KEY_SPACE { f.fields[i].value = if f.fields[i].value == "1" { "" } else { "1" } } },
         .Switch => { if left || right || key == ui.engine.HOST_KEY_SPACE { f.fields[i].value = if f.fields[i].value == "1" { "" } else { "1" } } },
-        .Note => {},
-        .Text | .Secret => {
+        .Note | .Card | .Alarm => {},
+        .Text | .Secret | .Area => {
             let text: str = f.fields[i].value.clone()
             let at: u64 = f.fields[i].caret
             if key == ui.engine.HOST_KEY_SPACE {
@@ -276,38 +311,30 @@ priv fn bt_letters(text: str) -> u64 {
     n
 }
 
-/// What a field looks like while `focused`: the caret is a bar, and a long text shows its end.
-priv fn bt_field_shown(d: BtField, focused: bool, room: u64) -> str {
+/// What is before and after the caret, as it is seen.
+priv fn bt_field_parts(d: BtField) -> (str, str) {
     let before: str = d.value[0u64..d.caret].clone()
     let after: str = d.value[d.caret..d.value.len()].clone()
-    if d.kind is .Secret {
-        before = "\u{2022}".repeat(bt_letters(before))
-        after = "\u{2022}".repeat(bt_letters(after))
-    }
-    if !focused { return ch_truncate_utf8("$before$after", room) }
-    let long: u64 = bt_letters(before)
-    if long + 1u64 > room {
-        let skip: u64 = long + 1u64 - room
-        let i: u64 = 0u64
-        while skip > 0u64 {
-            i = bt_caret_on(before, i)
-            skip -= 1u64
-        }
-        before = before[i..before.len()].clone()
-        return "$before|"
-    }
-    "$before|${ch_truncate_utf8(after, room - long)}"
+    if d.kind is .Secret { return ("\u{2022}".repeat(bt_letters(before)), "\u{2022}".repeat(bt_letters(after))) }
+    (before, after)
 }
 
 /// The lines a note takes, more or less: the card needs a height before the text is laid out.
 priv fn bt_note_lines(text: str) -> u64 {
     let n: u64 = 0u64
-    for line in text.split("\n") { n += 1u64 + bt_letters(line) / 66u64 }
+    for line in text.split("\n") { n += 1u64 + bt_letters(line) / 76u64 }
     n
 }
 
+/// A label with what is under it, and the space until the next row.
 priv const BT_FORM_ROW: f32 = 62.0
-priv const BT_FORM_GAP: f32 = 12.0
+priv const BT_FORM_GAP: f32 = 10.0
+priv const BT_FORM_INPUT: f32 = 30.0
+priv const BT_FORM_PICK: f32 = 32.0
+priv const BT_FORM_SIDE: f32 = 22.0
+/// How many lines of a tall text are seen, and how tall each one is.
+priv const BT_AREA_LINES: u64 = 5u64
+priv const BT_AREA_LINE: f32 = 16.0
 
 priv fn bt_form_height(f: BtForm) -> f32 { bt_form_height_to(f, f.fields.len()) }
 
@@ -318,183 +345,421 @@ priv fn bt_form_focus_span(f: BtForm) -> (f32, f32) {
     (bt_form_height_to(f, i), bt_form_height_to(f, i + 1u64))
 }
 
+/// How tall one is, with the space after it.
+priv fn bt_field_height(d: BtField) -> f32 {
+    match d.kind {
+        .Note => bt_note_lines(d.value).to_f32() * 17.0 + 10.0,
+        .Card | .Alarm => bt_note_lines(d.value).to_f32() * 17.0 + if d.label.is_empty() { 26.0 } else { 44.0 },
+        .Fold => 34.0,
+        .Switch => if d.hint.is_empty() { 40.0 } else { 31.0 + bt_note_lines(d.hint).to_f32() * 15.0 },
+        .Area => 47.0 + BT_AREA_LINES.to_f32() * BT_AREA_LINE,
+        .Choice => if d.label.is_empty() { BT_FORM_PICK + 14.0 } else { BT_FORM_ROW + 2.0 },
+        .Text | .Secret => BT_FORM_ROW,
+    }
+}
+
 /// The height of the fields before `end`.
 priv fn bt_form_height_to(f: BtForm, end: u64) -> f32 {
     let h: f32 = 0.0
     for i in 0u64..f.fields.len() {
         if i >= end { break }
-        let d: BtField = f.fields[i].clone()
-        if !d.shown || d.beside { continue }
-        h += if d.kind is .Note { bt_note_lines(d.value).to_f32() * 17.0 + 10.0 } else if d.kind is .Fold { 34.0 } else if d.kind is .Switch { if d.hint.is_empty() { 40.0 } else { 44.0 + bt_note_lines(d.hint).to_f32() * 15.0 } } else { BT_FORM_ROW }
+        if !f.fields[i].shown || f.fields[i].beside { continue }
+        let row: f32 = 0.0
+        for k in bt_form_row(f, i) { row = std.f32.max(row, bt_field_height(f.fields[k])) }
+        h += row
     }
     h
 }
 
+/// One of a session hangs from the top, so that opening "More options" doesn't move what is under
+/// the pointer; the others are in the middle.
+priv fn bt_form_top(f: BtForm, win_h: f32) -> f32 { if f.purpose is .Session { .. } { std.f32.max(12.0, (win_h - 680.0) / 2.0) } else { 12.0 } }
+
+/// What is said under the fields; that a test is under way goes with the buttons.
+priv fn bt_form_says(f: BtForm) -> bool { !f.message.is_empty() && !f.busy }
+
 /// The most that the fields take of a window this tall.
-priv fn bt_form_room(win_h: f32) -> f32 { std.f32.max(80.0, win_h - 170.0) }
+priv fn bt_form_room(f: BtForm, win_h: f32) -> f32 {
+    let around: f32 = if f.under.is_empty() { 52.0 } else { 62.0 }
+    let said: f32 = if bt_form_says(f) { 18.0 + bt_note_lines(f.message).to_f32() * 16.0 + 12.0 } else { 0.0 }
+    std.f32.max(80.0, win_h - bt_form_top(f, win_h) - 12.0 - around - 57.0 - 28.0 - said)
+}
+
+/// The colours of what is behind a form, of the panels in it and of its lines.
+priv fn bt_form_ink(c: ui.terminal.Srgb) -> ui.Color { ui.terminal.srgb_to_ui(c, 1.0) }
+
+/// The accent, or another colour, over what is behind a form.
+priv fn bt_form_tint(pal: ChPalette, c: ui.terminal.Srgb, t: f32) -> ui.Color { ui.Color.over_srgb(bt_form_ink(pal.surface), bt_form_ink(c), t) }
+
+priv fn bt_form_text(size: f32, ink: ui.Color, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, ui.FACE_REGULAR) })
+}
+
+/// The card of what opens over the window and has to be answered.
+priv fn bt_modal_style(pal: ChPalette, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true,
+        blocks_input: true,
+        bg: .Some(bt_form_ink(pal.surface)),
+        border: .Some(bt_form_ink(pal.line)),
+        border_w: 1.0,
+        radius: 16.0,
+        clip_children: true,
+        shadow_blur: 44.0,
+        shadow_dy: 18.0,
+        shadow_alpha: if pal.is_dark { 0.57 } else { 0.2 },
+    })
+}
 
 priv fn bt_draw_form(m: BtWinModel, f: BtForm, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let scrim_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ch_scrim(pal)) })
-    let card_w: f32 = ch_clamp_dim(m.win_w, 520.0)
-    let room: f32 = bt_form_room(m.win_h)
-    let body_h: f32 = std.f32.min(bt_form_height(f), room)
+    let card_w: f32 = ch_clamp_dim(m.win_w, f.wide)
+    let body_h: f32 = std.f32.min(bt_form_height(f), bt_form_room(f, m.win_h))
+    let hung: bool = f.purpose is .Session { .. }
     v.stack("bt_form_overlay", ui.Box { style: scrim_st, w: .Fill, h: .Fill }) { mut v =>
         let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
         // What is written is only lost on purpose: a click outside does nothing.
         v.rect("backdrop", ui.Box { style: clear_st, w: .Fill, h: .Fill })
         v.decorative()
-        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            let card_st: ui.StyleId = v.style(ui.Style {
-                overlay: true,
-                blocks_input: true,
-                frost: 0.65,
-                bg: .Some(ch_surface(pal, 0.04, 1.0)),
-                border: .Some(ch_fg(pal, 0.15)),
-                border_w: 1.0,
-                radius: 14.0,
-                pad: ui.Insets.all(20.0),
-                clip_children: true,
-                shadow_blur: 28.0,
-                shadow_dy: 10.0,
-                shadow_alpha: 0.45,
-            })
-            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: card_w }, h: .Hug, gap: 12.0 }) { mut v =>
+        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: if hung { .Start } else { .Center }, pad: ui.Insets { left: 0.0, top: if hung { bt_form_top(f, m.win_h) } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("card", ui.Box { style: bt_modal_style(pal, mut v), w: .Fixed { pt: card_w }, h: .Hug }) { mut v =>
                 v.describe_dialog()
                 v.describe(0u8, f.title)
-                let title_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.96)), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
-                v.text("title", f.title, title_st)
-                v.scroll("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 0.0 }) { mut v =>
-                    for i in 0u64..f.fields.len() {
-                        if !f.fields[i].shown || f.fields[i].beside { continue }
-                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: BT_FORM_GAP }) { mut v =>
-                            for k in bt_form_row(f, i) { bt_draw_field(m, f, k, pal, bt_field_width(f, k, card_w - 40.0), mut v) }
+                bt_draw_form_head(m, f, pal, card_w, mut v)
+                if !hung { bt_draw_rule("above", bt_form_ink(pal.line), mut v) }
+                v.col("inside", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: BT_FORM_SIDE, top: if hung { 0.0 } else { 14.0 }, right: BT_FORM_SIDE, bottom: if hung { 6.0 } else { 8.0 } } }) { mut v =>
+                    v.scroll("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h }, gap: 0.0 }) { mut v =>
+                        for i in 0u64..f.fields.len() {
+                            if !f.fields[i].shown || f.fields[i].beside { continue }
+                            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: BT_FORM_GAP }) { mut v =>
+                                for k in bt_form_row(f, i) { bt_draw_field(m, f, k, pal, bt_field_width(f, k, card_w - BT_FORM_SIDE * 2.0), mut v) }
+                            }
                         }
                     }
-                }
-                if !f.message.is_empty() {
-                    let msg_st: ui.StyleId = v.style(ui.Style { color: .Some(if f.good || f.busy { ch_fg(pal, 0.85) } else { ch_danger(pal, 1.0) }), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
-                    v.text_box("message", f.message, .Fill, .Hug, msg_st)
-                }
-                v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End }) { mut v =>
-                    let plain_st: ui.StyleId = bt_form_button(pal, false, mut v)
-                    let main_st: ui.StyleId = bt_form_button(pal, true, mut v)
-                    v.button_box("cancel", "Cancel", .Hug, .Fixed { pt: 30.0 }, plain_st, BtMsg.FormCancel)
-                    // The first one goes last: where the main action is expected.
-                    for n in 0u64..f.buttons.len() {
-                        let b: u64 = f.buttons.len() - 1u64 - n
-                        v.row_ix(b, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                            v.button_box("press", f.buttons[b], .Hug, .Fixed { pt: 30.0 }, if b == 0u64 { main_st } else { plain_st }, BtMsg.FormPress(b))
-                        }
+                    if bt_form_says(f) && f.good {
+                        v.text_box("message", "\u{2713} ${f.message}", .Fill, .Hug, v.style(ui.Style { color: .Some(bt_form_ink(pal.ok)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 8.0 } }))
+                    } else if bt_form_says(f) {
+                        bt_draw_form_error(f.message, pal, mut v)
+                        v.spacer("after", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
                     }
+                }
+                if !hung { bt_draw_rule("below", bt_form_ink(pal.line), mut v) }
+                bt_draw_form_foot(f, pal, mut v)
+            }
+        }
+    }
+}
+
+priv fn bt_draw_form_error(text: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_tint(pal, pal.danger, 0.11)), border: .Some(bt_form_tint(pal, pal.danger, 0.35)), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(11.0, 8.0), clip_children: true })
+    v.row("error", ui.Box { style: st, w: .Fill, h: .Hug }) { mut v => v.text_box("text", text, .Fill, .Hug, bt_form_text(11.5, bt_form_ink(pal.danger), mut v)) }
+}
+
+priv fn bt_draw_form_head(m: BtWinModel, f: BtForm, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let loud: ui.terminal.Srgb = if f.danger { pal.danger } else { pal.accent }
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: if f.under.is_empty() { 52.0 } else { 62.0 } }, gap: 12.0, align: .Center, pad: ui.Insets { left: BT_FORM_SIDE, top: 0.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+        if f.icon is .Some(icon) { bt_draw_icon(m, mut v, "icon", icon, 22.0, bt_form_ink(loud)) }
+        let room: f32 = width - 38.0 - 80.0
+        v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            let title: ui.Font = ui.Font.sized(17.0, ui.FACE_REGULAR)
+            v.text("title", bt_elided(f.title, title, room, false, mut v), bt_form_text(17.0, bt_form_ink(if f.danger { pal.danger } else { pal.fg }), mut v))
+            if !f.under.is_empty() { v.text("under", bt_elided(f.under, ui.Font.sized(11.0, ui.FACE_REGULAR), room, false, mut v), bt_form_text(11.0, bt_form_ink(pal.muted), mut v)) }
+        }
+        v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            if f.purpose is .Session { .. } && f.find("favorite") is .Some(i) {
+                let on: bool = f.fields[i].value == "1"
+                bt_tool_icon(m, "star", if on { .StarFilled } else { .Star }, if on { "Remove from favorites" } else { "Add to favorites" }, 26.0, 16.0, true, BtMsg.FormChoose(i, 0u64), pal, mut v)
+            }
+            bt_tool_icon(m, "close", .Close, "Close", 26.0, 13.0, true, BtMsg.FormCancel, pal, mut v)
+        }
+    }
+}
+
+priv fn bt_draw_form_foot(f: BtForm, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_ink(pal.bg)), pad: ui.Insets.xy(BT_FORM_SIDE, 0.0) })
+    let hung: bool = f.purpose is .Session { .. }
+    // To refuse is what should be done there.
+    let warns: bool = f.danger && f.purpose is .Trust { .. }
+    v.row("actions", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 56.0 }, gap: 8.0, align: .Center }) { mut v =>
+        if !hung { bt_draw_form_button("cancel", if warns { "Disconnect" } else { "Cancel" }, warns, pal, BtMsg.FormCancel, mut v) }
+        if f.busy {
+            v.text("busy", "Testing\u{2026}", bt_form_text(12.5, bt_form_ink(pal.muted), mut v))
+        } else if f.buttons.len() > 2u64 {
+            let quiet: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.over_srgb(bt_form_ink(pal.bg), bt_form_ink(pal.accent), 0.12)), radius: 9.0, color: .Some(bt_form_ink(pal.accent)), pad: ui.Insets.xy(8.0, 0.0), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap })
+            v.button_box("quiet", f.buttons[2u64], .Hug, .Fixed { pt: 32.0 }, quiet, BtMsg.FormPress(2u64))
+        }
+        v.spacer("apart", .Fill, .Fixed { pt: 1.0 })
+        if hung { bt_draw_form_button("cancel", "Cancel", false, pal, BtMsg.FormCancel, mut v) }
+        // The first one goes last: where the main action is expected.
+        let n: u64 = std.num.min(2u64, f.buttons.len())
+        for k in 0u64..n {
+            let b: u64 = n - 1u64 - k
+            v.row_ix(b, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                if b == 0u64 && f.danger {
+                    let red: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_tint(pal, pal.danger, 0.16)), hover_bg: .Some(bt_form_tint(pal, pal.danger, 0.28)), border: .Some(bt_form_tint(pal, pal.danger, 0.75)), border_w: 1.0, radius: 9.0, color: .Some(bt_form_ink(pal.danger)), pad: ui.Insets.xy(14.0, 0.0), font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap })
+                    v.button_box("press", f.buttons[b], .Hug, .Fixed { pt: 32.0 }, red, BtMsg.FormPress(b))
+                } else {
+                    bt_draw_form_button("press", f.buttons[b], b == 0u64, pal, BtMsg.FormPress(b), mut v)
                 }
             }
         }
     }
 }
 
+priv fn bt_draw_form_button(key: str, text: str, main: bool, pal: ChPalette, msg: BtMsg, mut v: ui.View<BtMsg>) {
+    let w: f32 = std.f32.max(66.0, v.measure_text(text, ui.Font.sized(12.5, ui.FACE_REGULAR)) + 28.0)
+    v.button_box(key, text, .Fixed { pt: w }, .Fixed { pt: 32.0 }, bt_form_button(pal, main, mut v), msg)
+}
+
 priv fn bt_form_button(pal: ChPalette, main: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
     v.style(ui.Style {
-        bg: .Some(if main { ch_accent(pal, 0.92) } else { ch_fg(pal, 0.10) }),
-        hover_bg: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.18) }),
-        border: .Some(if main { ch_accent(pal, 1.0) } else { ch_fg(pal, 0.28) }),
+        bg: .Some(if main { bt_form_ink(pal.accent) } else { bt_form_tint(pal, pal.fg, 0.10) }),
+        hover_bg: .Some(if main { bt_form_tint(pal, pal.accent, 0.92) } else { bt_form_tint(pal, pal.fg, 0.18) }),
+        pressed_bg: .Some(if main { bt_form_tint(pal, pal.accent, 0.82) } else { bt_form_tint(pal, pal.fg, 0.22) }),
+        border: .Some(if main { bt_form_ink(pal.accent) } else { bt_form_tint(pal, pal.fg, 0.28) }),
         border_w: 1.0,
-        radius: 7.0,
+        radius: 9.0,
         pad: ui.Insets.xy(14.0, 0.0),
-        color: .Some(if main { ui.terminal.srgb_to_ui(pal.on_accent, 0.98) } else { ch_fg(pal, 0.90) }),
-        font: ui.Font.aligned(12.5, if main { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center),
+        color: .Some(if main { bt_form_ink(pal.on_accent) } else { bt_form_ink(pal.fg) }),
+        font: ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center),
         text_align: .Some(.Center),
         text_trim: .Cap,
     })
 }
 
-priv fn bt_draw_field(m: BtWinModel, f: BtForm, i: u64, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
-    let focused: bool = i == f.focus
-    let label_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.45)), font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD), text_trim: .Cap })
-    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.72)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
-    let empty: bool = f.fields[i].value.is_empty()
-    let box_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_surface(pal, 0.05, 1.0)),
-        hover_bg: .Some(ch_fg(pal, 0.08)),
-        border: .Some(if focused { ch_accent(pal, 0.8) } else { ch_fg(pal, 0.16) }),
+/// The frame of what is typed or chosen in a form.
+priv fn bt_input_style(pal: ChPalette, lit: bool, pick: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(bt_form_ink(pal.bg)),
+        hover_bg: .Some(bt_form_ink(if pick { pal.hover } else { pal.bg })),
+        border: .Some(bt_form_ink(if lit { pal.accent } else { pal.line })),
         border_w: 1.0,
-        radius: 8.0,
-        pad: ui.Insets.xy(10.0, 0.0),
-        color: .Some(ch_fg(pal, if empty && !focused { 0.38 } else { 0.96 })),
-        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
-        text_trim: .Cap,
+        radius: 9.0,
+        pad: ui.Insets.xy(12.0, 0.0),
         clip_children: true,
     })
-    let chosen_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(ch_accent(pal, 0.22)),
-        border: .Some(ch_accent(pal, if focused { 0.9 } else { 0.5 })),
+}
+
+/// A switch, on or off.
+priv fn bt_draw_switch(key: str, on: bool, what: str, msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let track: ui.StyleId = v.style(ui.Style {
+        bg: .Some(bt_form_ink(if on { pal.accent } else { pal.back })),
+        border: .Some(bt_form_ink(if on { pal.accent } else { pal.line })),
         border_w: 1.0,
-        radius: 8.0,
-        pad: ui.Insets.xy(10.0, 0.0),
-        color: .Some(ch_fg(pal, 0.98)),
-        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD),
-        text_trim: .Cap,
+        radius: 11.0,
+        pad: ui.Insets.xy(3.0, 0.0),
     })
-    let offers: bool = f.fields[i].drop && f.fields[i].kind is .Text
-    let letters: u64 = ((width - (if f.fields[i].browse { 100.0 } else { 0.0 }) - if offers { 38.0 } else { 0.0 }) / 7.4).to_u64()
-    v.col_ix(i, ui.Box { w: if f.fields[i].wide > 0.0 { .Fixed { pt: f.fields[i].wide } } else { .Fill }, h: .Hug, gap: 6.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
+    v.row(key, ui.Box { style: track, w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { .End } else { .Start } }) { mut v =>
+        v.on_click(msg)
+        v.describe(if on { ui.CHECKED } else { 0u8 }, what)
+        let light: bool = 0.299 * pal.accent.r.to_f32() + 0.587 * pal.accent.g.to_f32() + 0.114 * pal.accent.b.to_f32() > 140.0
+        let knob: ui.Color = if !on { bt_form_ink(pal.muted) } else if light { ui.Color.srgb(24u8, 24u8, 28u8, 1.0) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+        v.rect("knob", ui.Box { style: v.style(ui.Style { bg: .Some(knob), radius: 8.0 }), w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
+        v.decorative()
+    }
+}
+
+priv fn bt_draw_caret_bar(pal: ChPalette, tall: f32, mut v: ui.View<BtMsg>) {
+    v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(bt_form_ink(pal.accent)) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: tall } })
+    v.decorative()
+}
+
+/// What is typed in `d`, in `room`; its end stays in sight.
+priv fn bt_draw_typed(d: BtField, focused: bool, room: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let font: ui.Font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let ink: ui.StyleId = v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font })
+    if d.value.is_empty() {
+        if focused { bt_draw_caret_bar(pal, 16.0, mut v) }
+        v.text("hint", bt_elided(d.hint, font, room - 2.0, false, mut v), v.style(ui.Style { color: .Some(bt_form_ink(pal.muted)), font }))
+        return
+    }
+    let (before, after) = bt_field_parts(d)
+    if !focused {
+        v.text("text", bt_elided("$before$after", font, room, false, mut v), ink)
+        return
+    }
+    let used: f32 = v.measure_text(before, font)
+    if !before.is_empty() { v.text("before", bt_elided(before, font, room - 2.0, true, mut v), ink) }
+    bt_draw_caret_bar(pal, 16.0, mut v)
+    if !after.is_empty() && used < room - 16.0 { v.text("after", bt_elided(after, font, room - 2.0 - used, false, mut v), ink) }
+}
+
+/// `text` cut in lines of up to `most` letters.
+priv fn bt_area_lines(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let left: str = line.clone()
+        while bt_letters(left) > most {
+            let at: u64 = 0u64
+            for _ in 0u64..most { at = bt_caret_on(left, at) }
+            out.push(left[0u64..at].clone())
+            left = left[at..left.len()].clone()
+        }
+        out.push(left)
+    }
+    out
+}
+
+priv fn bt_draw_area(d: BtField, i: u64, focused: bool, width: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let mono: ui.Font = ui.Font.sized(12.5, ui.FACE_MONO)
+    let most: u64 = std.num.max(8u64, ((width - 26.0) / std.f32.max(1.0, v.measure_text("0", mono))).to_u64())
+    let ink: ui.StyleId = v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font: mono })
+    let before: Vec<str> = bt_area_lines(d.value[0u64..d.caret].clone(), most)
+    let all: Vec<str> = bt_area_lines(d.value.clone(), most)
+    let at: u64 = before.len() - 1u64
+    let first: u64 = if focused { (at + 1u64).saturating_sub(BT_AREA_LINES) } else { 0u64 }
+    v.col("area", ui.Box { style: bt_input_style(pal, focused, false, mut v), w: .Fill, h: .Fixed { pt: BT_AREA_LINES.to_f32() * BT_AREA_LINE + 16.0 }, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+        v.on_click(BtMsg.FormFocus(i))
+        v.describe(0u8, d.label)
+        for n in first..std.num.min(all.len(), first + BT_AREA_LINES) {
+            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: BT_AREA_LINE }, align: .Center }) { mut v =>
+                if focused && n == at {
+                    let done: str = before[at].clone()
+                    if !done.is_empty() { v.text("before", done, ink) }
+                    bt_draw_caret_bar(pal, 15.0, mut v)
+                    if all[n].len() > done.len() { v.text("after", all[n][done.len()..all[n].len()].clone(), ink) }
+                } else if !all[n].is_empty() {
+                    v.text("line", all[n], ink)
+                }
+                if d.value.is_empty() { v.text("hint", d.hint, v.style(ui.Style { color: .Some(bt_form_ink(pal.muted)), font: mono })) }
+            }
+        }
+    }
+}
+
+/// One of a few, all of them in sight.
+priv fn bt_draw_segments(m: BtWinModel, d: BtField, i: u64, focused: bool, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let bar: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_ink(pal.bg)), border: .Some(bt_form_ink(pal.line)), border_w: 1.0, radius: 9.0, pad: ui.Insets.all(3.0) })
+    let each: f32 = (width - 6.0) / std.num.max(1u64, d.options.len()).to_f32()
+    v.row("options", ui.Box { style: bar, w: .Fixed { pt: width }, h: .Fixed { pt: BT_FORM_PICK } }) { mut v =>
+        for n in 0u64..d.options.len() {
+            let (value, name) = d.options[n]
+            let on: bool = value == d.value
+            let over: bool = v.hover_within(v.id_at("option", n))
+            let ground: ui.Color = bt_form_ink(pal.bg)
+            let accent: ui.Color = bt_form_ink(pal.accent)
+            let st: ui.StyleId = v.style(ui.Style {
+                bg: .Some(if on { ui.Color.over_srgb(ground, accent, 0.16) } else if over { bt_form_ink(pal.hover) } else { ui.Color.clear() }),
+                border: .Some(if on { ui.Color.over_srgb(ground, accent, if focused { 1.0 } else { 0.6 }) } else { ui.Color.clear() }),
+                border_w: 1.0,
+                radius: 7.0,
+                clip_children: true,
+            })
+            v.row_at("option", n, ui.Box { style: st, w: .Fixed { pt: each }, h: .Fill, gap: 7.0, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.FormChoose(i, n))
+                v.describe(if on { ui.CHECKED } else { 0u8 }, name)
+                let ink: ui.Color = bt_form_ink(if on || over { pal.fg } else { pal.muted })
+                if d.key == "kind" { bt_draw_icon(m, mut v, "icon", if value == "ssh" { .Server } else if value == "wsl" { .Wsl } else { .PowerShell }, 14.0, if on { accent } else { ink }) }
+                v.text("name", name, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, ui.FACE_REGULAR), text_trim: .Cap }))
+            }
+        }
+    }
+}
+
+/// The colour of a session: a dot, or a ring without one.
+priv fn bt_draw_color_button(f: BtForm, i: u64, focused: bool, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_ink(pal.bg)), hover_bg: .Some(bt_form_ink(pal.hover)), border: .Some(bt_form_ink(if focused { pal.accent } else { pal.line })), border_w: 1.0, radius: 9.0 })
+    v.row("color", ui.Box { style: st, w: .Fixed { pt: BT_FORM_INPUT }, h: .Fixed { pt: BT_FORM_INPUT }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(BtMsg.FormMenu(i))
+        let name: str = ""
+        for (value, label) in f.fields[i].options { if value == f.fields[i].value { name = label.clone() } }
+        v.describe(0u8, "Color label: $name")
+        let dot: ui.Style = match bt_session_color(bt_number(f.fields[i].value) ?? 0i64) {
+            .Some(c) => ui.Style { bg: .Some(c), radius: 6.0 },
+            .None => ui.Style { bg: .Some(ui.Color.clear()), border: .Some(bt_form_ink(pal.muted)), border_w: 1.2, radius: 6.0 },
+        }
+        v.rect("dot", ui.Box { style: v.style(dot), w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 } })
+        v.decorative()
+    }
+}
+
+priv fn bt_draw_field(m: BtWinModel, f: BtForm, i: u64, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let focused: bool = i == f.focus
+    let muted: ui.Color = bt_form_ink(pal.muted)
+    let label_st: ui.StyleId = v.style(ui.Style { color: .Some(muted), font: ui.Font.sized(10.5, ui.FACE_REGULAR) })
+    v.col_ix(i, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: bt_field_height(f.fields[i]) }, gap: 5.0 }) { mut v =>
+        let labelled: bool = f.fields[i].kind is .Text | .Secret | .Area || (f.fields[i].kind is .Choice && !f.fields[i].label.is_empty())
+        if labelled { v.text_box("label", bt_elided(f.fields[i].label, ui.Font.sized(10.5, ui.FACE_REGULAR), width, false, mut v), .Fill, .Fixed { pt: 14.0 }, label_st) }
         match f.fields[i].kind {
-            .Note => v.text_box("note", f.fields[i].value, .Fill, .Hug, text_st),
-            .Fold => {
-                let open: bool = f.fields[i].value == "1"
-                let fold_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.06)), border: .Some(if focused { ch_accent(pal, 0.8) } else { ui.Color.clear() }), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(4.0, 0.0), clip_children: true })
-                v.row("fold", ui.Box { style: fold_st, w: .Fill, h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center }) { mut v =>
-                    v.on_click(BtMsg.FormChoose(i, 0u64))
-                    v.describe(0u8, f.fields[i].label)
-                    bt_draw_chevron(open, ch_fg(pal, 0.6), mut v)
-                    v.text("label", f.fields[i].label, text_st)
-                    if !open && !f.fields[i].hint.is_empty() { v.text("inside", ch_truncate_utf8(f.fields[i].hint, letters - 18u64), label_st) }
-                }
-            },
-            .Switch => {
-                v.button_box("switch", "${if f.fields[i].value == "1" { "\u{2713}" } else { "\u{2013}" }}  ${f.fields[i].label}", .Fill, .Fixed { pt: 30.0 }, if f.fields[i].value == "1" { chosen_st } else { box_st }, BtMsg.FormChoose(i, 0u64))
-                if !f.fields[i].hint.is_empty() {
-                    let help_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.5)), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
-                    v.text_box("help", f.fields[i].hint, .Fill, .Hug, help_st)
-                }
-            },
-            .Choice => {
-                v.text("label", f.fields[i].label, label_st)
-                v.row("options", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0 }) { mut v =>
-                    if f.fields[i].options.len() <= 5u64 && !f.fields[i].drop {
-                        for n in 0u64..f.fields[i].options.len() {
-                            let (value, name) = f.fields[i].options[n]
-                            v.row_ix(n, ui.Box { w: .Hug, h: .Fill }) { mut v =>
-                                v.button_box("option", name, .Hug, .Fill, if value == f.fields[i].value { chosen_st } else { box_st }, BtMsg.FormChoose(i, n))
-                            }
-                        }
-                    } else {
-                        let name: str = f.fields[i].value.clone()
-                        for (value, label) in f.fields[i].options { if value == f.fields[i].value { name = label.clone() } }
-                        v.row("one", ui.Box { style: box_st, w: .Fill, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                            v.on_click(BtMsg.FormMenu(i))
-                            v.describe(0u8, "${f.fields[i].label}: $name")
-                            v.text_box("name", ch_truncate_utf8(name, std.num.max(letters, 9u64) - 5u64), .Fill, .Hug, v.style(ui.Style { color: .Some(ch_fg(pal, 0.96)), font: ui.Font.sized(12.5, ui.FACE_REGULAR), text_trim: .Cap }))
-                            bt_draw_chevron(true, ch_fg(pal, 0.6), mut v)
-                        }
+            .Note => v.text_box("note", f.fields[i].value, .Fill, .Hug, bt_form_text(12.0, bt_form_ink(if f.fields[i].label == "quiet" { pal.muted } else { pal.fg }), mut v)),
+            .Card | .Alarm => {
+                if f.fields[i].label.is_empty() {
+                    bt_draw_form_error(f.fields[i].value, pal, mut v)
+                } else {
+                    let alarm: bool = f.fields[i].kind is .Alarm
+                    let st: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_ink(pal.bg)), border: .Some(if alarm { bt_form_tint(pal, pal.danger, 0.75) } else { bt_form_ink(pal.line) }), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(11.0, 8.0), clip_children: true })
+                    v.col("card", ui.Box { style: st, w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                        v.text("title", f.fields[i].label, bt_form_text(10.0, muted, mut v))
+                        v.text_box("value", f.fields[i].value, .Fill, .Hug, v.style(ui.Style { color: .Some(bt_form_ink(pal.fg)), font: ui.Font.sized(11.5, ui.FACE_MONO) }))
                     }
                 }
             },
-            .Text | .Secret => {
-                v.text("label", f.fields[i].label, label_st)
-                let shown: str = if empty && !focused { ch_truncate_utf8(f.fields[i].hint, letters) } else if empty { "|${ch_truncate_utf8(f.fields[i].hint, letters)}" } else { bt_field_shown(f.fields[i], focused, letters) }
-                if !f.fields[i].browse && !offers {
-                    v.button_box("input", shown, .Fill, .Fixed { pt: 32.0 }, box_st, BtMsg.FormFocus(i))
+            .Fold => {
+                let open: bool = f.fields[i].value == "1"
+                let over: bool = v.hover_within(v.id_at("fold", i))
+                let ink: ui.Color = bt_form_ink(if over || focused { pal.fg } else { pal.muted })
+                v.row_at("fold", i, ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center }) { mut v =>
+                    v.on_click(BtMsg.FormChoose(i, 0u64))
+                    v.describe(0u8, f.fields[i].label)
+                    bt_draw_chevron(open, ink, mut v)
+                    v.text("label", f.fields[i].label, bt_form_text(12.5, ink, mut v))
+                    if !open && !f.fields[i].hint.is_empty() {
+                        v.spacer("apart", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+                        v.text("inside", bt_elided(f.fields[i].hint, ui.Font.sized(11.5, ui.FACE_REGULAR), width - 130.0, false, mut v), bt_form_text(11.5, muted, mut v))
+                    }
+                }
+            },
+            .Switch => {
+                let edge: ui.StyleId = v.style(ui.Style { border: .Some(if focused { bt_form_tint(pal, pal.accent, 0.6) } else { ui.Color.clear() }), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(4.0, 2.0) })
+                v.row("line", ui.Box { style: edge, w: .Fill, h: .Hug, min_h: 32.0, gap: 14.0, align: .Center }) { mut v =>
+                    v.on_click(BtMsg.FormChoose(i, 0u64))
+                    v.col("texts", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.text_box("name", f.fields[i].label, .Fill, .Hug, bt_form_text(12.5, bt_form_ink(pal.fg), mut v))
+                        if !f.fields[i].hint.is_empty() { v.text_box("help", f.fields[i].hint, .Fill, .Hug, bt_form_text(11.0, muted, mut v)) }
+                    }
+                    bt_draw_switch("switch", f.fields[i].value == "1", f.fields[i].label, BtMsg.FormChoose(i, 0u64), pal, mut v)
+                }
+            },
+            .Choice => {
+                if f.fields[i].key == "color" {
+                    bt_draw_color_button(f, i, focused, pal, mut v)
+                } else if f.fields[i].options.len() <= 5u64 && !f.fields[i].drop {
+                    bt_draw_segments(m, f.fields[i], i, focused, pal, width, mut v)
                 } else {
-                    let browse_st: ui.StyleId = bt_form_button(pal, false, mut v)
-                    v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0 }) { mut v =>
-                        v.button_box("input", shown, .Fill, .Fill, box_st, BtMsg.FormFocus(i))
-                        if f.fields[i].browse { v.button_box("browse", "Browse\u{2026}", .Hug, .Fill, browse_st, BtMsg.FormBrowse(i)) }
-                        if offers {
-                            v.row("offers", ui.Box { style: browse_st, w: .Fixed { pt: 32.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                                v.on_click(BtMsg.FormMenu(i))
-                                v.describe(0u8, "Choose: ${f.fields[i].label}")
-                                bt_draw_chevron(true, ch_fg(pal, 0.8), mut v)
-                            }
+                    let name: str = f.fields[i].value.clone()
+                    for (value, label) in f.fields[i].options { if value == f.fields[i].value { name = label.clone() } }
+                    v.row("one", ui.Box { style: bt_input_style(pal, focused, true, mut v), w: .Fill, h: .Fixed { pt: BT_FORM_INPUT }, gap: 8.0, align: .Center }) { mut v =>
+                        v.on_click(BtMsg.FormMenu(i))
+                        v.describe(0u8, "${f.fields[i].label}: $name")
+                        v.text("name", bt_elided(name, ui.Font.sized(13.0, ui.FACE_REGULAR), width - 44.0, false, mut v), v.style(ui.Style { color: .Some(bt_form_ink(if f.fields[i].value.is_empty() { pal.muted } else { pal.fg })), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }))
+                        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+                        bt_draw_chevron(true, muted, mut v)
+                    }
+                }
+            },
+            .Area => bt_draw_area(f.fields[i], i, focused, width, pal, mut v),
+            .Text | .Secret => {
+                let offers: bool = f.fields[i].drop
+                let room: f32 = width - (if f.fields[i].browse { BT_FORM_INPUT + 6.0 } else { 0.0 }) - (if offers { BT_FORM_INPUT + 6.0 } else { 0.0 })
+                v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: BT_FORM_INPUT }, gap: 6.0 }) { mut v =>
+                    v.row("input", ui.Box { style: bt_input_style(pal, focused, false, mut v), w: .Fixed { pt: room }, h: .Fill, align: .Center }) { mut v =>
+                        v.on_click(BtMsg.FormFocus(i))
+                        v.describe(0u8, f.fields[i].label)
+                        bt_draw_typed(f.fields[i], focused, room - 26.0, pal, mut v)
+                    }
+                    let side: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_ink(pal.bg)), hover_bg: .Some(bt_form_ink(pal.hover)), border: .Some(bt_form_ink(pal.line)), border_w: 1.0, radius: 9.0 })
+                    if offers {
+                        v.row("offers", ui.Box { style: side, w: .Fixed { pt: BT_FORM_INPUT }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.on_click(BtMsg.FormMenu(i))
+                            v.describe(0u8, "Choose: ${f.fields[i].label}")
+                            bt_draw_chevron(true, muted, mut v)
+                        }
+                    }
+                    if f.fields[i].browse {
+                        v.row("browse", ui.Box { style: side, w: .Fixed { pt: BT_FORM_INPUT }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.on_click(BtMsg.FormBrowse(i))
+                            v.describe(0u8, "Browse\u{2026}")
+                            bt_draw_icon(m, mut v, "icon", .FolderOpen, 14.0, muted)
                         }
                     }
                 }

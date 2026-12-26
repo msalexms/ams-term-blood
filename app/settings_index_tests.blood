@@ -13,7 +13,7 @@ test "settings are found by their name and by what people call them" {
     assert found("settings dim") == "Settings: Unfocused Split Opacity"
     assert found("telemetry") == "Settings: Show How Busy the Server Is"
     assert found("transparency") == "Settings: Background Opacity"
-    assert found("open settings") == "Open Settings"
+    assert found("open settings") == "Settings"
 }
 
 test "the setting looked for is the one marked" {

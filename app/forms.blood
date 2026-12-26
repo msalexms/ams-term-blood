@@ -26,7 +26,7 @@ priv fn bt_open_form(mut app: BtApp, win_id: u64, move form: BtForm) needs { ui.
 /// Brings the field with the focus into view, after a key moved it.
 priv fn bt_form_reveal(mut app: BtApp, wi: u64, now_ns: u64) {
     let (top, bottom) = bt_form_focus_span(app.wins[wi].model.form)
-    let room: f32 = bt_form_room(app.wins[wi].model.win_h)
+    let room: f32 = bt_form_room(app.wins[wi].model.form, app.wins[wi].model.win_h)
     if bt_form_height(app.wins[wi].model.form) <= room { return }
     let .Some(range) = app.wins[wi].scene.scroll_range(app.wins[wi].model.win_w / 2.0, app.wins[wi].model.win_h / 2.0) else { return }
     let id = ui.Id { bits: range.key }
@@ -423,7 +423,7 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
             let values: Map<str, str> = Map.new()
             for p in snippets.params(app.snippets[at].command) { values.insert(p.name.clone(), app.wins[wi].model.form.text(p.name)) }
             let text: str = snippets.render(app.snippets[at].command, values)
-            let enter: bool = n == 0u64
+            let enter: bool = app.snippets[at].send_enter
             bt_close_form(mut app, wi)
             bt_send_snippet(mut app, win_id, text, enter, all, mux, now_ns)
         },
@@ -473,21 +473,25 @@ priv fn bt_edit_snippet(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { u
         s = app.snippets[i].clone()
     } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         let clip: str = (app.wins[wi].sh.clipboard_read() ?? "").trim().clone()
-        if clip.len() < 1024u64 && !clip.contains("\n") { s.command = clip }
+        if clip.len() < 1024u64 { s.command = clip }
     }
+    let category: BtField = bt_field("category", "CATEGORY", .Text, s.category, "e.g. Docker")
+    category.beside = true
     bt_open_form(mut app, win_id, BtForm {
         purpose: .SnippetEdit { id: s.id.clone() },
-        title: if idx.is_some() { "Edit ${s.name}" } else { "New snippet" },
+        title: if idx.is_some() { "Edit snippet" } else { "New snippet" },
         fields: [
-            bt_field("name", "NAME", .Text, s.name, "The command itself"),
-            bt_field("command", "COMMAND", .Text, s.command, "systemctl restart {{service:nginx}}"),
-            bt_field("category", "CATEGORY", .Text, s.category, ""),
-            bt_field("description", "DESCRIPTION", .Text, s.description, "Optional"),
-            bt_field("run", "Run it as soon as it is pasted", .Switch, if s.send_enter { "1" } else { "" }, ""),
-            bt_field("help", "", .Note, "{{name}} asks for a value each time; {{name:usual}} offers one.", ""),
+            bt_field("name", "NAME", .Text, s.name, "e.g. Restart nginx"),
+            category,
+            bt_field("command", "COMMAND", .Area, s.command, "Enter the command to send\u{2026}"),
+            bt_field("help", "quiet", .Note, "Tip: use {{var}} or {{var:default}} for prompts. Built-ins: {{host}}, {{user}}, {{cwd}}.", ""),
+            bt_field("description", "DESCRIPTION", .Text, s.description, "Optional note shown in the list"),
+            bt_field("run", "Run immediately", .Switch, if s.send_enter { "1" } else { "" }, "Append Enter after sending the command."),
         ],
         focus: 0u64,
-        buttons: ["Save"],
+        icon: .Some(.Snippets),
+        under: "Reusable commands with one-click run",
+        buttons: ["Save snippet"],
         message: "",
     })
 }
@@ -495,15 +499,19 @@ priv fn bt_edit_snippet(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { u
 /// Asks for the values of snippet `n`.
 priv fn bt_ask_values(mut app: BtApp, win_id: u64, n: u64, all: bool) needs { ui.WindowHost } {
     let fields: Vec<BtField> = []
-    for p in snippets.params(app.snippets[n].command) { fields.push(bt_field(p.name, p.name, .Text, p.default_value ?? "", "")) }
-    fields.push(bt_field("command shown", "", .Note, ch_truncate_utf8(app.snippets[n].command, 300u64), ""))
+    for p in snippets.params(app.snippets[n].command) { fields.push(bt_field(p.name, p.name.ascii_upper_str(), .Text, p.default_value ?? "", p.default_value ?? "Enter value\u{2026}")) }
+    // Its hint keeps the command as it was written.
+    fields.push(bt_field("command shown", "PREVIEW", .Card, "", app.snippets[n].command))
     let run: bool = app.snippets[n].send_enter
     bt_open_form(mut app, win_id, BtForm {
         purpose: .Snippet { n, all },
-        title: app.snippets[n].name.clone(),
+        title: "Run snippet \u{2014} ${app.snippets[n].name}",
         fields,
         focus: 0u64,
-        buttons: if run { ["Run", "Paste only"] } else { ["Paste and run", "Paste only"] },
+        icon: .Some(.Snippets),
+        under: "Fill in the parameters before sending to the terminal",
+        wide: 480.0,
+        buttons: if run { ["Run  Enter"] } else { ["Insert  Enter"] },
         message: "",
     })
 }
@@ -556,6 +564,8 @@ priv fn bt_choose_tunnel(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
     bt_open_form(mut app, win_id, BtForm {
         purpose: .Tunnel,
         title: "Open an SSH tunnel",
+        icon: .Some(.Tunnel),
+        under: "A port of this computer that ends in the network of a server",
         fields: [
             bt_choice("session", "THROUGH", first, options.view_of()),
             bt_field("local", "PORT OF THIS COMPUTER", .Text, here, "8080"),

@@ -180,6 +180,8 @@ priv enum BtMsg {
     ToggleServerLoad,
     ToggleCheckUpdates,
     CycleIcons,
+    /// A button of the bar that looks for text in that terminal.
+    Find(PaneId, BtFind),
     /// What a command of the palette does.
     Act(BtAction),
     /// Waits for the new keys of the command in this row of the shortcuts.
@@ -771,6 +773,7 @@ priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32
     v.col("flat", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v =>
         v.stack("over", ui.Box.fill()) { mut v =>
             bt_draw_screen(m, pal, pi, w, h, mut v)
+            if bt_finds(m.panes[pi]) { bt_draw_find(m, pal, pi, w, mut v) }
             if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, w, h, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, w, mut v) }
         }
     }
