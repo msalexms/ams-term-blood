@@ -17,6 +17,14 @@ $e = [char]27
 $pic = New-Object Drawing.Bitmap 320, 200; $g = [Drawing.Graphics]::FromImage($pic); $g.Clear('DarkRed'); $g.FillEllipse([Drawing.Brushes]::Orange, 80, 40, 160, 120); $g.Dispose(); $pic.Save("$work\pic.png"); $pic.Dispose()
 $sessions = ''; $n = 0
 foreach ($s in @('web-01', 'web.example.com', 'Production'), @('db-01', 'db.example.com', 'Production'), @('staging', 'staging.example.com', 'Lab')) { $n++; $sessions += "[[sessions]]`nid = `"s$n`"`nname = `"$($s[0])`"`nhost = `"$($s[1])`"`nport = 22`nprotocol = `"ssh`"`nusername = `"deploy`"`nfolder = `"$($s[2])`"`n`n" }
+# A shortcut held as long as a hand holds it: a program that draws slowly misses the quick ones of SendKeys.
+function Hold([string]$combo) {
+    Focus
+    $codes = foreach ($part in $combo.Split('+')) { switch ($part) { 'ctrl' { 0x11 } 'shift' { 0x10 } 'alt' { 0x12 } default { [int][Enum]::Parse([Windows.Forms.Keys], $part, $true) } } }
+    foreach ($c in $codes) { [Win]::keybd_event([byte]$c, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+    Start-Sleep -Milliseconds 300
+    foreach ($c in ($codes | Sort-Object -Descending)) { [Win]::keybd_event([byte]$c, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+}
 $scenes = Get-Content -Raw "$PSScriptRoot\compare.json" | ConvertFrom-Json
 foreach ($k in 'Rust', 'Blood') {
     foreach ($d in "$env:APPDATA\amstech", "$env:APPDATA\ams-term-blood") { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
@@ -29,8 +37,9 @@ foreach ($k in 'Rust', 'Blood') {
     for ($i = 0; $i -lt 150; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep 5; [void][Mv]::MoveWindow($app.MainWindowHandle, 60, 40, 1360, 860, $true); Start-Sleep 2
     function Step($step) {
-        if ($step -is [string]) { if ($step -match '^wait (\d+)$') { Start-Sleep ([int]$Matches[1]) } else { Keys $step }; if ($k -eq 'Rust') { Start-Sleep 2 } }
-        else { $at = $step.at; Click $at[0] $at[1] $(if ($step.button) { $step.button } else { 'left' }); if ($step.double) { Click $at[0] $at[1] }; Start-Sleep -Milliseconds $(if ($k -eq 'Rust') { 3500 } else { 600 }) }
+        if ($step.hold) { Hold $step.hold; Start-Sleep -Milliseconds $(if ($k -eq 'Rust') { 3000 } else { 600 }) }
+        elseif ($step -is [string]) { if ($step -match '^wait (\d+)$') { Start-Sleep ([int]$Matches[1]) } else { Keys $step }; if ($k -eq 'Rust') { Start-Sleep 2 } }
+        else { $at = $step.at; Click $at[0] $at[1] $(if ($step.button) { $step.button } else { 'left' }) -Shift:([bool]$step.shift); if ($step.double) { Click $at[0] $at[1] }; Start-Sleep -Milliseconds $(if ($k -eq 'Rust') { 3500 } else { 600 }) }
     }
     foreach ($s in $scenes) {
         if ($Only -and $s.name -notmatch $Only) { continue }

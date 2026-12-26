@@ -8564,6 +8564,19 @@ priv fn bt_edge_color(app: BtApp) -> str {
     settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
 }
 
+/// Behind what is selected in the editor.
+priv fn bt_mark_color(app: BtApp) -> str {
+    if app.wins.is_empty() { return "404040" }
+    let c: ui.terminal.Srgb = bt_blend(app.wins[0u64].model.theme.bg, bt_palette_of(app.wins[0u64].model).accent, 0.3)
+    settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
+}
+
+priv fn bt_accent_color(app: BtApp) -> str {
+    if app.wins.is_empty() { return "c0c0c0" }
+    let c: ui.terminal.Srgb = bt_palette_of(app.wins[0u64].model).accent
+    settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
+}
+
 /// The quiet row at the foot of the editor, that says whose the file is.
 priv fn bt_bar_args(app: BtApp, path: str, mut args: Vec<str>) {
     let from: str = "This PC"
@@ -8578,7 +8591,7 @@ priv fn bt_bar_args(app: BtApp, path: str, mut args: Vec<str>) {
             color = bt_session_rgb(s.color)
         }
     }
-    let out: Vec<str> = if bt_is_shown(path) { ["--origin=\u{25cf} $from"] } else { ["--outside", "--rule-color=${bt_edge_color(app)}", "--origin=\u{25cf} $from"] }
+    let out: Vec<str> = if bt_is_shown(path) { ["--origin=\u{25cf} $from"] } else { ["--outside", "--rule-color=${bt_edge_color(app)}", "--mark-color=${bt_mark_color(app)}", "--accent=${bt_accent_color(app)}", "--origin=\u{25cf} $from"] }
     if color is .Some(c) { out.push("--origin-color=${settings.Rgb { r: (c >> 16u32).to_u8(), g: ((c >> 8u32) & 255u32).to_u8(), b: (c & 255u32).to_u8() }.hex()[1u64..7u64]}") }
     for a in args { out.push(a.clone()) }
     args = move out

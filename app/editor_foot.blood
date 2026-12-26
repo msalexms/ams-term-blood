@@ -240,10 +240,10 @@ priv fn bt_draw_ask(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.Vi
                 v.text("label", "Go to offset", quiet)
                 v.row("where", ui.Box { w: .Hug, h: .Hug }) { mut v =>
                     v.on_click(BtMsg.File(pane, .Offset))
-                    bt_draw_ask_field("field", typed, "0x1F40 or 8000", ask.is_some(), 124.0, pal, mut v)
+                    bt_draw_ask_field("field", typed, "0x1F40 or 8000", ask.is_some(), 138.0, pal, mut v)
                 }
                 let help: ui.StyleId = v.style(ui.Style { color: .Some(bt_ink(pal, 0.48)), font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
-                if room >= 300.0 { v.text("help", bt_elided("Ctrl+C copies the selection as hex", ui.Font.sized(11.0, ui.FACE_REGULAR), room - 215.0, false, mut v), help) }
+                if room >= 300.0 { v.text("help", bt_elided("Ctrl+C copies the selection as hex", ui.Font.sized(11.0, ui.FACE_REGULAR), room - 229.0, false, mut v), help) }
                 return
             }
             let .Some(a) = ask else { return }
