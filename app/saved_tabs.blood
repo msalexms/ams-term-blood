@@ -74,6 +74,22 @@ priv fn bt_saved_start(mut app: BtApp, shell: str, idx: Option<u64>, cwd: str) -
     bt_real_folder(cwd)
 }
 
+/// The shell and the folder of the first terminal that will be opened again, for the window to start
+/// with it. `None` when there is none, and for what needs more than a shell of this computer.
+priv fn bt_first_start(app: BtApp) -> Option<(Option<u64>, str)> needs { std.sys.Env, std.sys.Fs } {
+    if !app.cfg.restore_tabs { return .None }
+    let text: str = try { std.sys.Fs.read_text(bt_workspace_file())? } catch { _ => return .None }
+    for line in text.split("\n") {
+        let .Some(tab) = bt_read_saved(line) else { continue }
+        let .Pane { shell, cwd } = bt_first_saved(tab.nodes.view_of(), 0u64) else { return .None }
+        if shell == "edit" { return .None }
+        let idx: Option<u64> = bt_shell_by_id(app.shells.view_of(), shell)
+        if idx is .Some(i) { if bt_far_files(app.shells[i]).is_some() { return .None } } else if !shell.is_empty() { return .None }
+        return .Some((idx, bt_real_folder(cwd)))
+    }
+    .None
+}
+
 /// The files of a server that are open, and the folder in the panel, as `r`, session and path.
 priv fn bt_saved_far(app: BtApp) -> str {
     if app.browsers.is_empty() { return "" }

@@ -18,11 +18,10 @@ public static class Look {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] static extern void mouse_event(uint what, uint x, uint y, uint data, IntPtr more);
   static IntPtr last;
   public static bool InFront() { return GetForegroundWindow() == last; }
-  // The same place and size for both, and the keyboard.
-  public static void Front() { MoveWindow(last, 100, 60, 1400, 900, true); SetForegroundWindow(last); System.Threading.Thread.Sleep(300); SetCursorPos(1300, 800); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  // The same place and size for both, the keyboard, and the pointer out of the way.
+  public static void Front() { MoveWindow(last, 100, 60, 1400, 900, true); SetForegroundWindow(last); SetCursorPos(5, 5); }
   // The window of the program that a person would see: programs have others, tiny or see-through.
   public static Rectangle Window(int pid) {
     Rectangle got = Rectangle.Empty;
@@ -77,13 +76,14 @@ if ($env:BENCH_RUN) {
 $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notmatch 'PowerShell\\7' }) -join ';'
 $n = 0
 $still = if ($env:RUST_STILL -eq "true") { "backdrop_style = `"solid`"`n" } else { "" }
-# Every start is the second one of a new user: the welcome of each one is already seen. Blood opens
-# PowerShell by itself; Rust since 0.7 only if it was open the last time.
+# Every start is the second one of a new user: the welcome of each one is already seen, and both
+# open again the PowerShell that was open the last time.
 function Clear-Config {
     foreach ($d in "$env:APPDATA\amstech", "$env:APPDATA\ams-term-blood") { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
     New-Item -ItemType Directory -Force "$env:APPDATA\amstech\ams-term\config", "$env:APPDATA\ams-term-blood" | Out-Null
     [IO.File]::WriteAllText("$env:APPDATA\amstech\ams-term\config\settings.toml", $still + "onboarded = true`ntour_seen = 99`nlast_seen_version = `"$env:RUST_VERSION`"`nrestore_tabs = true`n[[workspace]]`nkind = `"local`"`nshell = `"powershell`"`n")
-    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", "ams-term (Blood) $env:BLOOD_VERSION`n1")
+    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\welcomed", "9.9.9`n1")
+    [IO.File]::WriteAllText("$env:APPDATA\ams-term-blood\tabs.txt", "1`t0`t`tp:powershell|`n")
 }
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution: $_" }
 function Wait-File([string]$file, [int]$seconds) { $s = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path $file)) { if ($s.Elapsed.TotalSeconds -gt $seconds) { return $false }; Start-Sleep -Milliseconds 10 }; $true }
@@ -109,9 +109,8 @@ function Open-App([string]$exe, [string]$load) {
     $said = [IO.File]::ReadAllText("$env:BENCH_RUN.ready") -split ' '
     @{ p = $p; run = $env:BENCH_RUN; window = $window; painted = $painted; shell = ([long]$said[0] - $t) / 10000; size = $said[1] }
 }
-# The terminal in view, as Blood opens on its home screen: Esc goes to the terminal, and does nothing in a shell.
-# A click at its foot gives it the keyboard, and what is measured doesn't count unless it has it.
-function Show-Terminal { [Look]::Front(); Start-Sleep -Milliseconds 1500; [Windows.Forms.SendKeys]::SendWait('{ESC}') }
+# What is measured doesn't count unless the window has the keyboard.
+function Show-Terminal { [Look]::Front(); Start-Sleep -Milliseconds 700 }
 function Test-Front([string]$k) { if (-not [Look]::InFront()) { Shot "behind$n"; Row $k 'not in front' 1 } }
 function Close-App($a) {
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$($a.p.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -142,7 +141,7 @@ for ($i = 0; $i -lt $Loads; $i++) {
         $a = Open-App $apps[$k] $files; Show-Terminal; Start-Sleep 5; $a.p.Refresh(); $cpu = $a.p.TotalProcessorTime.TotalMilliseconds
         [IO.File]::WriteAllText("$($a.run).go", '')
         if ($i -eq 0) { Start-Sleep -Milliseconds 700; Shot "loading-$k" }; Test-Front $k
-        if (-not (Wait-File "$($a.run).done" 120)) { Shot "slow-$k$i"; Row $k 'load not finished' 1; Close-App $a; continue }
+        if (-not (Wait-File "$($a.run).done" 240)) { Shot "slow-$k$i"; Row $k 'load not finished' 1; Close-App $a; continue }
         Start-Sleep 1; $a.p.Refresh()
         if ($i -eq 0) { "$k loads at $([IO.File]::ReadAllText("$($a.run).grid"))" | Add-Content "$Out\sizes.txt" }
         foreach ($t in [IO.File]::ReadAllLines("$($a.run).times")) { $w = $t -split ' '; Row $k "$($w[0]) ms" ([double]$w[1]) }

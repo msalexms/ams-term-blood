@@ -1883,6 +1883,8 @@ priv struct BtApp {
     recordings: Vec<BtRecording> = [],
     /// The tabs as they were last written, and when to look again.
     workspace: str = "",
+    /// What the first terminal of the first window starts, when it is the first of those saved: its shell and folder.
+    first_saved: Option<(Option<u64>, str)> = .None,
     workspace_ns: u64 = 0u64,
     /// The last time that a terminal said something, or that who uses it did.
     busy_ns: u64 = 0u64,
@@ -3348,7 +3350,12 @@ priv fn bt_open_window(
     let first: LyRect = bt_pane_rect_for(win.model, first_pane_id)
     let initial_size: vt.GridSize = metrics.grid_for(first.w, first.h)
     app.wins.push(move win)
-    if !bt_spawn_pane(mut app, win_id, first_pane_id, initial_size, cwd, cmd, allow_cwd_fallback, .None, mux, now_ns) {
+    let started: bool = false
+    if app.first_saved is .Some(had) {
+        started = bt_spawn_pane(mut app, win_id, first_pane_id, initial_size, had.1, "", true, had.0, mux, now_ns)
+        if !started { app.first_saved = .None }
+    }
+    if !started && !bt_spawn_pane(mut app, win_id, first_pane_id, initial_size, cwd, cmd, allow_cwd_fallback, .None, mux, now_ns) {
         let prev_sync: bool = app.hotkey_needs_sync
         bt_close_window_force(mut app, win_id, mux)
         app.hotkey_needs_sync = prev_sync
@@ -4330,6 +4337,8 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
     app.workspace = text.clone()
     let front: u64 = 0u64
     let opened: u64 = 0u64
+    // The window came with a terminal: the first one of these, or one of its own.
+    let first: Option<(Option<u64>, str)> = std.mem.replace(mut app.first_saved, .None)
     for line in text.split("\n") {
         let .Some(tab) = bt_read_saved(line) else { continue }
         // The first terminal of the tab, and then the splits.
@@ -4338,7 +4347,9 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         let idx: Option<u64> = bt_saved_shell(mut app, win_id, shell, cwd)
         // A file or a session that was deleted, or a shell that was uninstalled.
         if idx is .None && !shell.is_empty() { continue }
-        if !bt_open_tab_in(mut app, win_id, idx, bt_saved_start(mut app, shell, idx, cwd), mux, now_ns) { continue }
+        if opened == 0u64 && first is .Some(had) {
+            if had.0 is .Some(n) && bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { app.wins[w].model.ws.tabs[0u64].title = .Some(app.shells[n].label.clone()) }
+        } else if !bt_open_tab_in(mut app, win_id, idx, bt_saved_start(mut app, shell, idx, cwd), mux, now_ns) { continue }
         opened += 1u64
         if tab.front { front = opened }
         bt_restore_splits(mut app, win_id, tab.nodes.view_of(), 0u64, mux, now_ns)
@@ -4352,8 +4363,7 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
     bt_restored(mut app, win_id, mux, now_ns)
     bt_restore_far(mut app, win_id, text)
     if opened == 0u64 { return false }
-    // The window came with a terminal of its own.
-    bt_close_tab_force(mut app, win_id, 0u64, mux, now_ns)
+    if first is .None { bt_close_tab_force(mut app, win_id, 0u64, mux, now_ns) }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
     let _ = ly_select_tab(mut app.wins[wi].model.ws, if front > 0u64 { front - 1u64 } else { 0u64 })
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -7276,6 +7286,7 @@ priv fn bt_run_app_inner(
     }
     let init_cmd: str = app.initial_cmd.clone()
     let init_cwd: str = app.initial_cwd.clone()
+    if !app.is_headless && app.initial_cmd.is_empty() { app.first_saved = bt_first_start(app) }
     let .Some(first_id) = bt_open_window(mut app, mux, false, parsed.cols, parsed.rows, init_cwd, init_cmd, false, now0) else {
         dm_write_stderr("ams-term: failed to open window\n")
         return 1u8
