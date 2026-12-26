@@ -3292,8 +3292,9 @@ priv fn bt_open_window(
     let win_w: f32 = cols.to_f32() * defaults.cell_w + (defaults.pad_x + app.cfg.padding_x) * 2.0 + side_w
     let win_h: f32 = rows.to_f32() * defaults.cell_h + (defaults.pad_y + app.cfg.padding_y) * 2.0 + init_bar_h
     if !is_quick && !app.sized {
-        win_w = BT_WINDOW_PT.0
-        win_h = BT_WINDOW_PT.1
+        // Windows adds the edges and the bar that bt_bare_turn takes away; the window keeps their room.
+        win_w = BT_WINDOW_PT.0 - if bt_windows() { 16.0 } else { 0.0 }
+        win_h = BT_WINDOW_PT.1 - if bt_windows() { 39.0 } else { 0.0 }
     }
     let surface_mode: ui.SurfaceMode = if app.is_headless {
         ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x }

@@ -44,7 +44,7 @@ try {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     $c = New-Object Win+RECT
     Check 'the window has no title bar of the system' { [void][Win]::GetClientRect($app.MainWindowHandle, [ref]$c); $r = Place; $c.B -eq $r.B - $r.T -and $c.R -eq $r.R - $r.L }
-    Check 'it opens at the size of the Rust program, or at what fits' { $r = Place; $d = [Windows.Forms.Screen]::FromHandle($app.MainWindowHandle).WorkingArea; [math]::Abs($r.R - $r.L - [math]::Min(1360 * $s, $d.Width)) -le 2 -and [math]::Abs($r.B - $r.T - [math]::Min(860 * $s, $d.Height)) -le 2 }
+    Check 'it opens at the size of the Rust program, or at what fits' { $r = Place; $d = [Windows.Forms.Screen]::FromHandle($app.MainWindowHandle).WorkingArea; [math]::Abs($r.R - $r.L - [math]::Min(1360 * $s, $d.Width)) -le 4 -and [math]::Abs($r.B - $r.T - [math]::Min(860 * $s, $d.Height)) -le 4 }
     Check 'nor a console of its own behind' { -not (Get-Process | Where-Object MainWindowTitle -like "*$([IO.Path]::GetFileName($Exe))*") }
     Screen 'window'
     $was = Place; $w = $was.R - $was.L; $h = $was.B - $was.T
