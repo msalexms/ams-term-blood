@@ -7,6 +7,8 @@ priv const BT_DOC_NAME_MAX: u64 = 30u64
 priv const BT_DOC_LETTER_PT: f32 = 6.7
 priv const BT_DOC_EXTRA_PT: f32 = 58.0
 priv const BT_LOOK_PT: f32 = 60.0
+priv const BT_SAVE_PT: f32 = 48.0
+priv const BT_LIVE_PT: f32 = 54.0
 
 /// The options of ams-term-edit for a file in two editors: the first leaves its text where the
 /// second, that only shows it, asks for it.
@@ -187,13 +189,14 @@ priv fn bt_has_look(d: BtDoc, w: f32) -> bool { w >= 260.0 && bt_is_markdown(d.p
 /// The room for the tabs in a header of width `w`.
 priv fn bt_docs_room(docs: [BtDoc], here: BtDoc, w: f32, several: bool) -> f32 {
     let step: f32 = BT_DOC_H_PT + 2.0
-    w - 24.0 - step * (if bt_is_shown(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { 40.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 }) - (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
+    w - 24.0 - step * (if bt_is_shown(here.path) { 2.0 } else { 3.0 }) - (if several { 18.0 } else { 0.0 }) - (if docs.len() > 1u64 { bt_docs_pill_width(docs.len()) + 2.0 + step } else { 0.0 }) - (if here.dirty || here.live { 58.0 } else { 0.0 }) - (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
 }
 
 /// The rows of the list of files.
 priv fn bt_docs_menu(docs: [BtDoc], front: PaneId) -> Vec<BtMenuRow> {
     let out: Vec<BtMenuRow> = [bt_menu_title("${docs.len()} open files")]
-    for d in docs { out.push(BtMenuRow { ticked: d.pane == front, under: bt_short_path(d.place, 44u64), keys: if d.dirty { "\u{25cf}" } else { "" }, ..bt_menu_row(ch_truncate_utf8(d.name, 34u64), .File(d.pane, .Show)) }) }
+    out[0u64].tall = BT_DOCS_TITLE_PT
+    for d in docs { out.push(BtMenuRow { ticked: d.pane == front, doc: .Some(d.clone()), tall: BT_DOCS_ROW_PT, ..bt_menu_row(d.name, .File(d.pane, .Show)) }) }
     out
 }
 
@@ -281,9 +284,9 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
             v.row("docs", ui.Box { style: tabs_st, w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
                 for i in bt_docs_first(m, docs.view_of(), at, room)..docs.len() { bt_draw_doc(m, pal, docs[i], i == at, front, mut v) }
             }
-            if docs.len() > 1u64 { bt_draw_head_pill("count", "${docs.len()} \u{2304}", "All the open files", pal.fg, 36.0, .File(pane, .List), pal, mut v) }
-            if here.dirty { bt_draw_head_pill("save", "Save", "Save \u{b7} Ctrl+S", pal.accent, 48.0, .File(pane, .Save), pal, mut v) }
-            if here.live { bt_draw_head_pill("live", "\u{25cf} Live", "Stop following \u{b7} Ctrl+T", pal.ok, 54.0, .File(pane, .Live), pal, mut v) }
+            if docs.len() > 1u64 { bt_draw_docs_pill(m, pane, docs.len(), pal, mut v) }
+            if here.dirty { bt_draw_head_pill("save", "Save", "Save \u{b7} Ctrl+S", pal.accent, BT_SAVE_PT, .File(pane, .Save), pal, mut v) }
+            if here.live { bt_draw_head_pill("live", "\u{25cf} Live", "Stop following \u{b7} Ctrl+T", pal.ok, BT_LIVE_PT, .File(pane, .Live), pal, mut v) }
             if bt_has_look(here, w) {
                 let looks: bool = bt_md_shown(m, pane).is_some()
                 bt_draw_head_pill("look", if looks { "Edit" } else { "Preview" }, if looks { "Show the text \u{b7} Ctrl+Shift+V" } else { "Show it as it looks \u{b7} Ctrl+Shift+V" }, pal.fg, BT_LOOK_PT, .File(pane, .Look), pal, mut v)
@@ -327,7 +330,7 @@ priv fn bt_draw_doc(m: BtWinModel, pal: ChPalette, d: BtDoc, on: bool, front: bo
         v.describe(0u8, bt_tip(d.path))
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, BT_DOC_H_PT - 2.5, w - 18.0, 2.0), fill: ui.Color.with_alpha(own, if on { 0.95 } else { 0.4 }), radius: 1.0 })
         v.row("in", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            bt_draw_file_icon(m, mut v, "icon", d.name, 13.0, if d.ink.is_some() { own } else { bt_ink(pal, if on { 0.9 } else { 0.55 }) })
+            bt_draw_file_icon(m, mut v, "icon", d.name, 14.0, if d.ink.is_some() { own } else { bt_ink(pal, if on { 1.0 } else { 0.6 }) })
             let name_st: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, if on && front { 0.96 } else if on { 0.8 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Left), text_align: .Some(.Left), text_trim: .Cap })
             v.text_box("name", ch_truncate_utf8(d.name, BT_DOC_NAME_MAX), .Fill, .Hug, name_st)
             let end_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), radius: 5.0 })

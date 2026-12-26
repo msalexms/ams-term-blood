@@ -507,7 +507,10 @@ priv fn bt_draw_file_row(m: BtWinModel, row: BtFileRow, n: u64, pal: ChPalette, 
             let own: ui.Color = match tint { .Some(rgb) => bt_rgb(if pal.is_dark { rgb.0 } else { rgb.1 }), .None => bt_ink(pal, 0.6) }
             if row.look == .Folder || row.text == ".." { bt_draw_icon(m, mut v, "icon", icon, 15.0, own) } else { bt_draw_file_icon(m, mut v, "icon", row.text, 15.0, own) }
             left -= 20.0
-            if row.look == .Plain && tint.is_some() { ink = ui.Color.over_srgb(ch_fg(pal, 0.9), own, 0.3) }
+            if row.look == .Plain {
+                ink = ui.Color.over_srgb(ch_fg(pal, 1.0), own, 0.3)
+                if row.text.starts_with(".") { ink = ui.Color.with_alpha(ink, 0.8) }
+            }
         }
         let listed: bool = row.entry.is_some()
         let dated: bool = listed && (bt_files_dated(m) || m.panel_head.sort == BtFileSort.Date)

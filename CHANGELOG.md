@@ -1,5 +1,15 @@
 # Changes
 
+## 0.7.2
+
+- The list of open files is as in the Rust program: an icon, the name and the place of each one, a mark in the one in front, and a cross to close any of them without leaving the list. The middle button closes them too.
+- The icons of the files are drawn as in the Rust program, with their flat lines on whole pixels so that they are sharp.
+- On Linux, PDF documents, audio and video open with the program that the system has for them.
+- Security: the daily copies and the suggestions leave out more ways of writing a password; an SSH server can't slip messages in before the keys are agreed, nor get the password from a question that isn't for one; and forgetting a server keeps the others that share its line.
+- AES-CTR in SSH doesn't depend on tables in memory, and is about ten times faster.
+- Fixed: deleting a link to a folder of a server could delete what the folder has. A command with a comment or several lines, given by an agent, always ends. A message that is too long no longer closes the MCP server.
+- Fixed in the editor: what is read-only stays so, a cell of a table with several lines is found by the search, and the end of a big file is as fast as its start.
+
 ## 0.7.1
 
 - Made with Blood 0.0.23. Version 0.7.0 is the last one made with Blood 0.0.19.

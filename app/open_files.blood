@@ -1,0 +1,202 @@
+/// The list of open files, behind the button with their number in the header of the editor. Each one takes
+/// two lines, its name and where it is, and is closed from there too. The same as in the Rust ams-term.
+namespace amsterm
+
+priv const BT_DOCS_ROW_PT: f32 = 42.0
+priv const BT_DOCS_TITLE_PT: f32 = 22.0
+/// What the rows take at most: with more they are scrolled.
+priv const BT_DOCS_LIST_PT: f32 = 420.0
+/// Where the text of a row starts, and what it leaves at its right.
+priv const BT_DOCS_TEXT_PT: f32 = 38.0
+priv const BT_DOCS_END_PT: f32 = 34.0
+
+priv fn bt_docs_name_font() -> ui.Font { ui.Font.sized(12.5, ui.FACE_REGULAR) }
+priv fn bt_docs_place_font() -> ui.Font { ui.Font.sized(11.0, ui.FACE_REGULAR) }
+
+/// What the button with the number of files takes.
+priv fn bt_docs_pill_width(files: u64) -> f32 { "$files".len().to_f32() * 7.0 + 34.0 }
+
+/// Where that button is in the header of `pane`: its left, its right and its bottom.
+priv fn bt_docs_pill_at(m: BtWinModel, pane: PaneId) -> Option<(f32, f32, f32)> {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return .None }
+    let .Some(here) = bt_doc(m.panes[pi]) else { return .None }
+    let files: u64 = bt_docs(m, pane).len()
+    for one in bt_cards(m).panes {
+        if one.pane != pane { continue }
+        let right: f32 = one.rect.x + one.rect.w - BT_HEAD_SIDE_PT - bt_docs_after(here, one.rect.w, files)
+        return .Some((right - bt_docs_pill_width(files), right, one.rect.y + BT_HEAD_PT / 2.0 + BT_DOC_H_PT / 2.0))
+    }
+    .None
+}
+
+/// What there is at the right of that button, with the gap before each thing.
+priv fn bt_docs_after(here: BtDoc, w: f32, files: u64) -> f32 {
+    let step: f32 = BT_DOC_H_PT + 2.0
+    step * (if bt_is_shown(here.path) { 2.0 } else { 3.0 }) + (if files > 1u64 { step } else { 0.0 })
+        + (if here.dirty { BT_SAVE_PT + 2.0 } else { 0.0 }) + (if here.live { BT_LIVE_PT + 2.0 } else { 0.0 }) + (if bt_has_look(here, w) { BT_LOOK_PT + 2.0 } else { 0.0 })
+}
+
+/// Under the button and from its left; from its right where it wouldn't fit.
+priv fn bt_docs_menu_left(pill: (f32, f32, f32), wide: f32, room: f32) -> f32 {
+    if pill.0 + wide <= room - 4.0 { pill.0 } else { std.f32.max(4.0, std.f32.min(pill.1, room - 4.0) - wide) }
+}
+
+/// The same menu, hanging from the button at `pill`.
+priv fn bt_menu_hung(menu: Option<BtMenu>, pill: Option<(f32, f32, f32)>) -> Option<BtMenu> {
+    match menu { .Some(one) => .Some(BtMenu { x: one.x, y: one.y, rows: one.rows.clone(), pill }), .None => .None }
+}
+
+/// Takes the file of `pane` out of the list. With only one left there is no list.
+priv fn bt_menu_forget(mut m: BtWinModel, pane: PaneId) {
+    let .Some(menu) = m.menu else { return }
+    if menu.pill.is_none() { return }
+    let rows: Vec<BtMenuRow> = []
+    for row in menu.rows { if !(row.doc is .Some(d) && d.pane == pane) { rows.push(row.clone()) } }
+    if rows.len() == menu.rows.len() { return }
+    if rows.len() < 3u64 {
+        m.menu = .None
+        m.dirty = true
+        return
+    }
+    rows[0u64].text = "${rows.len() - 1u64} open files"
+    let (x, y, pill) = (menu.x, menu.y, menu.pill)
+    m.menu = .Some(BtMenu { x, y, rows, pill })
+    m.menu_at = .None
+    m.dirty = true
+}
+
+/// The file that `msg` is about, `msg` being of the list.
+priv fn bt_menu_doc(m: BtWinModel, msg: BtMsg) -> Option<PaneId> {
+    match msg {
+        .File(pane, .Close) => .Some(pane),
+        .MenuPick(n) => match m.menu {
+            .Some(menu) => if n < menu.rows.len() { match menu.rows[n].doc { .Some(d) => .Some(d.pane), .None => .None } } else { .None },
+            .None => .None,
+        },
+        _ => .None,
+    }
+}
+
+/// As wide as the longest text, inside of some limits.
+priv fn bt_docs_menu_width(rows: [BtMenuRow], mut v: ui.View<BtMsg>) -> f32 {
+    let most: f32 = 0.0
+    for row in rows {
+        if row.doc is .Some(d) { most = std.f32.max(most, std.f32.max(v.measure_text(d.name, bt_docs_name_font()), v.measure_text(d.place, bt_docs_place_font()))) }
+    }
+    std.num.clamp(std.f32.ceil(most), 240.0, 460.0) + 80.0 + BT_MENU_PAD_PT * 2.0
+}
+
+/// How many of `sizes` fit in `room` with `mark` more, from the first one.
+priv fn bt_fitting(sizes: [f32], mark: f32, room: f32) -> u64 {
+    let used: f32 = mark
+    for i in 0u64..sizes.len() {
+        used += sizes[i]
+        if used > room { return i }
+    }
+    sizes.len()
+}
+
+/// `text` in `room`, with three dots where it is cut: at its end, or at its start.
+priv fn bt_elided(text: str, font: ui.Font, room: f32, start: bool, mut v: ui.View<BtMsg>) -> str {
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let letters: Vec<str> = []
+    for c: u32 in text.chars() {
+        let one: str = ""
+        if std.text.Char.check(c) is .Some(letter) { one.push_char(letter) }
+        letters.push(one)
+    }
+    if start { letters.reverse() }
+    let sizes: Vec<f32> = []
+    for one in letters { sizes.push(v.measure_text(one, font)) }
+    let fit: u64 = bt_fitting(sizes.view_of(), v.measure_text("\u{2026}", font), room)
+    let kept: Vec<str> = []
+    for i in 0u64..fit { kept.push(letters[i].clone()) }
+    if start { kept.reverse() }
+    let left: str = std.text.join(kept, "")
+    if start { "\u{2026}$left" } else { "$left\u{2026}" }
+}
+
+/// A place in `room`: the end of a path tells more than its start, and the server before it stays.
+priv fn bt_elided_place(place: str, font: ui.Font, room: f32, mut v: ui.View<BtMsg>) -> str {
+    let dot: str = "\u{b7}  "
+    let at: u64 = 0u64
+    for i in 0u64..place.len() { if i + dot.len() <= place.len() && place.byte(i) == dot.byte(0u64) && place.byte(i + 1u64) == dot.byte(1u64) && place.byte(i + 2u64) == ' ' && place.byte(i + 3u64) == ' ' { at = i + dot.len() } }
+    let server: str = place[0u64..at].clone()
+    let path: str = place[at..place.len()].clone()
+    let rest: f32 = if at == 0u64 { room } else { std.f32.max(20.0, room - v.measure_text(server, font)) }
+    "$server${bt_elided(path, font, rest, true, mut v)}"
+}
+
+priv fn bt_draw_docs_pill(m: BtWinModel, pane: PaneId, files: u64, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let open: bool = m.menu is .Some(menu) && menu.pill.is_some()
+    let lit: bool = open || v.is_hovered(v.id_at("count", 0u64))
+    let ink: ui.Color = bt_ink(pal, if lit { 1.0 } else { 0.6 })
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, if open { 0.10 } else { 0.045 })), hover_bg: .Some(ch_fg(pal, 0.10)), radius: 7.0, pad: ui.Insets { left: 11.0, top: 0.0, right: 9.0, bottom: 0.0 } })
+    let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
+    v.row_at("count", 0u64, ui.Box { style: st, w: .Fixed { pt: bt_docs_pill_width(files) }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center }) { mut v =>
+        v.on_click(BtMsg.File(pane, .List))
+        v.describe(0u8, "All open files")
+        v.text_box("text", "$files", .Fill, .Hug, text_st)
+        v.canvas_static("down", ui.Size { w: 9.0, h: 7.0 }, { (mut c: ui.canvas.Ctx) -> () =>
+            let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.4, ink }
+            c.line(ui.canvas.Pt.new(1.0, 2.25), ui.canvas.Pt.new(4.5, 5.75), pen)
+            c.line(ui.canvas.Pt.new(4.5, 5.75), ui.canvas.Pt.new(8.0, 2.25), pen)
+        })
+        v.decorative()
+    }
+}
+
+/// What is inside of the list: its title, and the files in `tall` less that.
+priv fn bt_draw_docs_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, wide: f32, tall: f32, mut v: ui.View<BtMsg>) {
+    let title_st: ui.StyleId = v.style(ui.Style { color: .Some(bt_ink(pal, 0.6)), font: ui.Font.sized(10.5, ui.FACE_REGULAR), text_trim: .Cap })
+    let head_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 2.0, right: 10.0, bottom: 0.0 } })
+    v.row("title", ui.Box { style: head_st, w: .Fill, h: .Fixed { pt: BT_DOCS_TITLE_PT }, align: .Center }) { mut v => v.text("text", menu.rows[0u64].text, title_st) }
+    if (menu.rows.len() - 1u64).to_f32() * BT_DOCS_ROW_PT <= tall - BT_DOCS_TITLE_PT {
+        for n in 1u64..menu.rows.len() { if menu.rows[n].doc is .Some(d) { bt_draw_docs_row(m, d, n, wide, pal, mut v) } }
+    } else {
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fixed { pt: tall - BT_DOCS_TITLE_PT }, gap: 0.0 }) { mut v =>
+            for n in 1u64..menu.rows.len() { if menu.rows[n].doc is .Some(d) { bt_draw_docs_row(m, d, n, wide, pal, mut v) } }
+        }
+    }
+}
+
+priv fn bt_draw_docs_row(m: BtWinModel, was: BtDoc, n: u64, wide: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    // It may have been saved, or another one come to the front, since the list was opened.
+    let here: bool = ly_shown(m.ws, was.pane) == was.pane
+    let dirty: bool = match bt_find_pane_idx(m.panes.view_of(), was.pane) { .Some(i) => match bt_doc(m.panes[i]) { .Some(now) => now.dirty, .None => was.dirty }, .None => was.dirty }
+    let lit: bool = m.menu_at == .Some(n) || v.hover_within(v.id_at("file", n))
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, if lit { 0.08 } else if here { 0.05 } else { 0.0 })), hover_bg: .Some(ch_fg(pal, 0.08)), radius: 7.0 })
+    let in_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    let lines_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 9.0, right: 0.0, bottom: 0.0 } })
+    let name_st: ui.StyleId = v.style(ui.Style { color: .Some(bt_ink(pal, if here { 1.0 } else { 0.86 })), font: bt_docs_name_font(), text_trim: .Cap })
+    let place_ink: ui.Color = match was.ink { .Some(c) => ui.Color.with_alpha(bt_rgb(c), 0.85), .None => bt_ink(pal, 0.6) }
+    let place_st: ui.StyleId = v.style(ui.Style { color: .Some(place_ink), font: bt_docs_place_font(), text_trim: .Cap })
+    let room: f32 = wide - BT_DOCS_TEXT_PT - BT_DOCS_END_PT
+    let name: str = bt_elided(was.name, bt_docs_name_font(), room, false, mut v)
+    let place: str = bt_elided_place(was.place, bt_docs_place_font(), room, mut v)
+    v.stack_at("file", n, ui.Box { style: st, w: .Fill, h: .Fixed { pt: BT_DOCS_ROW_PT } }) { mut v =>
+        v.on_click(BtMsg.MenuPick(n))
+        v.describe(0u8, bt_tip(was.path))
+        if here { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, 12.0, 3.0, 18.0), fill: ch_accent(pal, 1.0), radius: 1.5 }) }
+        v.row("in", ui.Box { style: in_st, w: .Fill, h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            bt_draw_file_icon(m, mut v, "icon", was.name, 14.0, bt_rgb(if pal.is_dark { 0xC9D1DEu32 } else { 0x454D5Cu32 }))
+            v.col("lines", ui.Box { style: lines_st, w: .Fill, h: .Fill, gap: 7.0, justify: .Start }) { mut v =>
+                v.text("name", name, name_st)
+                v.text("place", place, place_st)
+            }
+            let over: bool = v.is_hovered(v.id_at("end", 0u64))
+            let end_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), radius: 6.0 })
+            v.row_at("end", 0u64, ui.Box { style: end_st, w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(BtMsg.File(was.pane, .Close))
+                v.describe(0u8, if dirty { "Close (asks to save first)" } else { "Close" })
+                if dirty && !over {
+                    let dot_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.warn, 1.0)), radius: 4.0 })
+                    v.rect("dot", ui.Box { style: dot_st, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } })
+                    v.decorative()
+                } else {
+                    bt_draw_icon(m, mut v, "x", .Close, 10.0, bt_ink(pal, if over { 1.0 } else { 0.48 }))
+                }
+            }
+        }
+    }
+}

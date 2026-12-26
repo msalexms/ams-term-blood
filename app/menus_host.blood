@@ -90,6 +90,14 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let right: bool = click.button == clicks.Button.Right
     if !right && click.button != clicks.Button.Middle { return }
+    // The middle one closes a file of the list, which stays open.
+    if !right && app.wins[wi].model.menu is .Some(menu) && menu.pill.is_some() {
+        let under: BtMsg = bt_msg_under(mut app.wins[wi], x, y) ?? BtMsg.Noop
+        if bt_menu_doc(app.wins[wi].model, under) is .Some(pane) {
+            bt_doc_close(mut app, win_id, pane, mux, now_ns)
+            return
+        }
+    }
     bt_menu_hide(mut app.wins[wi].model)
     let at_home: bool = app.wins[wi].model.overlay is .Home { .. }
     // Over a form, the settings or the palette there is nothing to open.

@@ -44,18 +44,24 @@ priv struct BtMenuRow {
     under: str = "",
     /// It ends in a star, that is pressed on its own: whether it is on, and what it does.
     star: Option<(bool, BtMsg)> = .None,
+    /// It is an open file, drawn in open_files.blood.
+    doc: Option<BtDoc> = .None,
+    /// How high it is, when it isn't as high as the others.
+    tall: f32 = 0.0,
 }
 
 /// The rows with two lines.
 priv const BT_MENU_TALL_PT: f32 = 38.0
 
-priv fn bt_menu_row_height(row: BtMenuRow) -> f32 { if row.under.is_empty() { BT_MENU_ROW_PT } else { BT_MENU_TALL_PT } }
+priv fn bt_menu_row_height(row: BtMenuRow) -> f32 { if row.tall > 0.0 { row.tall } else if row.under.is_empty() { BT_MENU_ROW_PT } else { BT_MENU_TALL_PT } }
 
 priv struct BtMenu {
     /// Where the button was pressed, in points.
     x: f32,
     y: f32,
     rows: Vec<BtMenuRow>,
+    /// The left, the right and the bottom of the button it hangs from, in the list of open files.
+    pill: Option<(f32, f32, f32)> = .None,
 }
 
 priv fn bt_menu_row(text: str, msg: BtMsg) -> BtMenuRow { BtMenuRow { text: text.clone(), msg } }
@@ -190,11 +196,12 @@ priv fn bt_menu_place(at: f32, size: f32, room: f32) -> f32 {
 }
 
 priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let left: f32 = bt_menu_place(menu.x, BT_MENU_W_PT, m.win_w)
+    let wide: f32 = if menu.pill.is_some() { bt_docs_menu_width(menu.rows.view_of(), mut v) } else { BT_MENU_W_PT }
     let whole: f32 = bt_menu_height(menu.rows.view_of())
     // One that doesn't fit is scrolled.
-    let tall: f32 = std.f32.min(whole, m.win_h - 8.0)
-    let top: f32 = bt_menu_place(menu.y, tall, m.win_h)
+    let tall: f32 = std.f32.min(if menu.pill.is_some() { std.f32.min(whole, BT_DOCS_LIST_PT + BT_DOCS_TITLE_PT + BT_MENU_PAD_PT * 2.0) } else { whole }, m.win_h - 8.0)
+    let left: f32 = if menu.pill is .Some(p) { bt_docs_menu_left(p, wide, m.win_w) } else { bt_menu_place(menu.x, wide, m.win_w) }
+    let top: f32 = if menu.pill is .Some(p) { std.f32.max(4.0, std.f32.min(p.2, m.win_h - 4.0 - tall)) } else { bt_menu_place(menu.y, tall, m.win_h) }
     let over_st: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
     v.stack("bt_menu", ui.Box { style: over_st, w: .Fill, h: .Fill }) { mut v =>
         let clear_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
@@ -209,14 +216,16 @@ priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View
                 bg: .Some(ch_surface(pal, 0.07, 1.0)),
                 border: .Some(ch_fg(pal, 0.16)),
                 border_w: 1.0,
-                radius: 9.0,
+                radius: 10.0,
                 pad: ui.Insets.all(BT_MENU_PAD_PT),
-                shadow_blur: 18.0,
-                shadow_dy: 6.0,
-                shadow_alpha: 0.38,
+                shadow_blur: 28.0,
+                shadow_dy: 10.0,
+                shadow_alpha: if pal.is_dark { 0.43 } else { 0.15 },
             })
-            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: BT_MENU_W_PT }, h: .Hug }) { mut v =>
-                if tall == whole {
+            v.col("card", ui.Box { style: card_st, w: .Fixed { pt: wide }, h: .Hug }) { mut v =>
+                if menu.pill.is_some() {
+                    bt_draw_docs_menu(m, menu, pal, wide - BT_MENU_PAD_PT * 2.0, tall - BT_MENU_PAD_PT * 2.0, mut v)
+                } else if tall == whole {
                     for n in 0u64..menu.rows.len() { bt_draw_menu_row(menu.rows[n], n, m.menu_at == .Some(n), m, pal, mut v) }
                 } else {
                     v.scroll("rows", ui.Box { w: .Fill, h: .Fixed { pt: tall - BT_MENU_PAD_PT * 2.0 }, gap: 0.0 }) { mut v =>

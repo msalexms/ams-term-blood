@@ -1,0 +1,30 @@
+namespace amsterm
+
+test "the list of open files has a title and two lines for each" {
+    let docs: Vec<BtDoc> = [
+        BtDoc { pane: PaneId { raw: 4u64 }, name: "notes.txt", path: "C:\\x\\notes.txt", place: "C:\\x" },
+        BtDoc { pane: PaneId { raw: 7u64 }, name: "app.log", path: "/var/app.log", place: "web  \u{b7}  /var", dirty: true },
+    ]
+    let rows: Vec<BtMenuRow> = bt_docs_menu(docs.view_of(), docs[1u64].pane)
+    assert rows.len() == 3u64 && rows[0u64].text == "2 open files" && rows[0u64].quiet
+    assert bt_menu_height(rows.view_of()) == BT_MENU_PAD_PT * 2.0 + 22.0 + 42.0 * 2.0
+    assert rows[1u64].msg == BtMsg.File(docs[0u64].pane, .Show) && !rows[1u64].ticked && rows[2u64].ticked
+}
+
+test "the list hangs from its button, from the side where it fits" {
+    assert bt_docs_menu_left((100.0, 140.0, 60.0), 332.0, 1000.0) == 100.0
+    assert bt_docs_menu_left((800.0, 840.0, 60.0), 332.0, 1000.0) == 508.0
+    assert bt_docs_menu_left((100.0, 140.0, 60.0), 332.0, 300.0) == 4.0
+    assert bt_docs_pill_width(12u64) > bt_docs_pill_width(9u64)
+}
+
+test "a long name is cut where it stops fitting" {
+    let sizes: [f32; 4] = [6.0, 6.0, 3.0, 6.0]
+    assert bt_fitting(sizes, 5.0, 40.0) == 4u64 && bt_fitting(sizes, 5.0, 20.0) == 3u64 && bt_fitting(sizes, 5.0, 10.0) == 0u64
+}
+
+test "flat lines go on whole pixels" {
+    // An odd width in the middle of a pixel, an even one between two.
+    assert bt_sharp(4.3, 1.38, 1.0) == 4.5 && bt_sharp(4.3, 2.1, 1.0) == 4.0 && bt_sharp(4.6, 0.0, 1.0) == 5.0
+    assert bt_sharp(4.3, 1.38, 2.0) == 4.25 && bt_sharp(4.3, 1.0, 2.0) == 4.5
+}

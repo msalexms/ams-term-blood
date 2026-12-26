@@ -85,6 +85,7 @@ priv fn bt_doc_close(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux,
     }
     bt_doc_show(mut app, win_id, pane, mux, now_ns)
     let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    bt_menu_hide(mut app.wins[w].model)
     bt_clear_win_pointer_state(mut app.wins[w])
     app.wins[w].model.overlay = BtOverlay.Confirm { kind: BtConfirmKind.CloseFile(ly_pane_raw(pane)), running_count: 1u64, title: doc.name.clone() }
     app.wins[w].model.dirty = true
@@ -172,7 +173,9 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
                 if bt_file_edit(app, docs[n].path) is .Some(e) { docs[n].place = bt_doc_place_of(bt_far_name(app, app.browsers[e.0].session), app.browsers[e.0].edits[e.1].remote) }
             }
             let rows: Vec<BtMenuRow> = bt_docs_menu(docs.view_of(), pane)
+            let pill: Option<(f32, f32, f32)> = bt_docs_pill_at(app.wins[wi].model, pane)
             bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+            if app.wins[wi].model.menu is .Some(_) { app.wins[wi].model.menu = bt_menu_hung(app.wins[wi].model.menu, pill) }
             return
         }
         .Path => {

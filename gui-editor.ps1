@@ -55,7 +55,7 @@ try {
     Swap; if ($Shots) { Shot 'files-sorted' }; Head 755; Typed '8'
     Check 'dragged, the tabs are sorted' { (Place 'b.log') -eq 8 -and (Place 'a.log') -eq 7 }
     Swap; Wheel ([int](755 * $s)) ([int](57 * $s)) 1
-    Head 948; if ($Shots) { Shot 'files-list' }; Keys '{DOWN 2}{ENTER}'; Typed '9'
+    Head 946; if ($Shots) { Shot 'files-list' }; Keys '{DOWN 2}{ENTER}'; Typed '9'
     Check 'and so does the list of files' { (Place 'b.log') -eq 9 -and (Place 'a.log') -eq 7 }
     Keys '{F9}'
     if ($Shots) { Shot 'files-side' }

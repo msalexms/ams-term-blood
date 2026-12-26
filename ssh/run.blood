@@ -385,7 +385,7 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
             }
         },
         .Banner { text } => { if r.mode == .Shell { for line in text.trim().split("\n") { tell(line) } } },
-        .LoginRefused { methods, .. } => r.refused(hop, methods.view_of())?,
+        .LoginRefused { methods, partial } => r.refused(hop, methods.view_of(), partial)?,
         .Questions { name, instruction, questions } => {
             if !r.plan.hops[hop].login.asked(mut r.route.clients[hop], questions.view_of())? {
                 if !r.terminal { fail lost("${r.plan.hops[hop].host} asks for something that isn't saved: '${questions[0].text.trim()}'") }
@@ -479,8 +479,8 @@ priv fn Run.logged_in(mut r: Run) needs { std.sys.Random, std.sys.Stdio, std.sys
 }
 
 /// Nothing tried has worked: asks for a password if the server takes one.
-priv fn Run.refused(mut r: Run, hop: u64, methods: [str]) needs { std.sys.Random, std.sys.Stdio } fails { ssh.SshError } {
-    if r.plan.hops[hop].login.refused(mut r.route.clients[hop], methods)? { return }
+priv fn Run.refused(mut r: Run, hop: u64, methods: [str], partial: bool) needs { std.sys.Random, std.sys.Stdio } fails { ssh.SshError } {
+    if partial { if r.plan.hops[hop].login.partly(mut r.route.clients[hop], methods)? { return } } else if r.plan.hops[hop].login.refused(mut r.route.clients[hop], methods)? { return }
     let by_password: bool = false
     let by_questions: bool = false
     let list: str = ""

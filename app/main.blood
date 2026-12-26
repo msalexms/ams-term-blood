@@ -3445,6 +3445,7 @@ priv fn bt_close_pane_force(
         bt_remove_pty(mut app, mux_id, mux)
     }
     let _ = ly_close_pane(mut app.wins[wi].model.ws, pane_id)
+    bt_menu_forget(mut app.wins[wi].model, pane_id)
     if ly_is_empty(app.wins[wi].model.ws) {
         bt_close_window_force(mut app, win_id, mux)
     } else {
@@ -8118,7 +8119,7 @@ priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns
         return
     }
     let local: str = app.browsers[0u64].edits[n].local.clone()
-    if app.browsers[0u64].edits[n].outside {
+    if app.browsers[0u64].edits[n].outside || bt_left_to_system(local, bt_windows()) {
         app.browsers[0u64].edits[n].mux_id = BT_OUTSIDE
         app.open_outside = local.clone()
         return

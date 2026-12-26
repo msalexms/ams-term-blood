@@ -124,6 +124,10 @@ priv fn bt_open_here(mut app: BtApp, win_id: u64, path: str, line: u64, mux: vie
         dm_open_link(ui.terminal.LinkTarget.File { path: path.clone(), line: .None, col: .None }, true)
         return ""
     }
+    if bt_left_to_system(path, bt_windows()) {
+        app.open_outside = path.clone()
+        return ""
+    }
     bt_open_editor_at(mut app, win_id, path, line, true, mux, now_ns)
     ""
 }

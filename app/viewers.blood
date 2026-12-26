@@ -23,6 +23,9 @@ priv fn bt_is_media(name: str) -> bool {
     false
 }
 
+/// What needs an engine that only Windows has: elsewhere the program of the system for it opens it.
+priv fn bt_left_to_system(name: str, windows: bool) -> bool { !windows && (bt_is_pdf(name) || bt_is_media(name)) }
+
 /// Whether a file is shown and not edited.
 priv fn bt_is_shown(name: str) -> bool { bt_is_picture(name) || bt_is_pdf(name) || bt_is_media(name) }
 

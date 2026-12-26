@@ -77,26 +77,84 @@ priv fn bt_draw_icon(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, icon: icons
         return
     }
     let style: icons.Style = m.cfg.icons.lines() ?? .Signal
-    bt_draw_parts(mut v, key, icon.parts(style), style, size, ink)
+    bt_draw_parts(mut v, key, icon.parts(style), style.stroke(size), size, ink, bt_pixels(m))
 }
 
 /// The icon of a file. The sets made of pixels only have a few.
 priv fn bt_draw_file_icon(m: BtWinModel, mut v: ui.View<BtMsg>, key: str, name: str, size: f32, ink: ui.Color) {
     match m.cfg.icons.lines() {
-        .Some(style) => bt_draw_parts(mut v, key, icons.FileKind.of(name).parts(), style, size, ink),
+        .Some(style) => {
+            // One of the sets paints some kinds in its own colour.
+            let own: ui.Color = if style == .Soft { match bt_file_icon(name, false).0 { .FileCode => bt_rgb(0x64D2FFu32), .FileArchive => bt_rgb(0xF5A623u32), .FileBinary => bt_rgb(0xC792EAu32), _ => ink } } else { ink }
+            bt_draw_parts(mut v, key, icons.FileKind.of(name).parts(), icons.FileKind.stroke(size), size, own, bt_pixels(m))
+        }
         .None => bt_draw_icon(m, mut v, key, bt_file_icon(name, false).0, size, ink),
     }
 }
 
-priv fn bt_draw_parts(mut v: ui.View<BtMsg>, key: str, move parts: Vec<icons.Part>, style: icons.Style, size: f32, ink: ui.Color) {
+/// How many pixels of the screen a point is.
+priv fn bt_pixels(m: BtWinModel) -> f32 {
+    let k: f32 = if m.panes.is_empty() { 1.0 } else { m.panes[0u64].state.metrics.scale_factor }
+    if k > 0.0 { k } else { 1.0 }
+}
+
+/// `at` where a line of `width` is sharp: in the middle of a pixel when it takes an odd number of them,
+/// and between two otherwise. A `width` of 0 is an edge.
+priv fn bt_sharp(at: f32, width: f32, pixels: f32) -> f32 {
+    let many: f32 = std.f32.floor(width * pixels + 0.5)
+    let odd: bool = width > 0.0 && (many <= 1.0 || std.f32.floor(many / 2.0) * 2.0 != many)
+    (if odd { std.f32.floor(at * pixels) + 0.5 } else { std.f32.floor(at * pixels + 0.5) }) / pixels
+}
+
+/// Paints the shapes with lines of `width`. What is flat or upright goes on whole pixels, as in the
+/// Rust ams-term: at this size it blurs otherwise.
+priv fn bt_draw_parts(mut v: ui.View<BtMsg>, key: str, move parts: Vec<icons.Part>, width: f32, size: f32, ink: ui.Color, pixels: f32) {
     let k: f32 = size / icons.GRID
-    let width: f32 = style.stroke(size)
-    v.canvas_static(key, ui.Size { w: size, h: size }, { (mut c: ui.canvas.Ctx) -> () =>
+    // An even box, that lands on whole points in the middle of a row.
+    let side: f32 = if std.f32.floor(size) == size { std.f32.ceil(size / 2.0) * 2.0 } else { size }
+    let o: f32 = (side - size) / 2.0
+    v.canvas_static(key, ui.Size { w: side, h: side }, { (mut c: ui.canvas.Ctx) -> () =>
+        let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
         for part in parts {
             let full: ui.Color = match part.ink { .Some(rgb) => bt_rgb(rgb), .None => ink }
             let own: ui.Color = if part.faint { ui.Color.with_alpha(full, icons.FAINT) } else { full }
-            let edge: Vec<icons.Point> = part.outline()
-            let first: ui.canvas.Pt = ui.canvas.Pt.new(edge[0u64].x * k, edge[0u64].y * k)
+            let edge: Vec<icons.Point> = []
+            for p in part.outline() { edge.push(icons.Point { x: o + p.x * k, y: o + p.y * k }) }
+            match part.shape {
+                .Dot { at, r } => {
+                    // A line with round ends and no length: smooth in every system.
+                    let to: ui.canvas.Pt = ui.canvas.Pt.new(o + at.x * k, o + at.y * k)
+                    c.line(to, ui.canvas.Pt.new(to.x + 0.01, to.y), ui.canvas.StrokeStyle { width: std.f32.max(r * k, 1.2) * 2.0, ink: own, ..pen })
+                    continue
+                }
+                .Block { from, to, r } => {
+                    let a: icons.Point = icons.Point { x: bt_sharp(o + from.x * k, 0.0, pixels), y: bt_sharp(o + from.y * k, 0.0, pixels) }
+                    let b: icons.Point = icons.Point { x: bt_sharp(o + to.x * k, 0.0, pixels), y: bt_sharp(o + to.y * k, 0.0, pixels) }
+                    if r <= 0.0 {
+                        bt_flat(mut c, a.x, b.x, (a.y + b.y) / 2.0, b.y - a.y, own)
+                        continue
+                    }
+                    edge = icons.Part { shape: .Block { from: a, to: b, r: std.f32.floor(r * k + 0.5) }, ink: .None }.outline()
+                }
+                .Frame { from, to, r } => {
+                    let a: icons.Point = icons.Point { x: bt_sharp(o + from.x * k, width, pixels), y: bt_sharp(o + from.y * k, width, pixels) }
+                    let b: icons.Point = icons.Point { x: bt_sharp(o + to.x * k, width, pixels), y: bt_sharp(o + to.y * k, width, pixels) }
+                    edge = icons.Part { shape: .Frame { from: a, to: b, r: std.f32.floor(r * k + 0.5) }, ink: .None }.outline()
+                }
+                .Line { points } => if points.len() == 2u64 {
+                    if part.square {
+                        let thick: f32 = std.f32.max(std.f32.floor(width * pixels + 0.5), 1.0) / pixels
+                        let top: f32 = bt_sharp(edge[0u64].y - thick / 2.0, 0.0, pixels)
+                        bt_flat(mut c, bt_sharp(edge[0u64].x, 0.0, pixels), bt_sharp(edge[1u64].x, 0.0, pixels), top + thick / 2.0, thick, own)
+                        continue
+                    }
+                    if points[0u64].y == points[1u64].y { for i in 0u64..2u64 { edge[i].y = bt_sharp(edge[i].y, width, pixels) } }
+                    if points[0u64].x == points[1u64].x { for i in 0u64..2u64 { edge[i].x = bt_sharp(edge[i].x, width, pixels) } }
+                },
+                _ => {}
+            }
+            let first: ui.canvas.Pt = ui.canvas.Pt.new(edge[0u64].x, edge[0u64].y)
+            let last: ui.canvas.Pt = first
             if part.filled() {
                 let mx: f32 = 0.0
                 let my: f32 = 0.0
@@ -104,25 +162,28 @@ priv fn bt_draw_parts(mut v: ui.View<BtMsg>, key: str, move parts: Vec<icons.Par
                     mx += p.x
                     my += p.y
                 }
-                let middle: ui.canvas.Pt = ui.canvas.Pt.new(mx * k / edge.len().to_f32(), my * k / edge.len().to_f32())
-                let last: ui.canvas.Pt = first
+                let middle: ui.canvas.Pt = ui.canvas.Pt.new(mx / edge.len().to_f32(), my / edge.len().to_f32())
                 for i in 1u64..edge.len() {
-                    let next: ui.canvas.Pt = ui.canvas.Pt.new(edge[i].x * k, edge[i].y * k)
-                    c.tri_solid(middle, last, next, own, 0u32)
+                    let next: ui.canvas.Pt = ui.canvas.Pt.new(edge[i].x, edge[i].y)
+                    // Only the edge of the shape is smooth: between two triangles it would show.
+                    c.tri_solid(middle, last, next, own, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA)
                     last = next
                 }
             } else {
-                let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width, ink: own, caps: ui.CAP_ROUND }
-                let last: ui.canvas.Pt = first
                 for i in 1u64..edge.len() {
-                    let next: ui.canvas.Pt = ui.canvas.Pt.new(edge[i].x * k, edge[i].y * k)
-                    c.line(last, next, pen)
+                    let next: ui.canvas.Pt = ui.canvas.Pt.new(edge[i].x, edge[i].y)
+                    c.line(last, next, ui.canvas.StrokeStyle { ink: own, ..pen })
                     last = next
                 }
             }
         }
     })
     v.decorative()
+}
+
+/// A rectangle from `x0` to `x1`, `thick` high, with `y` in its middle.
+priv fn bt_flat(mut c: ui.canvas.Ctx, x0: f32, x1: f32, y: f32, thick: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(x0, y), ui.canvas.Pt.new(x1, y), ui.canvas.StrokeStyle { width: thick, ink })
 }
 
 /// The icon of what runs in the terminal in front of a tab.

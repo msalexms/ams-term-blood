@@ -14,6 +14,7 @@ priv fn bt_a_pdf(sizes: Vec<(f32, f32)>) -> BtPdf needs { winpdf.WinPdfSys } {
 test "documents and media are told by their names" {
     assert bt_is_pdf("a/B.PDF") && !bt_is_pdf("pdf") && !bt_is_pdf("a.pdf.txt")
     assert bt_is_media("a/B.MP4") && bt_is_media("x.flac") && bt_is_media("cam.m2ts") && !bt_is_media("mp4") && !bt_is_media("app.ts") && !bt_is_media("mod.mts")
+    assert bt_left_to_system("a.PDF", false) && bt_left_to_system("a.mkv", false) && !bt_left_to_system("a.png", false) && !bt_left_to_system("a.pdf", true)
     assert bt_is_shown("a.png") && bt_is_shown("a.pdf") && bt_is_shown("a.ogg") && !bt_is_shown("a.rs")
 }
 

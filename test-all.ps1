@@ -83,6 +83,8 @@ if (-not $NoGui) {
     $links = Run "$PSScriptRoot\gui-links.ps1" @()
     $links | ForEach-Object { Write-Host "      $_" }
     Add-Result 'clicked paths and settings by name' ($links -contains 'gui-links: all passed') "$(@($links -match '^ok ').Count) checks"
+    $docs = Run "$PSScriptRoot\gui-docs.ps1" @()
+    Add-Result 'the list of open files' ($docs -contains 'gui-docs: all passed') "$(@($docs -match '^ok ').Count) checks"
     $menus = Run "$PSScriptRoot\gui-menus.ps1" @()
     Add-Result 'right and middle buttons, and icons' ($menus -contains 'gui-menus: all passed') "$(@($menus -match '^ok ').Count) checks"
     $typing = Run "$PSScriptRoot\gui-typing.ps1" @()
