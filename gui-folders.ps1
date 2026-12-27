@@ -48,10 +48,10 @@ try {
     Check 'a session is dragged to an empty folder' { (Of 'db') -match 'folder = "Attic"' }
     if ($Shots) { Shot 'folders-moved' }
     At 120 $top
-    Check 'a folder is folded, and remembered' { (Test-Path "$state\folded.txt") -and [IO.File]::ReadAllText("$state\folded.txt") -eq "=Attic`n" }
+    Check 'a folder is folded, and remembered' { (Read-Config 'settings.toml') -match 'collapsed_session_folders = \["Attic"\]' }
     if ($Shots) { Shot 'folders-folded' }
     At 120 $top
-    Check 'and opened again' { [IO.File]::ReadAllText("$state\folded.txt") -eq '' }
+    Check 'and opened again' { (Read-Config 'settings.toml') -match 'collapsed_session_folders = \[\]' }
     At 295 $top
     Keys 'eva{@}new.invalid:2222'; if ($Shots) { Shot 'form' }
     Keys '{TAB}'; if ($Shots) { Shot 'form-split' }

@@ -6271,6 +6271,19 @@ priv fn bt_handle_host_event(
             let ly: f32 = app.wins[wi].pointer_y - rect.y
             bt_forward_ev_to_pane(mut app, win_id, pid, ev, lx, ly, ime_text, mux, now_ns)
         }
+        // A link under the pointer shows with Ctrl held.
+        if ev.kind == ui.engine.EV_MODS && app.wins[wi].has_ptr && !app.wins[wi].pane_drag_active {
+            let (px, py): (f32, f32) = (app.wins[wi].pointer_x, app.wins[wi].pointer_y)
+            if bt_hit_pane(bt_cards(app.wins[wi].model).panes.view_of(), px, py) is .Some(pr) {
+                let at: LyRect = bt_inside(app.wins[wi].model, pr.pane, pr.rect)
+                if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(pi) {
+                    if app.wins[wi].model.panes[pi].state.term.modes().mouse_tracking is .None {
+                        let moved: ui.engine.HostEvent = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, a: ((px - at.x) * 16.0).to_i32(), b: ((py - at.y) * 16.0).to_i32(), ..ev }
+                        bt_forward_ev_to_pane(mut app, win_id, pr.pane, moved, px - at.x, py - at.y, ime_text, mux, now_ns)
+                    }
+                }
+            }
+        }
         return ev.kind != ui.engine.EV_MODS
     }
     if ev.kind == ui.engine.EV_DOWN {
@@ -6330,7 +6343,7 @@ priv fn bt_handle_host_event(
                 return true
             }
             let head: bool = bt_head_at(app.wins[wi].model, px, py).is_some()
-            let ended: bool = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(e) { app.wins[wi].model.panes[e].exited_banner || app.wins[wi].model.panes[e].agent_only || bt_finds(app.wins[wi].model.panes[e]) } else { false }
+            let ended: bool = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(e) { app.wins[wi].model.panes[e].exited_banner || app.wins[wi].model.panes[e].agent_only || bt_finds(app.wins[wi].model.panes[e]) || app.wins[wi].model.panes[e].state.term.viewport_offset() > 0u64 } else { false }
             let under: Option<BtMsg> = if head || ended { bt_msg_under(mut app.wins[wi], px, py) } else { .None }
             if under is .Some(.PaneDo(_, _) | .File(_, _) | .EndedEdit(_) | .TakeControl(_) | .Find(_, _)) {
                 if under is .Some(.File(one, .Show)) { app.wins[wi].doc_from = .Some((one, px)) }
@@ -6404,7 +6417,7 @@ priv fn bt_handle_host_event(
             app.wins[wi].model.dirty = true
         }
         bt_line_over(mut app.wins[wi], px, py)
-        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) || head.is_some()
+        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) || head.is_some() || bt_over_end_button(app.wins[wi].model, px, py)
         let bar_pressed: bool = app.wins[wi].bar_press_active
         if in_bar || bar_pressed || app.wins[wi].last_ptr_in_bar {
             app.wins[wi].last_ptr_in_bar = in_bar
@@ -6552,7 +6565,7 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
                 if win.has_ptr {
                     if bt_hit_pane(res.panes.view_of(), win.pointer_x, win.pointer_y) is .Some(pr) {
                     if bt_find_pane_idx(win.model.panes.view_of(), pr.pane) is .Some(pi) {
-                        over_link = win.model.panes[pi].state.hover is .Some(_)
+                        over_link = win.model.panes[pi].state.hover is .Some(_) || bt_over_end_button(win.model, win.pointer_x, win.pointer_y)
                     }
                     }
                 }

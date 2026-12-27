@@ -36,3 +36,24 @@ test "Ctrl and Backspace is a word, and Shift with the pages goes through what w
     bt_page(mut state, -2i64, 4u64)
     assert state.term.viewport_offset() == 1u64
 }
+
+priv fn btt_path(line: str, col: u64) -> str {
+    let .Some(one) = ui.terminal.plain_path_at(line, col) else { return "" }
+    if one.target is .File { path, .. } { path.clone() } else { "" }
+}
+
+test "any whole path of a terminal is a link" {
+    assert btt_path("-rw-r--r-- /etc/nginx/nginx.conf", 12u64) == "/etc/nginx/nginx.conf" && btt_path("see ./src/main.rs:12:5.", 6u64) == "./src/main.rs"
+    assert btt_path("cat ~/notes.txt now", 8u64) == "~/notes.txt" && btt_path("open C:\\Users\\me\\a.txt, please", 8u64) == "C:\\Users\\me\\a.txt"
+    assert btt_path("ls /s now", 4u64) == "" && btt_path("a / b", 2u64) == "" && btt_path("http://x.com/a", 8u64) == "" && btt_path("hello world", 2u64) == "" && btt_path("", 0u64) == ""
+}
+
+test "the button of a terminal gone up takes it back to the end" {
+    let state: ui.terminal.PaneState = ui.terminal.PaneState.new(6u64, 40u64, .Dark)
+    let none: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    for i in 0u64..3000u64 { state.feed(std.bytes.of_str("line $i\r\n"), 2u64, mut none) }
+    for _ in 0u64..5u64 { bt_page(mut state, 500i64, 3u64) }
+    assert state.term.viewport_offset() > 1500u64
+    bt_to_end(mut state)
+    assert state.term.viewport_offset() == 0u64
+}

@@ -2,7 +2,7 @@
 namespace amsterm
 
 @derive(Copy, Eq, Show)
-priv enum BtFind { Case, Back, Next, Close }
+priv enum BtFind { Case, Back, Next, Close, Bottom }
 
 priv const BT_FIND_PT: f32 = 44.0
 
@@ -67,6 +67,7 @@ priv fn bt_find_do(mut p: BtPaneEntry, act: BtFind) {
         .Back => p.state.find_next(-1i64),
         .Next => p.state.find_next(1i64),
         .Close => p.state.cancel_overlay(),
+        .Bottom => bt_to_end(mut p.state),
     }
     p.state.dirty = true
 }

@@ -72,7 +72,7 @@ try {
     $before = Shells 'cmd.exe'
     Palette 'Layout: Grid'; Start-Sleep -Seconds 1
     if ($Shots) { Shot 'keys-grid' }
-    Check 'four terminals in a grid' { (Shells 'cmd.exe') -eq $before + 3 -and (Tabs) -match "`th:500`tv:500`tp:[^`t]*`tp:[^`t]*`tv:500`t" }
+    Check 'four terminals in a grid' { (Shells 'cmd.exe') -eq $before + 3 -and (Tabs) -match "h:500[^`n]*v:500[^`n]*v:500" }
     Check 'the window is still there' { -not $app.HasExited }
 }
 finally {

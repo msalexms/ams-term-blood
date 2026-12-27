@@ -55,21 +55,22 @@ try {
     Check 'read only, they look and change nothing' { (Ask 'list_sessions') -match '"isError":false' -and (Ask 'open_local_session') -match '"isError":true|^4' }
     Press 838 317; Start-Sleep 1
     Check 'and works again with full access' { (Ask 'list_sessions') -match '"isError":false' }
+    Check 'nobody needs the token until it is asked for' { (Ask 'list_sessions' @{} '') -match '"isError":false' }
+    Press 975 383; Start-Sleep 1; Shot 'token'
+    Check 'the MCP server wants the token' { (Ask 'list_sessions' @{} '') -eq '401' -and (Ask 'list_sessions') -match '"isError":false' }
     Set-Clipboard '-'; Press 948 428; Start-Sleep 1
     Check 'the token is copied' { "$(Get-Clipboard -Raw)".Trim() -eq $key }
-    Check 'the MCP server wants the token' { (Ask 'list_sessions' @{} '') -eq '401' }
     Press 975 383; Start-Sleep 1
     Check 'the token can be left out, as in the Rust program' { [IO.File]::ReadAllText("$config\settings.toml") -match 'agent_require_token = false' -and (Ask 'list_sessions' @{} '') -match '"isError":false' }
-    Press 975 383; Start-Sleep 1
     Press 975 155; Start-Sleep 1
     Check 'the server can be turned off' { (Ask 'list_sessions') -eq '0' }
     Press 975 155; Start-Sleep 1
     Check 'and on' { (Ask 'list_sessions') -match '"isError":false' }
     $r = New-Object Win+RECT; [void][Win]::GetClientRect($app.MainWindowHandle, [ref]$r)
     Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -3; Start-Sleep 1; Shot 'clients'
-    Press 563 404; Press 974 445; Start-Sleep 1
-    Check 'the setup of an assistant is copied' { $e = (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'; $e.url -eq "http://127.0.0.1:$port/mcp" -and $e.headers.Authorization -eq "Bearer $key" }
-    Press 492 404; Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -9; Start-Sleep 1; Shot 'groups'; Press 975 309; Start-Sleep 1; Shot 'tools'
+    Press 974 399; Start-Sleep 1
+    Check 'the setup of an assistant is copied' { $e = (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'; $e.command -match 'ams-term-mcp\.exe$' }
+    Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -9; Start-Sleep 1; Shot 'groups'; Press 975 309; Start-Sleep 1; Shot 'tools'
     Check 'a group of tools can be turned off' { (Ask 'list_sessions') -match '"isError":true|"error"' }
     Press 975 309; Start-Sleep 1
     Check 'and on again' { (Ask 'list_sessions') -match '"isError":false' }

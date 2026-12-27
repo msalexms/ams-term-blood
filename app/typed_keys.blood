@@ -61,3 +61,33 @@ priv fn bt_pane_input(mut state: ui.terminal.PaneState, editor: bool, inp: ui.te
     // Those at the end are kept too: the last line runs.
     if !bracketed { for _ in 0u64..bt_last_breaks(text) { bt_push_text(mut actions, "\r") } }
 }
+
+priv fn bt_to_end(mut state: ui.terminal.PaneState) {
+    while state.term.viewport_offset() > 0u64 {
+        let left: u64 = state.term.viewport_offset()
+        bt_page(mut state, 0i64 - left.to_i64(), 0u64)
+        if state.term.viewport_offset() == left { break }
+    }
+}
+
+/// How far above the end of the text a terminal is, to go back there. Not over an editor, which goes
+/// through its text by itself.
+priv fn bt_draw_above(pal: ChPalette, p: BtPaneEntry, mut v: ui.View<BtMsg>) {
+    let above: u64 = p.state.term.viewport_offset()
+    if above == 0u64 || bt_runs_editor(p) { return }
+    let msg: BtMsg = .Find(p.id, .Bottom)
+    let says: str = "+$above lines \u{2193}"
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 16.0, bottom: 4.0 } })
+    v.col("above_at", ui.Box { style: place, w: .Fill, h: .Fill, align: .End, justify: .End }) { mut v =>
+        let pill: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.surface, 1.0)), border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, hover_bg: .Some(ui.terminal.srgb_to_ui(pal.hover, 1.0)), radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_border: .Some(ch_accent(pal, 1.0)), hover_color: .Some(ch_accent(pal, 1.0)), color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)), font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap })
+        v.button_box("above", says, .Fixed { pt: std.f32.max(64.0, std.f32.ceil(v.measure_text(says, ui.Font.sized(11.0, ui.FACE_REGULAR)) + 16.0)) }, .Fixed { pt: 20.0 }, pill, msg)
+    }
+}
+
+/// Whether the pointer is about that button.
+priv fn bt_over_end_button(m: BtWinModel, x: f32, y: f32) -> bool {
+    let .Some(pr) = bt_hit_pane(bt_cards(m).panes.view_of(), x, y) else { return false }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pr.pane) else { return false }
+    if m.panes[pi].state.term.viewport_offset() == 0u64 || bt_runs_editor(m.panes[pi]) { return false }
+    x > pr.rect.x + pr.rect.w - 110.0 && y > pr.rect.y + pr.rect.h - 32.0
+}

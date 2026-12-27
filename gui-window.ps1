@@ -70,7 +70,7 @@ try {
     Check 'and it comes back' { (State) -eq 'normal' }
     Palette 'New Tab: Command'; Start-Sleep 1
     Click ($w - [int](0.5 * $button)) $bar; Start-Sleep 1
-    Screen 'close'
+    if (-not $app.HasExited) { Screen 'close' }
     if (-not $app.HasExited) { Keys '{ENTER}' }
     Check 'the last one closes it' { $app.HasExited }
 }

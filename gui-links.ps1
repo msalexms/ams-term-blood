@@ -54,11 +54,14 @@ try {
     Keys "cls & echo $root\home\missing.txt{ENTER}"; Follow
     if ($Shots) { Shot 'link-missing' }
     Check 'a path that is not there opens nothing' { @(Editors).Count -eq 0 }
+    Keys "cls & echo $root\home\notes.txt{ENTER}"; Follow
+    Check 'a path without its line opens as well' { @(Editors).Count -eq 1 -and @(Editors)[0].CommandLine -match 'notes\.txt' }
+    Keys '^q'
 
     Focus; Drop-File "$root\home\notes.txt" (492 * $s) (269 * $s); Start-Sleep -Milliseconds 700
     if ($Shots) { Shot 'dropped-asks' }
     # Upload, Open or Cancel: the second one.
-    Keys '{TAB}{ENTER}'
+    Click (715 * $s) (394 * $s); Start-Sleep -Milliseconds 700
     if ($Shots) { Shot 'dropped-here' }
     Check 'a dropped file opens in the editor' { @(Editors).Count -eq 1 -and @(Editors)[0].CommandLine -match 'notes\.txt' }
     Focus; Keys '^q'

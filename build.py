@@ -189,8 +189,63 @@ OWN_BAR = """    if !(state.snap.screen is .Primary) { return }
 """
 DAMAGE = open(os.path.join(HERE, "tools", "damage_win.c"), encoding="utf8", newline="\n").read()
 
+PLAIN_PATHS = """priv fn lt_stops(b: u8) -> bool {
+    b <= 32u8 || b == 34u8 || b == 39u8 || b == 96u8 || b == 60u8 || b == 62u8 || b == 40u8 || b == 41u8 || b == 91u8 || b == 93u8
+        || b == 123u8 || b == 125u8 || b == 124u8 || b == 44u8 || b == 59u8 || b == 61u8
+}
+
+/// The path at a byte of a line: whole, or from the folder of the terminal with a dot before.
+pub fn plain_path_at(line: str, at: u64) -> Option<DetectedLink> {
+    let n: u64 = line.len()
+    if at >= n || lt_stops(line.byte(at)) { return .None }
+    let a: u64 = at
+    while a > 0u64 && !lt_stops(line.byte(a - 1u64)) { a -= 1u64 }
+    let b: u64 = at + 1u64
+    while b < n && !lt_stops(line.byte(b)) { b += 1u64 }
+    let going: bool = true
+    while going && b > a {
+        let c: u8 = line.byte(b - 1u64)
+        going = c == 46u8 || c == 58u8 || c == 33u8 || c == 63u8
+        if going { b -= 1u64 }
+    }
+    // `:12` and `:12:5` at the end.
+    let place: bool = true
+    while place {
+        let d: u64 = b
+        while d > a && std.text.is_ascii_digit(line.byte(d - 1u64)) { d -= 1u64 }
+        place = d < b && d > a + 1u64 && line.byte(d - 1u64) == 58u8
+        if place { b = d - 1u64 }
+    }
+    if at >= b { return .None }
+    let raw: view str = line[a..b]
+    let drive: bool = raw.len() > 3u64 && std.text.is_ascii_alpha(raw.byte(0u64)) && raw.byte(1u64) == 58u8 && (raw.byte(2u64) == 92u8 || raw.byte(2u64) == 47u8)
+    let home: bool = raw.starts_with("~/")
+    let rooted: bool = raw.len() > 1u64 && (raw.starts_with("/") && !raw.starts_with("//") || home || raw.starts_with("./") || raw.starts_with("../"))
+    if !drive && !rooted { return .None }
+    let bars: u64 = 0u64
+    let dot: bool = false
+    for i in 0u64..raw.len() {
+        if raw.byte(i) == 47u8 { bars += 1u64 }
+        if raw.byte(i) == 46u8 { dot = true }
+    }
+    // A bare `/` or `/s` is a flag or a fraction rather than a path.
+    if bars < 2u64 && !dot && !drive && !home { return .None }
+    .Some(DetectedLink { start_byte: a, end_byte: b, target: LinkTarget.File { path: line[a..b].clone(), line: .None, col: .None } })
+}
+
+"""
+
 PATCHES = {
+    # Any path opens, as in the Rust ams-term, and not only one with its line.
+    ("pkg/ui/terminal", "links.blood"): [
+        ("priv fn lt_has_sep_or_known_ext(raw: str) -> bool {", PLAIN_PATHS + "priv fn lt_has_sep_or_known_ext(raw: str) -> bool {"),
+    ],
     ("pkg/ui/terminal", "session.blood"): [
+        ("    let .Some(found) = detect_link_at(line, state.snap_cwd, hit_byte) else { return .None }", """    let known: Option<DetectedLink> = detect_link_at(line, state.snap_cwd, hit_byte)
+    let .Some(found) = if known is .None { plain_path_at(line, hit_byte) } else { known } else { return .None }"""),
+        # Links show with Ctrl held, also over a program that has the mouse.
+        ("let next_hover: Option<HoverLink> = if in_scrollbar {", "let next_hover: Option<HoverLink> = if in_scrollbar || !(mods.ctrl || mods.super_key) {"),
+        ("(mods.super_key || (mods.ctrl && (modes.mouse_tracking is vt.MouseTracking.None)))", "(mods.super_key || mods.ctrl)"),
         ("let scrollbar_visible = !(state.scrollbar is .Hidden) || (state.overlay is .Find(_))", "let scrollbar_visible = true"),
         ("    snap: vt.Snapshot,\n    snap_palette", "    snap: vt.Snapshot,\n    row_slots: Vec<i64>,\n    snap_palette"),
         ("        snap: move snap,\n", "        snap: move snap,\n        row_slots: Vec.new<i64>(),\n"),
