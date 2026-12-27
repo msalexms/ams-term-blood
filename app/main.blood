@@ -3066,11 +3066,7 @@ priv fn bt_dispatch_pane_actions(
                 if allow_paste_request {
                     if app.wins[wi].sh.clipboard_read() is .Some(clip) && clip.len() > 0u64 {
                         let follow: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-                        app.wins[wi].model.panes[pi].state.handle_input(
-                            ui.terminal.PaneInput.Paste(clip.clone()),
-                            now_ns,
-                            mut follow,
-                        )
+                        bt_pane_input(mut app.wins[wi].model.panes[pi].state, bt_runs_editor(app.wins[wi].model.panes[pi]), ui.terminal.PaneInput.Paste(clip.clone()), now_ns, mut follow)
                         if follow.len() > 0u64 {
                             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut follow, mux, now_ns, false, true)
                         }
@@ -4501,7 +4497,8 @@ priv fn bt_send_pane_input(mut app: BtApp, win_id: u64, pid: PaneId, inp: ui.ter
     }
     if inp is .Paste(_) { let _ = bt_suggest_key(mut app, wi, pi, inp, now_ns) }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-    app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
+    let editor: bool = bt_runs_editor(app.wins[wi].model.panes[pi])
+    bt_pane_input(mut app.wins[wi].model.panes[pi].state, editor, inp, now_ns, mut actions)
     bt_agent_keeps(mut app.wins[wi], pi, mut actions, now_ns)
     if actions.len() > 0u64 {
         bt_dispatch_pane_actions(mut app, win_id, pid, mut actions, mux, now_ns, true, true)
@@ -5783,6 +5780,14 @@ priv fn bt_forward_ev_to_pane(
             app.wins[wi].model.dirty = true
             return
         }
+        let editor: bool = bt_runs_editor(app.wins[wi].model.panes[pi])
+        if !editor && app.wins[wi].model.panes[pi].state.overlay is .None {
+            if bt_key_pages(pressed, app.wins[wi].model.panes[pi].state.term.rows(), app.wins[wi].model.panes[pi].exited_banner) is .Some(lines) {
+                bt_page(mut app.wins[wi].model.panes[pi].state, lines, now_ns)
+                app.wins[wi].model.dirty = true
+                return
+            }
+        }
         if bt_erase_keys(app.wins[wi].model.panes[pi].state, pressed) is .Some(how) {
             // What was known of the line no longer holds.
             let _ = bt_suggest_key(mut app, wi, pi, .Key(vt.KeyEvent { key: .Home }), now_ns)
@@ -5798,7 +5803,7 @@ priv fn bt_forward_ev_to_pane(
             app.wins[wi].model.panes[pi].watch.input()
         }
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-        app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
+        bt_pane_input(mut app.wins[wi].model.panes[pi].state, editor, inp, now_ns, mut actions)
         bt_agent_keeps(mut app.wins[wi], pi, mut actions, now_ns)
         if actions.len() > 0u64 {
             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, true, true)

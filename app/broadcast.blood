@@ -26,7 +26,7 @@ priv fn bt_broadcast_input(mut app: BtApp, win_id: u64, from: PaneId, inp: ui.te
         if app.wins[wi].model.panes[pi].state.has_pending_snapshot() { app.wins[wi].model.panes[pi].state.flush_snapshot() }
         app.wins[wi].model.panes[pi].watch.input()
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-        app.wins[wi].model.panes[pi].state.handle_input(inp.clone(), now_ns, mut actions)
+        bt_pane_input(mut app.wins[wi].model.panes[pi].state, false, inp, now_ns, mut actions)
         let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
         for act in move actions {
             if move act is .SendBytes(bytes) { bt_send_pty_bytes(mut app, mux_id, move bytes, mux) }

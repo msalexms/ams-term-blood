@@ -26,7 +26,7 @@ try {
     # How many different points two pictures of the window have, looking at one of every 8.
     function Differ([string]$a, [string]$b) {
         $x = [Drawing.Bitmap]::FromFile("$Shots\$a.png"); $y = [Drawing.Bitmap]::FromFile("$Shots\$b.png"); $n = 0
-        try { for ($i = [int](700 * $s); $i -lt $x.Width - 40; $i += 8) { for ($j = [int](120 * $s); $j -lt $x.Height - 20; $j += 8) { if ($x.GetPixel($i, $j) -ne $y.GetPixel($i, $j)) { $n++ } } } } finally { $x.Dispose(); $y.Dispose() }
+        try { for ($i = [int](700 * $s); $i -lt $x.Width - 40; $i += 8) { for ($j = [int](120 * $s); $j -lt $x.Height - 20; $j += 8) { if ([Math]::Abs($x.GetPixel($i, $j).R - $y.GetPixel($i, $j).R) + [Math]::Abs($x.GetPixel($i, $j).G - $y.GetPixel($i, $j).G) + [Math]::Abs($x.GetPixel($i, $j).B - $y.GetPixel($i, $j).B) -gt 6) { $n++ } } } } finally { $x.Dispose(); $y.Dispose() }
         $n
     }
     function Show([string]$name, [int]$wait = 1500) { Palette 'Edit File'; Answer-Dialog "$root\home\$name"; Start-Sleep -Milliseconds $wait; Shot ($name -replace '\W', '-') }

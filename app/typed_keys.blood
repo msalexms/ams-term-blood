@@ -1,0 +1,63 @@
+/// What a terminal does with the keys and with what is pasted, as in the Rust ams-term.
+namespace amsterm
+
+/// Whether `inp` goes through what was printed: Shift with Page Up and Page Down, half a screen, and
+/// those alone when its program `ended`.
+priv fn bt_key_pages(inp: ui.terminal.PaneInput, rows: u64, ended: bool) -> Option<i64> {
+    let .Key(ev) = inp else { return .None }
+    if ev.action is .Release || !(ev.mods.shift || ended) { return .None }
+    let half: i64 = std.num.max(rows / 2u64, 1u64).to_i64()
+    match ev.key { .PageUp => .Some(half), .PageDown => .Some(0i64 - half), _ => .None }
+}
+
+/// Moves the text of `state` by `lines`, up when it is more than 0.
+priv fn bt_page(mut state: ui.terminal.PaneState, lines: i64, now_ns: u64) {
+    let none: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    // With Shift it is never for the program.
+    state.handle_input(.Scroll { delta_lines: lines, mods: vt.KeyMods { shift: true, ..vt.KeyMods.none() }, col: 0u64, row: 0u64, x_pt: 0.0, y_pt: 0.0 }, now_ns, mut none)
+}
+
+/// Whether `inp` is Ctrl with Backspace and nothing else.
+priv fn bt_is_word_back(inp: ui.terminal.PaneInput) -> bool {
+    let .Key(ev) = inp else { return false }
+    ev.key == vt.Key.Backspace && !(ev.action is .Release) && ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.super_key
+}
+
+/// The line breaks that `text` ends with.
+priv fn bt_last_breaks(text: str) -> u64 {
+    let n: u64 = 0u64
+    let at: u64 = text.len()
+    while at > 0u64 && (text.byte(at - 1u64) == 10u8 || text.byte(at - 1u64) == 13u8) {
+        at -= 1u64
+        if !(text.byte(at) == 13u8 && at + 1u64 < text.len() && text.byte(at + 1u64) == 10u8) { n += 1u64 }
+    }
+    n
+}
+
+priv fn bt_push_text(mut actions: Vec<ui.terminal.PaneAction>, text: str) {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str(text)
+    actions.push(.SendBytes(move out))
+}
+
+/// Gives `inp` to a terminal, or to the editor in one. Ctrl+Backspace erases the word before the
+/// cursor, and several lines are pasted at once. Only a text with control characters is asked about.
+priv fn bt_pane_input(mut state: ui.terminal.PaneState, editor: bool, inp: ui.terminal.PaneInput, now_ns: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+    if state.overlay is .None && bt_is_word_back(inp) && (editor || state.term.kitty_flags().is_empty()) {
+        // The bottom of what was printed, as with any other key.
+        state.handle_input(.Commit { text: "", composed: true, repeat: false }, now_ns, mut actions)
+        bt_push_text(mut actions, if editor { "\x1b\x7f" } else { "\x17" })
+        return
+    }
+    let calm: bool = state.overlay is .None
+    state.handle_input(inp.clone(), now_ns, mut actions)
+    if !calm { return }
+    let .Paste(text) = inp else { return }
+    let bracketed: bool = state.term.modes().bracketed_paste
+    if state.overlay is .SafePaste(asked) {
+        if asked.has_control || asked.has_bracket_end { return }
+        state.confirm_paste(mut actions)
+    }
+    // Those at the end are kept too: the last line runs.
+    if !bracketed { for _ in 0u64..bt_last_breaks(text) { bt_push_text(mut actions, "\r") } }
+}

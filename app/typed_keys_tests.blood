@@ -1,0 +1,38 @@
+namespace amsterm
+
+priv fn btt_sent(actions: [ui.terminal.PaneAction]) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for one in actions { if one is .SendBytes(b) { out.push_bytes(b.view_of()) } }
+    std.text.from_utf8_lossy(out.view_of()).clone()
+}
+
+priv fn btt_typed(mut state: ui.terminal.PaneState, editor: bool, inp: ui.terminal.PaneInput) -> str {
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    bt_pane_input(mut state, editor, inp, 1u64, mut actions)
+    btt_sent(actions.view_of())
+}
+
+test "several lines are pasted without asking, and control characters are asked about" {
+    let state: ui.terminal.PaneState = ui.terminal.PaneState.new(5u64, 40u64, .Dark)
+    assert btt_typed(mut state, false, .Paste("one\r\ntwo")) == "one\rtwo" && state.overlay is .None
+    assert btt_typed(mut state, false, .Paste("one\n")) == "one\r" && btt_typed(mut state, false, .Paste("one\r\n\r\n")) == "one\r\r"
+    let none: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    state.feed(std.bytes.of_str("\x1b[?2004h"), 2u64, mut none)
+    assert btt_typed(mut state, false, .Paste("one\ntwo\n")) == "\x1b[200~one\ntwo\n\x1b[201~"
+    assert btt_typed(mut state, false, .Paste("a\x1b[201~b")) == "" && state.overlay is .SafePaste(_)
+}
+
+test "Ctrl and Backspace is a word, and Shift with the pages goes through what was printed" {
+    let state: ui.terminal.PaneState = ui.terminal.PaneState.new(6u64, 40u64, .Dark)
+    let back: ui.terminal.PaneInput = .Key(vt.KeyEvent { key: .Backspace, mods: vt.KeyMods { ctrl: true, ..vt.KeyMods.none() } })
+    assert btt_typed(mut state, false, back) == "\x17" && btt_typed(mut state, true, back) == "\x1b\x7f"
+    let none: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    for i in 0u64..40u64 { state.feed(std.bytes.of_str("line $i\r\n"), 2u64, mut none) }
+    let up: ui.terminal.PaneInput = .Key(vt.KeyEvent { key: .PageUp, mods: vt.KeyMods { shift: true, ..vt.KeyMods.none() } })
+    assert bt_key_pages(up, 6u64, false) == .Some(3i64)
+    assert bt_key_pages(.Key(vt.KeyEvent { key: .PageDown }), 6u64, false).is_none() && bt_key_pages(.Key(vt.KeyEvent { key: .PageDown }), 6u64, true) == .Some(-3i64)
+    bt_page(mut state, 3i64, 3u64)
+    assert state.term.viewport_offset() == 3u64
+    bt_page(mut state, -2i64, 4u64)
+    assert state.term.viewport_offset() == 1u64
+}

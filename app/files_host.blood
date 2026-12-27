@@ -378,6 +378,9 @@ priv fn bt_files_follow(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs, std
     if app.browsers.is_empty() || !app.browsers[0u64].options.follow { return }
     if app.browsers[0u64].view != BtBrowserView.Listing { return }
     let win_id: u64 = app.focused_win_id
+    // Closed, it stays closed: it is taken there when it opens.
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if !bt_files_shown(app.wins[wi].model) { return }
     let cwd: str = bt_followed_cwd(app, win_id)
     if cwd.is_empty() || cwd == app.browsers[0u64].followed { return }
     app.browsers[0u64].followed = cwd.clone()
