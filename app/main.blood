@@ -8145,6 +8145,14 @@ priv fn bt_leave_home(mut app: BtApp, win_id: u64) {
     }
 }
 
+/// A form that the palette or a page was opened over is there again after it. Whether it is so.
+priv fn bt_form_again(mut m: BtWinModel) -> bool {
+    if m.form.purpose is .None { return false }
+    m.overlay = BtOverlay.Form
+    m.dirty = true
+    true
+}
+
 /// Home comes back when what was over it closes, and goes when there is another terminal.
 priv fn bt_home_turn(mut m: BtWinModel) {
     if m.is_quick { return }
@@ -8157,9 +8165,10 @@ priv fn bt_home_turn(mut m: BtWinModel) {
             m.overlay = BtOverlay.None
             m.dirty = true
         } else { m.home_under = .Some((query.clone(), tab, count)) }
+        let _ = bt_form_again(mut m)
         return
     }
-    if !(m.overlay is .None) { return }
+    if !(m.overlay is .None) || bt_form_again(mut m) { return }
     let back: Option<str> = if m.ws.tabs.is_empty() && !ly_editor_whole(m.ws) { .Some(if m.home_under is .Some(h) { h.0.clone() } else { "" }) } else if m.home_under is .Some(h) && !more && (h.1 == tab || count < h.2) { .Some(h.0.clone()) } else { .None }
     m.home_under = .None
     if back is .Some(query) {

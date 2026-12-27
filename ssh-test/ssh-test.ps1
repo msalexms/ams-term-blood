@@ -273,11 +273,14 @@ try {
     Keys '{ENTER}'; Start-Sleep -Seconds 3; Keys 'echo guardada{ENTER}'
     Check 'a saved password logs in by itself' { (Typed) -match 'echo guardada' }
 
+    # What is open is gone to, and the palette doesn't lose the form that it was opened over.
+    $before = Servers; Palette 'SSH: Real'; Start-Sleep -Seconds 2; Shot 'gone-to'
+    Check 'the palette goes to the terminal that is open too' { (Title) -like 'Real*' -and (Servers) -eq $before }
+    Palette 'New Session'; Fill 'mia@casa'; Keys '^k'; Start-Sleep -Milliseconds 500; Shot 'over-form'; Keys '{ESC}'; Start-Sleep -Milliseconds 500; Shot 'form-again'; Keys '{ESC}'
+
     # The key of a server is asked about again once it is forgotten.
     Palette 'Trusted Servers'; Shot 'trusted'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
     Check 'a trusted server is forgotten' { [IO.File]::ReadAllText("$config\known_hosts.toml") -notmatch "127\.0\.0\.1:$port" }
-    $before = Servers; Palette 'SSH: Real'; Start-Sleep -Seconds 2; Shot 'gone-to'
-    Check 'the palette goes to the terminal that is open too' { (Title) -like 'Real*' -and (Servers) -eq $before }
     Palette 'SSH: Real'; Start-Sleep -Seconds 2; Shot 'trust'
     Keys '{ENTER}'; Start-Sleep -Seconds 1
     Check 'Enter alone does not trust a server' { [IO.File]::ReadAllText("$config\known_hosts.toml") -notmatch "127\.0\.0\.1:$port" }
