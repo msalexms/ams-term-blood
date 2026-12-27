@@ -6,7 +6,14 @@ namespace amsterm
 priv fn bt_on_home(m: BtWinModel) -> bool { m.overlay is .Home { .. } || (m.home_under.is_some() && !(m.overlay is .None)) || (m.ws.tabs.is_empty() && !ly_editor_whole(m.ws)) }
 
 /// The room for the panels and the lines between them, and what they leave.
-priv fn bt_home_columns(m: BtWinModel) -> (LyRect, Vec<LyPaneRect>, Vec<LyDivider>) { ly_columns(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }
+priv fn bt_home_columns(m: BtWinModel) -> (LyRect, Vec<LyPaneRect>, Vec<LyDivider>) { ly_home(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }
+
+/// What the pointer finds: in Home, no terminal.
+priv fn bt_in_sight(m: BtWinModel) -> LyLayoutResult {
+    if !bt_on_home(m) { return bt_cards(m) }
+    let (_, panels, dividers) = bt_home_columns(m)
+    LyLayoutResult { panes: [], panels: move panels, dividers: move dividers }
+}
 
 priv fn bt_panels(m: BtWinModel) -> Vec<LyPaneRect> {
     if m.is_quick { return [] }
@@ -101,9 +108,11 @@ priv fn bt_tiles_turn(mut m: BtWinModel) {
 /// Whether what the layout knows of the panels is old.
 priv fn bt_tiles_late(m: BtWinModel) -> bool { m.ws.shown[0u64] != (m.sidebar_open && !m.is_quick) || m.ws.shown[1u64] != (bt_files_shown(m) && !m.is_quick) }
 
-/// The line of a column is taken to `at`.
+/// The line of a column is taken to `at`. The files are at most `most` wide, outside Home.
 priv fn bt_column_to(mut ws: LyWorkspace, line: LyDivider, off: f32, at: f32, most: f32) {
     let edge: f32 = at - off
     let w: f32 = if line.container_span > 0.0 { edge - line.container_start } else { line.container_start - edge - line.rect.w }
-    ws.wide[1u64] = ch_clamp_f32(w, ly_least(LY_FILES, .Horizontal), std.f32.max(200.0, most))
+    let files: bool = line.split == LY_FILES_LINE
+    let (low, high) = ly_home_wide(if files { LY_FILES } else { LY_SESSIONS })
+    ws.wide[if files { 1u64 } else { 0u64 }] = ch_clamp_f32(w, low, if files { std.f32.min(high, std.f32.max(200.0, most)) } else { high })
 }

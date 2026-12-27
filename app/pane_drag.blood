@@ -16,6 +16,8 @@ priv enum LyLand {
     /// With the files of that editor: 0 the main one, 1 the one to the side.
     Join(u64),
     Tab,
+    /// In Home a list goes to another side; what is shown is where.
+    Column,
     Stay,
 }
 
@@ -134,13 +136,20 @@ priv fn bt_land_label(to: LyLand) -> str {
         .Edge(.Bottom) => "Dock Bottom",
         .Join(_) => "Move to this editor",
         .Tab => "Release to open in a new tab",
-        .Stay => "",
+        .Stay | .Column => "",
     }
 }
 
 /// Where what is held would land with the pointer at a point, and what is shown there.
 priv fn bt_landing(m: BtWinModel, grab: BtPaneGrab, x: f32, y: f32) -> (LyLand, LyRect) {
     let area: LyRect = bt_ws_bounds(m)
+    if bt_on_home(m) {
+        if !ly_is_list(grab.pane) { return (.Stay, area) }
+        let then: LyWorkspace = m.ws.clone()
+        then.sides = ly_home_drop(m.ws, area, bt_split_gap(m), grab.pane, x)
+        for one in ly_home(then, area, bt_split_gap(m)).1 { if one.pane == grab.pane { return (.Column, one.rect) } }
+        return (.Stay, area)
+    }
     if m.ws.active >= m.ws.tabs.len() || ly_editor_whole(m.ws) { return (.Stay, area) }
     let tiles: Vec<LyPaneRect> = ly_tiles(m.ws, area, bt_split_gap(m))
     if !grab.alone && !ly_is_special(grab.pane) && y < area.y - 6.0 && ly_pane_count(m.ws.tabs[m.ws.active]) > 1u64 && m.ws.tabs.len() < LY_MAX_TABS { return (.Tab, area) }
@@ -255,7 +264,7 @@ priv fn bt_split_off(d: LyDivider, x: f32, y: f32) -> f32 { if d.dir == .Horizon
 
 /// Marks the line between two panes that the pointer is over.
 priv fn bt_line_over(mut win: BtWin, x: f32, y: f32) {
-    let over: Option<SplitId> = match bt_hit_divider(bt_cards(win.model).dividers.view_of(), x, y) { .Some(d) => .Some(d.split), .None => .None }
+    let over: Option<SplitId> = match bt_hit_divider(bt_in_sight(win.model).dividers.view_of(), x, y) { .Some(d) => .Some(d.split), .None => .None }
     if over != win.model.line_over {
         win.model.line_over = over
         win.model.dirty = true
@@ -265,7 +274,7 @@ priv fn bt_line_over(mut win: BtWin, x: f32, y: f32) {
 /// The handle in the middle of the line that is pointed at or held.
 priv fn bt_draw_line_handle(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let .Some(split) = m.line_over else { return }
-    for d in bt_cards(m).dividers {
+    for d in bt_in_sight(m).dividers {
         if d.split != split { continue }
         let wide: bool = d.dir == .Vertical
         let thick: f32 = 4.0
@@ -288,7 +297,7 @@ priv fn bt_draw_at(place: ui.StyleId, key: str, st: ui.StyleId, w: f32, h: f32, 
 /// The place that what is held would take, what that is, and its name by the pointer.
 priv fn bt_draw_drop(m: BtWinModel, shown: BtDropShown, pal: ChPalette, mut v: ui.View<BtMsg>) {
     // The one that is held goes dim where it was.
-    let cards: LyLayoutResult = bt_cards(m)
+    let cards: LyLayoutResult = bt_in_sight(m)
     let all: Vec<LyPaneRect> = cards.panes.clone()
     for one in cards.panels { all.push(one) }
     for pr in all {
@@ -304,7 +313,7 @@ priv fn bt_draw_drop(m: BtWinModel, shown: BtDropShown, pal: ChPalette, mut v: u
             let to_st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_accent(pal, 0.18)), border: .Some(ch_accent(pal, 0.9)), border_w: 2.0, radius: if m.is_quick { 0.0 } else { std.f32.min(14.0, r.h * 0.4) } })
             v.col("to", ui.Box { style: to_st, w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, justify: .Center }) { mut v =>
                 v.decorative()
-                bt_draw_drop_word(bt_land_label(shown.to), pal, mut v)
+                if shown.to != .Column { bt_draw_drop_word(bt_land_label(shown.to), pal, mut v) }
             }
         }
     }

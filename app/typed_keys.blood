@@ -86,7 +86,7 @@ priv fn bt_draw_above(pal: ChPalette, p: BtPaneEntry, mut v: ui.View<BtMsg>) {
 
 /// Whether the pointer is about that button.
 priv fn bt_over_end_button(m: BtWinModel, x: f32, y: f32) -> bool {
-    let .Some(pr) = bt_hit_pane(bt_cards(m).panes.view_of(), x, y) else { return false }
+    let .Some(pr) = bt_hit_pane(bt_in_sight(m).panes.view_of(), x, y) else { return false }
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pr.pane) else { return false }
     if m.panes[pi].state.term.viewport_offset() == 0u64 || bt_runs_editor(m.panes[pi]) { return false }
     x > pr.rect.x + pr.rect.w - 110.0 && y > pr.rect.y + pr.rect.h - 32.0

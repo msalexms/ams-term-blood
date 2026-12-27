@@ -11,6 +11,8 @@ priv const LY_SIDE: PaneId = PaneId { raw: 0xffff_ffff_ffff_fff4u64 }
 
 /// The line beside the files when they are a column and not a tile.
 priv const LY_FILES_LINE: SplitId = SplitId { raw: 0xffff_ffff_ffff_fff2u64 }
+/// The same of the sessions, that only Home has.
+priv const LY_SESSIONS_LINE: SplitId = SplitId { raw: 0xffff_ffff_ffff_fff1u64 }
 
 priv const LY_NO_MOST: f32 = 1.0e9
 
@@ -514,6 +516,80 @@ priv fn ly_columns(ws: LyWorkspace, area: LyRect, gap: f32) -> (LyRect, Vec<LyPa
         room = LyRect { x: if right { room.x } else { room.x + w + gap }, y: room.y, w: room.w - w - gap, h: room.h }
     }
     (room, move out, move lines)
+}
+
+/// What Home has from left to right: the lists that are open, and `LY_EDITOR` for the page.
+priv fn ly_home_order(sides: [bool; 3], shown: [bool; 2]) -> Vec<PaneId> {
+    let out: Vec<PaneId> = []
+    let lists: [PaneId; 2] = if sides[2u64] { [LY_FILES, LY_SESSIONS] } else { [LY_SESSIONS, LY_FILES] }
+    for one in lists { if (if one == LY_FILES { shown[1u64] && sides[1u64] } else { shown[0u64] && !sides[0u64] }) { out.push(one) } }
+    out.push(LY_EDITOR)
+    // At the right, the one of the edge is the last.
+    for one in [lists[1u64], lists[0u64]] { if (if one == LY_FILES { shown[1u64] && !sides[1u64] } else { shown[0u64] && sides[0u64] }) { out.push(one) } }
+    out
+}
+
+/// How narrow and how wide a list can be in Home.
+priv fn ly_home_wide(list: PaneId) -> (f32, f32) { if list == LY_FILES { (ly_least(LY_FILES, .Horizontal), 900.0) } else { (240.0, 520.0) } }
+
+/// The page of Home and the lists beside it, each as wide as it was left, with a line that is dragged
+/// between them.
+priv fn ly_home(ws: LyWorkspace, area: LyRect, gap: f32) -> (LyRect, Vec<LyPaneRect>, Vec<LyDivider>) {
+    let order: Vec<PaneId> = ly_home_order(ws.sides, ws.shown)
+    let (least_s, most_s) = ly_home_wide(LY_SESSIONS)
+    let (least_f, most_f) = ly_home_wide(LY_FILES)
+    let sessions: f32 = if ws.shown[0u64] { std.f32.floor(ch_clamp_f32(ws.wide[0u64], least_s, most_s)) } else { 0.0 }
+    let files: f32 = if ws.shown[1u64] { std.f32.floor(ch_clamp_f32(ws.wide[1u64], least_f, most_f)) } else { 0.0 }
+    // The page keeps some room in a small window.
+    let free: f32 = area.w - gap * (order.len() - 1u64).to_f32() - 280.0
+    if files > 0.0 && sessions + files > free { files = std.f32.max(least_f, free - sessions) }
+    if sessions > 0.0 && sessions + files > free { sessions = std.f32.max(least_s, free - files) }
+    let page: f32 = std.f32.max(1.0, area.w - gap * (order.len() - 1u64).to_f32() - sessions - files)
+    let room: LyRect = area
+    let out: Vec<LyPaneRect> = []
+    let x: f32 = area.x
+    let all: Vec<LyRect> = []
+    for one in order {
+        let r: LyRect = LyRect { x, w: if one == LY_EDITOR { page } else if one == LY_FILES { files } else { sessions }, ..area }
+        if one == LY_EDITOR { room = r } else { out.push(LyPaneRect { pane: one, rect: r }) }
+        all.push(r)
+        x += r.w + gap
+    }
+    let lines: Vec<LyDivider> = []
+    for i in 1u64..order.len() {
+        // It is of the list at its left or, after the page, of the one at its right.
+        let left: bool = order[i - 1u64] != LY_EDITOR
+        let mine: u64 = if left { i - 1u64 } else { i }
+        lines.push(LyDivider {
+            split: if order[mine] == LY_FILES { LY_FILES_LINE } else { LY_SESSIONS_LINE }, dir: .Horizontal,
+            rect: LyRect { x: all[i].x - gap, w: gap, ..area },
+            container_start: if left { all[mine].x } else { all[mine].x + all[mine].w }, container_span: if left { 1.0 } else { -1.0 },
+        })
+    }
+    (room, move out, move lines)
+}
+
+/// Which sides the lists are at once `list` is let go at `x` of Home, whose columns are `now`: after
+/// those whose middle is before that point.
+priv fn ly_home_drop(ws: LyWorkspace, area: LyRect, gap: f32, list: PaneId, x: f32) -> [bool; 3] {
+    let (page, lists, _) = ly_home(ws, area, gap)
+    let other: Option<LyRect> = .None
+    for one in lists { if one.pane != list { other = .Some(one.rect) } }
+    let after_page: bool = page.x + page.w * 0.5 < x
+    let sides: [bool; 3] = ws.sides
+    // The other list, open or not, stays at its side.
+    let i: u64 = if list == LY_FILES { 1u64 } else { 0u64 }
+    sides[i] = if i == 0u64 { after_page } else { !after_page }
+    if other is .Some(r) {
+        let after_other: bool = r.x + r.w * 0.5 < x
+        let other_right: bool = r.x > page.x
+        if other_right == after_page {
+            // At the same side: whichever is farther from the page is the one of the edge.
+            let edge: bool = if after_page { after_other } else { !after_other }
+            sides[2u64] = if list == LY_FILES { edge } else { !edge }
+        }
+    }
+    sides
 }
 
 /// The nearest tile in a direction, as the eye goes: how far it is and how much out of line.

@@ -39,11 +39,11 @@ function Row([int]$n, [switch]$Menu) { Panel 200 (195 + 26 * $n) $(if ($Menu) { 
 function Tool([string]$name) { $at = @{ reload = 25, 62; back = 335, 97; places = 250, 97; new = 192, 97; filter = 218, 133; search = 63, 133; options = 27, 133; name = 293, 170; size = 80, 170 }[$name]; Panel $at[0] $at[1] }
 # A line of the open menu, counted without its titles.
 function Pick([int]$n) { Keys "{DOWN $n}{ENTER}" }
-# A button of the question under the list: the first one says yes, the second one no.
+# A button of the question under the list: 1 deletes a file, 2 doesn't, 3 deletes a folder with what it has, 4 moves a file.
 function Answer([int]$n) {
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r)
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    Panel (0, 253, 188)[$n] (($r.B - $r.T) / $s - 38 - 67)
+    Panel (0, 220, 161, 125, 134)[$n] (($r.B - $r.T) / $s - 38 - (0, 67, 67, 100, 100)[$n])
 }
 # The row of a name in the listing of a folder of the server: folders first, both by name. Listing
 # again takes away what the panel was saying above.
@@ -52,6 +52,8 @@ function RowOf([string]$name, [string]$in = '') {
     $all = @(Get-ChildItem "$remote\$in" -Directory | Sort-Object Name) + @(Get-ChildItem "$remote\$in" -File | Sort-Object Name)
     [array]::IndexOf(@($all.Name), $name)
 }
+# `Follow live changes`, in the menu of the editor: what can't be done now doesn't count.
+function Follow { Panel 431 26; Shot 'more'; Pick 2; Start-Sleep -Seconds 1 }
 function Typed { if (Test-Path "$run\typed.txt") { $(try { [IO.File]::ReadAllText("$run\typed.txt") } catch [IO.IOException] { '' }) } else { '' } }
 
 # A path of the server, clicked on the fourth line, where it was typed.
@@ -125,7 +127,7 @@ try {
     Row (RowOf 'nueva') -Menu; Pick 3; Answer-Dialog "$root\home\otras" -Folder
     Check 'the panel downloads a folder' { Test-Path "$root\home\otras\nueva\otro copy.txt" }
     Start-Sleep -Seconds 1
-    Row (RowOf 'nueva') -Menu; Pick 12; Shot 'delete-folder'; Answer 1
+    Row (RowOf 'nueva') -Menu; Pick 12; Shot 'delete-folder'; Answer 3
     Check 'the panel deletes a folder with what it has' { -not (Test-Path "$remote\nueva") }
     Row (RowOf 'docs') -Menu; Pick 2; Row (RowOf 'docs'); Shot 'docs'; Tool 'back'; Tool 'places'; Shot 'places'; Keys '{ESC}'
     Check 'a folder is kept in the bookmarks' { (Test-Path "$root\appdata\ams-term-blood\files.txt") -and [IO.File]::ReadAllText("$root\appdata\ams-term-blood\files.txt") -match '/docs' }
@@ -139,7 +141,7 @@ try {
     # What is dragged onto a folder goes there after a yes. The titles sort the list.
     [IO.File]::WriteAllText("$remote\arrastrado.txt", 'aqui', $utf8); $n = RowOf 'arrastrado.txt'
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    $x = $r.R - $r.L - 250 * $s; Drag $x ((233 + 26 * $n) * $s) $x (233 * $s); Shot 'drag-asks'; Answer 1
+    $x = $r.R - $r.L - 250 * $s; Drag $x ((233 + 26 * $n) * $s) $x (233 * $s); Shot 'drag-asks'; Answer 4
     Check 'a file dragged onto a folder moves there' { (Test-Path "$remote\docs\arrastrado.txt") -and -not (Test-Path "$remote\arrastrado.txt") }
     Tool 'size'; Shot 'by-size'
     Check 'the titles of the columns sort' { [IO.File]::ReadAllText("$root\appdata\ams-term-blood\files.txt").StartsWith("*`tsize`t1") }
@@ -147,7 +149,7 @@ try {
 
     Tool 'search'; Fill "it's"; Shot 'search'; Keys '{ENTER}'
     Check 'the server is asked to search' { (Test-Path "$run\command.txt") -and [IO.File]::ReadAllText("$run\command.txt").Contains("grep -nIF -e 'it'\''s'") }
-    Start-Sleep -Seconds 1; Shot 'found'; Row 3; Start-Sleep -Seconds 1; Shot 'found-file'; Keys '^q'
+    Start-Sleep -Seconds 1; Shot 'found'; Row 3; Start-Sleep -Seconds 1; Shot 'found-file'; Keys '^q'; Panel 39 177
 
     # Editing a file of the server.
     Palette 'Files: Real'; Start-Sleep -Seconds 2
@@ -163,10 +165,10 @@ try {
 
     # A log of the server is followed: what is added there shows here.
     [IO.File]::WriteAllText("$remote\vivo.log", "uno`n", $utf8)
-    Row (RowOf 'vivo.log'); Start-Sleep -Seconds 1; Keys '^t'
+    Row (RowOf 'vivo.log'); Start-Sleep -Seconds 1; Follow
     [IO.File]::AppendAllText("$remote\vivo.log", "dos`n", $utf8)
     Check 'what is added to a log of the server comes to the editor' { @(Get-ChildItem "$root\local" -Recurse -Filter 'vivo.log' | Where-Object { [IO.File]::ReadAllText($_.FullName) -eq "uno`ndos`n" }).Count -eq 1 }
-    Start-Sleep -Seconds 2; Shot 'following'; Keys '^t'
+    Start-Sleep -Seconds 2; Shot 'following'; Follow
     [IO.File]::WriteAllText("$remote\vivo.log", "cambiado`n", $utf8); Start-Sleep -Seconds 5; Shot 'read-again'
     Keys '^{HOME}'; Keys 'x'; Keys '^s'
     Check 'and one that was changed there is read again before editing' { [IO.File]::ReadAllText("$remote\vivo.log") -eq "xcambiado`n" }

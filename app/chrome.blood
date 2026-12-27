@@ -1152,7 +1152,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             if bt_dock_height(m) > 0.0 { bt_draw_foot(m, pal, mut v) }
         }
         if bt_floats(m) { bt_draw_floating(m, pal, mut v) }
-        if m.overlay is .None { bt_draw_line_handle(m, pal, mut v) }
+        if m.overlay is (.None | .Home { .. }) { bt_draw_line_handle(m, pal, mut v) }
         if m.drop_shown is .Some(shown) { bt_draw_drop(m, shown, pal, mut v) }
         if m.file_held is .Some(held) { bt_draw_files_held(held, pal, mut v) }
         if !m.moves.is_empty() { bt_draw_moves(m, pal, mut v) }

@@ -226,7 +226,7 @@ priv fn bt_draw_home_field(m: BtWinModel, pal: ChPalette, query: str, selected: 
         v.decorative()
         let inside: ui.StyleId = v.style(ui.Style { clip_children: true })
         v.row("write", ui.Box { style: inside, w: .Fill, h: .Fill, align: .Center }) { mut v =>
-            bt_draw_write(m, .Home, query, m.overlay is .Home { .. }, BtWriteLook { font: ui.Font.sized(13.5, ui.FACE_MONO), ink: ui.terminal.srgb_to_ui(pal.fg, 1.0), caret: accent, wide: 1.5, tall: 17.0, trim: false, room: width - 182.0 }, mut v)
+            bt_draw_write(m, .Home, query, m.overlay is .Home { .. } && m.typing == .Nowhere, BtWriteLook { font: ui.Font.sized(13.5, ui.FACE_MONO), ink: ui.terminal.srgb_to_ui(pal.fg, 1.0), caret: accent, wide: 1.5, tall: 17.0, trim: false, room: width - 182.0 }, mut v)
             if query.is_empty() { v.text("hint", "name, user@host or ssh user@host -p 2222", bt_home_text(13.0, ui.FACE_REGULAR, ui.Color.over_srgb(ch_bg(pal, 1.0), ui.terminal.srgb_to_ui(pal.muted, 1.0), 0.85), mut v)) }
         }
         let go: ui.StyleId = v.style(ui.Style {

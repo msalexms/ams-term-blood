@@ -83,3 +83,35 @@ test "as columns, the panels go at either side" {
     assert other[1u64].rect.x == 0.0 && other[0u64].rect.x + other[0u64].rect.w == 1200.0
     assert bt_letters_in(24u64, 210.0, 210.0) == 24u64 && bt_letters_in(24u64, 210.0, 276.0) == 34u64
 }
+
+test "Home has the lists at the sides where they are let go, as wide as they were left" {
+    let (ws, _a) = pnt_ws(true, true)
+    let (page, lists, lines) = ly_home(ws, PNT_ROOM, 12.0)
+    assert lists[0u64].pane == LY_SESSIONS && lists[0u64].rect.x == 0.0 && lists[1u64].rect.x + lists[1u64].rect.w == 1200.0
+    assert page.x == lists[0u64].rect.w + 12.0 && page.x + page.w + 12.0 == lists[1u64].rect.x
+    assert lines[0u64].split == LY_SESSIONS_LINE && lines[1u64].split == LY_FILES_LINE
+    // Every order of the three can be had.
+    ws.sides = ly_home_drop(ws, PNT_ROOM, 12.0, LY_FILES, 5.0)
+    assert ly_home_order(ws.sides, ws.shown) == [LY_FILES, LY_SESSIONS, LY_EDITOR]
+    ws.sides = ly_home_drop(ws, PNT_ROOM, 12.0, LY_FILES, 500.0)
+    assert ly_home_order(ws.sides, ws.shown) == [LY_SESSIONS, LY_FILES, LY_EDITOR]
+    ws.sides = ly_home_drop(ws, PNT_ROOM, 12.0, LY_SESSIONS, 1190.0)
+    assert ly_home_order(ws.sides, ws.shown) == [LY_FILES, LY_EDITOR, LY_SESSIONS]
+    ws.sides = ly_home_drop(ws, PNT_ROOM, 12.0, LY_FILES, 1195.0)
+    assert ly_home_order(ws.sides, ws.shown) == [LY_EDITOR, LY_SESSIONS, LY_FILES]
+    ws.sides = ly_home_drop(ws, PNT_ROOM, 12.0, LY_SESSIONS, 1195.0)
+    assert ly_home_order(ws.sides, ws.shown) == [LY_EDITOR, LY_FILES, LY_SESSIONS]
+}
+
+test "the lines of Home make its lists wider, up to what each can be" {
+    let (ws, _a) = pnt_ws(true, true)
+    let line: LyDivider = ly_home(ws, PNT_ROOM, 12.0).2[0u64]
+    bt_column_to(mut ws, line, 6.0, 366.0, 900.0)
+    assert ws.wide[0u64] == 360.0
+    bt_column_to(mut ws, line, 6.0, 1100.0, 900.0)
+    assert ws.wide[0u64] == 520.0
+    ws.wide[0u64] = 240.0
+    let files: LyDivider = ly_home(ws, PNT_ROOM, 12.0).2[1u64]
+    bt_column_to(mut ws, files, 0.0, 788.0, 900.0)
+    assert ws.wide[1u64] == 400.0
+}

@@ -6073,6 +6073,34 @@ priv fn bt_sync_tracker_mods(
     )
 }
 
+/// A list of Home was let go: it stays at that side, there and in the settings.
+priv fn bt_column_dropped(mut app: BtApp, win_id: u64, wi: u64, x: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(grab) = app.wins[wi].moving else { return }
+    let _ = bt_pane_let_go(mut app.wins[wi])
+    if !grab.moving || !ly_is_list(grab.pane) { return }
+    let m = app.wins[wi].model
+    let sides: [bool; 3] = ly_home_drop(m.ws, bt_ws_bounds(m), bt_split_gap(m), grab.pane, x)
+    let was: [bool; 3] = [app.cfg.sidebar_right, app.cfg.files_left, app.cfg.files_outer]
+    app.cfg.sidebar_right = sides[0u64]
+    app.cfg.files_left = sides[1u64]
+    app.cfg.files_outer = sides[2u64]
+    let names: [str; 3] = ["sidebar_right", "files_left", "files_outer"]
+    for i in 0u64..3u64 { if sides[i] != was[i] { bt_persist_field(mut app, win_id, names[i], if sides[i] { "true" } else { "false" }, false, now_ns) } }
+    if sides != was { bt_apply_config_all(mut app, mux, now_ns, false) }
+}
+
+/// What is in front of the window takes an event before the terminals: a name that is written, a search,
+/// and the files that are shown.
+priv fn bt_front_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, ime_text: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if bt_tab_typed(mut app, wi, ev, ime_text) { return true }
+    if app.wins[wi].model.typing == BtTyping.Nowhere && bt_find_typed(mut app, wi, ev, ime_text) { return true }
+    if bt_doc_key(mut app, win_id, wi, ev, mux, now_ns) || bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
+    if bt_map_event(mut app, win_id, wi, ev, mux) || bt_sheet_event(mut app.wins[wi], ev, app.platform) { return true }
+    if bt_picture_wheel(mut app.wins[wi], ev, app.platform) || bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
+    if bt_md_key(mut app, win_id, wi, ev, mux) || bt_md_pointer(mut app, win_id, wi, ev, mux, now_ns) { return true }
+    bt_picture_event(mut app.wins[wi], ev)
+}
+
 priv fn bt_handle_host_event(
     mut app: BtApp,
     win_id: u64,
@@ -6195,8 +6223,9 @@ priv fn bt_handle_host_event(
             app.wins[wi].has_ptr = true
             app.wins[wi].pointer_x = px
             app.wins[wi].pointer_y = py
-            if app.wins[wi].drag_line is .Some(line) && line.split == LY_FILES_LINE {
-                bt_column_to(mut app.wins[wi].model.ws, line, app.wins[wi].drag_off, px, bt_ws_bounds(app.wins[wi].model).w * 0.3)
+            if app.wins[wi].drag_line is .Some(line) && (line.split == LY_FILES_LINE || line.split == LY_SESSIONS_LINE) {
+                let most: f32 = if bt_on_home(app.wins[wi].model) { ly_home_wide(LY_FILES).1 } else { bt_ws_bounds(app.wins[wi].model).w * 0.3 }
+                bt_column_to(mut app.wins[wi].model.ws, line, app.wins[wi].drag_off, px, most)
                 bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             } else if app.wins[wi].drag_line is .Some(line) && line.container_span > 1.0 {
                 let ratio: f32 = bt_split_ratio(line, app.wins[wi].drag_off, if line.dir == .Horizontal { px } else { py })
@@ -6217,7 +6246,15 @@ priv fn bt_handle_host_event(
     if app.wins[wi].model.menu is .None && ((app.wins[wi].model.overlay is .None) || (app.wins[wi].model.overlay is .Home { .. })) && !app.wins[wi].dragging && app.wins[wi].moving is .None {
         if bt_dock_event(mut app, win_id, wi, ev, mux, now_ns) { return true }
     }
-    if !(app.wins[wi].model.overlay is BtOverlay.None) {
+    // Home takes the mouse as a tab does, and the lists beside it the keyboard while they have it.
+    let home: bool = app.wins[wi].model.overlay is .Home { .. }
+    let mouse: bool = ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP
+        || (ev.kind == ui.engine.EV_SCROLL && (app.wins[wi].pointer_y < bt_chrome_bar_height(app.wins[wi].model) || bt_panel_at(app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y).is_some()))
+    if home && !mouse && bt_tab_typed(mut app, wi, ev, ime_text) { return true }
+    if home && !mouse && app.wins[wi].model.typing != BtTyping.Nowhere {
+        if bt_side_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) || bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
+    }
+    if !(app.wins[wi].model.overlay is BtOverlay.None) && !(home && mouse) {
         if ev.kind == ui.engine.EV_MODS {
             bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
             return false
@@ -6229,13 +6266,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
-    if bt_tab_typed(mut app, wi, ev, ime_text) { return true }
-    if app.wins[wi].model.typing == BtTyping.Nowhere && bt_find_typed(mut app, wi, ev, ime_text) { return true }
-    if bt_doc_key(mut app, win_id, wi, ev, mux, now_ns) || bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
-    if bt_map_event(mut app, win_id, wi, ev, mux) || bt_sheet_event(mut app.wins[wi], ev, app.platform) { return true }
-    if bt_picture_wheel(mut app.wins[wi], ev, app.platform) || bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
-    if bt_md_key(mut app, win_id, wi, ev, mux) || bt_md_pointer(mut app, win_id, wi, ev, mux, now_ns) { return true }
-    if bt_picture_event(mut app.wins[wi], ev) { return true }
+    if !home && bt_front_event(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     if bt_side_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     if bt_files_typed(mut app, win_id, wi, ev, ime_text, mux, now_ns) { return true }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
@@ -6311,7 +6342,7 @@ priv fn bt_handle_host_event(
             bt_tab_name_end(mut app, wi, true)
         }
         bt_files_pressed(mut app.wins[wi], ui.terminal.mods_from_host_for(ev.mods, app.platform), px, py)
-        let res: LyLayoutResult = bt_cards(app.wins[wi].model)
+        let res: LyLayoutResult = bt_in_sight(app.wins[wi].model)
         let below: bool = py >= bar_h && !bt_over_foot(app.wins[wi].model, py) && px >= bt_rail_width(app.wins[wi].model)
         if below && bt_hit_divider(res.dividers.view_of(), px, py) is .Some(div) {
             let twice: bool = app.wins[wi].line_last is .Some(last) && last.0 == div.split && now_ns.saturating_sub(last.1) < BT_TWICE_NS
@@ -6330,13 +6361,13 @@ priv fn bt_handle_host_event(
             return true
         }
         if below && bt_panel_at(app.wins[wi].model, px, py) is .Some(panel) {
-            if app.wins[wi].model.ws.active < app.wins[wi].model.ws.tabs.len() && !ly_editor_whole(app.wins[wi].model.ws) { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panel) }
-            if bt_several(app.wins[wi].model) && bt_grip_at(app.wins[wi].model, px, py).is_some() {
+            if !home && app.wins[wi].model.ws.active < app.wins[wi].model.ws.tabs.len() && !ly_editor_whole(app.wins[wi].model.ws) { let _ = ly_focus_pane(mut app.wins[wi].model.ws, panel) }
+            if (home || bt_several(app.wins[wi].model)) && bt_grip_at(app.wins[wi].model, px, py).is_some() {
                 app.wins[wi].moving = .Some(BtPaneGrab { pane: panel, x: px, y: py })
                 return true
             }
         }
-        if (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) {
+        if home || (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) {
             app.wins[wi].bar_press_active = true
             app.wins[wi].last_ptr_in_bar = true
             if py < bar_h && bt_tab_pressed(mut app.wins[wi], px, now_ns) is .Some(i) {
@@ -6429,7 +6460,7 @@ priv fn bt_handle_host_event(
             app.wins[wi].model.dirty = true
         }
         bt_line_over(mut app.wins[wi], px, py)
-        let in_bar: bool = (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) || head.is_some() || bt_over_end_button(app.wins[wi].model, px, py)
+        let in_bar: bool = home || (bar_h > 0.0 && py < bar_h) || bt_over_side(app.wins[wi].model, px, py) || bt_over_foot(app.wins[wi].model, py) || head.is_some() || bt_over_end_button(app.wins[wi].model, px, py)
         let bar_pressed: bool = app.wins[wi].bar_press_active
         if in_bar || bar_pressed || app.wins[wi].last_ptr_in_bar {
             app.wins[wi].last_ptr_in_bar = in_bar
@@ -6458,7 +6489,7 @@ priv fn bt_handle_host_event(
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
         if app.wins[wi].moving is .Some(_) {
-            if bt_pane_dropped(mut app.wins[wi], px, py) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
+            if home { bt_column_dropped(mut app, win_id, wi, px, mux, now_ns) } else if bt_pane_dropped(mut app.wins[wi], px, py) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
             return true
         }
         if bt_session_dropped(mut app, win_id, wi, ev, now_ns) { return true }
@@ -6490,13 +6521,13 @@ priv fn bt_handle_host_event(
         let px: f32 = app.wins[wi].pointer_x
         let py: f32 = app.wins[wi].pointer_y
         if app.wins[wi].has_ptr && py >= bar_h && bt_panel_at(app.wins[wi].model, px, py) == .Some(LY_SESSIONS)
-            && (app.wins[wi].model.overlay is BtOverlay.None)
+            && (home || app.wins[wi].model.overlay is BtOverlay.None)
         {
             bt_sidebar_scroll(mut app.wins[wi].model, ev.b)
             return true
         }
         if app.wins[wi].has_ptr && py >= bar_h && bt_panel_at(app.wins[wi].model, px, py) == .Some(LY_FILES)
-            && (app.wins[wi].model.overlay is BtOverlay.None)
+            && (home || app.wins[wi].model.overlay is BtOverlay.None)
         {
             bt_files_scroll(mut app.wins[wi].model, ev.b)
             return true
@@ -6551,14 +6582,14 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
     } else if win.model.drop_shown.is_some() || win.model.file_held.is_some() {
         want_kind = 4u8
         want_cursor = ui.PointerCursor.Pointer
-    } else if win.model.overlay is BtOverlay.None {
+    } else if win.model.overlay is (.None | .Home { .. }) {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
-        let on_line: bool = !win.pane_drag_active && win.has_ptr && win.pointer_y >= bar_h && win.pointer_x >= bt_rail_width(win.model) && !bt_over_foot(win.model, win.pointer_y) && bt_hit_divider(bt_cards(win.model).dividers.view_of(), win.pointer_x, win.pointer_y).is_some()
-        if !on_line && !win.pane_drag_active && win.has_ptr && ((bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x, win.pointer_y) || bt_over_foot(win.model, win.pointer_y) || bt_over_dock(win.model, win.pointer_x, win.pointer_y) || bt_head_at(win.model, win.pointer_x, win.pointer_y).is_some()) {
+        let on_line: bool = !win.pane_drag_active && win.has_ptr && win.pointer_y >= bar_h && win.pointer_x >= bt_rail_width(win.model) && !bt_over_foot(win.model, win.pointer_y) && bt_hit_divider(bt_in_sight(win.model).dividers.view_of(), win.pointer_x, win.pointer_y).is_some()
+        if !on_line && !win.pane_drag_active && win.has_ptr && (win.model.overlay is .Home { .. } || (bar_h > 0.0 && win.pointer_y < bar_h) || bt_over_side(win.model, win.pointer_x, win.pointer_y) || bt_over_foot(win.model, win.pointer_y) || bt_over_dock(win.model, win.pointer_x, win.pointer_y) || bt_head_at(win.model, win.pointer_x, win.pointer_y).is_some()) {
             want_kind = 0u8
             want_cursor = ui.PointerCursor.Default
         } else {
-            let res: LyLayoutResult = bt_cards(win.model)
+            let res: LyLayoutResult = bt_in_sight(win.model)
             let hit_div: Option<LyDivider> = if on_line {
                 bt_hit_divider(res.dividers.view_of(), win.pointer_x, win.pointer_y)
             } else {

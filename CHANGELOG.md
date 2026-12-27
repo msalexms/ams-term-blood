@@ -23,6 +23,7 @@ Closer to the Rust program in what it does, one thing after another compared wit
 - Code has the colours of the theme in the editor, in Markdown and in what `cat` prints, which also follows the language chosen for each kind of file.
 - The search bar of a terminal keeps what was looked for last.
 - The files of a server open from Home too, without a terminal.
+- In Home the lists at the sides do all that they do beside a terminal: they are searched, scrolled, dragged to the other side and made wider. Home stays in sight under the palette, the settings and the forms.
 - The window is never smaller than 900 x 600.
 
 ## 0.7.4

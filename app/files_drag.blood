@@ -82,7 +82,7 @@ priv fn bt_only_files(b: BtBrowser, paths: [str]) -> Vec<str> {
 /// The terminal or the editor at a point, and which editor.
 priv fn bt_tile_under(m: BtWinModel, x: f32, y: f32) -> Option<(PaneId, LyRect, Option<u64>)> {
     if bt_panel_at(m, x, y).is_some() { return .None }
-    let .Some(pr) = bt_hit_pane(bt_cards(m).panes.view_of(), x, y) else { return .None }
+    let .Some(pr) = bt_hit_pane(bt_in_sight(m).panes.view_of(), x, y) else { return .None }
     .Some((pr.pane, pr.rect, ly_pile_at(m.ws, pr.pane)))
 }
 

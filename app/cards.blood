@@ -155,7 +155,7 @@ priv fn bt_pane_rect_for(m: BtWinModel, pane: PaneId) -> LyRect {
 /// The terminal whose header is under a point, and whether the point is over its buttons. They are
 /// folded into one until that one is pointed at.
 priv fn bt_head_at(m: BtWinModel, x: f32, y: f32) -> Option<(PaneId, bool)> {
-    for pr in bt_cards(m).panes {
+    for pr in bt_in_sight(m).panes {
         let r: LyRect = pr.rect
         if x < r.x || x > r.x + r.w || y < r.y || y >= r.y + r.h || !bt_has_head(m, pr.pane, r.h) { continue }
         let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pr.pane) else { continue }
