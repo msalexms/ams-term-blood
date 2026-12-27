@@ -366,7 +366,7 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert bt_browser_bars(b, "")[0u64].warn
     assert bt_press(mut b, "Delete", false, local) == ""
     assert bt_browser_wait(mut b) == ""
-    assert bt_names(b) == "big.bin note.txt other.txt"
+    assert bt_names(b).replace(".dot ", "") == "big.bin note.txt other.txt"
     bt_browser_close(mut b)
 }
 
@@ -448,8 +448,8 @@ priv fn bt_browser_against(program: str, own: bool) needs { sftp.WinPipeSys, std
     assert std.sys.Fs.read_text("${local}/note copy.txt")? == "hello"
     let sent: Vec<u8> = std.sys.Fs.read("${source}/docs/big.bin")?
     assert std.bytes.eq(sent, big.view_of())
-    // note.txt, its copy and big.bin: no `.part` left.
-    assert std.sys.Fs.list(local)?.len() == 3u64
+    // note.txt, its two copies and big.bin: no `.part` left.
+    assert std.sys.Fs.list(local)?.len() == 4u64
     std.sys.Fs.remove_tree(dir)?
 }
 

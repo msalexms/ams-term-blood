@@ -1,0 +1,6 @@
+namespace amstermssh
+
+test "the tunnels that the window wants" {
+    let all: Vec<(u64, str)> = doors_wanted("1 127.0.0.1:80:db:90\nx y\n\n 2\n12 8080:web:80\n5000 a\n")
+    assert all.len() == 2 && all[0].0 == 1 && all[0].1 == "127.0.0.1:80:db:90" && all[1].0 == 12 && all[1].1 == "8080:web:80"
+}

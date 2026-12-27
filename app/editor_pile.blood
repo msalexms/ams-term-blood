@@ -7,7 +7,6 @@ priv fn bt_doc_keys(act: BtFileDo) -> str {
         .Save => "\x13",
         .Live => "\x14",
         .Find => "\x06",
-        .Table => "\x1b[14~",
         .Json => "\x1b[15~",
         .Sync => "\x1b[17~",
         .Wrap => "\x1b[20~",
@@ -252,18 +251,21 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
         _ => {}
     }
     bt_doc_show(mut app, win_id, pane, mux, now_ns)
+    // What is looked for is in the text.
+    if act == .Find || act == .Json || act == .Bytes { bt_sheet_switch(mut app, wi, pane, false) }
     if bt_md_do(mut app, win_id, pane, act, mux, now_ns) { return }
     let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     match act {
         .More => {
             // What the editors share says so: it is empty while they don't.
             let synced: bool = try { std.sys.Fs.stat(bt_editor_sync())?.len > 0u64 } catch { _ => false }
-            let rows: Vec<BtMenuRow> = bt_more_menu(doc, BtDocPlace { synced, looks: bt_md_shown(app.wins[w].model, pane).is_some(), ..bt_doc_place(app.wins[w].model, pane, false) })
+            let rows: Vec<BtMenuRow> = bt_more_menu(doc, BtDocPlace { synced, looks: bt_md_shown(app.wins[w].model, pane).is_some(), table: bt_sheet_of(app.wins[w].model, pane).is_some(), ..bt_doc_place(app.wins[w].model, pane, false) })
             bt_menu_show(mut app.wins[w].model, x, y, move rows)
         }
         .Side => {
             if ly_to_side(mut app.wins[w].model.ws, pane) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
         }
+        .Table => bt_sheet_switch(mut app, w, pane, bt_sheet_of(app.wins[w].model, pane).is_none()),
         .Twin => bt_doc_twin(mut app, win_id, pane, mux, now_ns),
         .Server => bt_doc_server(mut app, win_id, pane, mux, now_ns),
         .Whole => bt_exec_action(mut app, win_id, .EditBeside, mux, now_ns),

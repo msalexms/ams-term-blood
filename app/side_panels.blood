@@ -55,6 +55,7 @@ priv enum BtSideDo {
     /// A field of the tunnel to open, by its number, and opening it.
     TunnelField(u64),
     TunnelStart,
+    TunnelStop(u64),
     Access(u8),
     NeedToken,
     CopyToken,
@@ -94,7 +95,7 @@ priv enum BtPanelRow {
     /// What to open, with its fields; and what is said where there is no server.
     NewTunnel(bool),
     NoTunnel(str),
-    /// The terminal it runs in.
+    /// One of those of the terminal in front.
     Tunnel(u64),
     /// Why agents can't do everything: what, and its tone.
     Notice(str, u8),
@@ -236,17 +237,12 @@ priv fn bt_snip_rows(snips: [BtSnip], group: str, folded: [str], filter: str, ro
     out
 }
 
-priv fn bt_is_tunnel(p: BtPaneEntry) -> bool { match p.launch { .Some(shell) => shell.id == "tunnel" && !p.exited_banner, .None => false } }
-
-/// The saved session that a tunnel would go through: that of the terminal in front, also when it is a
-/// tunnel.
-priv fn bt_tunnel_via(m: BtWinModel) -> Option<str> {
+/// The terminal whose tunnels the panel shows: the one in front, once its server has let it in.
+priv fn bt_tunnel_pane(m: BtWinModel) -> Option<u64> {
     if m.overlay is .Home { .. } { return .None }
     let .Some(front) = ly_terminal(m.ws) else { return .None }
     let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), front) else { return .None }
-    let .Some(shell) = m.panes[pi].launch else { return .None }
-    if shell.id == "tunnel" && shell.args.len() > 1u64 { return .Some(shell.args[1u64].clone()) }
-    if shell.id.starts_with("ssh:") && m.panes[pi].program == "ssh" { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None }
+    if m.panes[pi].joined_ns > 0u64 && !m.panes[pi].exited_banner { .Some(pi) } else { .None }
 }
 
 priv fn bt_panel_rows(m: BtWinModel) -> Vec<BtPanelRow> {
@@ -255,13 +251,16 @@ priv fn bt_panel_rows(m: BtWinModel) -> Vec<BtPanelRow> {
         .Snippets => bt_snip_rows(m.snips.view_of(), m.snip_group, m.snip_folded.view_of(), m.side_filter, bt_side_panel_width(m) - BT_PANEL_PAD_PT * 2.0 - 2.0),
         .Tunnels => {
             let out: Vec<BtPanelRow> = []
-            let ready: bool = bt_tunnel_via(m).is_some()
+            let at: Option<u64> = bt_tunnel_pane(m)
+            let ready: bool = at.is_some()
             if ready { out.push(.NewTunnel(!m.tunnel_wrong.is_empty())) } else if ly_terminal(m.ws).is_none() || m.overlay is .Home { .. } { out.push(.NoTunnel("No active session.\nOpen an SSH session to manage local port forwards (-L).")) } else { out.push(.NoTunnel("SSH Port Forwarding (-L) activates automatically when an SSH tab is focused.")) }
             let first: u64 = out.len()
-            for i in 0u64..m.panes.len() {
-                if !bt_is_tunnel(m.panes[i]) { continue }
-                if out.len() == first { out.push(.Heading("Active Tunnels")) }
-                out.push(.Tunnel(i))
+            if at is .Some(pi) {
+                for i in 0u64..m.panes[pi].doors.len() {
+                    if !m.panes[pi].doors[i].up { continue }
+                    if out.len() == first { out.push(.Heading("Active Tunnels")) }
+                    out.push(.Tunnel(i))
+                }
             }
             if ready && out.len() == first {
                 out.push(.Heading("Active Tunnels"))
@@ -520,17 +519,19 @@ priv fn bt_draw_panel_row(m: BtWinModel, pal: ChPalette, row: BtPanelRow, n: u64
             }
             .NewTunnel(_) => bt_draw_tunnel_card(m, pal, mut v),
             .Tunnel(i) => {
+                let .Some(pi) = bt_tunnel_pane(m) else { return }
+                if i >= m.panes[pi].doors.len() { return }
+                let d: BtDoor = m.panes[pi].doors[i].clone()
                 let card: ui.StyleId = bt_panel_card(pal, mut v)
-                let label: str = match m.panes[i].launch { .Some(shell) => shell.label.replace("Tunnel ", "").replace(" > ", " \u{2192} "), .None => "" }
+                let label: str = "${d.here} \u{2192} ${d.there}"
                 v.col("card", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 47.0 }, gap: 4.0, justify: .Center }) { mut v =>
-                    v.on_click(BtMsg.GoPane(m.panes[i].id))
-                    v.describe(0u8, "Go to the tunnel $label")
+                    v.describe(0u8, bt_tip(label))
                     v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
                         bt_draw_icon(m, mut v, "icon", .Tunnel, 14.0, bt_ink(pal, 0.7))
                         v.text_box("name", ch_truncate_utf8(label, bt_letters_in(20u64, BT_SIDE_WAS_PT, width)), .Fill, .Hug, bt_panel_text(pal, 11.0, ui.FACE_MONO, 0.94, mut v))
-                        bt_files_button(m, "stop", .Close, "Stop tunnel", 20.0, true, BtMsg.EndPane(m.panes[i].id), pal, mut v)
+                        bt_files_button(m, "stop", .Close, "Stop tunnel", 20.0, true, BtMsg.Side(.TunnelStop(d.id)), pal, mut v)
                     }
-                    v.text("use", "${m.panes[i].visits} active conn  \u{2022}  ${bt_carried(m.panes[i].carried)} transferred", quiet)
+                    v.text("use", "${d.visits} active conn  \u{2022}  ${bt_carried(d.carried)} transferred", quiet)
                 }
             }
             .Notice(text, tone) => {

@@ -158,6 +158,10 @@ priv fn bt_draw_screen(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, m
         bt_draw_play(m.plays[n], pal, w, h, mut v)
         return
     }
+    if bt_sheet_of(m, m.panes[pi].id) is .Some(n) {
+        bt_draw_sheet(m.sheets[n], pal, w, h, mut v)
+        return
+    }
     let .Some(md) = bt_md_shown(m, m.panes[pi].id) else {
         bt_draw_pane_text(m.panes[pi], mut v)
         return

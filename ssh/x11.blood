@@ -54,5 +54,5 @@ fn Run.x11_opened(mut r: Run, channel: u32) needs { std.sys.Net, std.sys.Dns, st
         r.route.clients[r.route.last()].close(channel)?
         return
     }
-    r.visitors.push(Visitor { channel, fd, open: true, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 0 })
+    r.visitors.push(Visitor { channel, fd, open: true, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 0, door: .None })
 }

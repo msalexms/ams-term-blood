@@ -1,0 +1,145 @@
+/// The tunnels of the SSH terminals, as in the Rust ams-term: they go over the connection of the
+/// terminal, end with it, and each terminal has its own. The window writes the ones it wants beside
+/// the file where the client of the terminal says what comes of them.
+namespace amsterm
+
+priv const BT_DOORS_NS: u64 = 250_000_000u64
+priv const BT_DOORS_OLD_NS: i64 = 172_800_000_000_000i64
+
+/// A file for the tunnels of a new terminal that runs `shell`, if it can have them.
+priv fn bt_doors_file(shell: winshells.Shell) -> str needs { std.sys.Env, std.sys.Clock } {
+    if shell.args.is_empty() || shell.args[0u64] != "shell" || !bt_program_stem(shell.program).ends_with("ams-term-ssh") { return "" }
+    bt_under(bt_ask_dir(), "doors-${std.sys.Clock.now()}.txt")
+}
+
+priv fn bt_doors_mode(shell: winshells.Shell, file: str) -> DmMode {
+    let args: Vec<str> = bt_copy_titles(shell.args.view_of())
+    args.push("--doors")
+    args.push(file.clone())
+    DmMode.Shell { program: shell.program.clone(), args }
+}
+
+priv fn bt_doors_forget(file: str) needs { std.sys.Fs } {
+    if file.is_empty() { return }
+    for name in [file.clone(), "$file.want"] { let _ = try { std.sys.Fs.remove(name)?; true } catch { _ => false } }
+}
+
+/// Those that a window that ended at once left behind.
+priv fn bt_doors_clean() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let dir: str = bt_ask_dir()
+    let list: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => return }
+    for e in list {
+        if !e.name.starts_with("doors-") { continue }
+        let file: str = bt_under(dir, e.name)
+        let old: bool = try { std.time.wall_ns() - std.sys.Fs.stat(file)?.modified.ns > BT_DOORS_OLD_NS } catch { _ => false }
+        if old { let _ = try { std.sys.Fs.remove(file)?; true } catch { _ => false } }
+    }
+}
+
+/// Tells the client of `p` which ones it has to have.
+priv fn bt_doors_ask(p: BtPaneEntry) -> bool needs { std.sys.Fs } {
+    let text: str = ""
+    for d in p.doors { text = "$text${d.id} ${d.spec}\n" }
+    try {
+        std.sys.Fs.write("${p.doors_file}.want.tmp", std.bytes.of_str(text))?
+        std.sys.Fs.rename("${p.doors_file}.want.tmp", "${p.doors_file}.want")?
+        true
+    } catch { _ => false }
+}
+
+/// Opens one more in pane `pi`.
+priv fn bt_door_open(mut app: BtApp, wi: u64, pi: u64, f: tunnel.Forward) -> bool needs { std.sys.Fs } {
+    app.wins[wi].model.panes[pi].door_next += 1u64
+    app.wins[wi].model.panes[pi].doors.push(BtDoor { id: app.wins[wi].model.panes[pi].door_next, spec: f.spec(), here: "${f.bind}:${f.local_port}", there: "${f.host}:${f.port}" })
+    app.doors_ns = 0u64
+    app.wins[wi].model.dirty = true
+    bt_doors_ask(app.wins[wi].model.panes[pi])
+}
+
+/// Stops tunnel `id` of the terminal in front.
+priv fn bt_door_stop(mut app: BtApp, win_id: u64, wi: u64, id: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let .Some(pi) = bt_tunnel_pane(app.wins[wi].model) else { return }
+    let left: Vec<BtDoor> = []
+    for d in app.wins[wi].model.panes[pi].doors { if d.id != id { left.push(d.clone()) } }
+    app.wins[wi].model.panes[pi].doors = left
+    app.wins[wi].model.dirty = true
+    let _ = bt_doors_ask(app.wins[wi].model.panes[pi])
+    bt_set_toast(mut app, win_id, "Tunnel stopped", now_ns)
+}
+
+/// What the client says of its tunnels: the number, then its connections and bytes, or `!` and why not.
+priv fn bt_doors_read(text: str) -> Vec<(u64, u64, u64, str)> {
+    let out: Vec<(u64, u64, u64, str)> = []
+    for line in text.split("\n") {
+        let part: Vec<str> = []
+        for one in line.split(" ") { part.push(one.clone()) }
+        if part.len() < 3u64 { continue }
+        let id: u64 = try { std.text.parse_u64(part[0u64])? } catch { _ => continue }
+        if part[1u64] == "!" {
+            out.push((id, 0u64, 0u64, line[part[0u64].len() + 3u64..line.len()].clone()))
+            continue
+        }
+        let (open, carried) = try { (std.text.parse_u64(part[1u64])?, std.text.parse_u64(part[2u64])?) } catch { _ => continue }
+        out.push((id, open, carried, ""))
+    }
+    out
+}
+
+/// Brings up to date what is known of each connection and of its tunnels.
+priv fn bt_doors_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+    if now_ns < app.doors_ns { return }
+    app.doors_ns = now_ns + BT_DOORS_NS
+    for file in app.doors_gone { bt_doors_forget(file) }
+    app.doors_gone = []
+    let says: Vec<(u64, str, bool)> = []
+    for wi in 0u64..app.wins.len() {
+        let win_id: u64 = app.wins[wi].model.win_id
+        for pi in 0u64..app.wins[wi].model.panes.len() {
+            let file: str = app.wins[wi].model.panes[pi].doors_file.clone()
+            if file.is_empty() || app.wins[wi].model.panes[pi].exited_banner { continue }
+            if app.wins[wi].model.panes[pi].joined_ns > 0u64 && app.wins[wi].model.panes[pi].doors.is_empty() { continue }
+            let text: str = try { std.sys.Fs.read_text(file)? } catch { _ => continue }
+            if app.wins[wi].model.panes[pi].joined_ns == 0u64 {
+                app.wins[wi].model.panes[pi].joined_ns = now_ns
+                app.wins[wi].model.dirty = true
+            }
+            let left: Vec<BtDoor> = []
+            let changed: bool = false
+            let lost: bool = false
+            let told: Vec<(u64, u64, u64, str)> = bt_doors_read(text)
+            for d in app.wins[wi].model.panes[pi].doors {
+                let next: BtDoor = d.clone()
+                let gone: bool = false
+                for t in told {
+                    if t.0 != d.id { continue }
+                    if !t.3.is_empty() {
+                        gone = true
+                        says.push((win_id, "Tunnel failed: ${t.3}", true))
+                        continue
+                    }
+                    if !d.up { says.push((win_id, "Tunnel active: ${d.here} -> ${d.there}", false)) }
+                    next.up = true
+                    next.visits = t.1
+                    next.carried = t.2
+                }
+                if gone { lost = true } else {
+                    if next != d { changed = true }
+                    left.push(next)
+                }
+            }
+            if changed || lost {
+                app.wins[wi].model.panes[pi].doors = left
+                app.wins[wi].model.dirty = true
+            }
+            if lost { let _ = bt_doors_ask(app.wins[wi].model.panes[pi]) }
+        }
+    }
+    for one in says { if one.2 { bt_set_bad_toast(mut app, one.0, one.1, now_ns) } else { bt_set_toast(mut app, one.0, one.1, now_ns) } }
+}
+
+/// `user@host:port` of what pane `p` connects to.
+priv fn bt_server_key(app: BtApp, p: BtPaneEntry) -> str {
+    let .Some(shell) = p.launch else { return "" }
+    for s in app.sessions { if "ssh:${s.id}" == shell.id { return "${s.username}@${s.host}:${s.port}" } }
+    if shell.args.len() > 1u64 { shell.args[1u64].clone() } else { shell.label.clone() }
+}

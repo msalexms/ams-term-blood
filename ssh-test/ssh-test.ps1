@@ -228,6 +228,19 @@ try {
     Check 'typing reaches the server' { (Typed) -match 'echo desde la app' }
     Check 'the connection of the terminal also brings how busy the server is' { $f = "$root\local\ams-term-blood\ask\load-r1.txt"; (Test-Path $f) -and [IO.File]::ReadAllText($f) -match 'L 1.25' }
     Start-Sleep -Seconds 3; Shot 'load'
+    # The tunnels of its panel go over the connection of the terminal, which keeps the keyboard.
+    $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $l.Start(); $free = $l.LocalEndpoint.Port; $l.Stop()
+    Keys '^+u'; Start-Sleep -Seconds 1; Shot 'tunnels'; Press 192 155
+    Fill "$free"; Keys '{TAB}'; Fill 'localhost'; Keys '{TAB}'; Fill "$web"; Keys '{ENTER}'; Start-Sleep -Milliseconds 700; Shot 'tunnel-active'
+    Check 'a tunnel of the terminal carries a page' { try { (Invoke-WebRequest "http://127.0.0.1:$free/" -UseBasicParsing -TimeoutSec 3).Content -eq 'via tunnel!' } catch { $false } }
+    Check 'it opens no tab and asks for no connection' { (Title) -like 'Real*' -and @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-ssh.exe'" | Where-Object CommandLine -match ' tunnel ').Count -eq 1 }
+    $held = [Net.Sockets.TcpClient]::new('127.0.0.1', $free); Start-Sleep -Seconds 1; Shot 'tunnel-held'
+    # The port in use can't be opened again.
+    Press 192 155; Keys '{ENTER}'; Start-Sleep -Milliseconds 900; Shot 'tunnel-refused'
+    Press 291 301; Start-Sleep -Milliseconds 900; Shot 'tunnel-stopped'
+    Check 'stopped, its port and its connections close' { $gone = try { $held.GetStream().ReadTimeout = 2000; $held.GetStream().ReadByte() -lt 0 } catch { $true }; $open = try { [Net.Sockets.TcpClient]::new('127.0.0.1', $free).Close(); $true } catch { $false }; $gone -and -not $open }
+    $held.Close(); Keys '^+b'; Keys 'echo tras el tunel{ENTER}'
+    Check 'and the terminal goes on' { (Typed) -match 'echo tras el tunel' }
     # The second button of the rail closes the panel of files and opens it again.
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     Click (23 * $s) (98 * $s); Start-Sleep -Seconds 1; Shot 'files-closed'
@@ -254,8 +267,7 @@ try {
     Shot 'password'
 
     # A session made in its form, with its password kept by Windows under an id of its own.
-    Set-Clipboard "clave@127.0.0.1:$port"
-    Palette 'New Session'; Keys '{TAB 3}'; Keys '{RIGHT}'; Keys '{TAB}'; Fill 'prueba123'; Shot 'session-form'
+    Palette 'New Session'; Fill "clave@127.0.0.1:$port"; Keys '{TAB 3}'; Keys '{RIGHT}'; Keys '{TAB}'; Fill 'prueba123'; Shot 'session-form'
     Keys '{ENTER}'; Start-Sleep -Seconds 3; Keys 'echo guardada{ENTER}'
     Check 'a saved password logs in by itself' { (Typed) -match 'echo guardada' }
 

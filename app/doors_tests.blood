@@ -1,0 +1,8 @@
+namespace amsterm
+
+test "what the client says of the tunnels of its terminal" {
+    let all: Vec<(u64, u64, u64, str)> = bt_doors_read("ready\n1 2 1536\n3 ! Failed to bind local tunnel listener on a:1: in use\nx\n4 a b\n")
+    assert all.len() == 2u64
+    assert all[0u64].0 == 1u64 && all[0u64].1 == 2u64 && all[0u64].2 == 1536u64 && all[0u64].3.is_empty()
+    assert all[1u64].0 == 3u64 && all[1u64].3 == "Failed to bind local tunnel listener on a:1: in use"
+}

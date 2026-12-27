@@ -243,6 +243,18 @@ priv enum BtMsg {
     Guide(BtGuideDo),
 }
 
+/// A tunnel of an SSH terminal: from where to where, whether it is open, its connections and its bytes.
+@derive(Eq, Show)
+priv struct BtDoor {
+    id: u64
+    spec: str
+    here: str
+    there: str
+    up: bool = false
+    visits: u64 = 0u64
+    carried: u64 = 0u64
+}
+
 priv struct BtPaneEntry {
     /// Recent output for agents; filled only while agent access is on.
     output: termstream.OutputRing,
@@ -281,6 +293,14 @@ priv struct BtPaneEntry {
     back_to: str = "",
     /// Doesn't get what is typed for all the panes.
     skips_typing: bool = false,
+    /// Of an SSH terminal: where it says how its tunnels go, those it has, the last number given, and
+    /// when the server let it in.
+    doors_file: str = "",
+    doors: Vec<BtDoor> = [],
+    door_next: u64 = 0u64,
+    joined_ns: u64 = 0u64,
+    /// It is a new attempt of one that had ended.
+    again: bool = false,
     /// Of a tunnel: its open connections and the bytes it has carried.
     visits: u64 = 0u64,
     carried: u64 = 0u64,
@@ -419,6 +439,7 @@ priv struct BtWinModel {
     side_over: Option<u64> = .None,
     /// How busy the server of the terminal in front is; empty when it isn't known.
     load_text: str = "",
+    load_about: str = "",
     load_warn: bool = false,
     /// 0 off, 1 read only, 2 full: what AI agents may do.
     agent_mode: u8,
@@ -477,6 +498,11 @@ priv struct BtWinModel {
     menu_at: Option<u64> = .None,
     /// The map of the big files is the large one.
     map_big: bool = false,
+    map_hand: Option<BtMapHand> = .None,
+    map_seen: Vec<(PaneId, u64, u64)> = [],
+    map_minis: Vec<BtMapMini> = [],
+    /// The files that are seen as a table.
+    sheets: Vec<BtSheet> = [],
     /// What says the thing that the pointer rests on.
     hint: Option<BtHint> = .None,
     key_message: str = "",

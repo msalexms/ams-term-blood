@@ -1,0 +1,127 @@
+/// The tunnels that ams-term's window opens and closes while the terminal goes on, over the same
+/// connection. The window writes the ones it wants in one file, and what comes of them goes in another.
+namespace amstermssh
+
+struct Door {
+    id: u64
+    raw: i32
+    to: tunnel.Forward
+    carried: u64
+}
+
+/// One that couldn't be opened, and why.
+struct ShutDoor {
+    id: u64
+    why: str
+}
+
+/// Listeners' tokens start here and add their number.
+priv const DOORS: u64 = 10
+priv const DOORS_MOST: u64 = 900
+priv const DOORS_EVERY: u64 = 200000000
+
+/// Lines of a number and where from and to: `3 127.0.0.1:8080:db:5432`.
+fn doors_wanted(text: str) -> Vec<(u64, str)> {
+    let out = Vec.new<(u64, str)>()
+    for line in text.split("\n") {
+        let gap: u64 = try { line.find(" ")? } catch { _ => continue }
+        let id: u64 = try { std.num.parse_u64(line[0..gap])? } catch { _ => continue }
+        if id < DOORS_MOST { out.push((id, line[gap + 1..line.len()].trim().clone())) }
+    }
+    out
+}
+
+/// Opens and closes what the window has asked for since the last time.
+fn Run.look_for_doors(mut r: Run, mut poller: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { ssh.SshError } {
+    if r.doors_file.is_empty() || !r.ready || r.done || now - r.doors_ns < DOORS_EVERY { return }
+    r.doors_ns = now
+    let text: str = try { std.sys.Fs.read_text("${r.doors_file}.want")? } catch { _ => "" }
+    if text != r.doors_want {
+        r.doors_want = text.clone()
+        let want: Vec<(u64, str)> = doors_wanted(text)
+        let i: u64 = 0
+        while i < r.doors.len() {
+            let id: u64 = r.doors[i].id
+            if want.any({ (w: (u64, str)) -> bool => w.0 == id }) { i += 1 } else { r.shut_door(i, mut poller)? }
+        }
+        let shut = Vec.new<ShutDoor>()
+        for one in r.doors_shut { if want.any({ (w: (u64, str)) -> bool => w.0 == one.id }) { shut.push(ShutDoor { id: one.id, why: one.why.clone() }) } }
+        r.doors_shut = shut
+        for one in want { if !r.has_door(one.0) { r.open_door(one.0, one.1, mut poller) } }
+    }
+    r.tell_doors(now)
+}
+
+priv fn Run.has_door(r: Run, id: u64) -> bool {
+    for d in r.doors { if d.id == id { return true } }
+    for d in r.doors_shut { if d.id == id { return true } }
+    false
+}
+
+priv fn Run.open_door(mut r: Run, id: u64, spec: str, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Dns, std.sys.Poll } {
+    let .Some(to) = tunnel.parse(spec) else {
+        r.doors_shut.push(ShutDoor { id, why: "'$spec' isn't a tunnel" })
+        return
+    }
+    let why: str = try {
+        let raw: i32 = listen_on(to)?
+        let _ = try {
+            std.sys.Poll.register(mut poller, raw, std.sys.Token { raw: DOORS + id }, std.sys.Interest.of(.Readable))?
+            true
+        } catch { _ => false }
+        r.doors.push(Door { id, raw, to: to.clone(), carried: 0 })
+        ""
+    } catch { e => why_of(e) }
+    if !why.is_empty() { r.doors_shut.push(ShutDoor { id, why: "Failed to bind local tunnel listener on ${to.bind}:${to.local_port}: $why" }) }
+}
+
+/// Closes door `i` and what goes through it.
+priv fn Run.shut_door(mut r: Run, i: u64, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { ssh.SshError } {
+    let id: u64 = r.doors[i].id
+    let _ = try {
+        std.sys.Poll.deregister(mut poller, r.doors[i].raw)?
+        true
+    } catch { _ => false }
+    shut(r.doors[i].raw)
+    let end: u64 = r.doors.len() - 1
+    r.doors.swap(i, end)
+    r.doors.truncate(end)
+    let n: u64 = 0
+    while n < r.visitors.len() {
+        if r.visitors[n].door == .Some(id) { r.drop_visitor(n, mut poller)? } else { n += 1 }
+    }
+}
+
+/// A program has come to one of the doors.
+fn Run.door_opened(mut r: Run, token: u64, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { ssh.SshError } {
+    for i in 0..r.doors.len() {
+        if DOORS + r.doors[i].id == token {
+            r.welcome(r.doors[i].raw, r.doors[i].to.clone(), .Some(r.doors[i].id), mut poller)?
+            return
+        }
+    }
+}
+
+fn Run.door_carried(mut r: Run, door: Option<u64>, n: u64) {
+    let .Some(id) = door else { return }
+    for i in 0..r.doors.len() { if r.doors[i].id == id { r.doors[i].carried += n } }
+}
+
+/// Each one with its open connections and its bytes, or with what was wrong. The file being there
+/// says that the server has let us in.
+priv fn Run.tell_doors(mut r: Run, now: u64) needs { std.sys.Fs } {
+    let says: str = "ready\n"
+    for d in r.doors {
+        let open: u64 = 0
+        for one in r.visitors { if one.door == .Some(d.id) { open += 1 } }
+        says = "$says${d.id} $open ${d.carried}\n"
+    }
+    for d in r.doors_shut { says = "$says${d.id} ! ${d.why.replace("\n", " ")}\n" }
+    if says == r.doors_told { return }
+    let _ = try {
+        std.sys.Fs.write("${r.doors_file}.tmp", std.bytes.of_str(says))?
+        std.sys.Fs.rename("${r.doors_file}.tmp", r.doors_file)?
+        r.doors_told = says
+        true
+    } catch { _ => false }
+}

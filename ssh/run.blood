@@ -29,6 +29,8 @@ struct Visitor {
     finished: bool
     /// What the poller looks at: 1 for reading, 2 for writing, 0 while it doesn't know it.
     watching: u64
+    /// The tunnel of the window's that it came by.
+    door: Option<u64>
 }
 
 struct Run {
@@ -66,6 +68,13 @@ struct Run {
     code: u8
     forward: Option<tunnel.Forward>
     visitors: Vec<Visitor>
+    /// The tunnels that the window asks for: where it does, those there are and what was last said.
+    doors_file: str
+    doors_want: str
+    doors_told: str
+    doors_ns: u64
+    doors: Vec<Door>
+    doors_shut: Vec<ShutDoor>
     /// Where the X11 programs of the server draw.
     display: Option<ssh.Display>
     agents: Vec<AgentTalk>
@@ -145,6 +154,12 @@ fn new_run(mode: Mode, dir: str, move plan: Plan, forward: Option<tunnel.Forward
         code: 0
         forward: forward.clone()
         visitors: Vec.new<Visitor>()
+        doors_file: ""
+        doors_want: ""
+        doors_told: ""
+        doors_ns: 0
+        doors: Vec.new<Door>()
+        doors_shut: Vec.new<ShutDoor>()
         display: .None
         agents: Vec.new<AgentTalk>()
         pinged: 0
@@ -201,7 +216,9 @@ fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.
             if e.token.raw == SOCKET {
                 if e.readable || e.hangup || e.error { r.read_socket(fd, mut input)? }
             } else if e.token.raw == LISTENER {
-                if listener is .Some(raw) { r.welcome(raw, mut poller)? }
+                if listener is .Some(raw) { if r.forward.clone() is .Some(f) { r.welcome(raw, f, .None, mut poller)? } }
+            } else if e.token.raw >= DOORS && e.token.raw < VISITORS {
+                r.door_opened(e.token.raw, mut poller)?
             } else if e.token.raw >= VISITORS && e.token.raw < std.sys.WAKE_CHANNEL_TOKEN.raw {
                 r.read_visitor((e.token.raw - VISITORS).to_u32(), mut input)?
             }
@@ -222,6 +239,7 @@ fn Run.go(mut r: Run, fd: std.os.Fd, listener: Option<i32>, mut poller: std.sys.
             }
         }
         r.look_for_answer()?
+        r.look_for_doors(mut poller, now)?
         if r.terminal && r.mode == .Shell {
             let (cols, rows) = screen.size()
             if cols.to_u32() != r.cols || rows.to_u32() != r.rows {
@@ -398,7 +416,7 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
         .LoggedIn => { if hop == r.route.last() { r.logged_in()? } },
         .Data { bytes, channel } => {
             if r.agent_data(channel, bytes.view_of())? { return }
-            if r.mode == .Tunnel || r.visitor(channel) is .Some(_) { r.to_visitor(channel, bytes.view_of()) } else { r.shown.push_bytes(bytes.view_of()) }
+            if r.mode == .Tunnel || r.visitor(channel) is .Some(_) { r.to_visitor(channel, bytes.view_of()) } else if (r.channel ?? channel) == channel { r.shown.push_bytes(bytes.view_of()) }
         },
         .ErrorData { bytes, .. } => {
             if r.mode == .Shell || r.job is .Some(_) { r.shown.push_bytes(bytes.view_of()) } else { show(std.text.from_utf8_lossy(bytes.view_of())) }
@@ -427,10 +445,10 @@ priv fn Run.happened(mut r: Run, hop: u64, move event: ssh.Event) needs { std.sy
             if r.agent_closed(channel) { return }
             if r.mode == .Tunnel || r.visitor(channel) is .Some(_) { r.visitor_closed(channel) } else if (r.channel ?? channel) == channel { r.finish(r.code)? }
         },
-        .Opened { channel } => { if r.mode == .Tunnel { r.visitor_opened(channel) } },
+        .Opened { channel } => { if r.visitor(channel) is .Some(_) { r.visitor_opened(channel) } },
         .OpenRefused { channel, message, .. } => {
-            if r.mode != .Tunnel { fail lost("the server refused the session: $message") }
-            if r.forward is .Some(f) { tell("${f.host}:${f.port}: $message") }
+            if r.mode != .Tunnel && r.visitor(channel) is .None && (r.channel ?? channel) == channel { fail lost("the server refused the session: $message") }
+            if r.mode == .Tunnel && r.forward is .Some(f) { tell("${f.host}:${f.port}: $message") }
             r.visitor_closed(channel)
         },
         .Agent { channel } => r.agent_opened(channel)?,
@@ -570,12 +588,13 @@ priv fn Run.check_key(mut r: Run, hop: u64, key: ssh.PublicKey) needs { std.sys.
         return
     }
     let old: str = try { ssh.PublicKey.parse_line(kept)?.fingerprint() } catch { _ => kept.clone() }
+    let old_kind: str = try { ssh.PublicKey.parse_line(kept)?.algorithm.clone() } catch { _ => "" }
     let what: str = if kept.is_empty() { "unknown" } else { "changed" }
     if !r.terminal && r.ask_dir.is_empty() { fail ssh.SshError.HostKey { message: "the key of $name ${if kept.is_empty() { "is unknown" } else { "has changed" }} (${key.fingerprint()}): open the session in a terminal first to accept it" } }
     let file: str = ""
     if !r.ask_dir.is_empty() {
         file = join_path(r.ask_dir, "${std.sys.Clock.now()}-$hop")
-        let text: str = "$what\n${r.plan.hops[hop].host}\n${r.plan.hops[hop].port}\n${key.algorithm}\n${key.fingerprint()}\n$old\n"
+        let text: str = "$what\n${r.plan.hops[hop].host}\n${r.plan.hops[hop].port}\n${key.algorithm}\n${key.fingerprint()}\n$old\n$old_kind\n"
         let _ = try {
             std.sys.Fs.make_dir_all(r.ask_dir)?
             std.sys.Fs.write("$file.tmp", std.bytes.of_str(text))?

@@ -498,6 +498,23 @@ priv fn bt_mcp_with_need(text: str, on: bool) -> Option<str> {
     if bt_mcp_needs(made) == on { .Some(move made) } else { .None }
 }
 
+/// The folders of sessions that `settings.toml` says are closed, or nothing if it doesn't.
+priv fn bt_folded_in(text: str) -> Option<Vec<str>> {
+    let doc: toml.Value = try { toml.parse(text)? } catch { _ => return .None }
+    let .Some(items) = doc.get_array("collapsed_session_folders") else { return .None }
+    let out: Vec<str> = []
+    for one in items { if one is .Str(name) { out.push(name.clone()) } }
+    .Some(out)
+}
+
+priv fn bt_with_folded(text: str, folded: [str]) -> Option<str> {
+    let names: Vec<str> = []
+    for f in folded { names.push(std.json.encode(f)) }
+    let made: str = try { toml.set_value_with(text, "collapsed_session_folders", "[${std.text.join(names, ", ")}]", .V1_0)? } catch { _ => return .None }
+    let .Some(back) = bt_folded_in(made) else { return .None }
+    if back.len() == folded.len() { .Some(move made) } else { .None }
+}
+
 /// What to paste in an assistant that speaks HTTP, such as Claude Code or Cursor.
 priv fn bt_mcp_setup(port: u16, token: str) -> str {
     let shown: str = if token.is_empty() { "" } else { ",\n      \"headers\": { \"Authorization\": ${std.json.encode("Bearer $token")} }" }

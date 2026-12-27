@@ -25,7 +25,7 @@ priv fn bt_screen_says(snap: vt.Snapshot) -> bool {
 priv fn bt_marks_step(mut p: BtPaneEntry, recent: bool, now_ns: u64) -> bool {
     let changed: bool = false
     if p.wait_ns > 0u64 {
-        if !p.running || p.exited_banner || bt_screen_says(p.state.snap) {
+        if !p.running || p.exited_banner || p.joined_ns > 0u64 || bt_screen_says(p.state.snap) {
             p.wait_ns = 0u64
             p.waited = 0.0
             changed = true
@@ -81,7 +81,7 @@ priv fn bt_draw_marks(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mu
             }
             v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 7.0 })
             let font: ui.Font = ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center)
-            v.text("to", bt_elided("Connecting to ${bt_wait_target(m, pi)}\u{2026}", font, w - 24.0, false, mut v), v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.fg, std.f32.max(0.0, ink))), font }))
+            v.text("to", bt_elided(if p.again { "Establishing a new SSH session\u{2026}" } else { "Connecting to ${bt_wait_target(m, pi)}\u{2026}" }, font, w - 24.0, false, mut v), v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.fg, std.f32.max(0.0, ink))), font }))
             v.spacer("gap2", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 })
             v.row("time", ui.Box { w: .Fixed { pt: 60.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center }) { mut v =>
                 if p.waited > 4.0 { v.text("secs", "${(p.waited + 0.5).to_u64()}s", v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.sized(10.5, ui.FACE_MONO) })) }

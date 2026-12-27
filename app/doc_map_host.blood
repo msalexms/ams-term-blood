@@ -1,0 +1,97 @@
+/// The pointer over the map of a big file, and what its miniature is made of.
+namespace amsterm
+
+/// The map under a point of the window: its editor, where its top is and how tall it is.
+priv fn bt_map_under(m: BtWinModel, x: f32, y: f32) -> Option<(PaneId, f32, f32)> {
+    for r in bt_cards(m).panes {
+        let .Some(at) = bt_map_rect(m, r) else { continue }
+        if bt_in_rect(at, x, y) { return .Some((r.pane, at.y, at.h)) }
+    }
+    .None
+}
+
+priv fn bt_map_rect(m: BtWinModel, r: LyPaneRect) -> Option<LyRect> {
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), r.pane) else { return .None }
+    let room: f32 = r.rect.w - BT_CARD_PAD_PT * 2.0
+    let w: f32 = bt_map_width(m, pi, room)
+    if w <= 0.0 { return .None }
+    let at: LyRect = bt_inside(m, r.pane, r.rect)
+    .Some(LyRect { x: r.rect.x + BT_CARD_PAD_PT + room - w, y: at.y, w, h: at.h })
+}
+
+/// Whether `ev` was for a map.
+priv fn bt_map_event(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux) -> bool needs { pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    if ev.kind != ui.engine.EV_DOWN && ev.kind != ui.engine.EV_MOVE && ev.kind != ui.engine.EV_UP { return false }
+    let was: Option<BtMapHand> = app.wins[wi].model.map_hand
+    let (x, y): (f32, f32) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    let held: Option<BtMapHand> = match was { .Some(one) => if one.down { .Some(one) } else { .None }, .None => .None }
+    let under: Option<(PaneId, f32, f32)> = .None
+    if held is .Some(one) {
+        for r in bt_cards(app.wins[wi].model).panes { if r.pane == one.pane && bt_map_rect(app.wins[wi].model, r) is .Some(at) { under = .Some((r.pane, at.y, at.h)) } }
+    } else if app.wins[wi].model.menu is .None && app.wins[wi].model.overlay is .None { under = bt_map_under(app.wins[wi].model, x, y) }
+    let .Some((pane, top, h)) = under else {
+        if was.is_some() {
+            app.wins[wi].model.map_hand = .None
+            app.wins[wi].model.dirty = true
+        }
+        return false
+    }
+    app.wins[wi].has_ptr = true
+    app.wins[wi].pointer_x = x
+    app.wins[wi].pointer_y = y
+    app.wins[wi].model.dirty = true
+    let at: f32 = ch_clamp_f32(y - top, 0.0, h)
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return true }
+    let .Some(doc) = bt_doc(app.wins[wi].model.panes[pi]) else { return true }
+    let .Some(p) = doc.part else { return true }
+    let big: bool = app.wins[wi].model.map_big
+    let box: bool = if held is .Some(one) { one.box } else { ev.kind == ui.engine.EV_DOWN && big && bt_map_jump(p, true, at, h).is_none() }
+    let down: bool = ev.kind == ui.engine.EV_DOWN || (held.is_some() && ev.kind != ui.engine.EV_UP)
+    app.wins[wi].model.map_hand = .Some(BtMapHand { pane, y: at, down, box: box && down })
+    if box && ev.kind != ui.engine.EV_UP {
+        let line: u64 = bt_map_line(p, at, h)
+        if line != p.top { bt_doc_send(mut app, win_id, pane, bt_order("top=$line"), mux) }
+    } else if held.is_some() && ev.kind == ui.engine.EV_UP && !box && !doc.dirty {
+        if bt_map_jump(p, big, at, h) is .Some(to) { bt_doc_send(mut app, win_id, pane, bt_order("at=$to"), mux) }
+    }
+    true
+}
+
+/// Remembers the parts that were seen of each big file, and draws again the miniatures of others.
+priv fn bt_maps_turn(mut app: BtApp) needs { std.sys.Fs } {
+    for wi in 0u64..app.wins.len() {
+        let parts: Vec<(PaneId, str, BtPart)> = []
+        for p in app.wins[wi].model.panes { if bt_runs_editor(p) && bt_doc(p) is .Some(d) && d.part is .Some(part) { parts.push((p.id, d.path.clone(), part)) } }
+        if parts.is_empty() {
+            if !app.wins[wi].model.map_seen.is_empty() { app.wins[wi].model.map_seen = [] }
+            if !app.wins[wi].model.map_minis.is_empty() { app.wins[wi].model.map_minis = [] }
+            continue
+        }
+        for one in parts {
+            let known: bool = false
+            for s in app.wins[wi].model.map_seen { if s.0 == one.0 && s.1 == one.2.start && s.2 == one.2.end { known = true } }
+            if !known { app.wins[wi].model.map_seen.push((one.0, one.2.start, one.2.end)) }
+        }
+        while app.wins[wi].model.map_seen.len() > 256u64 { let _ = app.wins[wi].model.map_seen.try_remove(0u64) }
+        if !app.wins[wi].model.map_big || !app.wins[wi].model.editor.map { continue }
+        for r in bt_cards(app.wins[wi].model).panes {
+            let .Some(at) = bt_map_rect(app.wins[wi].model, r) else { continue }
+            for one in parts {
+                if one.0 != r.pane { continue }
+                let (up, low): (f32, f32) = bt_map_sides(one.2, at.h - 8.0)
+                let rows: u64 = std.num.max(1u64, std.num.min(BT_MAP_ROWS, std.f32.max(1.0, (at.h - 8.0 - up - low) / 2.0).to_u64()))
+                let fresh: bool = false
+                let n: u64 = app.wins[wi].model.map_minis.len()
+                while n > 0u64 {
+                    n -= 1u64
+                    if app.wins[wi].model.map_minis[n].pane != one.0 { continue }
+                    if app.wins[wi].model.map_minis[n].start == one.2.start && app.wins[wi].model.map_minis[n].end == one.2.end && app.wins[wi].model.map_minis[n].rows == rows { fresh = true } else { let _ = app.wins[wi].model.map_minis.try_remove(n) }
+                }
+                if fresh { continue }
+                let bytes: Vec<u8> = bt_file_piece(one.1, one.2.start, one.2.end - one.2.start)
+                app.wins[wi].model.map_minis.push(BtMapMini { pane: one.0, start: one.2.start, end: one.2.end, rows, marks: bt_mini_marks(bytes.view_of(), rows) })
+                app.wins[wi].model.dirty = true
+            }
+        }
+    }
+}

@@ -3,8 +3,9 @@ namespace amsterm
 test "what a server says of its load" {
     let said: str = "L 1.05\nMemTotal: 16000000\nMemFree: 100\nMemAvailable: 4000000\nU 93784.21\nD 91%\n.\n"
     let .Some(l) = bt_load_read(said) else { assert false; return }
-    assert l == BtServerLoad { load: 105u64, memory: 75u64, disk: 91u64, up: 93784u64 }
+    assert l == BtServerLoad { load: 105u64, memory: 75u64, disk: 91u64, up: 93784u64, used_mb: 11718u64, total_mb: 15625u64 }
     assert bt_load_text(l) == "Load 1.05 · RAM 75% · Disk 91% · up 1d 2h"
+    assert bt_load_about(l, 3u64) == "CPU 1m load: 1.05\nMemory: 11718 / 15625 MB (75%)\nRoot /: 91% used\nUptime: 1d 2h\nUpdated 3s ago"
     assert bt_up_text(45u64) == "45s" && bt_up_text(300u64) == "5m" && bt_up_text(11520u64) == "3h 12m"
     assert bt_load_read("L 0\nMemTotal: 100\nMemFree: 60\n") == .Some(BtServerLoad { load: 0u64, memory: 40u64, disk: 0u64 })
     for bad in ["", "L 1.0\n", "L x\nMemTotal: 5\n", "MemTotal: 100\nMemFree: 60\n"] { assert bt_load_read(bad) is .None }

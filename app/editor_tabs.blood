@@ -83,7 +83,7 @@ priv fn bt_mirrors_turn(mut app: BtApp) needs { std.sys.Fs } {
         n -= 1u64
         let file: str = app.mirrors[n].file.clone()
         let open: bool = bt_editor_with(app, BT_MIRROR, file).is_some()
-        let viewed: bool = bt_editor_with(app, BT_VIEW, file).is_some() || bt_md_reads(app, file)
+        let viewed: bool = bt_editor_with(app, BT_VIEW, file).is_some() || bt_md_reads(app, file) || bt_sheet_reads(app, file)
         if !open || (app.mirrors[n].viewed && !viewed) { try { std.sys.Fs.remove(file)? } catch { _ => {} } }
         app.mirrors[n].viewed = viewed
         if !open { let _ = app.mirrors.try_remove(n) }

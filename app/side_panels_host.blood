@@ -266,7 +266,8 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
             app.wins[wi].model.typing = .Side
             app.wins[wi].model.dirty = true
         }
-        .TunnelStart => bt_tunnel_start(mut app, win_id, wi, mux, now_ns),
+        .TunnelStart => bt_tunnel_start(mut app, wi),
+        .TunnelStop(id) => bt_door_stop(mut app, win_id, wi, id, now_ns),
         .Access(mode) => {
             bt_agent_set(mut app, mode)
             bt_set_toast(mut app, win_id, "AI mode: ${if mode == 2u8 { "Full access" } else if mode == 1u8 { "Read only" } else { "Paused" }}", now_ns)

@@ -1,0 +1,157 @@
+/// The tables of the .csv files: what is in them, the wheel, the pointer and the keys.
+namespace amsterm
+
+/// Shows the table of the file in `pane`, or its text again.
+priv fn bt_sheet_switch(mut app: BtApp, wi: u64, pane: PaneId, on: bool) needs { std.sys.Fs } {
+    let was: Option<u64> = bt_sheet_of(app.wins[wi].model, pane)
+    if was.is_some() == on { return }
+    app.wins[wi].model.dirty = true
+    if was is .Some(n) {
+        let _ = app.wins[wi].model.sheets.try_remove(n)
+        return
+    }
+    let .Some(path) = bt_doc_file(app.wins[wi].model, pane) else { return }
+    let file: str = bt_doc_option(app.wins[wi].model, pane, BT_MIRROR) ?? bt_doc_option(app.wins[wi].model, pane, BT_VIEW) ?? ""
+    let d: BtSheet = BtSheet { pane, path: path.clone(), mirror: file, stamp: (0u64, 0i64), part: (0u64, 0u64) }
+    // As it is in the disk, until the editor says what it has.
+    try { if std.sys.Fs.stat(path)?.len <= BT_MD_MAX_BYTES { bt_sheet_put(mut d, std.sys.Fs.read_text(path)?) } } catch { _ => {} }
+    app.wins[wi].model.sheets.push(move d)
+}
+
+/// What an editor has now, asked for by the file `file` that both know, when it isn't what was `known`.
+priv fn bt_told_text(mut app: BtApp, file: str, mut known: (u64, i64)) -> Option<str> needs { std.sys.Fs } {
+    let now: Option<(u64, i64)> = try {
+        let info = std.sys.Fs.stat(file)?
+        .Some((info.len, info.modified.ns))
+    } catch { _ => .None }
+    let .Some(stamp) = now else {
+        known = (0u64, 0i64)
+        if bt_editor_with(app, BT_MIRROR, file).is_none() { return .None }
+        try { std.sys.Fs.write(file, std.bytes.of_str(""))? } catch { _ => return .None }
+        for k in 0u64..app.mirrors.len() {
+            if app.mirrors[k].file == file {
+                app.mirrors[k].viewed = true
+                return .None
+            }
+        }
+        app.mirrors.push(BtMirror { file: file.clone(), viewed: true })
+        return .None
+    }
+    if stamp.0 == 0u64 || stamp == known { return .None }
+    let text: Option<str> = try { bt_md_told(std.sys.Fs.read_text(file)?) } catch { _ => .None }
+    if text.is_some() { known = stamp }
+    text
+}
+
+/// Forgets the tables of the files that were closed and brings the others up to date.
+priv fn bt_sheets_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Fs } {
+    for wi in 0u64..app.wins.len() {
+        let n: u64 = app.wins[wi].model.sheets.len()
+        while n > 0u64 {
+            n -= 1u64
+            let pane: PaneId = app.wins[wi].model.sheets[n].pane
+            let doc: Option<BtDoc> = match bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) { .Some(pi) => bt_doc(app.wins[wi].model.panes[pi]), .None => .None }
+            let .Some(d) = doc else {
+                let _ = app.wins[wi].model.sheets.try_remove(n)
+                continue
+            }
+            if d.part is .Some(p) {
+                if app.wins[wi].model.sheets[n].part == (p.start, p.end) { continue }
+                app.wins[wi].model.sheets[n].part = (p.start, p.end)
+                bt_sheet_put(mut app.wins[wi].model.sheets[n], std.text.from_utf8_lossy(bt_file_piece(d.path, p.start, p.end - p.start).view_of()))
+                app.wins[wi].model.dirty = true
+                continue
+            }
+            let known: (u64, i64) = app.wins[wi].model.sheets[n].stamp
+            if now_ns.saturating_sub(app.wins[wi].model.sheets[n].looked_ns) < (if known.0 == 0u64 { BT_MD_SOON_NS } else { BT_MD_LOOK_NS }) { continue }
+            app.wins[wi].model.sheets[n].looked_ns = now_ns
+            let file: str = app.wins[wi].model.sheets[n].mirror.clone()
+            if file.is_empty() { continue }
+            let text: Option<str> = bt_told_text(mut app, file, mut known)
+            app.wins[wi].model.sheets[n].stamp = known
+            if text is .Some(now) {
+                bt_sheet_put(mut app.wins[wi].model.sheets[n], now)
+                app.wins[wi].model.dirty = true
+            }
+        }
+    }
+}
+
+/// Whether a table is made of what an editor leaves in `file`.
+priv fn bt_sheet_reads(app: BtApp, file: str) -> bool {
+    for w in app.wins { for d in w.model.sheets { if d.mirror == file { return true } } }
+    false
+}
+
+/// `len` bytes of a file from `at`, or as many as there are.
+priv fn bt_file_piece(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        let _ = try { std.sys.Fs.read_at(fd, at, len, mut out)? } catch { _ => 0u64 }
+        std.sys.Fs.close(move fd)?
+    } catch { _ => {} }
+    out.into_vec()
+}
+
+/// Whether `ev` was for a table: the wheel, its bars, a cell to copy, and what would be typed in the text.
+priv fn bt_sheet_event(mut win: BtWin, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool needs { ui.WindowHost } {
+    if win.model.sheets.is_empty() || !(win.model.overlay is .None) { return false }
+    if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT {
+        if !(win.model.typing is .Nowhere) { return false }
+        let .Some(pane) = ly_active_pane(win.model.ws) else { return false }
+        if bt_sheet_of(win.model, pane).is_none() { return false }
+        if ev.kind != ui.engine.EV_KEY { return true }
+        let .Some(k) = km_event_chord(ev, platform) else { return false }
+        // Nothing is written here; the keys of the program go on.
+        return !k.ctrl && !k.alt && !k.super_key && !bt_is_function(k.key)
+    }
+    let mouse: bool = ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP
+    if !mouse && ev.kind != ui.engine.EV_SCROLL { return false }
+    let x: f32 = if mouse { ev.a.to_f32() / 16.0 } else { win.pointer_x }
+    let y: f32 = if mouse { ev.b.to_f32() / 16.0 } else { win.pointer_y }
+    for r in bt_cards(win.model).panes {
+        let .Some(n) = bt_sheet_of(win.model, r.pane) else { continue }
+        let at: LyRect = bt_inside(win.model, r.pane, r.rect)
+        let (px, py): (f32, f32) = (x - at.x, y - at.y)
+        let grab: BtSheetGrab = win.model.sheets[n].grab
+        let (left, top): (f32, f32) = (win.model.sheets[n].x, win.model.sheets[n].y)
+        if !bt_in_rect(at, x, y) && (grab == .Nothing || ev.kind == ui.engine.EV_SCROLL) { continue }
+        if ev.kind == ui.engine.EV_SCROLL {
+            let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+            if mods.ctrl || mods.super_key { return false }
+            let by: f32 = if ev.b < 0i32 || (ev.b == 0i32 && ev.a < 0i32) { 60.0 } else { -60.0 }
+            if mods.shift || ev.b == 0i32 { bt_sheet_move(mut win.model.sheets[n], left + by, top, at.w, at.h) } else { bt_sheet_move(mut win.model.sheets[n], left, top + by, at.w, at.h) }
+            win.model.dirty = true
+            return true
+        }
+        win.pointer_x = x
+        win.pointer_y = y
+        let (all_w, all_h): (f32, f32) = bt_sheet_size(win.model.sheets[n])
+        if ev.kind == ui.engine.EV_DOWN {
+            win.model.sheets[n].grab = if all_h > at.h && px > at.w - BT_SHEET_BAR_PT { .Down } else if all_w > at.w && py > at.h - BT_SHEET_BAR_PT { .Across } else if bt_sheet_cell(win.model.sheets[n], px, py) is .Some(c) { BtSheetGrab.Cell(c.0, c.1) } else { .Nothing }
+            if win.model.sheets[n].grab != .Down && win.model.sheets[n].grab != .Across { return false }
+        } else if ev.kind == ui.engine.EV_UP {
+            win.model.sheets[n].grab = .Nothing
+            win.model.dirty = true
+            if grab is .Cell(row, col) {
+                if bt_sheet_cell(win.model.sheets[n], px, py) == .Some((row, col)) { let _ = win.sh.clipboard_write(win.model.sheets[n].rows[row][col]) }
+                return false
+            }
+            return grab != .Nothing
+        }
+        match win.model.sheets[n].grab {
+            .Down => bt_sheet_move(mut win.model.sheets[n], left, (py - 12.0) / std.f32.max(1.0, at.h - 24.0) * (all_h - at.h), at.w, at.h),
+            .Across => bt_sheet_move(mut win.model.sheets[n], (px - 12.0) / std.f32.max(1.0, at.w - 24.0) * (all_w - at.w), top, at.w, at.h),
+            _ => return ev.kind == ui.engine.EV_MOVE && bt_in_rect(at, x, y),
+        }
+        win.model.dirty = true
+        return true
+    }
+    false
+}
+
+priv fn bt_is_function(key: i32) -> bool {
+    for one in [ui.engine.HOST_KEY_F2, ui.engine.HOST_KEY_F3, ui.engine.HOST_KEY_F4, ui.engine.HOST_KEY_F5, ui.engine.HOST_KEY_F6, ui.engine.HOST_KEY_F7, ui.engine.HOST_KEY_F8, ui.engine.HOST_KEY_F9, ui.engine.HOST_KEY_F11] { if key == one { return true } }
+    false
+}

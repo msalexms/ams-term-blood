@@ -1901,6 +1901,9 @@ priv struct BtApp {
     new_version: Option<BtNewVersion> = .None,
     /// When to look at the load of the servers next.
     load_ns: u64 = 0u64,
+    doors_ns: u64 = 0u64,
+    /// The files of the terminals that were closed.
+    doors_gone: Vec<str> = [],
     /// When the wheel last changed the size of the letters.
     size_ns: u64 = 0u64,
     distros_said: std.bytes.Bytes = std.bytes.Bytes.new(),
@@ -3093,6 +3096,7 @@ priv fn bt_dispatch_pane_actions(
                     raw_title = name.clone()
                     if foot != app.wins[wi].model.panes[pi].foot {
                         let was: f32 = bt_ask_height(app.wins[wi].model.panes[pi])
+                        if bt_part_of(foot).is_some() != bt_part_of(app.wins[wi].model.panes[pi].foot).is_some() { app.wins[wi].lay_again = true }
                         let said: Option<str> = bt_foot_says(foot, 'T')
                         if said is .Some(what) && said != bt_foot_says(app.wins[wi].model.panes[pi].foot, 'T') { bt_set_toast(mut app, app.wins[wi].model.win_id, what, now_ns) }
                         app.wins[wi].model.panes[pi].foot = move foot
@@ -3174,6 +3178,8 @@ priv fn bt_spawn_pane(
         mode = DmMode.Shell { program: app.shells[at].program.clone(), args: bt_wsl_args_in(app.shells[at].args.view_of(), back_to) }
     } }
     if shell is .Some(at) && at < app.shells.len() && app.shells[at].id.starts_with(BT_ADMIN) { mode = bt_admin_mode(app.shells[at], bt_ssh_program(), cwd) }
+    let doors: str = if app.is_demo { "" } else if shell is .Some(at) && at < app.shells.len() { bt_doors_file(app.shells[at]) } else { "" }
+    if !doors.is_empty() && shell is .Some(at) { mode = bt_doors_mode(app.shells[at], doors) }
     let login_shell: bool = !app.is_demo && std.os.target_os() == 1u8
     let enable_si: bool = app.cfg.shell_integration && !app.is_demo
     state.term.feed_str(cfg_cursor_code(app.cfg.cursor_style))
@@ -3204,6 +3210,7 @@ priv fn bt_spawn_pane(
                 bt_local_mode(app.shells.view_of(), shell, cmd)
             }
             if shell is .Some(at) && at < app.shells.len() && app.shells[at].id.starts_with(BT_ADMIN) { retry_mode = bt_admin_mode(app.shells[at], bt_ssh_program(), "") }
+            if !doors.is_empty() && shell is .Some(at) { retry_mode = bt_doors_mode(app.shells[at], doors) }
             let retry_tr: Option<DmTransport> = dm_open_transport_in(
                 retry_mode,
                 .None,
@@ -3275,6 +3282,7 @@ priv fn bt_spawn_pane(
         a11y_tracker: DmA11yTracker {},
         back_to,
         wait_ns: if waits { std.num.max(now_ns, 1u64) } else { 0u64 },
+        doors_file: doors,
     })
     // What is typed is for the new terminal.
     app.wins[wi].model.typing = .Nowhere
@@ -3513,8 +3521,9 @@ priv fn bt_close_pane_force(
     }
     let mux_id: u64 = 0u64
     if move removed is .Some(entry) {
-        let BtPaneEntry { state, mux_id: mid, .. } = move entry
+        let BtPaneEntry { state, mux_id: mid, doors_file, .. } = move entry
         mux_id = mid
+        if !doors_file.is_empty() { app.doors_gone.push(doors_file) }
         state.release_gpu_media(mut app.wins[wi].sh)
     }
     if mux_id != 0u64 {
@@ -6177,6 +6186,7 @@ priv fn bt_handle_host_event(
         return true
     }
     if bt_doc_key(mut app, win_id, wi, ev, mux, now_ns) || bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
+    if bt_map_event(mut app, win_id, wi, ev, mux) || bt_sheet_event(mut app.wins[wi], ev, app.platform) { return true }
     if bt_picture_wheel(mut app.wins[wi], ev, app.platform) || bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_md_key(mut app, win_id, wi, ev, mux) || bt_md_pointer(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_picture_event(mut app.wins[wi], ev) { return true }
@@ -6838,8 +6848,10 @@ priv fn bt_apply_mux_events(
                         if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) {
                             if !app.wins[wi2].model.panes[pi2].exited_banner {
                                 app.wins[wi2].model.panes[pi2].exited_banner = true
-                                bt_note_end(mut app.wins[wi2].model.panes[pi2], app.cfg.auto_reconnect, code.to_i64(), now_ns)
+                                let (says, bad) = bt_note_end(mut app.wins[wi2].model.panes[pi2], app.cfg.auto_reconnect, code.to_i64(), now_ns)
                                 app.wins[wi2].model.dirty = true
+                                let key: str = bt_server_key(app, app.wins[wi2].model.panes[pi2])
+                                if bad { bt_set_bad_toast(mut app, win_id, says.replace("{key}", key), now_ns) } else if !says.is_empty() { bt_set_toast(mut app, win_id, says.replace("{key}", key), now_ns) }
                             }
                         }
                     }
@@ -6907,24 +6919,30 @@ priv fn bt_copy_shell(shell: winshells.Shell) -> winshells.Shell {
     }
 }
 
-/// Plans the next attempt for a pane that ended with `code`, and notes what to say of it.
-priv fn bt_note_end(mut pane: BtPaneEntry, enabled: bool, code: i64, now_ns: u64) {
+/// Plans the next attempt for a pane that ended with `code`, and notes what to say of it: in its card,
+/// and with `{key}` for the server, in a message, which may be of something wrong.
+priv fn bt_note_end(mut pane: BtPaneEntry, enabled: bool, code: i64, now_ns: u64) -> (str, bool) {
     let ssh: bool = pane.program == "ssh"
     // Without its word, only a session where somebody typed counts as one that was connected.
     if ssh && pane.last_words.contains("the connection was lost") { pane.watch.input() }
-    let connected: bool = ssh && pane.watch.was_connected(now_ns)
+    let connected: bool = ssh && (pane.joined_ns > 0u64 || (pane.doors_file.is_empty() && pane.watch.was_connected(now_ns)))
     let saved: bool = if pane.launch is .Some(shell) { shell.id.starts_with("ssh:") } else { false }
     pane.ended = bt_ended_of(ssh, saved, connected, code, pane.last_words)
-    if !ssh || !enabled || !sessionwatch.is_drop(code) || (!connected && pane.tries == 0u64) { return }
-    if connected { pane.tries = 0u64 }
+    pane.doors = []
+    if !ssh || !enabled || !sessionwatch.is_drop(code) || (!connected && pane.tries == 0u64) { return ("", false) }
+    // One that went well for a while starts to count again.
+    if connected && (pane.joined_ns == 0u64 || now_ns - pane.joined_ns > BT_WELL_NS) { pane.tries = 0u64 }
     if sessionwatch.retry_delay(pane.tries) is .Some(delay) {
         pane.tries += 1u64
         pane.retry_at_ns = now_ns.saturating_add(delay)
         pane.retry_in = bt_seconds_to(pane.retry_at_ns, now_ns)
-        return
+        return ("{key} dropped \u{2014} reconnecting in ${delay / 1000000000u64} s (try ${pane.tries} of ${sessionwatch.MAX_TRIES})", false)
     }
-    pane.ended.why = "${pane.ended.why} It didn't connect again after ${sessionwatch.MAX_TRIES} attempts."
+    pane.tries = 0u64
+    ("Could not reconnect {key}. Use Reconnect on the tab to try again.", true)
 }
+
+priv const BT_WELL_NS: u64 = 60000000000u64
 
 /// Whether `pane` stays to say how it ended: a shell or a session does, and what the window runs for
 /// itself, such as the editor, goes once it is done.
@@ -6981,7 +6999,8 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi]), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     let .Some(entry) = app.wins[wi].model.panes.try_remove(pi) else { return }
-    let BtPaneEntry { state, mux_id, launch, cwd, tries, .. } = move entry
+    let BtPaneEntry { state, mux_id, launch, cwd, tries, doors_file, .. } = move entry
+    bt_doors_forget(doors_file)
     state.release_gpu_media(mut app.wins[wi].sh)
     if mux_id != 0u64 {
         bt_remove_pty(mut app, mux_id, mux)
@@ -7004,6 +7023,7 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
         if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) {
             app.wins[wi2].model.panes[pi2].tries = tries
+            app.wins[wi2].model.panes[pi2].again = true
             app.wins[wi2].model.typing = typing
             // The same terminal for whoever is recording it.
             if bt_recording_at(app, mux_id) is .Some(r) {
@@ -7551,6 +7571,7 @@ priv fn bt_run_app_inner(
         bt_update_turn(mut app, post_ns)
         bt_load_turn(mut app, post_ns)
         bt_ask_turn(mut app, post_ns)
+        bt_doors_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
         bt_settings_turn(mut app, post_ns)
         bt_marks_turn(mut app, post_ns)
@@ -7560,6 +7581,8 @@ priv fn bt_run_app_inner(
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)
         bt_mds_turn(mut app, post_ns)
+        bt_sheets_turn(mut app, post_ns)
+        bt_maps_turn(mut app)
         bt_viewers_turn(mut app, post_ns)
         bt_mirrors_turn(mut app)
         bt_lists_turn(mut app, mux, post_ns)
@@ -7733,6 +7756,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         ),
         rx_buf: std.bytes.Bytes.with_capacity(dm_LOCAL_RX_CAP),
     }
+    if !is_demo { bt_doors_clean() }
     if !is_demo && !is_headless && std.os.target_os() < 2u8 && std.tasks.Tasks.width() > 1u64 {
         let setup: Option<(std.sys.Poller, std.sys.Waker)> = try {
             let poller: std.sys.Poller = std.sys.Poll.open()?
@@ -8475,7 +8499,7 @@ priv fn bt_config_file(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
 priv fn bt_copy_session(s: sessions.Session) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let copy: sessions.Session = s.clone()
     copy.id = "bl${std.sys.Clock.now()}"
-    copy.name = "${s.name} (copy)"
+    copy.name = "${s.name} (Copy)"
     bt_put_session(bt_config_file("sessions.toml"), copy)
 }
 
@@ -8725,6 +8749,8 @@ priv fn bt_open_editor_at(mut app: BtApp, win_id: u64, path: str, line: u64, bes
 priv fn bt_run_editor(mut app: BtApp, win_id: u64, one: winshells.Shell, group: Option<u64>, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     // A one-off launch target: it is not offered in the palette or the sidebar.
     app.shells.push(one.clone())
+    // Whether the big files have a map.
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { bt_editor_load(mut app, w) }
     let _ = bt_pile_with(mut app, win_id, group, app.shells.len() - 1u64, mux, now_ns)
     try { let _ = app.shells.pop()? } catch { _ => {} }
 }

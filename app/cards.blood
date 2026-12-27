@@ -141,7 +141,7 @@ priv fn bt_inside(m: BtWinModel, pane: PaneId, card: LyRect) -> LyRect {
     LyRect {
         x: card.x + BT_CARD_PAD_PT,
         y: card.y + top,
-        w: std.f32.max(1.0, card.w - BT_CARD_PAD_PT * 2.0),
+        w: std.f32.max(1.0, card.w - BT_CARD_PAD_PT * 2.0 - (if pi is .Some(n) { bt_map_width(m, n, card.w - BT_CARD_PAD_PT * 2.0) } else { 0.0 })),
         h: std.f32.max(1.0, card.h - top - low),
     }
 }
@@ -233,12 +233,16 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
         if doc && bt_ask_height(m.panes[pi]) > 0.0 { bt_draw_ask(m, pal, pi, w, mut v) }
         let side: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: BT_CARD_PAD_PT, top: if head { bt_air(m, pi) } else { 0.0 }, right: BT_CARD_PAD_PT, bottom: 0.0 }, clip_children: true })
         v.col("screen", ui.Box { style: side, w: .Fill, h: .Fill }) { mut v =>
-            let sw: f32 = w - BT_CARD_PAD_PT * 2.0
+            let map: f32 = bt_map_width(m, pi, w - BT_CARD_PAD_PT * 2.0)
+            let sw: f32 = w - BT_CARD_PAD_PT * 2.0 - map
             let sh: f32 = h - pad.top - pad.bottom - (if head { bt_head_whole(m, pi) + bt_air(m, pi) } else { 0.0 }) - (if doc { BT_DOC_FOOT_PT } else { 0.0 })
-            v.stack("over", ui.Box.fill()) { mut v =>
-                bt_draw_screen(m, pal, pi, sw, sh, mut v)
-                if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
-                bt_draw_marks(m, pal, pi, sw, sh, mut v)
+            v.row("sides", ui.Box.fill()) { mut v =>
+                v.stack("over", ui.Box { w: .Fixed { pt: sw }, h: .Fill }) { mut v =>
+                    bt_draw_screen(m, pal, pi, sw, sh, mut v)
+                    if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
+                    bt_draw_marks(m, pal, pi, sw, sh, mut v)
+                }
+                if map > 0.0 { bt_draw_map(m, pal, pi, map, sh, mut v) }
             }
         }
         if doc { bt_draw_doc_foot(m, pal, pi, w, mut v) }

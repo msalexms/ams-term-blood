@@ -152,3 +152,11 @@ test "mcp: the port and the token live in settings.toml, beside the rest" {
     let .Some(free) = bt_mcp_with_need(old, false) else { assert false; return }
     assert !bt_mcp_needs(free) && free.contains("# mine\n")
 }
+
+test "the closed folders of sessions are kept in settings.toml with the rest of it" {
+    assert bt_folded_in("theme = \"nord\"\n") is .None
+    assert bt_folded_in("collapsed_session_folders = [\"a\", \"\"]\n") == .Some(["a", ""])
+    let made: str = bt_with_folded("theme = \"nord\"\ncollapsed_session_folders = [\n    \"a\",\n    \"b\",\n]\n\n[backdrop]\nx = 1\n", ["b \"c\"", ""]) ?? ""
+    assert bt_folded_in(made) == .Some(["b \"c\"", ""]) && made.contains("theme = \"nord\"") && made.contains("[backdrop]\nx = 1")
+    assert bt_folded_in(bt_with_folded("theme = \"nord\"\n\n[backdrop]\nx = 1\n", []) ?? "") == .Some([])
+}

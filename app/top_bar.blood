@@ -276,6 +276,7 @@ priv fn bt_draw_load(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let ink: ui.terminal.Srgb = if m.load_warn { pal.warn } else { pal.ok }
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.05)), radius: 7.0, pad: ui.Insets.xy(9.0, 0.0) })
     v.row("load", ui.Box { style: st, w: .Fixed { pt: bt_load_width(m) * k }, h: .Fixed { pt: 22.0 * k }, gap: 6.0, align: .Center }) { mut v =>
+        v.describe(0u8, bt_tip("Server: ${m.load_about}"))
         let dot: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), radius: 2.5 })
         v.rect("dot", ui.Box { style: dot, w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 } })
         let text: ui.StyleId = v.style(ui.Style {

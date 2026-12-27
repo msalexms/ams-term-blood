@@ -227,7 +227,7 @@ priv fn bt_session_of(f: BtForm, before: sessions.Session) -> std.Result<session
         s.cwd = f.text("cwd").trim().clone()
         let distro: str = f.text("distro").trim().clone()
         s.shell = if kind == "local" { f.text("shell") } else if distro.is_empty() || distro == "default" { "wsl" } else { "wsl:$distro" }
-        if s.name.is_empty() { s.name = if kind == "wsl" { if distro.is_empty() { "WSL" } else { "WSL ($distro)" } } else { s.shell.clone() } }
+        if s.name.is_empty() { s.name = if kind == "wsl" { "WSL (${if distro.is_empty() { "default" } else { distro.clone() }})" } else { s.shell.clone() } }
         return .Ok(s)
     }
     s.protocol = "ssh"
@@ -305,7 +305,7 @@ priv fn bt_trust_form(file: str, text: str) -> Option<BtForm> {
     let fields: Vec<BtField> = if changed {
         [
             bt_field("advice", "", .Alarm, "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! Someone could be intercepting this connection (MITM), or the server was reinstalled.", ""),
-            bt_field("before", "EXPECTED (SAVED)", .Card, lines[5u64], ""),
+            bt_field("before", if lines.len() > 6u64 && !lines[6u64].is_empty() { "EXPECTED (SAVED)  \u{B7}  ${lines[6u64]}" } else { "EXPECTED (SAVED)" }, .Card, lines[5u64], ""),
             bt_field("key", "PRESENTED BY SERVER  \u{B7}  ${lines[3u64]}", .Alarm, lines[4u64], ""),
         ]
     } else {

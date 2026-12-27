@@ -25,6 +25,7 @@ pub fn main() -> u8 {
         let ask: str = std.sys.Env.var_non_empty("AMS_TERM_ASK") ?? ""
         let file: str = ""
         let load: str = ""
+        let doors: str = ""
         let secret_in: bool = false
         let job: bool = false
         let i: u64 = 1
@@ -34,6 +35,9 @@ pub fn main() -> u8 {
                 i += 1
             } else if word == "--load" {
                 load = std.sys.Env.arg(i + 1) ?? ""
+                i += 1
+            } else if word == "--doors" {
+                doors = std.sys.Env.arg(i + 1) ?? ""
                 i += 1
             } else if word == "--sessions" {
                 file = std.sys.Env.arg(i + 1) ?? ""
@@ -58,7 +62,7 @@ pub fn main() -> u8 {
             words.push(command)
             owed = .Some(input)
         }
-        let code: u8 = try { if is_local(id) { local_work(mode, id, if words.len() > 1 { words[1] } else { "" })? } else { connect(mode, id, if words.len() > 1 { words[1] } else { "" }, ask, file, secret, load, owed, screen)? } } catch { e => {
+        let code: u8 = try { if is_local(id) { local_work(mode, id, if words.len() > 1 { words[1] } else { "" })? } else { connect(mode, id, if words.len() > 1 { words[1] } else { "" }, ask, file, secret, load, doors, owed, screen)? } } catch { e => {
             tell("ams-term: ${why_of(e)}")
             // Different from what a program would give, as with ssh.
             255u8
@@ -179,7 +183,7 @@ fn why_of(e: ssh.SshError) -> str {
     }
 }
 
-priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str, load: str, job: Option<u64>, screen: console.Console) -> u8
+priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str, load: str, doors: str, job: Option<u64>, screen: console.Console) -> u8
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.os.Libc, console.ConsoleSys, credentials.WinCredSys, std.sys.Unix }
     fails { ssh.SshError } {
     let dir = config_dir()
@@ -188,7 +192,7 @@ priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str
     let plan = plan_for(id, dir, if file.is_empty() { join_path(dir, "sessions.toml") } else { file.clone() }, secret)?
     if mode == .Command && spec.is_empty() { fail ssh.SshError.Transport { message: "write the command to run" } }
     // The port here first: without it there is nothing to connect for.
-    let door: Option<i32> = if forward is .Some(f) { .Some(listen_on(f)?) } else { .None }
+    let door: Option<i32> = if forward is .Some(f) { .Some(try { listen_on(f)? } catch { e => fail ssh.SshError.Transport { message: "port ${f.local_port} can't be opened here: ${why_of(e)}" } }) } else { .None }
     let first: str = plan.hops[0].host.clone()
     let port: u32 = plan.hops[0].port
     let (cols, rows) = screen.size()
@@ -196,6 +200,7 @@ priv fn connect(mode: Mode, id: str, spec: str, ask: str, file: str, secret: str
     run.command = spec.clone()
     run.job = job
     if mode == .Shell || mode == .Tunnel { run.load_file = load.clone() }
+    if mode == .Shell { run.doors_file = doors.clone() }
     let fd = ssh.dial(first, port, CONNECT_MS)?
     let keys = std.sync.Channel.new<Vec<u8>>(64)
     let ended: std.Result<u8, ssh.SshError> = try work(mut run, fd, door, keys, screen)
@@ -264,7 +269,7 @@ priv fn read_keys(screen: console.Console, keys: std.sync.Channel<Vec<u8>>, move
 }
 
 /// Opens the port of a tunnel on this computer.
-priv fn listen_on(f: tunnel.Forward) -> i32 needs { std.sys.Net, std.sys.Dns } fails { ssh.SshError } {
+fn listen_on(f: tunnel.Forward) -> i32 needs { std.sys.Net, std.sys.Dns } fails { ssh.SshError } {
     let host: str = if f.bind == "*" { "0.0.0.0" } else { f.bind.replace("[", "").replace("]", "") }
     let addresses = try { std.sys.Dns.resolve(host)? } catch { _ => Vec.new<str>() }
     let why: str = "there is no address $host here"
@@ -286,5 +291,5 @@ priv fn listen_on(f: tunnel.Forward) -> i32 needs { std.sys.Net, std.sys.Dns } f
         } }
         if door is .Some(raw) { return raw }
     }
-    fail ssh.SshError.Transport { message: "port ${f.local_port} can't be opened here: $why" }
+    fail ssh.SshError.Transport { message: why }
 }

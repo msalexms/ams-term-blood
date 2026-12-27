@@ -60,10 +60,8 @@ try {
     Press 289 197; Keys '{DOWN 4}{ENTER}'; Keys '{ESC}'
     Check 'the one found is deleted' { $t = Read-Config 'snippets.toml'; $t -match 'name = "Folder"' -and $t -notmatch 'name = "Mark"' }
 
-    Palette 'Demo'; Start-Sleep 2; Keys '^+u'; Press 192 155; if ($Shots) { Shot 'tunnel-form' }
-    Fill '18080'; Keys '{TAB}'; Fill 'db.lan'; Keys '{TAB}'; Fill '5432'; Keys '{ENTER}'
-    Check 'a tunnel is opened from its panel' { (Title) -like 'Tunnel 18080 > db.lan:5432*' }
-    if ($Shots) { Shot 'tunnel-open' }
+    # What a server does with them is checked in ssh-test: this one doesn't exist.
+    Palette 'Demo'; Start-Sleep 2; Keys '^+u'; if ($Shots) { Shot 'tunnels-without-server' }
     Keys '^+u'
     Check 'the same keys hide the panel' { [IO.File]::ReadAllText("$state\config.toml") -match 'sidebar = false' }
     Keys '^+b'; if ($Shots) { Shot 'sessions' }

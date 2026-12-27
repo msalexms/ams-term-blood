@@ -134,7 +134,7 @@ priv fn bt_side_groups(saved: [BtSaved], folders: [str]) -> Vec<str> {
     let out: Vec<str> = [""]
     for f in folders { if !out.contains(f.trim()) { out.push(f.trim().clone()) } }
     for s in saved { if !out.contains(s.folder.trim()) { out.push(s.folder.trim().clone()) } }
-    out.sort_by_key({ name => bt_folder_title(name).ascii_lower_str() })
+    out.sort_by_key({ name => bt_folder_title(name) })
     out
 }
 
@@ -304,7 +304,7 @@ priv fn bt_draw_sidebar(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.Vi
                 text_trim: .Cap,
             })
             v.spacer("foot_gap", .Fill, .Fill)
-            v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v => v.text("load", m.load_text, foot_st) }
+            v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: BT_SIDE_ROW_PT }, align: .Center }) { mut v => v.describe(0u8, bt_tip(m.load_about)); v.text("load", m.load_text, foot_st) }
         }
     }
 }
@@ -364,7 +364,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
         .Session(shell, _) => .SideShell(shell),
     }
     let still: bool = msg == BtMsg.Noop
-    let target: bool = m.side_drop.is_some() && (match row { .Folder(g, _, _, _) => m.side_drop == .Some(g), _ => false })
+    let target: bool = m.side_drop.is_some() && (match row { .Folder(_, _, _, _) | .Session(_, _) => m.side_over == .Some(n), _ => false })
     let row_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if front { ch_accent(pal, 0.13) } else { ui.Color.clear() }),
         hover_bg: .Some(if still { ui.Color.clear() } else if front { ch_accent(pal, 0.18) } else { ch_fg(pal, 0.08) }),
@@ -420,7 +420,10 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
             }
             .Connect(address) => {
                 bt_draw_icon(m, mut v, "icon", .Bolt, 15.0, ch_accent(pal, 1.0))
-                v.text_box("name", "Connect to ${ch_truncate_utf8(address, bt_letters_in(16u64, BT_SIDE_WAS_PT, width))}", .Fill, .Hug, text_st)
+                v.describe(0u8, "Connect to $address")
+                v.text_box("name", "Connect to ${ch_truncate_utf8(address, bt_letters_in(13u64, BT_SIDE_WAS_PT, width))}", .Fill, .Hug, text_st)
+                let key: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } })
+                v.text("key", "Enter", key)
             }
             .Shell(shell, label) => {
                 v.describe(0u8, label)
@@ -437,7 +440,7 @@ priv fn bt_draw_side_row(m: BtWinModel, pal: ChPalette, row: BtSideRow, n: u64, 
             }
             .Session(shell, k) => {
                 let s: BtSaved = m.saved[k].clone()
-                v.describe(0u8, "${s.name}, ${s.meta}")
+                v.describe(0u8, bt_tip(if s.meta.contains("@") { "Click: connect (or go to it if already open; click again for another connection)\nCtrl+click / double-click: new connection" } else { "${s.name}\n${s.meta}" }))
                 if bt_session_color(s.color) is .Some(color) {
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0, 6.0, 3.0, bt_side_row_height(row) - 12.0), fill: color, radius: 1.5 })
                 }

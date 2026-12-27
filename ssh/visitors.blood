@@ -2,21 +2,20 @@
 namespace amstermssh
 
 /// Takes a program that has just connected.
-fn Run.welcome(mut r: Run, listener: i32, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { ssh.SshError } {
-    let door = std.os.from_raw(listener)
+fn Run.welcome(mut r: Run, listener: i32, f: tunnel.Forward, door: Option<u64>, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { ssh.SshError } {
+    let port = std.os.from_raw(listener)
     let came: Option<i32> = try {
-        let fd = std.sys.Net.accept_nonblocking(door)?
+        let fd = std.sys.Net.accept_nonblocking(port)?
         Option.Some(std.os.into_raw(move fd))
     } catch { _ => .None }
-    let _ = std.os.into_raw(move door)
+    let _ = std.os.into_raw(move port)
     let .Some(raw) = came else { return }
-    let .Some(f) = r.forward.clone() else { return }
     if !r.ready {
         shut(raw)
         return
     }
     let id: u32 = r.route.clients[r.route.last()].open_direct(f.host, f.port.to_u32(), "127.0.0.1", 0)?
-    r.visitors.push(Visitor { channel: id, fd: raw, open: false, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 1 })
+    r.visitors.push(Visitor { channel: id, fd: raw, open: false, outbox: std.bytes.Bytes.new(), ended: false, finished: false, watching: 1, door })
     watch(raw, id, mut poller, 0, 1)
 }
 
@@ -67,6 +66,7 @@ fn Run.read_visitor(mut r: Run, id: u32, mut input: std.bytes.Bytes) needs { std
     let .Some(n) = got else { return }
     if n > 0 {
         r.carried += n
+        r.door_carried(r.visitors[i].door, n)
         r.route.clients[last].send(id, input.view_of())?
     } else {
         r.visitors[i].ended = true
@@ -76,6 +76,7 @@ fn Run.read_visitor(mut r: Run, id: u32, mut input: std.bytes.Bytes) needs { std
 
 fn Run.to_visitor(mut r: Run, id: u32, bytes: [u8]) { if r.visitor(id) is .Some(i) {
     r.carried += bytes.len()
+    r.door_carried(r.visitors[i].door, bytes.len())
     r.visitors[i].outbox.push_bytes(bytes)
 } }
 
@@ -90,6 +91,18 @@ fn Run.visitor_closed(mut r: Run, id: u32) {
         r.visitors[i].ended = true
         r.visitors[i].open = false
     }
+}
+
+/// Lets go of visitor `i` at once.
+fn Run.drop_visitor(mut r: Run, i: u64, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { ssh.SshError } {
+    let id: u32 = r.visitors[i].channel
+    let raw: i32 = r.visitors[i].fd
+    watch(raw, id, mut poller, r.visitors[i].watching, 0)
+    shut(raw)
+    r.route.clients[r.route.last()].close(id)?
+    let end: u64 = r.visitors.len() - 1
+    r.visitors.swap(i, end)
+    r.visitors.truncate(end)
 }
 
 /// Gives each program what the server sent, and lets go of those that have finished.

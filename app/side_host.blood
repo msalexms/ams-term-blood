@@ -130,26 +130,18 @@ priv fn bt_side_enter(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now
     }
 }
 
-/// Opens the tunnel that the fields of the panel say.
-priv fn bt_tunnel_start(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let .Some(via) = bt_tunnel_via(app.wins[wi].model) else { return }
+/// Opens the tunnel that the fields of the panel say, over the connection of the terminal in front.
+priv fn bt_tunnel_start(mut app: BtApp, wi: u64) needs { std.sys.Fs } {
+    let .Some(pi) = bt_tunnel_pane(app.wins[wi].model) else { return }
     let part: Vec<str> = app.wins[wi].model.tunnel_draft.clone()
     let spec: str = "${part[0u64].trim()}:${part[1u64].trim()}:${part[2u64].trim()}:${part[3u64].trim()}"
     app.wins[wi].model.dirty = true
-    if tunnel.parse(spec).is_none() {
+    let .Some(forward) = tunnel.parse(spec) else {
         app.wins[wi].model.tunnel_wrong = "Invalid port or remote host"
         return
     }
-    app.wins[wi].model.tunnel_wrong = ""
+    app.wins[wi].model.tunnel_wrong = if bt_door_open(mut app, wi, pi, forward) { "" } else { "The terminal can't be asked for it" }
     app.wins[wi].model.typing = .Nowhere
-    for i in 0u64..app.sessions.len() {
-        if app.sessions[i].id == via && app.sessions[i].protocol == "ssh" {
-            app.tunnel_spec = spec.clone()
-            bt_open_tunnel(mut app, win_id, i + 1u64, mux, now_ns)
-            return
-        }
-    }
-    app.wins[wi].model.tunnel_wrong = "Save this SSH session first"
 }
 
 /// The same for the fields of the tunnel to open. Tab goes to the next one.
@@ -165,7 +157,7 @@ priv fn bt_tunnel_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.Host
         .NotHere => return false,
         .Same => {}
         .Leave => app.wins[wi].model.typing = .Nowhere,
-        .Enter => bt_tunnel_start(mut app, win_id, wi, mux, now_ns),
+        .Enter => bt_tunnel_start(mut app, wi),
         .Now(text) => app.wins[wi].model.tunnel_draft[at] = text.clone(),
     }
     true
@@ -182,10 +174,7 @@ priv fn bt_side_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEv
     match bt_field_typed(mut app.wins[wi], .Side, app.wins[wi].model.side_filter.clone(), ev, ime_text, app.platform) {
         .NotHere => return false,
         .Same => {}
-        .Leave => {
-            app.wins[wi].model.side_filter = ""
-            app.wins[wi].model.typing = .Nowhere
-        }
+        .Leave => app.wins[wi].model.typing = .Nowhere,
         .Enter => bt_side_enter(mut app, win_id, wi, mux, now_ns),
         .Now(text) => {
             app.wins[wi].model.side_filter = text.clone()
@@ -208,10 +197,13 @@ priv fn bt_read_folders() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     out
 }
 
-/// Those that were left closed: each in a line, after an equals sign.
+/// Those that were left closed, in the settings shared with the Rust ams-term. Before 0.7.5 they were
+/// in a file of this one: each in a line, after an equals sign.
 priv fn bt_read_folded() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<str> = []
-    if bt_own_dir().is_empty() { return out }
+    if bt_settings_base().is_empty() { return out }
+    let shared: str = try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => "" }
+    if bt_folded_in(shared) is .Some(found) { return found }
     let text: str = try { std.sys.Fs.read_text(bt_under(bt_own_dir(), "folded.txt"))? } catch { _ => return out }
     for line in text.split("\n") { if line.starts_with("=") { out.push(line[1u64..line.len()].trim().clone()) } }
     out
@@ -230,24 +222,20 @@ priv fn bt_group_name(app: BtApp, wi: u64, g: u64) -> Option<str> {
 }
 
 /// Opens or closes folder `g`, in every window and for the next time.
-priv fn bt_side_fold(mut app: BtApp, wi: u64, g: u64) needs { std.sys.Env, std.sys.Fs } {
+priv fn bt_side_fold(mut app: BtApp, wi: u64, g: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let .Some(name) = bt_group_name(app, wi, g) else { return }
     let out: Vec<str> = []
     for f in app.folded { if f != name { out.push(f.clone()) } }
     if out.len() == app.folded.len() { out.push(name) }
-    let text: str = ""
-    for f in out { text = "$text=$f\n" }
     app.folded = out
     for w in 0u64..app.wins.len() {
         app.wins[w].model.side_folded = app.folded.clone()
         app.wins[w].model.dirty = true
     }
-    if app.is_headless || app.is_demo || bt_own_dir().is_empty() { return }
-    let _ = try {
-        std.sys.Fs.make_dir_all(bt_own_dir())?
-        std.sys.Fs.write(bt_under(bt_own_dir(), "folded.txt"), std.bytes.of_str(text))?
-        true
-    } catch { _ => false }
+    if app.is_headless || app.is_demo || bt_settings_base().is_empty() { return }
+    let file: str = bt_config_file("settings.toml")
+    let old: str = try { if std.sys.Fs.exists(file)? { std.sys.Fs.read_text(file)? } else { "" } } catch { _ => return }
+    if bt_with_folded(old, app.folded.view_of()) is .Some(made) { let _ = bt_keep_private(file, made) }
 }
 
 /// Removes folder `g`; its sessions stay, in none.
@@ -297,6 +285,7 @@ priv fn bt_session_dragged(mut win: BtWin, x: f32, y: f32) -> bool {
             if groups[g] != from.folder { to = .Some(g) }
         }
     }
+    win.model.side_over = bt_side_row_at(win.model, x, y)
     win.model.side_drop = to
     win.model.side_drag = if from.n < win.model.saved.len() { .Some((win.model.saved[from.n].name.clone(), x, y)) } else { .None }
     win.model.dirty = true

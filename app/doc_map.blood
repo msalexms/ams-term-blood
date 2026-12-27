@@ -1,0 +1,182 @@
+/// The map of a big file, at the right of its editor, as in the Rust ams-term: a narrow one of all of
+/// the file, or a large one with a miniature of the part that is loaded.
+namespace amsterm
+
+priv const BT_MAP_PT: f32 = 14.0
+priv const BT_MAP_BIG_PT: f32 = 132.0
+priv const BT_MAP_ROWS: u64 = 600u64
+
+/// The miniature of a part: of each row, how long its lines are and whether they tell of a warning (1)
+/// or an error (2).
+priv struct BtMapMini { pane: PaneId, start: u64, end: u64, rows: u64, marks: Vec<(f32, u8)> }
+
+/// The pointer over a map: where, from its top; whether its button is down, and on the miniature.
+@derive(Copy)
+priv struct BtMapHand { pane: PaneId, y: f32, down: bool = false, box: bool = false }
+
+/// What the map takes of an editor whose text has `w`.
+priv fn bt_map_width(m: BtWinModel, pi: u64, w: f32) -> f32 {
+    if !m.editor.map || !bt_runs_editor(m.panes[pi]) || bt_part_of(m.panes[pi].foot).is_none() { return 0.0 }
+    if m.map_big { std.f32.min(BT_MAP_BIG_PT, w * 0.4) } else { BT_MAP_PT }
+}
+
+priv fn bt_ratio(part: u64, whole: u64) -> f32 { if whole == 0u64 { 0.0 } else { ch_clamp_f32((part.to_f64() / whole.to_f64()).to_f32(), 0.0, 1.0) } }
+
+/// The part of `total` at `f`, from 0 to 1.
+priv fn bt_share(total: u64, f: f32) -> u64 { std.num.min(total, (total.to_f64() * ch_clamp_f32(f, 0.0, 1.0).to_f64()).to_u64()) }
+
+/// Of the large map `h` tall, inside of its margins: how much is black at the top and at the foot.
+priv fn bt_map_sides(p: BtPart, h: f32) -> (f32, f32) {
+    let (above, below): (u64, u64) = (p.start, p.total.saturating_sub(p.end))
+    let (top, low): (bool, bool) = (above > 0u64, below > 1u64)
+    let side: f32 = h * if top && low { 0.4 } else if top || low { 0.25 } else { 0.0 }
+    let up: f32 = if top && low { side * ch_clamp_f32(bt_ratio(above, above + below), 0.25, 0.75) } else if top { side } else { 0.0 }
+    (up, side - up)
+}
+
+/// The byte of the file at `y` of a map `h` tall; with the large one only in its black parts.
+priv fn bt_map_jump(p: BtPart, big: bool, y: f32, h: f32) -> Option<u64> {
+    if !big { return .Some(bt_share(p.total, (y - 16.0) / std.f32.max(1.0, h - 32.0))) }
+    let (up, down): (f32, f32) = bt_map_sides(p, h - 8.0)
+    if up > 0.0 && y < 4.0 + up { return .Some(bt_share(p.start, (y - 4.0) / up)) }
+    if down > 0.0 && y > h - 4.0 - down { return .Some(p.end + bt_share(p.total.saturating_sub(p.end), (y - (h - 4.0 - down)) / down)) }
+    .None
+}
+
+/// The line that goes at the top for what is around `y` of the miniature to be in the middle.
+priv fn bt_map_line(p: BtPart, y: f32, h: f32) -> u64 {
+    let (up, down): (f32, f32) = bt_map_sides(p, h - 8.0)
+    let tall: f32 = std.f32.max(1.0, h - 8.0 - up - down)
+    let line: f32 = (y - 4.0 - up) / tall * p.lines.to_f32() - p.rows.to_f32() * 0.5
+    if line <= 0.0 { 0u64 } else { std.num.min(line.to_u64(), p.lines.saturating_sub(p.rows)) }
+}
+
+/// What a row of the miniature says for each of `rows` rows of `text`.
+priv fn bt_mini_marks(text: [u8], rows: u64) -> Vec<(f32, u8)> {
+    let starts: Vec<u64> = [0u64]
+    for i in 0u64..text.len { if text[i] == '\n' { starts.push(i + 1u64) } }
+    let n: u64 = starts.len()
+    let out: Vec<(f32, u8)> = []
+    for r in 0u64..rows {
+        let from: u64 = std.num.min(r * n / rows, n - 1u64)
+        let to: u64 = std.num.min(n, std.num.max((r + 1u64) * n / rows, from + 1u64))
+        let (sum, flag): (u64, u8) = (0u64, 0u8)
+        for l in from..to {
+            let end: u64 = if l + 1u64 < n { starts[l + 1u64] - 1u64 } else { text.len }
+            let line: [u8] = text[starts[l]..end]
+            sum += std.num.min(line.len, 120u64)
+            if flag < 2u8 && (bt_bytes_have(line, "ERROR") || bt_bytes_have(line, "FATAL") || bt_bytes_have(line, "Exception")) { flag = 2u8 } else if flag < 1u8 && bt_bytes_have(line, "WARN") { flag = 1u8 }
+        }
+        out.push((ch_clamp_f32(sum.to_f32() / (to - from).to_f32() / 120.0, 0.0, 1.0), flag))
+    }
+    out
+}
+
+priv fn bt_bytes_have(line: [u8], what: str) -> bool {
+    let first: u8 = what.byte(0u64)
+    for i in 0u64..line.len {
+        if line[i] != first || i + what.len() > line.len { continue }
+        let same: bool = true
+        for k in 1u64..what.len() { if line[i + k] != what.byte(k) { same = false; break } }
+        if same { return true }
+    }
+    false
+}
+
+/// What the pointer is told at `y` of a map `h` tall.
+priv fn bt_map_hint(p: BtPart, big: bool, dirty: bool, y: f32, h: f32, seen: [(u64, u64)]) -> str {
+    let to: Option<u64> = bt_map_jump(p, big, y, h)
+    if !big {
+        if dirty { return "Save your changes to move to another part of the file" }
+        let at: u64 = to ?? 0u64
+        return "${bt_mb(p.start)} MB above  \u{b7}  ${bt_mb(p.total.saturating_sub(p.end))} MB below\nClick to jump to ${bt_mb(at)} MB (${(bt_ratio(at, p.total) * 100.0 + 0.5).to_u64()}%)"
+    }
+    let .Some(at) = to else { return "Loaded part: ${bt_mb(p.start)}\u{2013}${bt_mb(p.end)} MB. Drag the box (or click) to scroll through it." }
+    if dirty { return "Save your changes to load another part of the file" }
+    for one in seen { if one.0 <= at && at < one.1 { return "Cached (${bt_mb(one.0)}\u{2013}${bt_mb(one.1)} MB) \u{2014} click to jump instantly" } }
+    "Not loaded yet \u{2014} click to load around ${bt_mb(at)} MB"
+}
+
+/// The map of the editor `pi`, `w` x `h`.
+priv fn bt_draw_map(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let .Some(d) = bt_doc(m.panes[pi]) else { return }
+    let .Some(p) = d.part else { return }
+    let hand: Option<BtMapHand> = match m.map_hand { .Some(one) => if one.pane == d.pane { .Some(one) } else { .None }, .None => .None }
+    let seen: Vec<(u64, u64)> = []
+    for one in m.map_seen { if one.0 == d.pane { seen.push((one.1, one.2)) } }
+    v.stack("map", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        if hand is .Some(at) { v.describe(0u8, bt_tip(bt_map_hint(p, m.map_big, d.dirty, at.y, h, seen.view_of()))) } else { v.decorative() }
+        if m.map_big { bt_draw_map_big(m, pal, d, p, seen.view_of(), hand, w, h, mut v) } else { bt_draw_map_slim(pal, d, p, hand, w, h, mut v) }
+    }
+}
+
+priv fn bt_draw_map_slim(pal: ChPalette, d: BtDoc, p: BtPart, hand: Option<BtMapHand>, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let mid: f32 = w / 2.0
+    let tall: f32 = std.f32.max(1.0, h - 32.0)
+    bt_md_fill(mid - 3.0, 16.0, 6.0, tall, 3.0, ch_fg(pal, if hand.is_some() { 0.2 } else { 0.11 }), mut v)
+    let from: f32 = 16.0 + tall * bt_ratio(p.start, p.total)
+    let to: f32 = std.f32.min(16.0 + tall, std.f32.max(from + 10.0, 16.0 + tall * bt_ratio(p.end, p.total)))
+    if d.dirty { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 6.0, from - 2.0, 12.0, to - from + 4.0), fill: ui.Color.clear(), radius: 5.0, border_w: 1.0, border_color: ui.terminal.srgb_to_ui(pal.warn, 1.0) }) }
+    bt_md_fill(mid - 4.0, from, 8.0, to - from, 4.0, ch_accent(pal, 0.9), mut v)
+    let reading: f32 = ch_clamp_f32((p.top.to_f32() + p.rows.to_f32() * 0.5) / std.f32.max(1.0, p.lines.to_f32()), 0.0, 1.0)
+    bt_md_fill(mid - 6.0, from + (to - from) * reading - 1.0, 12.0, 2.0, 0.0, ch_fg(pal, 1.0), mut v)
+    if p.start > 0u64 { bt_map_arrow(mid, 8.0, true, ch_accent(pal, if p.top == 0u64 { 1.0 } else { 0.5 }), mut v) }
+    if p.end + 1u64 < p.total { bt_map_arrow(mid, h - 8.0, false, ch_accent(pal, if p.top + p.rows >= p.lines { 1.0 } else { 0.5 }), mut v) }
+    if hand is .Some(at) { if !d.dirty { bt_md_fill(2.0, at.y - 0.75, w - 4.0, 1.5, 0.0, ch_fg(pal, 0.7), mut v) } }
+}
+
+/// A triangle 9 wide around (`x`, `y`).
+priv fn bt_map_arrow(x: f32, y: f32, up: bool, ink: ui.Color, mut v: ui.View<BtMsg>) {
+    for i in 0u64..6u64 {
+        let wide: f32 = 1.5 + i.to_f32() * 1.5
+        bt_md_fill(x - wide / 2.0, if up { y - 3.0 + i.to_f32() } else { y + 2.0 - i.to_f32() }, wide, 1.0, 0.0, ink, mut v)
+    }
+}
+
+priv fn bt_draw_map_big(m: BtWinModel, pal: ChPalette, d: BtDoc, p: BtPart, seen: [(u64, u64)], hand: Option<BtMapHand>, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let wide: f32 = std.f32.max(1.0, w - 8.0)
+    let (up, down): (f32, f32) = bt_map_sides(p, h - 8.0)
+    let (above, below): (u64, u64) = (p.start, p.total.saturating_sub(p.end))
+    let dark: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.59)
+    let faint: ui.Color = bt_ink(pal, 0.5)
+    if up > 0.0 { bt_md_fill(4.0, 4.0, wide, up, 3.0, dark, mut v) }
+    if down > 0.0 { bt_md_fill(4.0, h - 4.0 - down, wide, down, 3.0, dark, mut v) }
+    // The parts that were already seen.
+    for one in seen {
+        if one.0 == p.start { continue }
+        let place: Option<(f32, f32, f32)> = if up > 0.0 && one.0 < p.start {
+            .Some((4.0 + up * bt_ratio(one.0, above), 4.0 + up * bt_ratio(std.num.min(one.1, p.start), above), 4.0 + up))
+        } else if down > 0.0 && one.1 > p.end {
+            .Some((h - 4.0 - down + down * bt_ratio(std.num.max(one.0, p.end) - p.end, below), h - 4.0 - down + down * bt_ratio(one.1 - p.end, below), h - 4.0))
+        } else { .None }
+        let .Some((from, to, most)) = place else { continue }
+        let tall: f32 = std.f32.max(1.0, std.f32.min(most, std.f32.max(to, from + 3.0)) - from)
+        bt_md_fill(6.0, from, wide - 4.0, tall, 2.0, ch_accent(pal, 0.28), mut v)
+        bt_md_fill(6.0, from, 2.5, tall, 1.0, ch_accent(pal, 0.85), mut v)
+    }
+    if up > 18.0 { bt_md_say(4.0, 4.0 + up / 2.0, wide, "\u{25b2} ${bt_mb(above)} MB", 10.0, ui.FACE_MONO, faint, .Center, mut v) }
+    if down > 18.0 { bt_md_say(4.0, h - 4.0 - down / 2.0, wide, "\u{25bc} ${bt_mb(below)} MB", 10.0, ui.FACE_MONO, faint, .Center, mut v) }
+    // The miniature, and the box of what is on the screen.
+    let top: f32 = 4.0 + up
+    let tall: f32 = std.f32.max(1.0, h - 8.0 - up - down)
+    bt_md_fill(4.0, top, wide, tall, 3.0, ch_fg(pal, 0.05), mut v)
+    for one in m.map_minis {
+        if one.pane != d.pane || one.rows == 0u64 { continue }
+        let step: f32 = tall / one.rows.to_f32()
+        for i in 0u64..one.marks.len() {
+            let (long, flag): (f32, u8) = one.marks[i]
+            if long <= 0.0 && flag == 0u8 { continue }
+            let ink: ui.Color = if flag == 2u8 { ch_danger(pal, 0.9) } else if flag == 1u8 { ui.terminal.srgb_to_ui(pal.warn, 0.8) } else { ch_fg(pal, 0.3) }
+            bt_md_fill(8.0, top + i.to_f32() * step, std.f32.max(2.0, (wide - 8.0) * std.f32.max(0.08, long)), std.f32.max(1.0, step - 0.5), 0.0, ink, mut v)
+        }
+    }
+    let lines: f32 = std.f32.max(1.0, p.lines.to_f32())
+    let high: f32 = ch_clamp_f32(tall * p.rows.to_f32() / lines, std.f32.min(8.0, tall), tall)
+    let from: f32 = std.f32.max(top, std.f32.min(top + tall - high, top + tall * ch_clamp_f32(p.top.to_f32() / lines, 0.0, 1.0)))
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0, from, wide, high), fill: ch_accent(pal, 0.16), radius: 2.0, border_w: 1.0, border_color: ch_accent(pal, 0.9) })
+    if tall > 40.0 {
+        bt_md_say(4.0, top + 7.0, wide - 3.0, bt_mb(p.start), 9.0, ui.FACE_MONO, bt_ink(pal, 0.42), .Right, mut v)
+        bt_md_say(4.0, top + tall - 7.0, wide - 3.0, bt_mb(p.end), 9.0, ui.FACE_MONO, bt_ink(pal, 0.42), .Right, mut v)
+    }
+    if hand is .Some(at) { if !at.box && bt_map_jump(p, true, at.y, h).is_some() { bt_md_fill(3.0, at.y - 0.75, w - 6.0, 1.5, 0.0, ch_fg(pal, 0.7), mut v) } }
+}

@@ -150,30 +150,24 @@ priv fn bt_found_keys() -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<(str, str)> = []
     let dir: str = bt_under(bt_home(), ".ssh")
     let list: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => return out }
-    for e in list {
-        let name: str = e.name.clone()
-        if name.ends_with(".pub") || name.starts_with("known_hosts") || name == "config" || name.starts_with("authorized_keys") { continue }
-        let path: str = bt_under(dir, name)
-        let start: str = try { std.sys.Fs.read_text(path)? } catch { _ => continue }
-        if start.starts_with("-----BEGIN") && start.contains("PRIVATE KEY-----") { out.push((name, path)) }
-        if out.len() >= 12u64 { break }
-    }
+    for e in list { if bt_like_a_key(e.name, list.any({ (o: std.sys.DirEntry) -> bool => o.name == "${e.name}.pub" })) && bt_is_file(bt_under(dir, e.name)) { out.push((e.name.clone(), bt_under(dir, e.name))) } }
+    out.sort_by_key({ one => one.0.clone() })
     out
 }
 
-/// Opens the form of session `idx`, or of a new one in `folder`. An address on the clipboard fills the new one.
+/// Whether file `name` of `~/.ssh` is a private key, by its name, or because its public half is there.
+priv fn bt_like_a_key(name: str, has_pub: bool) -> bool {
+    let low: str = name.lower()
+    (low.starts_with("id_") && !low.ends_with(".pub")) || low.ends_with(".pem") || low.ends_with(".key") || has_pub
+}
+
+/// Opens the form of session `idx`, or of a new one in `folder`.
 priv fn bt_edit_session(mut app: BtApp, win_id: u64, idx: Option<u64>, folder: str) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     bt_drop_browser(mut app)
     let s: sessions.Session = sessions.Session { id: "bl${std.sys.Clock.now()}" }
     if idx is .Some(i) {
         if i >= app.sessions.len() { return }
         s = app.sessions[i].clone()
-    } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        let clip: str = app.wins[wi].sh.clipboard_read() ?? ""
-        // Any word reads as a host, so only what looks like an address counts.
-        if clip.len() < 256u64 && clip.contains("@") {
-            if sessions.from_address(clip, s.id) is .Some(found) { s = found.clone() }
-        }
     }
     s.folder = if idx.is_none() { folder.clone() } else { s.folder.clone() }
     let lists = BtSessionLists { keys: bt_found_keys(), folders: bt_known_folders(app) }
@@ -222,6 +216,29 @@ priv fn bt_form_session(app: BtApp, wi: u64, id: str) -> std.Result<sessions.Ses
 
 priv fn bt_form_secret(f: BtForm) -> str { if f.text("auth") == "key_file" { f.text("passphrase") } else { f.text("password") } }
 
+/// Tries the session in the form as it is: only a host and a user are needed.
+priv fn bt_test_form(mut app: BtApp, wi: u64, id: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let f: BtForm = app.wins[wi].model.form.clone()
+    if f.text("host").trim().is_empty() {
+        bt_form_say(mut app, wi, "Enter a host first", false, false)
+        return
+    }
+    if f.text("username").trim().is_empty() {
+        bt_form_say(mut app, wi, "Enter a username first", false, false)
+        return
+    }
+    let port: i64 = bt_number(f.text("port").trim()) ?? 0i64
+    if port < 1i64 || port > 65535i64 { f.put("port", "22") }
+    // One without its key is tried with whatever else there is.
+    if f.text("auth") == "key_file" && f.text("key_path").trim().is_empty() { f.put("auth", "auto") }
+    let before: sessions.Session = sessions.Session { id: id.clone() }
+    for s in app.sessions { if s.id == id { before = s.clone() } }
+    match bt_session_of(f, before) {
+        .Ok(s) => bt_test_start(mut app, wi, s),
+        .Err(why) => bt_form_say(mut app, wi, why, false, false),
+    }
+}
+
 /// Tries the session in the form, saving nothing.
 priv fn bt_test_start(mut app: BtApp, wi: u64, s: sessions.Session) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     bt_test_stop(mut app)
@@ -250,23 +267,29 @@ priv fn bt_test_stop(mut app: BtApp) needs { sftp.WinPipeSys } {
     }
 }
 
+priv const BT_TEST_NS: u64 = 20000000000u64
+
 /// Shows how the test ended.
 priv fn bt_test_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Env } {
     if app.tests.is_empty() { return }
     let proc: sftp.Process = app.tests[0u64].proc
+    let late: bool = false
     let said: str = try {
         provide { sftp.Stream.Process(proc) } {
-            if !sftp.Stream.ready()? { return }
+            if !sftp.Stream.ready()? {
+                if now_ns - app.tests[0u64].began_ns < BT_TEST_NS { return }
+                late = true
+            }
             let text = std.bytes.Bytes.new()
-            let _ = sftp.Stream.read_some(mut text)?
+            if !late { let _ = sftp.Stream.read_some(mut text)? }
             std.text.from_utf8_lossy(text.view_of()).trim().clone()
         }
     } catch { _ => "" }
     let good: bool = said == "ok"
     let ms: u64 = (now_ns - app.tests[0u64].began_ns) / 1000000u64
     let who: str = app.tests[0u64].who.clone()
-    let why: str = if good { "" } else { proc.diagnostics().replace("ams-term: ", "") }
-    proc.close()
+    let why: str = if good { "" } else if late { "$who: no response after 20 s" } else { proc.diagnostics().replace("ams-term: ", "") }
+    if late { proc.abort() } else { proc.close() }
     app.tests.truncate(0u64)
     let _ = try {
         for e in std.sys.Fs.list(bt_ask_dir())? { if e.name.starts_with("draft-") { std.sys.Fs.remove(bt_under(bt_ask_dir(), e.name))? } }
@@ -351,16 +374,16 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
         },
         .Session { id } => {
             bt_form_split(mut app.wins[wi].model.form)
+            if n == 2u64 {
+                bt_test_form(mut app, wi, id)
+                return
+            }
             let s: sessions.Session = match bt_form_session(app, wi, id) {
                 .Ok(v) => v.clone(),
                 .Err(why) => {
                     bt_form_say(mut app, wi, why, false, false)
                     return
                 },
-            }
-            if n == 2u64 {
-                bt_test_start(mut app, wi, s)
-                return
             }
             bt_test_stop(mut app)
             let secret: str = bt_form_secret(app.wins[wi].model.form)
@@ -393,16 +416,17 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
             }
         },
         .SnippetEdit { id } => {
-            let command: str = app.wins[wi].model.form.text("command").trim().clone()
-            if command.is_empty() {
-                bt_form_say(mut app, wi, "Write the command", false, false)
+            let command: str = app.wins[wi].model.form.text("command").clone()
+            let name: str = app.wins[wi].model.form.text("name").trim().clone()
+            if command.trim().is_empty() || name.is_empty() {
+                bt_form_say(mut app, wi, "Name and Command are required", false, false)
                 return
             }
-            let name: str = app.wins[wi].model.form.text("name").trim().clone()
+            let category: str = app.wins[wi].model.form.text("category").trim().clone()
             let kept = snippets.Snippet {
                 id: id.clone(),
-                name: if name.is_empty() { ch_truncate_utf8(command, 40u64) } else { name },
-                category: app.wins[wi].model.form.text("category").trim().clone(),
+                name,
+                category: if category.is_empty() { "Custom" } else { category },
                 command,
                 send_enter: app.wins[wi].model.form.on("run"),
                 description: app.wins[wi].model.form.text("description").trim().clone(),
@@ -467,13 +491,10 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
 /// Opens the form for a snippet: `.None` for a new one, which takes a command from the clipboard.
 priv fn bt_edit_snippet(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Clock } {
     bt_drop_browser(mut app)
-    let s = snippets.Snippet { id: "bl${std.sys.Clock.now()}", name: "", category: "Saved", command: "", send_enter: false, description: "" }
+    let s = snippets.Snippet { id: "bl${std.sys.Clock.now()}", name: "", category: "Custom", command: "", send_enter: true, description: "" }
     if idx is .Some(i) {
         if i >= app.snippets.len() { return }
         s = app.snippets[i].clone()
-    } else if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        let clip: str = (app.wins[wi].sh.clipboard_read() ?? "").trim().clone()
-        if clip.len() < 1024u64 { s.command = clip }
     }
     let category: BtField = bt_field("category", "CATEGORY", .Text, s.category, "e.g. Docker")
     category.beside = true

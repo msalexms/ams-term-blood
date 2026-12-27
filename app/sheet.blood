@@ -1,0 +1,153 @@
+/// A .csv or .tsv as a table over the text of its editor, as in the Rust ams-term.
+namespace amsterm
+
+priv const BT_SHEET_ROWS: u64 = 2000u64
+priv const BT_SHEET_ROW_PT: f32 = 24.0
+/// How near the edge the bars are taken.
+priv const BT_SHEET_BAR_PT: f32 = 10.0
+
+@derive(Copy, Eq, Show)
+priv enum BtSheetGrab { Nothing, Down, Across, Cell(u64, u64) }
+
+priv struct BtSheet {
+    pane: PaneId,
+    path: str,
+    /// Where its editor leaves the text, what that file was like when it was read, and when it was looked at.
+    mirror: str,
+    stamp: (u64, i64),
+    looked_ns: u64 = 0u64,
+    /// The part of a big file that was read.
+    part: (u64, u64),
+    rows: Vec<Vec<str>> = [],
+    widths: Vec<f32> = [],
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    grab: BtSheetGrab = .Nothing,
+}
+
+priv fn bt_sheet_of(m: BtWinModel, pane: PaneId) -> Option<u64> {
+    for i in 0u64..m.sheets.len() { if m.sheets[i].pane == pane { return .Some(i) } }
+    .None
+}
+
+/// The rows of `text`, whose cells end with `sep`; at most `most`.
+priv fn bt_sheet_read(text: str, sep: u8, most: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cell: Vec<u8> = []
+    let (quoted, i): (bool, u64) = (false, 0u64)
+    while i < text.len() {
+        let c: u8 = text.byte(i)
+        i += 1u64
+        if quoted {
+            if c != '"' { cell.push(c) } else if i < text.len() && text.byte(i) == '"' { cell.push('"'); i += 1u64 } else { quoted = false }
+        } else if c == '"' && cell.is_empty() {
+            quoted = true
+        } else if c == sep {
+            row.push(std.text.from_utf8_lossy(cell.view_of()))
+            cell = []
+        } else if c == '\r' || c == '\n' {
+            if c == '\r' && i < text.len() && text.byte(i) == '\n' { i += 1u64 }
+            row.push(std.text.from_utf8_lossy(cell.view_of()))
+            cell = []
+            out.push(row.clone())
+            row = []
+            if out.len() >= most { return out }
+        } else { cell.push(c) }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(std.text.from_utf8_lossy(cell.view_of()))
+        out.push(row.clone())
+    }
+    out
+}
+
+/// How wide each column is, by its first rows.
+priv fn bt_sheet_widths(rows: [Vec<str>]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for r in rows { while out.len() < r.len() { out.push(80.0) } }
+    for n in 0u64..std.num.min(rows.len, 120u64) {
+        for c in 0u64..rows[n].len() { out[c] = std.f32.max(out[c], ch_clamp_f32(std.num.min(rows[n][c].char_count(), 36u64).to_f32() * 7.6 + 20.0, 70.0, 260.0)) }
+    }
+    out
+}
+
+priv fn bt_sheet_put(mut d: BtSheet, text: str) {
+    d.rows = bt_sheet_read(text, if d.path.ascii_lower_str().ends_with(".tsv") { '\t' } else { ',' }, BT_SHEET_ROWS)
+    d.widths = bt_sheet_widths(d.rows.view_of())
+}
+
+/// All it takes.
+priv fn bt_sheet_size(d: BtSheet) -> (f32, f32) {
+    let w: f32 = 0.0
+    for one in d.widths { w += one }
+    (w, d.rows.len().to_f32() * BT_SHEET_ROW_PT + if d.rows.len() >= BT_SHEET_ROWS { 24.0 } else { 0.0 })
+}
+
+/// Moves it in a room of `w` x `h`.
+priv fn bt_sheet_move(mut d: BtSheet, x: f32, y: f32, w: f32, h: f32) {
+    let (all_w, all_h): (f32, f32) = bt_sheet_size(d)
+    d.x = ch_clamp_f32(x, 0.0, std.f32.max(0.0, all_w - w))
+    d.y = ch_clamp_f32(y, 0.0, std.f32.max(0.0, all_h - h))
+}
+
+/// The cell at a point of the room.
+priv fn bt_sheet_cell(d: BtSheet, x: f32, y: f32) -> Option<(u64, u64)> {
+    if x < 0.0 || y < 0.0 { return .None }
+    let row: u64 = ((y + d.y) / BT_SHEET_ROW_PT).to_u64()
+    if row >= d.rows.len() { return .None }
+    let left: f32 = 0.0 - d.x
+    for c in 0u64..d.widths.len() {
+        if x >= left && x < left + d.widths[c] { return if c < d.rows[row].len() && !d.rows[row][c].is_empty() { .Some((row, c)) } else { .None } }
+        left += d.widths[c]
+    }
+    .None
+}
+
+priv fn bt_draw_sheet(d: BtSheet, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let back: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.screen, 1.0)), clip_children: true })
+    v.stack("sheet", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v =>
+        if d.rows.is_empty() {
+            bt_md_say(16.0, 24.0, std.f32.max(1.0, w - 32.0), "Empty table", 12.5, ui.FACE_REGULAR, bt_ink(pal, 0.6), .Left, mut v)
+            return
+        }
+        let (all_w, all_h): (f32, f32) = bt_sheet_size(d)
+        let line: ui.Color = ui.terminal.srgb_to_ui(pal.line, 0.45)
+        let bold: ui.Font = ui.Font.sized(11.5, ui.FACE_SEMIBOLD)
+        let mono: ui.Font = ui.Font.sized(11.5, ui.FACE_MONO)
+        let n: u64 = (d.y / BT_SHEET_ROW_PT).to_u64()
+        while n < d.rows.len() {
+            let y: f32 = n.to_f32() * BT_SHEET_ROW_PT - d.y
+            if y >= h { break }
+            if n == 0u64 { bt_md_fill(0.0, y, w, BT_SHEET_ROW_PT, 0.0, ui.terminal.srgb_to_ui(pal.surface, 1.0), mut v) } else if n % 2u64 == 1u64 { bt_md_fill(0.0, y, w, BT_SHEET_ROW_PT, 0.0, ch_fg(pal, 0.025), mut v) }
+            bt_md_fill(0.0, y + BT_SHEET_ROW_PT - 0.5, w, 1.0, 0.0, if n == 0u64 { ui.terminal.srgb_to_ui(pal.line, 0.9) } else { line }, mut v)
+            let x: f32 = 0.0 - d.x
+            for c in 0u64..d.widths.len() {
+                let wide: f32 = d.widths[c]
+                if x >= w { break }
+                if x + wide > 0.0 {
+                    if c > 0u64 { bt_md_fill(x - 0.5, y, 1.0, BT_SHEET_ROW_PT, 0.0, line, mut v) }
+                    if c < d.rows[n].len() && !d.rows[n][c].is_empty() {
+                        let text: str = bt_elided(d.rows[n][c].replace("\n", " ").replace("\r", " "), if n == 0u64 { bold } else { mono }, wide - 16.0, false, mut v)
+                        bt_md_say(x + 8.0, y + BT_SHEET_ROW_PT / 2.0, wide - 14.0, text, 11.5, if n == 0u64 { ui.FACE_SEMIBOLD } else { ui.FACE_MONO }, ch_fg(pal, 1.0), .Left, mut v)
+                    }
+                }
+                x += wide
+            }
+            n += 1u64
+        }
+        if d.rows.len() >= BT_SHEET_ROWS {
+            let y: f32 = d.rows.len().to_f32() * BT_SHEET_ROW_PT - d.y + 14.0
+            if y < h + 12.0 { bt_md_say(8.0, y, std.f32.max(1.0, w - 16.0), "Showing first $BT_SHEET_ROWS rows \u{2014} switch to Raw to inspect the rest.", 11.0, ui.FACE_REGULAR, bt_ink(pal, 0.6), .Left, mut v) }
+        }
+        let thumb: ui.Color = ch_fg(pal, if d.grab == .Down || d.grab == .Across { 0.45 } else { 0.25 })
+        if all_h > h {
+            let size: f32 = std.f32.max(24.0, h * h / all_h)
+            bt_md_fill(w - 7.0, (h - size) * d.y / (all_h - h), 5.0, size, 2.5, thumb, mut v)
+        }
+        if all_w > w {
+            let size: f32 = std.f32.max(24.0, w * w / all_w)
+            bt_md_fill((w - size) * d.x / (all_w - w), h - 7.0, size, 5.0, 2.5, thumb, mut v)
+        }
+    }
+}

@@ -11,6 +11,9 @@ priv struct BtServerLoad {
     /// Hundredths.
     load: u64
     memory: u64
+    /// In MB.
+    used_mb: u64 = 0u64
+    total_mb: u64 = 0u64
     disk: u64
     /// Seconds since it was turned on, or 0.
     up: u64 = 0u64
@@ -58,10 +61,15 @@ priv fn bt_load_read(text: str) -> Option<BtServerLoad> {
     let .Some(busy) = load else { return .None }
     if total == 0u64 { return .None }
     let left: u64 = std.num.min((free ?? 0u64) / 100u64, total)
-    .Some(BtServerLoad { load: busy, memory: (total - left) * 100u64 / total, disk: std.num.min(disk, 100u64), up })
+    .Some(BtServerLoad { load: busy, memory: (total - left) * 100u64 / total, used_mb: (total - left) / 1024u64, total_mb: total / 1024u64, disk: std.num.min(disk, 100u64), up })
 }
 
 priv fn bt_load_text(l: BtServerLoad) -> str { "Load ${l.load / 100u64}.${bt_pad2(l.load % 100u64)} · RAM ${l.memory}% · Disk ${l.disk}%${if l.up > 0u64 { " · up ${bt_up_text(l.up)}" } else { "" }}" }
+
+/// All of it, `old` seconds after it was said.
+priv fn bt_load_about(l: BtServerLoad, old: u64) -> str {
+    "CPU 1m load: ${l.load / 100u64}.${bt_pad2(l.load % 100u64)}\nMemory: ${l.used_mb} / ${l.total_mb} MB (${l.memory}%)\nRoot /: ${l.disk}% used\nUptime: ${bt_up_text(l.up)}\nUpdated ${old}s ago"
+}
 
 /// `93784` as `1d 2h`.
 priv fn bt_up_text(secs: u64) -> str {
@@ -84,19 +92,24 @@ priv fn bt_load_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Env, std.sys.F
     app.load_ns = now_ns + BT_LOAD_NS
     for wi in 0u64..app.wins.len() {
         let text: str = ""
+        let about: str = ""
+        let old: u64 = 0u64
         let warn: bool = false
         if app.cfg.server_load { if bt_front_session(app.wins[wi].model) is .Some(id) {
             let file: str = bt_load_file(id)
             let said: str = try {
                 let written: i64 = std.sys.Fs.stat(file)?.modified.ns
                 let wall: i64 = std.time.wall_ns()
+                old = (std.num.max(wall - written, 0i64) / 1000000000i64).to_u64()
                 if wall - written < BT_LOAD_OLD_NS { std.sys.Fs.read_text(file)? } else { "" }
             } catch { _ => "" }
             if bt_load_read(said) is .Some(l) {
                 text = bt_load_text(l)
+                about = bt_load_about(l, old)
                 warn = l.memory >= 85u64 || l.disk >= 90u64
             }
         } }
+        app.wins[wi].model.load_about = about
         if app.wins[wi].model.load_text != text {
             app.wins[wi].model.load_text = text
             app.wins[wi].model.load_warn = warn

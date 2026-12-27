@@ -204,7 +204,10 @@ priv fn bt_draw_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
         if !m.load_text.is_empty() && !home && !tight {
             bt_foot_line(mut v, "l3", pal)
             let load: ui.StyleId = v.style(ui.Style { color: .Some(if m.load_warn { ui.terminal.srgb_to_ui(pal.warn, 1.0) } else { ch_fg(pal, 0.6) }), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
-            v.text("load", m.load_text, load)
+            v.row("load_in", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+                v.describe(0u8, bt_tip(m.load_about))
+                v.text("load", m.load_text.clone().replace("Load ", "load ").replace("Disk ", "/ "), load)
+            }
         }
         v.spacer("room", .Fill, .Fixed { pt: 1.0 })
         let agents: (str, ui.terminal.Srgb) = if m.hub.port == 0u16 { ("MCP off", m.theme.ansi[1u64]) } else if m.agent_mode == 2u8 { ("MCP", pal.ok) } else if m.agent_mode == 1u8 { ("MCP \u{00B7} Read only", pal.warn) } else { ("MCP \u{00B7} Paused", m.theme.ansi[1u64]) }

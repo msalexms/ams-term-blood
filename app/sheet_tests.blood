@@ -1,0 +1,52 @@
+namespace amsterm
+
+test "the cells of a .csv, with quotes and line breaks inside" {
+    let rows: Vec<Vec<str>> = bt_sheet_read("a,\"b, c\",\"say \"\"hi\"\"\"\r\n1,,\"two\nlines\"\nlast", ',', 100u64)
+    assert rows == [["a", "b, c", "say \"hi\""], ["1", "", "two\nlines"], ["last"]]
+    assert bt_sheet_read("", ',', 9u64).is_empty() && bt_sheet_read("a\tb,c\n", '\t', 9u64) == [["a", "b,c"]]
+    assert bt_sheet_read("1\n2\n3\n", ',', 2u64).len() == 2u64
+    assert bt_sheet_widths(rows.view_of()) == [80.0, 80.0, 88.4]
+}
+
+test "a table stays inside of its room and knows its cells" {
+    let d: BtSheet = BtSheet { pane: ept_doc(1u64, "a").pane, path: "a.csv", mirror: "", stamp: (0u64, 0i64), part: (0u64, 0u64) }
+    bt_sheet_put(mut d, "a,b\n1,\n2,x\n")
+    assert bt_sheet_cell(d, 10.0, 30.0) == .Some((1u64, 0u64)) && bt_sheet_cell(d, 90.0, 30.0).is_none() && bt_sheet_cell(d, 90.0, 50.0) == .Some((2u64, 1u64)) && bt_sheet_cell(d, 9.0, 90.0).is_none()
+    bt_sheet_move(mut d, 50.0, 500.0, 100.0, 48.0)
+    assert d.x == 50.0 && d.y == 24.0
+    bt_sheet_move(mut d, -5.0, 10.0, 400.0, 400.0)
+    assert d.x == 0.0 && d.y == 0.0
+}
+
+test "the map of a big file goes where it is pressed" {
+    let p: BtPart = BtPart { start: 400u64, end: 500u64, total: 1000u64, top: 0u64, rows: 10u64, lines: 100u64 }
+    assert bt_map_jump(p, false, 116.0, 232.0) == .Some(500u64) && bt_map_jump(p, false, 0.0, 232.0) == .Some(0u64) && bt_map_jump(p, false, 232.0, 232.0) == .Some(1000u64)
+    // With the large one, the middle is what is loaded.
+    let (up, down): (f32, f32) = bt_map_sides(p, 200.0)
+    assert std.f32.abs(up + down - 80.0) < 0.01 && up < down && up >= 20.0
+    assert bt_map_jump(p, true, 4.0, 208.0) == .Some(0u64) && bt_map_jump(p, true, 100.0, 208.0).is_none() && (bt_map_jump(p, true, 207.0, 208.0) ?? 0u64) > 900u64
+    assert bt_map_line(p, 0.0, 208.0) == 0u64 && bt_map_line(p, 208.0, 208.0) == 90u64
+    let first: BtPart = BtPart { start: 0u64, end: 1000u64, ..p }
+    assert bt_map_sides(first, 200.0) == (0.0, 0.0) && bt_map_jump(first, true, 5.0, 208.0).is_none()
+}
+
+test "the miniature tells long lines and problems apart" {
+    let text: str = "short\nan ERROR here\nWARN\n\n"
+    let marks: Vec<(f32, u8)> = bt_mini_marks(std.bytes.of_str(text).view_of(), 5u64)
+    assert marks.len() == 5u64 && marks[1u64].1 == 2u8 && marks[2u64].1 == 1u8 && marks[0u64].1 == 0u8 && marks[3u64].0 == 0.0 && marks[1u64].0 > marks[0u64].0
+}
+
+test "what the foot of a big file says and what it hides" {
+    let foot: str = "\u{241f}\u{241e}V0 1048576 3145728 5 20 900\u{241e}QChanged\u{241e}PLn 1, Col 1\u{241e}RREAD-ONLY\u{241e}TDone\u{241f}\u{241e}Z1 KB\u{241e}ISpaces: 4\u{241e}WWrap: on\u{241e}GRust\u{241e}EUTF-8\u{241e}CLF\u{241f}"
+    let (_, rest): (str, str) = bt_foot_split("a.log$foot")
+    let bits: BtFoot = bt_foot_read(rest)
+    let part: Option<BtPart> = bt_part_of(rest)
+    assert part is .Some(p) && p.end == 1048576u64 && p.lines == 900u64
+    let left: Vec<str> = []
+    for one in bt_foot_left(bits.left.view_of(), part, 400.0, .Some(false)) { left.push(one.text.clone()) }
+    assert left == ["Ln 1, Col 1", "BIG FILE", "0.0\u{2013}1.0 of 3.0 MB", "\u{25a5} Map"]
+    let right: Vec<str> = []
+    for one in bt_foot_right(bits.right.view_of(), 700.0) { right.push(one.text.clone()) }
+    assert right == ["Spaces: 4", "Wrap: on", "Rust", "1 KB  \u{b7}  LF", "UTF-8"]
+    assert bt_foot_says(rest, 'Q') == .Some("Changed") && bt_foot_says(rest, 'T') == .Some("Done")
+}
