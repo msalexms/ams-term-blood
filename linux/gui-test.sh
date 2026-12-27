@@ -86,6 +86,10 @@ over() { # X Y ACTION... : in the window, wherever it is
 }
 place() { xdotool getwindowgeometry --shell "$(xdotool search --onlyvisible --pid $app | tail -1)" | grep -E '^(X|Y|WIDTH|HEIGHT)=' | cut -d= -f2 | tr '\n' ' '; }
 palette() { keys ctrl+k; typed "$1"; keys Return; }
+choose() { # PATH : in the window of the desktop that chooses files
+  check 'the window to choose files opens' pgrep -x zenity; sleep 2; shot chooser
+  keys ctrl+l; typed "$1"; keys Return; sleep 1; pgrep -x zenity >/dev/null && keys Return; sleep 2
+}
 start() {
   (cd "$HOME" && exec "$exe" "${@:2}") >"$shots/app.log" 2>&1 & app=$!
   check "$1" xdotool search --onlyvisible --pid $app
@@ -98,7 +102,7 @@ check "no bigger than the screen ($w x $h)" test "$w" -gt 1200 -a "$w" -le 1280 
 shot whole; kill $app; wait $app 2>/dev/null
 start 'and with the columns that it is given' --cols 100
 shot start
-keys Escape
+keys Escape; keys ctrl+t; sleep 1
 typed 'echo typed > ~/typed.txt'; keys Return
 check 'the shell runs what is typed' grep -q typed "$HOME/typed.txt"
 keys ctrl+t; typed 'tty > ~/second.txt'; keys Return
@@ -128,20 +132,18 @@ over 812 316 keydown shift click 3 keyup shift; sleep 1; shot menu
 keys Down Down Down Down Down Return; sleep 1
 check 'its menu splits the terminal' sh -c "[ \$(pgrep -c -P $app) -gt $before ]"
 
-printf %s "$HOME/note.txt" | xclip -selection clipboard
-palette 'Edit File'; sleep 2
+palette 'Edit File'; choose "$HOME/note.txt"
 keys End; typed ' dos'; keys ctrl+s; shot editor
-check 'the editor opens the path on the clipboard and saves' grep -qx 'uno dos' "$HOME/note.txt"
+check 'the editor opens the file that is chosen and saves' grep -qx 'uno dos' "$HOME/note.txt"
 keys ctrl+w; sleep 1
 
 # What only Windows shows goes to the program of the system, which here is one that takes note.
 mkdir "$HOME/kinds"
 for f in app.log main.rs settings.toml notes.txt a.csv a.pdf a.zip data.db data.json movie.mp4 photo.png program run.sh song.mp3 Dockerfile .gitignore README.md id_ed25519; do echo one > "$HOME/kinds/$f"; done
-printf %s "$HOME/kinds/a.pdf" | xclip -selection clipboard
-palette 'Edit File'
+palette 'Edit File'; choose "$HOME/kinds/a.pdf"
 check 'a PDF opens with the program of the system' grep -qx "$HOME/kinds/a.pdf" "$root/outside.txt"
 typed 'cd ~/kinds'; keys Return
-for f in app.log main.rs notes.txt; do printf %s "$HOME/kinds/$f" | xclip -selection clipboard; palette 'Edit Beside'; sleep 1; done
+for f in app.log main.rs notes.txt; do palette 'Edit File'; choose "$HOME/kinds/$f"; done
 keys F8; sleep 2; shot kinds
 keys F8 ctrl+w; keys ctrl+w; keys ctrl+w; sleep 1
 

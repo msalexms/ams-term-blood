@@ -526,7 +526,7 @@ priv fn dm_dispatch_threaded_ui_actions(
     mut native_title: str,
     mut notif_buf: Vec<DmNotifPending>,
     allow_local_reveal: bool,
-) needs { ui.WindowHost, ui.desktop.Host, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, std.Log } {
     if actions.len() == 0u64 {
         return
     }

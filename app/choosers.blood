@@ -1,0 +1,148 @@
+/// The windows of the system to choose files. Blood has them on Windows and macOS; on Linux they are
+/// those of the desktop, which its own programs show: `zenity` or `kdialog`.
+namespace amsterm
+
+/// What is asked for.
+priv struct BtChoose {
+    title: str,
+    folder: bool = false,
+    many: bool = false,
+    /// Where to write: then the name that it starts with.
+    save: Option<str> = .None,
+    /// Where it starts.
+    dir: str = "",
+    /// Endings without their dot; none for any file.
+    kinds: Vec<str> = [],
+}
+
+/// The words for `zenity`. `ask_over`: ask before writing over a file, which newer ones always do.
+priv fn bt_zenity_words(what: BtChoose, ask_over: bool) -> Vec<str> {
+    let out: Vec<str> = ["--file-selection", "--title=${what.title}"]
+    if what.folder { out.push("--directory") }
+    if what.many { out.push("--multiple"); out.push("--separator=\n") }
+    if what.save is .Some(name) {
+        out.push("--save")
+        if ask_over { out.push("--confirm-overwrite") }
+        out.push("--filename=${bt_choose_start(what.dir, name)}")
+    } else if !what.dir.is_empty() { out.push("--filename=${bt_choose_start(what.dir, "")}") }
+    if !what.kinds.is_empty() {
+        out.push("--file-filter=${bt_choose_kinds(what.kinds.view_of())}")
+        out.push("--file-filter=*")
+    }
+    out
+}
+
+/// The words for `kdialog`.
+priv fn bt_kdialog_words(what: BtChoose) -> Vec<str> {
+    let out: Vec<str> = ["--title", what.title.clone()]
+    let from: str = if what.save is .Some(name) { bt_choose_start(what.dir, name) } else if what.dir.is_empty() { "." } else { what.dir.clone() }
+    if what.folder {
+        out.push("--getexistingdirectory")
+        out.push(from)
+        return out
+    }
+    if what.many { out.push("--multiple"); out.push("--separate-output") }
+    out.push(if what.save is .Some(_) { "--getsavefilename" } else { "--getopenfilename" })
+    out.push(from)
+    if !what.kinds.is_empty() { out.push(bt_choose_kinds(what.kinds.view_of())) }
+    out
+}
+
+/// `name` in `dir`, which ends in `/` when there is no name.
+priv fn bt_choose_start(dir: str, name: str) -> str {
+    if dir.is_empty() { name.clone() } else if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" }
+}
+
+priv fn bt_choose_kinds(kinds: [str]) -> str {
+    let out: Vec<str> = []
+    for one in kinds { out.push("*.$one") }
+    std.text.join(out, " ")
+}
+
+/// The paths that such a program writes, one to a line.
+priv fn bt_chosen(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") { if line.starts_with("/") { out.push(line.clone()) } }
+    out
+}
+
+/// Runs `program`: what was chosen, nothing when it was closed, or `.None` when it couldn't ask.
+priv fn bt_choose_with(program: str, words: Vec<str>) -> Option<Vec<str>> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    for word in words { std.sys.arg(mut cmd, word.clone()) }
+    try { .Some(bt_chosen(std.sys.Process.run(cmd)?.stdout)) } catch {
+        std.sys.Nonzero { output } => if output.status is .Code { code } && code == 1u8 && !output.stderr.contains("cannot open display") { .Some([]) } else { .None },
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+/// Asks with the window of the system: the paths, none when it was closed, and `.None` when there is
+/// no such window here.
+priv fn bt_choose(what: BtChoose) -> Option<Vec<str>> needs { ui.desktop.Host, std.sys.Process, std.sys.Env } {
+    if std.os.target() is .Linux {
+        let kde: bool = (std.sys.Env.var_non_empty("XDG_CURRENT_DESKTOP") ?? "").contains("KDE")
+        if kde && bt_choose_with("kdialog", bt_kdialog_words(what)) is .Some(paths) { return .Some(paths) }
+        if bt_choose_with("zenity", bt_zenity_words(what, true)) is .Some(paths) { return .Some(paths) }
+        if what.save.is_some() && bt_choose_with("zenity", bt_zenity_words(what, false)) is .Some(paths) { return .Some(paths) }
+        return if kde { .None } else { bt_choose_with("kdialog", bt_kdialog_words(what)) }
+    }
+    let dir: Option<str> = if what.dir.is_empty() { .None } else { .Some(what.dir.clone()) }
+    try {
+        if what.save is .Some(name) {
+            let path: Option<str> = ui.desktop.save_file(ui.desktop.SaveFileOptions { title: .Some(what.title.clone()), default_name: .Some(name.clone()), allowed_extensions: what.kinds.clone() })?
+            return .Some(if path is .Some(p) { [p.clone()] } else { [] })
+        }
+        .Some(ui.desktop.open_files(ui.desktop.OpenFileOptions {
+            title: .Some(what.title.clone()), can_choose_files: !what.folder, can_choose_directories: what.folder, allows_multiple: what.many, directory: dir, allowed_extensions: what.kinds.clone(),
+        })? ?? [])
+    } catch { _ => .None }
+}
+
+/// What to say when there is no such window.
+priv fn bt_no_chooser() -> str {
+    if std.os.target() is .Linux { "Install zenity or kdialog to choose files" } else { "The window to choose files could not open" }
+}
+
+/// Starts a program of the desktop with `words` and leaves it to itself: a browser may last as long as
+/// it wants. False when there is no such program.
+priv fn bt_leave_running(program: str, words: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "command -v \"$$1\" >/dev/null || exit 1; \"$$@\" </dev/null >/dev/null 2>&1 &")
+    std.sys.arg(mut cmd, "sh")
+    std.sys.arg(mut cmd, program.clone())
+    for word in words { std.sys.arg(mut cmd, word.clone()) }
+    try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+}
+
+/// Opens a page or an address of mail with the program of the system for it.
+priv fn bt_open_url(url: str) needs { ui.desktop.Host, std.sys.Process } fails { ui.desktop.Error } {
+    if !(std.os.target() is .Linux) {
+        ui.desktop.open_url(url)?
+        return
+    }
+    let low: str = url.ascii_lower_str()
+    if !low.starts_with("https://") && !low.starts_with("http://") && !low.starts_with("mailto:") { fail ui.desktop.Error.InvalidUrl { message: "only pages and mail" } }
+    if !bt_leave_running("xdg-open", [url.clone()]) { fail ui.desktop.Error.Unsupported }
+}
+
+/// Shows where `path` is; on Linux, its folder.
+priv fn bt_reveal_file(path: str) needs { ui.desktop.Host, std.sys.Process } fails { ui.desktop.Error } {
+    if !(std.os.target() is .Linux) {
+        ui.desktop.reveal_file(path)?
+        return
+    }
+    if !path.starts_with("/") { fail ui.desktop.Error.InvalidInput { message: "not a whole path" } }
+    let cut: u64 = 1u64
+    for i in 0u64..path.len() { if path.byte(i) == '/' { cut = std.num.max(i, 1u64) } }
+    if !bt_leave_running("xdg-open", [path[0u64..cut].clone()]) { fail ui.desktop.Error.Unsupported }
+}
+
+/// A notice of the system.
+priv fn bt_notify(note: ui.desktop.Notification) needs { ui.desktop.Host, std.sys.Process } fails { ui.desktop.Error } {
+    if !(std.os.target() is .Linux) {
+        ui.desktop.notify(note)?
+        return
+    }
+    if !bt_leave_running("notify-send", ["-a", "AMS Term", "--", note.title.clone(), note.body.clone()]) { fail ui.desktop.Error.Unsupported }
+}

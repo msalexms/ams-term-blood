@@ -1,0 +1,26 @@
+namespace amsterm
+
+test "choosing files on Linux: what its programs are asked and what they answer" {
+    let many = BtChoose { title: "Upload files", many: true }
+    assert bt_zenity_words(many, true) == ["--file-selection", "--title=Upload files", "--multiple", "--separator=\n"]
+    assert bt_kdialog_words(many) == ["--title", "Upload files", "--multiple", "--separate-output", "--getopenfilename", "."]
+    let save = BtChoose { title: "S", save: .Some("a.json"), kinds: ["json"] }
+    assert bt_zenity_words(save, true) == ["--file-selection", "--title=S", "--save", "--confirm-overwrite", "--filename=a.json", "--file-filter=*.json", "--file-filter=*"]
+    assert !bt_zenity_words(save, false).contains("--confirm-overwrite")
+    assert bt_kdialog_words(save) == ["--title", "S", "--getsavefilename", "a.json", "*.json"]
+    let folder = BtChoose { title: "F", folder: true, dir: "/home/a" }
+    assert bt_zenity_words(folder, true) == ["--file-selection", "--title=F", "--directory", "--filename=/home/a/"]
+    assert bt_kdialog_words(folder) == ["--title", "F", "--getexistingdirectory", "/home/a"]
+    assert bt_chosen("/a b\n/c\n") == ["/a b", "/c"]
+    assert bt_chosen("Gtk-WARNING\n").is_empty()
+}
+
+test "a program of the desktop is left to itself" {
+    if bt_windows() { return }
+    provide { std.sys.Host } {
+        assert !bt_leave_running("no-such-program-here", [])
+        let before: u64 = std.sys.Clock.now()
+        assert bt_leave_running("sleep", ["5"])
+        assert std.sys.Clock.now() - before < 3000000000u64
+    }
+}

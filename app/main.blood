@@ -61,9 +61,7 @@ priv extern service BtIconSys {
 /// Opens a file with the program that the system has for it.
 priv fn bt_open_outside(path: str) -> bool needs { BtIconSys, std.sys.Process } {
     if !(std.os.target() is .Windows) {
-        let cmd: std.sys.Command = std.sys.command("xdg-open")
-        std.sys.arg(mut cmd, path.clone())
-        return try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
+        return bt_leave_running(if std.os.target() is .Linux { "xdg-open" } else { "open" }, [path.clone()])
     }
     BtIconSys.shell_execute(0u64, std.sys.utf8_to_utf16_nul("open"), std.sys.utf8_to_utf16_nul(path), 0u64, 0u64, 1i32) > 32u64
 }
@@ -337,7 +335,7 @@ priv fn dm_read_ime(sh: ui.Window, kind: u32, mut scratch: buf<u8>) -> str needs
 priv fn dm_open_link(
     target: ui.terminal.LinkTarget,
     allow_local_reveal: bool,
-) needs { ui.desktop.Host, std.Log } {
+) needs { ui.desktop.Host, std.sys.Process, std.Log } {
     match target {
         .Url(uri) => {
             if !ui.terminal.is_safe_uri_scheme(uri) {
@@ -346,7 +344,7 @@ priv fn dm_open_link(
             // `ui.desktop.open_url` validates and permits only `https://`, `http://`, and
             // `mailto:` without invoking a shell (rejecting `file://` with `InvalidUrl`).
             let _ = try {
-                ui.desktop.open_url(uri)?
+                bt_open_url(uri)?
                 true
             } catch {
                 ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } => false
@@ -367,7 +365,7 @@ priv fn dm_open_link(
             let is_windows: bool = std.os.target() is .Windows
             let norm: str = dm_normalize_reveal_path(path, is_windows)
             let _ = try {
-                ui.desktop.reveal_file(norm)?
+                bt_reveal_file(norm)?
                 true
             } catch {
                 ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } => false
@@ -383,7 +381,7 @@ priv fn dm_open_link(
 priv fn dm_handle_osc_ext(
     ext: vt.OscExtEvent,
     mut notif_buf: Vec<DmNotifPending>,
-) needs { ui.desktop.Host, std.Log } {
+) needs { ui.desktop.Host, std.sys.Process, std.Log } {
     if ext is vt.OscExtEvent.KittyNotification { notification, .. } {
         let action: DmNotifAction = dm_notif_ingest(notification, mut notif_buf)
         match move action {
@@ -391,7 +389,7 @@ priv fn dm_handle_osc_ext(
             .Post(ready) => {
                 let DmReadyNotif { title, body, identifier } = move ready
                 let _ = try {
-                    ui.desktop.notify(ui.desktop.Notification { title, body, identifier })?
+                    bt_notify(ui.desktop.Notification { title, body, identifier })?
                     true
                 } catch {
                     ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } => false
@@ -426,7 +424,7 @@ priv fn dm_dispatch_actions(
     now_ns: u64,
     allow_paste_request: bool,
     allow_local_reveal: bool,
-) -> DmTransport needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> DmTransport needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let transport: DmTransport = move transport_in
     if actions.len() == 0u64 {
         return transport
@@ -925,7 +923,7 @@ priv fn dm_run_local_threaded(
     mut tracker: ui.terminal.InputTracker,
     mut trace: DmTrace,
     trace_on: bool,
-) -> DmThreadedOutcome needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.sys.Poll, std.os.Libc, std.sys.Stdio, std.Log, std.sys.Clock } {
+) -> DmThreadedOutcome needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, DmHostPostSys, std.tasks.Tasks, std.sys.Poll, std.os.Libc, std.sys.Stdio, std.Log, std.sys.Clock } {
     defer std.sys.Waker.release(move waker)
     let native_title: str = app_in.native_title.clone()
     let host_handle: u64 = sh.host_handle()
@@ -2895,7 +2893,7 @@ priv fn bt_apply_config_all(
     mux: view BtMux,
     now_ns: u64,
     force_remeasure: bool,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let (theme, theme_kind, is_dark) = bt_resolve_active_theme(app.cfg, app.theme_override)
     let i: u64 = 0u64
     while i < app.wins.len() {
@@ -2938,7 +2936,7 @@ priv fn bt_sync_window_layout(
     mux: view BtMux,
     now_ns: u64,
     immediate: bool,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     bt_tiles_turn(mut app.wins[wi].model)
     bt_tabs_follow(mut app.wins[wi].model)
@@ -3019,7 +3017,7 @@ priv fn bt_dispatch_pane_actions(
     now_ns: u64,
     allow_paste_request: bool,
     from_user: bool,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     if actions.len() == 0u64 {
         return
     }
@@ -3522,7 +3520,7 @@ priv fn bt_close_pane_force(
     pane_id: PaneId,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     bt_clear_win_pointer_state(mut app.wins[wi])
     let removed: Option<BtPaneEntry> = if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) is .Some(pi) {
@@ -3550,7 +3548,7 @@ priv fn bt_close_pane_force(
 }
 
 /// The last tab is gone: the first page comes back, as in the Rust ams-term. The quick terminal goes.
-priv fn bt_no_tabs(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_no_tabs(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     if app.wins[wi].model.is_quick || app.is_headless || !app.initial_cmd.is_empty() {
         bt_close_window_force(mut app, win_id, mux)
         return
@@ -3565,7 +3563,7 @@ priv fn bt_close_tab_force(
     tab_idx: u64,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     bt_clear_win_pointer_state(mut app.wins[wi])
     let pane_ids: Vec<PaneId> = ly_close_tab(mut app.wins[wi].model.ws, tab_idx)
@@ -3661,7 +3659,7 @@ priv fn bt_request_close_pane(
     pane_id: PaneId,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let need_confirm: bool = false
     let title: str = ""
@@ -3692,7 +3690,7 @@ priv fn bt_request_close_tab(
     tab_idx: u64,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if tab_idx >= app.wins[wi].model.ws.tabs.len() {
         return
@@ -3770,7 +3768,7 @@ priv fn bt_request_quit(
     mut app: BtApp,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     if app.quitting || bt_any_win_confirming_quit(app.wins.view_of()) {
         return
     }
@@ -3812,7 +3810,7 @@ priv fn bt_hide_quick_terminal(
     quick_id: u64,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), quick_id) else { return }
     if !app.wins[wi].visible {
         bt_check_resident_liveness(mut app)
@@ -3868,7 +3866,7 @@ priv fn bt_show_quick_terminal(
     quick_id: u64,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), quick_id) else { return }
     app.wins[wi].prev_app_pid = app.wins[wi].sh.launch_prev_pid()
     bt_position_quick_window(mut app.wins[wi])
@@ -4487,14 +4485,14 @@ priv fn bt_send_focused_input(
     inp: ui.terminal.PaneInput,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
     bt_send_pane_input(mut app, win_id, pid, inp, mux, now_ns)
 }
 
 /// Gives `inp` to terminal `pid`, which may not be the one with the focus.
-priv fn bt_send_pane_input(mut app: BtApp, win_id: u64, pid: PaneId, inp: ui.terminal.PaneInput, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_send_pane_input(mut app: BtApp, win_id: u64, pid: PaneId, inp: ui.terminal.PaneInput, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
     if app.wins[wi].model.panes[pi].state.has_pending_snapshot() {
@@ -4955,19 +4953,21 @@ priv fn bt_exec_action(
             bt_show_notice(mut app, win_id, notice)
         }
         .ImportSessions => {
-            let picked: Option<Vec<str>> = try {
-                ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Import sessions"), allowed_extensions: ["json", "mxtsessions", "ini"] })?
-            } catch { _ => .None }
-            let .Some(paths) = picked else { return }
+            let .Some(paths) = bt_choose(BtChoose { title: "Import sessions", kinds: ["json", "mxtsessions", "ini"] }) else {
+                bt_set_bad_toast(mut app, win_id, bt_no_chooser(), now_ns)
+                return
+            }
             if paths.is_empty() { return }
             app.pick_import = true
             bt_picked(mut app, win_id, paths[0u64], mux, now_ns)
         }
         .ExportSessions => {
-            let picked: Option<str> = try {
-                ui.desktop.save_file(ui.desktop.SaveFileOptions { title: .Some("Export sessions"), default_name: .Some("ams-term-sessions.json"), allowed_extensions: ["json"] })?
-            } catch { _ => .None }
-            let .Some(path) = picked else { return }
+            let .Some(paths) = bt_choose(BtChoose { title: "Export sessions", save: .Some("ams-term-sessions.json"), kinds: ["json"] }) else {
+                bt_set_bad_toast(mut app, win_id, bt_no_chooser(), now_ns)
+                return
+            }
+            if paths.is_empty() { return }
+            let path: str = paths[0u64].clone()
             let notice: std.Result<str, str> = bt_export_sessions(path, app.sessions.view_of())
             bt_show_notice(mut app, win_id, notice)
         }
@@ -5501,7 +5501,7 @@ priv fn bt_handle_msg(
             }
             let norm: str = dm_normalize_reveal_path(path, std.os.target() is .Windows)
             let err_opt: Option<str> = try {
-                ui.desktop.reveal_file(norm)?
+                bt_reveal_file(norm)?
                 .None
             } catch {
                 ui.desktop.Error.Unsupported => .Some("Reveal in file manager unsupported on this platform"),
@@ -5776,7 +5776,7 @@ priv fn bt_forward_ev_to_pane(
     ime_text: str,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
     let ev_mono: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ns, ..ev }
@@ -5828,7 +5828,7 @@ priv fn bt_forward_ev_to_pane(
 }
 
 /// A click on the line that is being typed takes the cursor of the shell there, as the arrows would.
-priv fn bt_line_pressed(mut app: BtApp, win_id: u64, pane: PaneId, inp: ui.terminal.PaneInput, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_line_pressed(mut app: BtApp, win_id: u64, pane: PaneId, inp: ui.terminal.PaneInput, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
     if inp is .PointerDown { button, col, row, clicks, mods, .. } {
@@ -6889,7 +6889,7 @@ priv fn bt_apply_mux_events(
     move events: Vec<BtMuxEvent>,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Fs, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Fs, std.Log } {
     if events.len() == 0u64 {
         return
     }
@@ -6982,7 +6982,7 @@ priv fn bt_tick_windows(
     mut app: BtApp,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let wi: u64 = 0u64
     while wi < app.wins.len() {
         let win_id: u64 = app.wins[wi].model.win_id
@@ -7078,7 +7078,7 @@ priv fn bt_duplicate_tab(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u
 
 /// Closes the tabs that are not in front. If closing has to be confirmed, those with something
 /// running stay.
-priv fn bt_close_tabs(mut app: BtApp, win_id: u64, keep: u64, after: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_close_tabs(mut app: BtApp, win_id: u64, keep: u64, after: bool, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if keep >= app.wins[wi].model.ws.tabs.len() { return }
     let kept: u64 = ly_tab_raw(app.wins[wi].model.ws.tabs[keep].id)
@@ -7297,7 +7297,7 @@ priv fn bt_watch_panes(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { BtI
             if bt_find_win_idx(app.wins.view_of(), item.0) is .Some(w) { if app.wins[w].native != 0u64 { let _ = BtIconSys.flash(app.wins[w].native, 1i32) } }
         } else if !item.2 {
             try {
-                ui.desktop.notify(ui.desktop.Notification { title: "AMS Term", body: item.1.clone(), identifier: .None })?
+                bt_notify(ui.desktop.Notification { title: "AMS Term", body: item.1.clone(), identifier: .None })?
             } catch {
                 _ => std.Log.log(.Warn, "ams-term", "the notification could not be shown", []),
             }
@@ -9047,7 +9047,7 @@ priv fn bt_editor_has(m: BtWinModel, ev: ui.engine.HostEvent, platform: ui.termi
 
 /// Ctrl+C with something selected copies it and leaves nothing selected, so that the next one
 /// stops the program as always.
-priv fn bt_copy_and_unselect(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_copy_and_unselect(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     if app.platform is .MacOs || ev.kind != ui.engine.EV_KEY { return false }
     let .Some(chord) = km_event_chord(ev, app.platform) else { return false }
     if chord != (BtChord { key: 99i32, ctrl: true, alt: false, shift: false, super_key: false }) || !km_chord_is_free(app.keymap, chord) { return false }
@@ -9059,7 +9059,7 @@ priv fn bt_copy_and_unselect(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine
 }
 
 /// Copies what is selected in the pane with the focus, and leaves nothing selected.
-priv fn bt_copy_and_clear(mut app: BtApp, win_id: u64, wi: u64, pi: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_copy_and_clear(mut app: BtApp, win_id: u64, wi: u64, pi: u64, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Copy, mux, now_ns)
     app.wins[wi].model.panes[pi].state.term.clear_selection()
     app.wins[wi].model.panes[pi].state.sel_line_range = .None

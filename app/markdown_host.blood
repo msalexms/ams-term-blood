@@ -510,7 +510,7 @@ priv fn bt_md_open(mut app: BtApp, win_id: u64, wi: u64, n: u64, url: str, mux: 
     }
     let low: str = url.ascii_lower_str()
     if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") {
-        try { ui.desktop.open_url(url)? } catch { _ => bt_set_bad_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
+        try { bt_open_url(url)? } catch { _ => bt_set_bad_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
         return
     }
     let own: str = app.wins[wi].model.mds[n].path.clone()

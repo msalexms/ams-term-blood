@@ -25,7 +25,7 @@ jobs:
         run: python3 build.py build --dev --out out
       - name: Window
         run: |
-          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool xclip imagemagick openssh-server x11-utils xauth mesa-vulkan-drivers fonts-dejavu-core gnome-keyring libsecret-tools dbus
+          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool xclip zenity imagemagick openssh-server x11-utils xauth mesa-vulkan-drivers fonts-dejavu-core gnome-keyring libsecret-tools dbus
           # Installed, as somebody would use it.
           bash linux/install.sh out
           grep '^Exec' ~/.local/share/applications/ams-term-blood.desktop

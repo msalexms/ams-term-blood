@@ -28,7 +28,7 @@ jobs:
       - name: Window
         run: |
           sudo rm /usr/local/lib/libwgpu_native.so && sudo ldconfig
-          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool xclip imagemagick openssh-server x11-utils xauth mesa-vulkan-drivers fonts-dejavu-core gnome-keyring libsecret-tools dbus
+          sudo apt-get install -yqq --no-install-recommends xvfb openbox xdotool xclip zenity imagemagick openssh-server x11-utils xauth mesa-vulkan-drivers fonts-dejavu-core gnome-keyring libsecret-tools dbus
           mkdir try && tar -xzf dist/*.tar.gz -C try
           bash try/*/install.sh
           bash linux/gui-test.sh ~/.local/bin/ams-term-blood shots

@@ -70,7 +70,7 @@ priv fn bt_pane_label(m: BtWinModel, pi: u64) -> str {
 }
 
 /// Starts recording the terminal with the focus, or stops if it was being recorded.
-priv fn bt_toggle_recording(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desktop.Host, std.sys.Fs, std.sys.Clock } {
+priv fn bt_toggle_recording(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desktop.Host, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
@@ -123,7 +123,7 @@ priv fn bt_record(mut app: BtApp, win_id: u64, mux_id: u64, bytes: [u8], now_ns:
 }
 
 /// Saves everything the terminal with the focus still remembers.
-priv fn bt_save_output(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desktop.Host, std.sys.Fs, std.sys.Clock } {
+priv fn bt_save_output(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desktop.Host, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pid) = ly_active_pane(app.wins[wi].model.ws) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
@@ -142,11 +142,12 @@ priv fn bt_save_output(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desk
     if saved { bt_set_toast(mut app, win_id, "Exported log to $path", now_ns) } else { bt_set_bad_toast(mut app, win_id, "Export failed: $path could not be written", now_ns) }
 }
 
-priv fn bt_ask_where(mut app: BtApp, win_id: u64, title: str, name: str, now_ns: u64) -> Option<str> needs { ui.desktop.Host } {
-    try { ui.desktop.save_file(ui.desktop.SaveFileOptions { title: .Some(title.clone()), default_name: .Some(name.clone()) })? } catch { _ => {
-        bt_set_bad_toast(mut app, win_id, "The window to choose a file could not open", now_ns)
-        .None
-    } }
+priv fn bt_ask_where(mut app: BtApp, win_id: u64, title: str, name: str, now_ns: u64) -> Option<str> needs { ui.desktop.Host, std.sys.Process, std.sys.Env } {
+    let .Some(paths) = bt_choose(BtChoose { title: title.clone(), save: .Some(name.clone()) }) else {
+        bt_set_bad_toast(mut app, win_id, bt_no_chooser(), now_ns)
+        return .None
+    }
+    if paths.is_empty() { .None } else { .Some(paths[0u64].clone()) }
 }
 
 /// Ends the recordings of terminals that have been closed; all of them when `all`.

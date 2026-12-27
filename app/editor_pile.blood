@@ -111,7 +111,7 @@ priv fn bt_pane_with(m: BtWinModel, path: str) -> Option<PaneId> {
 priv fn bt_editor_here(m: BtWinModel) -> Option<PaneId> { ly_doc_front(m.ws, if m.ws.piles[m.ws.group].is_empty() { 0u64 } else { m.ws.group }) }
 
 /// Shows `pane`, in whatever tab it is.
-priv fn bt_doc_show(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_doc_show(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if bt_tile_in_use(app.wins[wi].model.ws, pane) { return }
     if ly_focus_pane(mut app.wins[wi].model.ws, pane) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
@@ -119,7 +119,7 @@ priv fn bt_doc_show(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, 
 
 /// Closes the file of `pane`. The editor does it by itself, to keep the place; with changes to save
 /// it is asked first.
-priv fn bt_doc_close(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_doc_close(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
     if !app.wins[wi].model.panes[pi].running {
@@ -155,7 +155,7 @@ priv fn bt_tile_focused(mut m: BtWinModel) {
 }
 
 /// Takes the editor away; its files stay open, and the terminals and the panels where they are.
-priv fn bt_editor_hide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_editor_hide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let at: u64 = app.wins[wi].model.ws.active
     if at < app.wins[wi].model.ws.tabs.len() {
@@ -168,7 +168,7 @@ priv fn bt_editor_hide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64
 }
 
 /// Shows the editor or takes it away.
-priv fn bt_editor_switch(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_editor_switch(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pane) = bt_editor_here(app.wins[wi].model) else {
         bt_set_toast(mut app, win_id, BT_NO_DOCS, now_ns)
@@ -185,7 +185,7 @@ priv fn bt_editor_switch(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u
 }
 
 /// From the editor beside the terminals to the editor in all of their room, and back.
-priv fn bt_editor_wide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_editor_wide(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pane) = bt_editor_here(app.wins[wi].model) else {
         bt_set_toast(mut app, win_id, BT_NO_DOCS, now_ns)
@@ -320,7 +320,7 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
 }
 
 /// The right and middle buttons over the header of an editor. False when they are for something else.
-priv fn bt_doc_clicked(mut app: BtApp, win_id: u64, wi: u64, pane: PaneId, right: bool, x: f32, y: f32, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_doc_clicked(mut app: BtApp, win_id: u64, wi: u64, pane: PaneId, right: bool, x: f32, y: f32, mux: view BtMux, now_ns: u64) -> bool needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     if !bt_is_editor(app.wins[wi].model, pane) { return false }
     let on: PaneId = pane
     let tab: bool = false

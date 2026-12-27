@@ -252,7 +252,7 @@ priv fn bt_clicked_pane(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32
 }
 
 /// Tells the program in a pane about the click, as the terminal does with the left button.
-priv fn bt_click_program(mut app: BtApp, win_id: u64, wi: u64, pi: u64, right: bool, ctrl: bool, x: f32, y: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_click_program(mut app: BtApp, win_id: u64, wi: u64, pi: u64, right: bool, ctrl: bool, x: f32, y: f32, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let button: vt.MouseButton = if right { .Right } else { .Middle }
     let mods = vt.KeyMods { ctrl }
     let ev = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: bt_pt_to_fx(x), b: bt_pt_to_fx(y), t_ns: now_ns }
@@ -377,7 +377,7 @@ priv fn bt_tab_do(mut app: BtApp, win_id: u64, i: u64, act: BtAction, mux: view 
 }
 
 /// Writes the name of tab `i` in its place; it comes to the front.
-priv fn bt_tab_name(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+priv fn bt_tab_name(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { std.sys.Process, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     bt_leave_home(mut app, win_id)
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if i >= app.wins[wi].model.ws.tabs.len() { return }

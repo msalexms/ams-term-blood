@@ -197,15 +197,10 @@ priv fn bt_target_open(app: BtApp) -> Option<u64> {
     if app.browsers[0u64].edits[n].mux_id == 0u64 { .None } else { .Some(n) }
 }
 
-priv fn bt_ask_files(mut app: BtApp, win_id: u64, title: str, folder: bool, now_ns: u64) -> Vec<str> needs { ui.desktop.Host } {
-    try {
-        ui.desktop.open_files(ui.desktop.OpenFileOptions {
-            title: .Some(title.clone()), can_choose_files: !folder, can_choose_directories: folder, allows_multiple: !folder,
-        })? ?? []
-    } catch { _ => {
-        bt_set_bad_toast(mut app, win_id, "The window to choose files could not open", now_ns)
-        []
-    } }
+priv fn bt_ask_files(mut app: BtApp, win_id: u64, title: str, folder: bool, now_ns: u64) -> Vec<str> needs { ui.desktop.Host, std.sys.Process, std.sys.Env } {
+    if bt_choose(BtChoose { title: title.clone(), folder, many: !folder }) is .Some(paths) { return paths }
+    bt_set_bad_toast(mut app, win_id, bt_no_chooser(), now_ns)
+    []
 }
 
 /// A form with one thing to write.

@@ -57,7 +57,7 @@ differ, and on a machine with 2 cores Blood 0.7.2 printed plain text 3.3 times a
 
 **Windows** 10 1809 or later, 64 bits: run `ams-term-blood-VERSION-setup-x64.exe`. It needs no administrator rights. It is not signed, so Windows may warn you about it.
 
-**Linux**, 64-bit Intel or AMD, with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40) and a Vulkan driver:
+**Linux**, 64-bit Intel or AMD, with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40) and a Vulkan driver. Choosing files uses `zenity` or `kdialog`, whichever your desktop has:
 
 ```sh
 tar -xzf ams-term-blood-*-linux-x86_64.tar.gz

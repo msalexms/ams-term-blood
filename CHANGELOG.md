@@ -27,6 +27,7 @@ Closer to the Rust program in what it does, one thing after another compared wit
 - The files of a server open from Home too, without a terminal.
 - In Home the lists at the sides do all that they do beside a terminal: they are searched, scrolled, dragged to the other side and made wider. Home stays in sight under the palette, the settings and the forms.
 - A form, or the question about the key of a server, is there again after the palette or the settings were opened over it.
+- On Linux, choosing files, opening links, showing where a file is and the notices of the system work. They did nothing before. Choosing files takes `zenity` or `kdialog`.
 - The window is never smaller than 900 x 600.
 
 ## 0.7.4

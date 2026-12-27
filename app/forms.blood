@@ -125,19 +125,17 @@ priv fn bt_trusted_row(mut app: BtApp, win_id: u64, row: u64) needs { ui.WindowH
 }
 
 /// Asks for the file of field `i` with the window of the system.
-priv fn bt_form_browse(mut app: BtApp, win_id: u64, i: u64) needs { ui.desktop.Host, std.sys.Env, std.sys.Fs } {
+priv fn bt_form_browse(mut app: BtApp, win_id: u64, i: u64) needs { ui.desktop.Host, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if i >= app.wins[wi].model.form.fields.len() { return }
     let key: str = app.wins[wi].model.form.fields[i].key.clone()
     let folder: bool = key == "cwd"
     let ssh_dir: str = if folder { bt_home() } else { bt_under(bt_home(), ".ssh") }
     let there: bool = try { std.sys.Fs.exists(ssh_dir)? } catch { _ => false }
-    let picked: Vec<str> = try {
-        ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some(if folder { "Start in" } else { "Private key" }), can_choose_files: !folder, can_choose_directories: folder, directory: if there { .Some(ssh_dir) } else { .None } })? ?? []
-    } catch { _ => {
-        bt_form_say(mut app, wi, "The window to choose a file could not open. Write the path", false, false)
+    let .Some(picked) = bt_choose(BtChoose { title: if folder { "Start in" } else { "Private key" }, folder, dir: if there { ssh_dir } else { "" } }) else {
+        bt_form_say(mut app, wi, "${bt_no_chooser()}, or write the path", false, false)
         return
-    } }
+    }
     if picked.is_empty() { return }
     app.wins[wi].model.form.focus = i
     app.wins[wi].model.form.put(key, picked[0u64])

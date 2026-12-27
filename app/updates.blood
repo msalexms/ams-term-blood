@@ -167,10 +167,10 @@ priv fn bt_update_target(found: BtNewVersion, row: u64) -> str {
     }
 }
 
-priv fn bt_update_row(mut app: BtApp, win_id: u64, row: u64, now_ns: u64) needs { ui.desktop.Host } {
+priv fn bt_update_row(mut app: BtApp, win_id: u64, row: u64, now_ns: u64) needs { ui.desktop.Host, std.sys.Process } {
     app.delete_step = 0u8
     let .Some(found) = app.new_version else { return }
     let url: str = bt_update_target(found, row)
     if url.is_empty() { return }
-    try { ui.desktop.open_url(url)? } catch { _ => bt_set_bad_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
+    try { bt_open_url(url)? } catch { _ => bt_set_bad_toast(mut app, win_id, "The browser did not open: $url", now_ns) }
 }
