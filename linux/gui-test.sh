@@ -86,10 +86,15 @@ over() { # X Y ACTION... : in the window, wherever it is
 }
 place() { xdotool getwindowgeometry --shell "$(xdotool search --onlyvisible --pid $app | tail -1)" | grep -E '^(X|Y|WIDTH|HEIGHT)=' | cut -d= -f2 | tr '\n' ' '; }
 palette() { keys ctrl+k; typed "$1"; keys Return; }
-choose() { # PATH : in the window of the desktop that chooses files
-  check 'the window to choose files opens' pgrep -x zenity; sleep 2; shot chooser
-  keys ctrl+l; typed "$1"; keys Return; sleep 1; pgrep -x zenity >/dev/null && keys Return; sleep 2
-}
+# The window of the desktop to choose files: the real one is seen and closed once; then this answers for it.
+real=$(command -v zenity)
+cat > "$root/bin/zenity" <<EOF
+#!/bin/sh
+[ -s "$root/pick" ] || exec "$real" "\$@"
+echo "\$@" >> "$root/asked.txt"; cat "$root/pick"; rm "$root/pick"
+EOF
+chmod +x "$root/bin/zenity"
+choose() { echo "$2" > "$root/pick"; palette "$1"; sleep 2; } # ACTION PATH
 start() {
   (cd "$HOME" && exec "$exe" "${@:2}") >"$shots/app.log" 2>&1 & app=$!
   check "$1" xdotool search --onlyvisible --pid $app
@@ -132,7 +137,12 @@ over 812 316 keydown shift click 3 keyup shift; sleep 1; shot menu
 keys Down Down Down Down Down Return; sleep 1
 check 'its menu splits the terminal' sh -c "[ \$(pgrep -c -P $app) -gt $before ]"
 
-palette 'Edit File'; choose "$HOME/note.txt"
+palette 'Edit File'
+check 'the window to choose files opens' pgrep -x zenity
+sleep 2; shot chooser; keys Escape; sleep 1
+check 'and closes with nothing chosen' sh -c '! pgrep -x zenity'
+choose 'Edit File' "$HOME/note.txt"
+check 'it is asked for several files' grep -q -- '--file-selection --title=Open file --multiple' "$root/asked.txt"
 keys End; typed ' dos'; keys ctrl+s; shot editor
 check 'the editor opens the file that is chosen and saves' grep -qx 'uno dos' "$HOME/note.txt"
 keys ctrl+w; sleep 1
@@ -141,9 +151,9 @@ keys ctrl+w; sleep 1
 mkdir "$HOME/kinds"
 for f in app.log main.rs settings.toml notes.txt a.csv report.pdf a.zip data.db data.json movie.mp4 photo.png program run.sh song.mp3 Dockerfile .gitignore README.md id_ed25519; do echo one > "$HOME/kinds/$f"; done
 cp "$HOME"/kinds/{report.pdf,app.log,main.rs,notes.txt} "$HOME"
-palette 'Edit File'; choose "$HOME/report.pdf"
+choose 'Edit File' "$HOME/report.pdf"
 check 'a PDF opens with the program of the system' grep -qx "$HOME/report.pdf" "$root/outside.txt"
-for f in app.log main.rs notes.txt; do palette 'Edit File'; choose "$HOME/$f"; done
+for f in app.log main.rs notes.txt; do choose 'Edit File' "$HOME/$f"; done
 keys F8; sleep 2; shot kinds
 kill $app; wait $app 2>/dev/null
 rm -rf "$config-blood"; mkdir -p "$config-blood"; printf '9.9.9\n1' > "$config-blood/welcomed"
