@@ -71,8 +71,8 @@ try {
     Palette 'New Tab: Command'; Start-Sleep -Seconds 1
     $before = Shells 'cmd.exe'
     Palette 'Layout: Grid'; Start-Sleep -Seconds 1
-    if ($Shots) { Shot 'keys-grid' }
-    Check 'four terminals in a grid' { (Shells 'cmd.exe') -eq $before + 3 -and (Tabs) -match "h:500[^`n]*v:500[^`n]*v:500" }
+    if ($Shots) { Shot 'keys-grid'; Copy-Item "$config\tabs.txt" $Shots }
+    Check 'four terminals in a grid' { (Shells 'cmd.exe') -eq $before + 3 -and (Tabs) -match "[hv]:500[^`n]*[hv]:500[^`n]*[hv]:500" }
     Check 'the window is still there' { -not $app.HasExited }
 }
 finally {

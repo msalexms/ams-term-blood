@@ -900,7 +900,7 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Trusted Servers...", "Config", .TrustedServers, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Hosts from ~/.ssh/config", "Config", .ImportSshConfig, "", "")
     km_push_palette_cmd(mut out, is_mac, "Import Sessions File...", "Config", .ImportSessions, "", "")
-    km_push_palette_cmd(mut out, is_mac, "Export Sessions to Downloads", "Config", .ExportSessions, "", "")
+    km_push_palette_cmd(mut out, is_mac, "Export Sessions...", "Config", .ExportSessions, "", "")
     km_push_palette_cmd(mut out, is_mac, "Open SSH Tunnel...", "Config", .OpenTunnel, "", "")
     km_push_palette_cmd(mut out, is_mac, "SSH Tunnels Panel", "Config", .TunnelsPanel, "", "Ctrl+Shift+U")
     km_push_palette_cmd(mut out, is_mac, "Sessions Panel", "Config", .SessionsPanel, "", "Ctrl+Shift+B")

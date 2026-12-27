@@ -27,25 +27,28 @@ try {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $w = $r.R - $r.L; $h = $r.B - $r.T
 
-    Keys 'echo kept> kept.txt extra'; Keys '^{BACKSPACE}{ENTER}'
+    Keys 'echo kept > kept.txt extra'; Keys '^{BACKSPACE}{ENTER}'
     Check 'Ctrl+Backspace takes a whole word away' { (Test-Path "$home_\kept.txt") -and [IO.File]::ReadAllText("$home_\kept.txt") -notmatch 'extra' }
 
-    [Windows.Forms.Clipboard]::SetText("echo a> m1.txt`r`necho b> m2.txt`r`n"); Keys '^+v'; Shot 'pasted'
+    [Windows.Forms.Clipboard]::SetText("echo a > m1.txt`r`necho b > m2.txt`r`n"); Keys '^+v'; Shot 'pasted'
     Check 'the lines that are pasted run' { (There 'm1.txt') -and (There 'm2.txt') }
 
     Palette 'New Tab: Command Prompt'; Start-Sleep 2
-    Keys 'for /l %i in (1,1,300) do @echo L%i{ENTER}'; Start-Sleep 2
+    Keys 'for /l {%}i in {(}1,1,300{)} do @echo L{%}i{ENTER}'; Start-Sleep 2
     $last = Line-At 200; Shot 'printed'
     Keys '{ESC}'; Keys '+{PGUP}+{PGUP}'; Shot 'back'
     $back = Line-At 200
     Check "Shift+PageUp goes back over the output ($last, $back)" { $last -gt 0 -and $back -gt 0 -and $back -lt $last - 20 }
-    Click ([int]($w - 60 * $s)) ([int]($h - 48 * $s)); Shot 'end'
+    Start-Sleep 4  # The notice of the copy goes from over it.
+    Shot 'button'; Click ([int]($w - 60 * $s)) ([int]($h - 26 * $s)); Shot 'end'
     $end = Line-At 200
     Check "the button of the lines below goes to the end ($end)" { $end -eq $last }
 
     Keys '^f'; Keys 'L15'; Keys '{LEFT}'; Keys '2'; Shot 'find'
     Keys '^a'; Keys '^c'
     Check 'the text to look for is edited and copied as in any field' { [Windows.Forms.Clipboard]::GetText() -eq 'L125' }
+    Keys '{ESC}'; Keys '^f'; Shot 'find-again'; [Windows.Forms.Clipboard]::Clear(); Keys '^a'; Keys '^c'
+    Check 'the bar opens with what was looked for last' { [Windows.Forms.Clipboard]::GetText() -eq 'L125' }
     Keys '{ESC}'
 
     for ($i = 0; $i -lt 6 -and ((Child 'cmd.exe') -or (Child 'powershell.exe')); $i++) { Palette 'Close Tab'; Start-Sleep 1; Shot "closed$i" }

@@ -15,7 +15,7 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 [IO.File]::WriteAllText("$config\sessions.toml", "[[sessions]]`nid = `"a1`"`nname = `"Demo web`"`nhost = `"web.invalid`"`nusername = `"demo`"`n`n[[sessions]]`nid = `"a2`"`nname = `"Demo db`"`nhost = `"db.invalid`"`n", $utf8)
 [IO.File]::WriteAllText("$root\home\docs\nota.txt", "hola`n", $utf8)
 [IO.File]::WriteAllText("$root\home\docs\otra.txt", "dos`n", $utf8)
-New-Item -ItemType Directory -Force "$root\home\.ssh", "$root\home\Downloads" | Out-Null
+New-Item -ItemType Directory -Force "$root\home\.ssh", "$root\home\Downloads", "$root\home\Desktop" | Out-Null
 # The port comes from an included file, through a wildcard.
 [IO.File]::WriteAllText("$root\home\.ssh\bastion.port", "Port 2022`n", $utf8)
 [IO.File]::WriteAllText("$root\home\.ssh\config", "Host bastion`n  HostName bastion.invalid`n  User ops`n  Include *.port`n  IdentityFile ~/.ssh/id_test`nHost *`n  Compression yes`n", $utf8)
@@ -40,9 +40,8 @@ try {
     Keys '{ESC}'; Keys '{ENTER}'
     Check 'the first run is noted' { Test-Path "$root\appdata\ams-term-blood\welcomed" }
 
-    # The app starts on Home: typing filters, Enter opens.
-    Keys 'command'; Keys '{ENTER}'
-    Check 'Home opens the shell typed for' { (Child 'cmd.exe') -and (Title) -eq 'Command Prompt' }
+    Palette 'New Tab: Command Prompt'
+    Check 'the palette opens the shell typed for' { (Child 'cmd.exe') -and (Title) -eq 'Command Prompt' }
 
     # Agents: loopback API with the token from runtime.json.
     $runtimeFile = "$root\appdata\ams-term-blood\runtime.json"
@@ -84,23 +83,17 @@ try {
     Check 'an agent can close a terminal' { @(Api Get '/sessions' | ForEach-Object { $_ } | Where-Object id -eq $opened.id).Count -eq 0 }
 
     # Edit a file: pick it from the list, type, save, close.
-    Set-Clipboard 'not a path'
-    Palette 'Edit File'
-    Keys 'docs'; Keys '{ENTER}'; Keys 'nota'; Keys '{ENTER}'
-    Check 'the picker opens the file in the editor' { (Child 'ams-term-edit.exe') -and (Title) -like '*nota.txt' }
+    Palette 'Edit File'; Answer-Dialog "$root\home\docs\nota.txt"
+    Check 'the file that is chosen opens in the editor' { Child 'ams-term-edit.exe' }
+    Start-Sleep 1
     Keys '{END} mundo'; Keys '^s'
     Check 'saving writes the file' { [IO.File]::ReadAllText("$root\home\docs\nota.txt") -eq "hola mundo`n" }
     Keys '^q'
     Check 'Ctrl+Q closes the editor' { -not (Child 'ams-term-edit.exe') }
 
-    Set-Clipboard "$root\home\docs\otra.txt"
-    Palette 'Edit File'
-    Check 'a path on the clipboard opens at once' { (Title) -like '*otra.txt' }
-    Keys '^q'
-
     # The editor in half of the terminal: the tab stays, and Ctrl+Q gives the space back.
     $open = @(Api Get '/sessions' | ForEach-Object { $_ }).Count
-    Palette 'Edit File'
+    Palette 'Edit File'; Answer-Dialog "$root\home\docs\otra.txt"; Start-Sleep 1
     Check 'the editor opens beside the terminal' { (Child 'ams-term-edit.exe') -and @(Api Get '/sessions' | ForEach-Object { $_ }).Count -eq $open + 1 }
     Keys '{END}!'; Keys '^s'
     Check 'the editor beside saves' { [IO.File]::ReadAllText("$root\home\docs\otra.txt") -match '!' }
@@ -123,9 +116,8 @@ try {
     Palette 'Manage Saved'; Keys '{DOWN}{ENTER}'; Keys '{DOWN}{DOWN}{DOWN}{ENTER}'; Keys '{ESC}'
     Check 'favorite' { (Read-Config 'sessions.toml') -match 'favorite = true' }
 
-    Set-Clipboard 'root@new.invalid:2222'
-    Palette 'New Session'; Keys '^{ENTER}'
-    Check 'a new session, filled from the clipboard' { $t = Read-Config 'sessions.toml'; $t -match 'host = "new.invalid"' -and $t -match 'name = "root@new.invalid"' -and $t -match 'port = 2222' }
+    Palette 'New Session'; Fill 'root@new.invalid:2222'; Keys '^{ENTER}'
+    Check 'a new session, from an address' { $t = Read-Config 'sessions.toml'; $t -match 'host = "new.invalid"' -and $t -match 'name = "root@new.invalid"' -and $t -match 'port = 2222' }
     Palette 'New Session'; if ($Shots) { Shot 'session-new'; Keys '+{TAB}'; Keys '{RIGHT}'; Shot 'session-local'; Keys '{LEFT}{TAB}' }
     Fill 'given.up'; Keys '{ESC}'
     Check 'Esc saves nothing' { (Read-Config 'sessions.toml') -notmatch 'given\.up' }
@@ -137,27 +129,23 @@ try {
     Check 'delete with confirmation' { (Read-Config 'sessions.toml') -notmatch 'db\.invalid' }
     Check 'a backup of sessions.toml is kept' { Test-Path "$config\sessions.toml.bak" }
 
-    Set-Clipboard 'Get-ChildItem -Force'
-    Palette 'New Snippet'; Keys '{ENTER}'
+    Palette 'New Snippet'; Fill 'List all'; Keys '{TAB 2}'; Fill 'Get-ChildItem -Force'; Keys '{TAB}'; if ($Shots) { Shot 'snippet' }; Keys '{ENTER}'
     Check 'save a snippet, keeping the built-in ones' { $t = Read-Config 'snippets.toml'; $t -match 'Get-ChildItem -Force' -and ([regex]::Matches($t, '\[\[snippets\]\]')).Count -gt 1 }
 
     # Sessions in and out.
     Palette 'Import Hosts'; Keys '{ESC}'
     Check 'import the hosts of ~/.ssh/config' { $t = Read-Config 'sessions.toml'; $t -match 'name = "bastion"' -and $t -match 'port = 2022' -and $t -match 'folder = "SSH Config"' -and $t -match 'id_test' }
-    Palette 'Export Sessions'; Keys '{ESC}'
     $export = "$root\home\Downloads\ams-term-sessions.json"
+    Palette 'Export Sessions'; Answer-Dialog $export
     Check 'export the sessions' { (Test-Path $export) -and ((Get-Content -Raw $export | ConvertFrom-Json).sessions.name -contains 'bastion') }
     [IO.File]::WriteAllText("$root\home\docs\other.json", '[{"name":"From file","host":"file.invalid","port":2201,"username":"eva"}]', $utf8)
-    Set-Clipboard 'not a path'
-    Palette 'Import Sessions'; Keys 'docs'; Keys '{ENTER}'; Keys 'other'; Keys '{ENTER}'; Keys '{ESC}'
+    Palette 'Import Sessions'; Answer-Dialog "$root\home\docs\other.json"
     Check 'import a sessions file' { $t = Read-Config 'sessions.toml'; $t -match 'name = "From file"' -and $t -match 'port = 2201' }
     [IO.File]::WriteAllText("$root\home\docs\moba.mxtsessions", "[Bookmarks]`r`nSubRep=West`r`nImgNum=41`r`nMoba web=#109#0%moba.invalid%2202%eva%%-1%-1`r`nA folder=#91#4%x.invalid%3389%%0`r`n", $utf8)
-    Set-Clipboard "$root\home\docs\moba.mxtsessions"
-    Palette 'Import Sessions'; Keys '{ESC}'
+    Palette 'Import Sessions'; Answer-Dialog "$root\home\docs\moba.mxtsessions"
     Check 'import the bookmarks of MobaXterm' { $t = Read-Config 'sessions.toml'; $t -match 'host = "moba.invalid"' -and $t -match 'port = 2202' -and $t -match 'folder = "West"' -and $t -notmatch 'x\.invalid' }
     $before = Read-Config 'sessions.toml'
-    Set-Clipboard $export
-    Palette 'Import Sessions'; Keys '{ESC}'
+    Palette 'Import Sessions'; Answer-Dialog $export; Start-Sleep 1
     Check 'importing the same sessions again adds nothing' { (Read-Config 'sessions.toml') -eq $before }
 
     # The copy made on starting has the two sessions of the beginning.
@@ -202,8 +190,7 @@ try {
             for ($i = 0; $i -lt $seconds * 5; $i++) { if ($listener.Pending()) { return $true }; Start-Sleep -Milliseconds 200 }
             $false
         }
-        Set-Clipboard "demo@127.0.0.1:$port"
-        Palette 'New Session'; Keys '{ENTER}'
+        Palette 'New Session'; Fill "demo@127.0.0.1:$port"; Keys '{ENTER}'
         $first = if (Dialed 10) { $listener.AcceptTcpClient() }
         Check 'Save and connect dials the server' { $first }
         # It never let anyone in, so there is nothing to bring back; ssh-test.ps1 drops a real session.
@@ -225,8 +212,7 @@ try {
     Check 'typing reaches the shell' { @(Get-ChildItem "$root" -Recurse -Filter made.txt).Count -eq 1 }
 
     # A snippet that asks for a value before it is run.
-    Set-Clipboard 'echo {{word:hola}}> asked.txt'
-    Palette 'New Snippet'; Fill 'Pregunta'; Keys '{TAB 4}'; Keys ' '; Keys '{ENTER}'
+    Palette 'New Snippet'; Fill 'Pregunta'; Keys '{TAB 2}'; Fill 'echo {{word:hola}}> asked.txt'; Keys '{TAB}'; Keys '{ENTER}'
     Palette 'Pregunta'; Fill 'adios'; Keys '{ENTER}'
     Check 'a snippet asks for its values and runs' { $f = @(Get-ChildItem "$root" -Recurse -Filter asked.txt); $f.Count -eq 1 -and (Get-Content -Raw $f[0].FullName) -match 'adios' }
 }

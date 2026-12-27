@@ -50,7 +50,10 @@ priv fn bt_find_typed(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent, ime_text
     // What it opens with is there to be replaced.
     if app.wins[wi].model.write.who != .Find { app.wins[wi].model.write = BtWrite { who: .Find, held: if app.wins[wi].model.panes[pi].state.find_all_selected() { was.len() } else { 0u64 } } }
     let .Some(now) = bt_write_event(mut app.wins[wi], .Find, was, ev, ime_text, app.platform, 256u64) else { return false }
-    if now != was { app.wins[wi].model.panes[pi].state.set_find_query(now) }
+    if now != was {
+        app.wins[wi].model.panes[pi].state.set_find_query(now)
+        app.wins[wi].model.find_last = now.clone()
+    }
     app.wins[wi].model.dirty = true
     true
 }

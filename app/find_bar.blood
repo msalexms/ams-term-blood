@@ -56,6 +56,15 @@ priv fn bt_draw_find_button(pal: ChPalette, key: str, text: str, what: str, w: f
     st_button(key, text, what, w, on, true, pal, msg, mut v)
 }
 
+/// The bar has just been opened: it has what was looked for last, to be found again or replaced.
+priv fn bt_find_again(mut m: BtWinModel, pi: u64) {
+    let .Find(f) = m.panes[pi].state.overlay else { return }
+    let (query, case): (str, bool) = (f.query.clone(), f.case_sensitive)
+    if case != m.find_case { m.panes[pi].state.toggle_find_case() }
+    if query != m.find_last { m.panes[pi].state.set_find_query(m.find_last) }
+    m.write = BtWrite { who: .Find, held: m.find_last.len() }
+}
+
 priv fn bt_find_do(mut p: BtPaneEntry, act: BtFind) {
     match act {
         .Case => p.state.toggle_find_case(),

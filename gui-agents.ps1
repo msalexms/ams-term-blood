@@ -70,9 +70,9 @@ try {
     Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -3; Start-Sleep 1; Shot 'clients'
     Press 974 399; Start-Sleep 1
     Check 'the setup of an assistant is copied' { $e = (Get-Clipboard -Raw | ConvertFrom-Json).mcpServers.'ams-term'; $e.command -match 'ams-term-mcp\.exe$' }
-    Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -9; Start-Sleep 1; Shot 'groups'; Press 975 309; Start-Sleep 1; Shot 'tools'
+    Wheel ([int]($r.R / 2 + 60)) ([int]($r.B / 2)) -9; Start-Sleep 1; Shot 'groups'; Press 975 263; Start-Sleep 1; Shot 'tools'
     Check 'a group of tools can be turned off' { (Ask 'list_sessions') -match '"isError":true|"error"' }
-    Press 975 309; Start-Sleep 1
+    Press 975 263; Start-Sleep 1
     Check 'and on again' { (Ask 'list_sessions') -match '"isError":false' }
     Keys '{ESC}'
 

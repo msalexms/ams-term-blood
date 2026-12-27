@@ -4808,7 +4808,9 @@ priv fn bt_exec_action(
                 app.wins[wi].model.dirty = true
             }
             bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.OpenFind, mux, now_ns)
-            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.write = BtWrite {} }
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) && ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
+                if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) { bt_find_again(mut app.wins[wi].model, pi) }
+            }
         }
         .Copy => bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Copy, mux, now_ns),
         .Paste => {
@@ -5152,7 +5154,10 @@ priv fn bt_handle_msg(
         .Act(action) => bt_exec_action(mut app, win_id, action, mux, now_ns),
         .Find(pane, act) => {
             let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-            if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) is .Some(pi) { bt_find_do(mut app.wins[wi].model.panes[pi], act) }
+            if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) is .Some(pi) {
+                bt_find_do(mut app.wins[wi].model.panes[pi], act)
+                if app.wins[wi].model.panes[pi].state.overlay is ui.terminal.Overlay.Find(f) { app.wins[wi].model.find_case = f.case_sensitive }
+            }
             app.wins[wi].model.dirty = true
         }
         .Guide(what) => if bt_guide_do(mut app, win_id, what, now_ns) is .Some(act) { bt_exec_action(mut app, win_id, act, mux, now_ns) },

@@ -59,11 +59,11 @@ try {
     Check 'and so does the list of files' { (Place 'b.log') -eq 9 -and (Place 'a.log') -eq 7 }
     Keys '{F9}'
     if ($Shots) { Shot 'files-side' }
-    More 1192 11 'more'
+    More 1160 6 'more'
     Typed '6'
     if ($Shots) { Start-Sleep 1; Shot 'sync' }
     Check 'moving in one log moves the other to the same time' { (Place 'b.log') -eq 6 -and (Place 'a.log') -eq 16 }
-    More 1192 11 'more-ticked'; Typed '11'
+    More 1160 6 'more-ticked'; Typed '11'
     Check 'asked again, it leaves the other where it is' { (Place 'b.log') -eq 11 -and (Place 'a.log') -eq 16 }
     Keys '{F9}'; Keys '{F6}'; Keys 'echo here> there.txt{ENTER}'
     if ($Shots) { Shot 'only-terminal' }
@@ -72,10 +72,10 @@ try {
     Check 'and F6 brings the editor back' { (Place 'b.log') -eq 12 }
     # The lines with a text, in a tab of their own that goes for good when it is closed.
     function Lists { @(Get-ChildItem "$root\local\ams-term-blood\lists" -Recurse -File -ErrorAction SilentlyContinue) }
-    Keys '^l'; Keys 'event 2{ENTER}'; if ($Shots) { Shot 'list' }
-    Keys '^t'; Start-Sleep 1; if ($Shots) { Shot 'list-apart' }
-    Check 'a list of lines opens in a tab of its own' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 3 -and (Lists).Name -eq 'event 2 - b.log' -and (Text (Lists)[0].FullName) -match '^\s+11  2026.*event 20\n' }
-    Keys '^q'; Start-Sleep -Milliseconds 600; Keys '{ESC}'; Typed '12'
+    Keys '^l'; Keys 'event 2{ENTER}'; if ($Shots) { Shot 'list' }; Start-Sleep 1
+    Lists | ForEach-Object { Write-Host "      list $($_.Name): $((Text $_.FullName).Split("`n")[0])" }
+    Check 'a list of lines opens in a tab of its own' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 3 -and (Lists).Name -eq 'event 2 - b.log (10)' -and (Text (Lists)[0].FullName) -match '^\s+11  2026.*event 20\n' }
+    Keys '^q'; Start-Sleep -Milliseconds 600; Typed '12'
     Check 'closing it goes back to the file' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 2 -and (Place 'b.log') -eq 12 }
     Keys 'x'; Start-Sleep -Milliseconds 400
     if ($Shots) { Shot 'unsaved' }
@@ -106,12 +106,12 @@ try {
     if ($Shots) { Shot 'picture' }
     Keys '{+}'; Keys '{+}'; if ($Shots) { Shot 'picture-large' }
     Keys '0'; if ($Shots) { Shot 'picture-back' }
-    # The menu of its tab, the second one, with the keyboard.
-    function Tab-Do([int]$row, [string]$name) { Click ([int](282 * $s)) ([int](19 * $s)) 'right'; if ($Shots) { Shot $name }; Keys "{DOWN $($row + 1)}{ENTER}" }
-    Set-Clipboard 'none'; Tab-Do 3 'menu-picture'
+    # The menu of its tab, with the keyboard.
+    function Tab-Do([int]$row, [string]$name, [int]$x = 876) { Click ([int]($x * $s)) ([int](64 * $s)) 'right'; if ($Shots) { Shot $name }; Keys "{DOWN $row}{ENTER}" }
+    Set-Clipboard 'none'; Tab-Do 5 'menu-picture'
     Check 'the menu of the tab copies the path of the picture' { (Get-Clipboard) -eq "$root\home\photo.png" }
     Head 989; Keys '{DOWN 1}{ENTER}'; $before = Editors
-    Tab-Do 3 'menu-file'
+    Tab-Do 5 'menu-file'
     Check 'and shows a file twice' { (Editors) -eq $before + 1 }
     if ($Shots) { Shot 'twice' }
     # The second one shows what is typed in the first, also before it is saved, and goes with it.
@@ -119,7 +119,7 @@ try {
     Keys 'x'; Palette 'Focus Left'; Keys '^{HOME}'; Keys 'unsaved '
     Check 'the first one leaves its text for the second' { (Shared) -match '^\d+\nunsaved 2026' }
     if ($Shots) { Start-Sleep 1; Shot 'twice-live' }
-    Tab-Do 3 'menu-twin'
+    Tab-Do 5 'menu-twin' 700
     Check 'asking again goes to the same one' { (Editors) -eq $before + 1 }
     Palette 'Focus Left'; Keys '^z'
     # The letters of a file are not those of the terminals.

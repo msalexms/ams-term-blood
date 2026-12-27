@@ -435,6 +435,9 @@ priv struct BtWinModel {
     typing: BtTyping = .Nowhere,
     /// The caret of the field of one line that has the keyboard.
     write: BtWrite = BtWrite {},
+    /// What was looked for last in a terminal, and whether its capitals counted: the bar opens with it.
+    find_last: str = "",
+    find_case: bool = false,
     /// What was held when the button of the mouse went down over it.
     press_ctrl: bool = false,
     press_shift: bool = false,
