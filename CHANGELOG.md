@@ -1,5 +1,9 @@
 # Changes
 
+## 0.7.6
+
+- Minimized, it draws nothing. When all the windows were minimized at once just after typing, the cursor went on moving for some seconds.
+
 ## 0.7.5
 
 Closer to the Rust program in what it does, one thing after another compared with its code.

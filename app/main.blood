@@ -53,6 +53,8 @@ priv extern service BtIconSys {
     @target(os = "windows")
     fn flash(window: u64, on: i32) -> i32 = "FlashWindow";
     @target(os = "windows")
+    fn iconic(window: u64) -> i32 = "IsIconic";
+    @target(os = "windows")
     fn set_class(window: u64, index: i32, value: u64) -> u64 = "SetClassLongPtrW";
     @target(os = "windows")
     fn shell_execute(window: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW";
@@ -1687,6 +1689,8 @@ priv const BT_BAD_TOAST_NS: u64 = 9_000_000_000u64
 priv const bt_FACE_REG_CUSTOM: u8 = ui.FACE_USER + 3u8
 priv const bt_RESIZE_FLUSH_NS: u64 = 100_000_000u64
 priv const bt_IDLE_POLL_MS: u64 = 250u64
+/// The least that a minimized window waits for its own times.
+priv const BT_SMALL_WAIT_MS: u64 = 50u64
 /// How often the terminals are looked at when nothing has happened for `quiet_ns`: a key or the mouse
 /// wakes the window at once, so only what a program says by itself waits for this.
 priv fn bt_poll_ms(quiet_ns: u64) -> u64 {
@@ -1732,6 +1736,8 @@ priv struct BtWin {
     fonts_bound: bool = false,
     /// Which window of the system it is: its `HWND`, or its number in the X server; 0 until known.
     native: u64 = 0u64,
+    /// It is minimized: nothing of it is drawn until it comes back.
+    small: bool = false,
     /// Whether its title bar was asked for, and what was told of ours: its height and the part that moves it.
     bare_asked: bool = false,
     bare_told: Option<(i32, (i32, i32), (i32, i32))> = .None,
@@ -6701,7 +6707,7 @@ priv fn bt_step_present_window(
     offscreen: bool,
     force_draw: bool,
 ) needs { ui.WindowHost } {
-    if !win.sh.is_open() {
+    if !win.sh.is_open() || (win.small && !offscreen) {
         return
     }
     if !offscreen && bt_draw_waits(win) { return }
@@ -7185,7 +7191,7 @@ priv fn bt_set_backdrop(mut app: BtApp, win_id: u64, name: str, mux: view BtMux,
 priv fn bt_drifts(app: BtApp) -> bool {
     let front: bool = false
     for i in 0u64..app.wins.len() {
-        front = front || app.wins[i].model.is_focused
+        front = front || (app.wins[i].model.is_focused && !app.wins[i].small)
     }
     if !front {
         return false
@@ -7331,7 +7337,31 @@ priv fn bt_marks_turn(mut app: BtApp, now_ns: u64) {
     }
 }
 
+/// What a minimized window waits: its terminals still have times to keep, and its drawings do not.
+priv fn bt_small_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
+    let wait: u64 = cur_wait
+    for p in w.model.panes {
+        wait = dm_clamp_deadline_ms(wait, now_ns, p.state.next_tick_deadline_ns(now_ns))
+        wait = dm_clamp_deadline_ms(wait, now_ns, p.watch.deadline())
+        if p.retry_at_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(p.retry_at_ns)) }
+    }
+    std.num.max(wait, std.num.min(cur_wait, BT_SMALL_WAIT_MS))
+}
+
+/// Notices the windows that were minimized or came back.
+priv fn bt_small_turn(mut app: BtApp) needs { BtIconSys } {
+    if !(std.os.target() is .Windows) || app.is_headless { return }
+    for i in 0u64..app.wins.len() {
+        if app.wins[i].native == 0u64 { continue }
+        let small: bool = BtIconSys.iconic(app.wins[i].native) != 0i32
+        if small == app.wins[i].small { continue }
+        app.wins[i].small = small
+        if !small { app.wins[i].model.dirty = true }
+    }
+}
+
 priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
+    if w.small { return bt_small_wait_ms(w, now_ns, cur_wait) }
     if bt_draw_waits(w) { return std.num.min(cur_wait, 4u64) }
     if w.model.dirty || w.input_dirty || w.first_frame || w.pending_show || w.sh.has_pending_submit() {
         return 0u64
@@ -7744,6 +7774,7 @@ priv fn bt_run_app_inner(
                 break
             }
         }
+        bt_small_turn(mut app)
         let win_ids: Vec<u64> = Vec.with_capacity<u64>(app.wins.len())
         let wi: u64 = 0u64
         while wi < app.wins.len() {

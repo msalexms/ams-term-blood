@@ -68,6 +68,13 @@ try {
     Check 'the first one minimizes it' { (State) -eq 'minimized' }
     [void][Win]::ShowWindow($app.MainWindowHandle, 9); Start-Sleep -Seconds 1
     Check 'and it comes back' { (State) -eq 'normal' }
+    # The caret moves for some seconds after typing: not in a window that nobody sees. When all are
+    # minimized at once (Win+M) this one isn't told that it lost the keyboard; before 0.7.6 it went on, some 400 ms.
+    Keys 'w'; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Milliseconds 500
+    $app.Refresh(); $before = $app.TotalProcessorTime.TotalMilliseconds; Start-Sleep -Seconds 4; $app.Refresh()
+    $spent = $app.TotalProcessorTime.TotalMilliseconds - $before
+    Check "minimized it draws nothing ($([int]$spent) ms in 4 s)" { $spent -lt 150 }
+    [void][Win]::ShowWindow($app.MainWindowHandle, 9); Start-Sleep -Seconds 1; Screen 'back'; Keys '{BACKSPACE}'
     Palette 'New Tab: Command'; Start-Sleep 1
     Click ($w - [int](0.5 * $button)) $bar; Start-Sleep 1
     if (-not $app.HasExited) { Screen 'close' }
