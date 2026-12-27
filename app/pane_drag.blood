@@ -158,11 +158,19 @@ priv fn bt_landing(m: BtWinModel, grab: BtPaneGrab, x: f32, y: f32) -> (LyLand, 
     ly_land_at(tiles.view_of(), area, bt_split_gap(m), if grab.alone { .None } else { .Some(grab.pane) }, x, y)
 }
 
+priv fn bt_dim(mut p: BtPaneEntry, much: f32) {
+    if p.state.dim_alpha == much { return }
+    p.state.dim_alpha = much
+    p.state.dirty = true
+}
+
 /// The pointer is at a point with a pane held.
 priv fn bt_pane_dragged(mut win: BtWin, x: f32, y: f32) {
     let .Some(grab) = win.moving else { return }
     if !grab.moving && std.f32.abs(x - grab.x) + std.f32.abs(y - grab.y) < BT_TAB_DRAG_PT { return }
     win.moving = .Some(BtPaneGrab { moving: true, ..grab })
+    // While something is taken to another place all is seen the same.
+    for i in 0u64..win.model.panes.len() { bt_dim(mut win.model.panes[i], 0.0) }
     let land: (LyLand, LyRect) = bt_landing(win.model, grab, x, y)
     win.model.drop_shown = .Some(BtDropShown { to: land.0, rect: land.1, name: bt_held_name(win.model, grab.pane), x, y })
     win.model.head_over = .Some(if grab.alone { ly_shown(win.model.ws, grab.pane) } else { ly_resolve(win.model.ws, grab.pane) })
@@ -181,6 +189,8 @@ priv fn bt_pane_let_go(mut win: BtWin) -> bool {
     win.moving = .None
     win.model.drop_shown = .None
     win.model.head_over = .None
+    let front: Option<PaneId> = ly_active_pane(win.model.ws)
+    for i in 0u64..win.model.panes.len() { bt_dim(mut win.model.panes[i], if front == .Some(win.model.panes[i].id) { 0.0 } else { win.model.dim }) }
     win.model.dirty = true
     true
 }

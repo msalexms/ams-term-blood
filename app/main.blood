@@ -2939,12 +2939,15 @@ priv fn bt_sync_window_layout(
     bt_tabs_follow(mut app.wins[wi].model)
     let res: LyLayoutResult = bt_cards(app.wins[wi].model)
     let active_pane: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
-    let is_multi: bool = res.panes.len() > 1u64
-    let dim_val: f32 = if is_multi {
-        ch_clamp_f32(1.0 - app.cfg.unfocused_split_opacity, 0.0, 0.9)
+    // With the keyboard in a panel none is, and in a light theme less of it is enough.
+    let has_it: bool = false
+    for one in res.panes { if active_pane == .Some(one.pane) { has_it = true } }
+    let dim_val: f32 = if res.panes.len() > 1u64 && has_it {
+        ch_clamp_f32(1.0 - app.cfg.unfocused_split_opacity, 0.0, 0.9) * if app.wins[wi].model.is_dark { 1.0 } else { 0.45 }
     } else {
         0.0
     }
+    app.wins[wi].model.dim = dim_val
     let win_focused: bool = app.wins[wi].model.is_focused
     let ri: u64 = 0u64
     while ri < res.panes.len() {
@@ -2953,11 +2956,7 @@ priv fn bt_sync_window_layout(
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
         let has_actions: bool = false
         if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pr.pane) is .Some(pi) {
-            let want_dim: f32 = if active_pane == .Some(pr.pane) { 0.0 } else { dim_val }
-            if app.wins[wi].model.panes[pi].state.dim_alpha != want_dim {
-                app.wins[wi].model.panes[pi].state.dim_alpha = want_dim
-                app.wins[wi].model.panes[pi].state.dirty = true
-            }
+            bt_dim(mut app.wins[wi].model.panes[pi], if active_pane == .Some(pr.pane) { 0.0 } else { dim_val })
             app.wins[wi].model.panes[pi].state.handle_input(
                 ui.terminal.PaneInput.Resize { width_pt: room.w, height_pt: room.h },
                 now_ns,

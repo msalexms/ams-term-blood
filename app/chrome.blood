@@ -343,6 +343,8 @@ priv struct BtWinModel {
     drop_shown: Option<BtDropShown> = .None,
     /// The pane whose header is pointed at, or that is being dragged.
     head_over: Option<PaneId> = .None,
+    /// How much the terminals and files without the keyboard are dimmed.
+    dim: f32 = 0.0,
     /// The line between panes that is pointed at or held.
     line_over: Option<SplitId> = .None,
     /// The pane whose header shows all its buttons, because the pointer is over them.
