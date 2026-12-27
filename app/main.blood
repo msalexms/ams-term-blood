@@ -5538,7 +5538,10 @@ priv fn bt_handle_msg(
             if picked is .Some((action, theme_idx_opt)) {
                 match theme_idx_opt {
                     .Some(ti) => bt_handle_msg(mut app, win_id, BtMsg.PickTheme(ti), mux, now_ns),
-                    .None => bt_exec_action(mut app, win_id, action, mux, now_ns),
+                    .None => if action is .NewShell(n) {
+                        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi3) { app.wins[wi3].model.press_ctrl = false }
+                        bt_side_open(mut app, win_id, n, mux, now_ns)
+                    } else { bt_exec_action(mut app, win_id, action, mux, now_ns) },
                 }
             }
         }
@@ -8238,7 +8241,8 @@ priv fn bt_home_pick(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now
     if row >= rows.len() {
         return
     }
-    bt_exec_new_tab(mut app, win_id, .Some(rows[row].shell), mux, now_ns)
+    app.wins[wi].model.press_ctrl = false
+    bt_side_open(mut app, win_id, rows[row].shell, mux, now_ns)
 }
 
 /// Enter in Home: connects to the address in its field, opens the chosen session or, when there

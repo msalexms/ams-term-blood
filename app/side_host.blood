@@ -54,7 +54,7 @@ priv fn bt_go_pane(mut app: BtApp, win_id: u64, pane: PaneId, mux: view BtMux, n
     }
 }
 
-/// A session of the sidebar: goes to its terminal when it is open, unless that is the one in front;
+/// A session of the sidebar, of Home or of the palette: goes to its terminal when it is open, unless that is the one in front;
 /// then, or with Ctrl, it is opened again.
 priv fn bt_side_open(mut app: BtApp, win_id: u64, shell: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -67,9 +67,9 @@ priv fn bt_side_open(mut app: BtApp, win_id: u64, shell: u64, mux: view BtMux, n
     if app.last_dial is .Some(last) && last.0 == shell && now_ns.saturating_sub(last.1) < BT_DIAL_AGAIN_NS { return }
     app.last_dial = .None
     let id: str = app.shells[shell].id.clone()
-    let home: bool = app.wins[wi].model.overlay is .Home { .. }
+    let home: bool = app.wins[wi].model.overlay is .Home { .. } || app.wins[wi].model.home_under.is_some()
     // One of this computer is always another terminal.
-    let far: bool = id.starts_with("ssh:") && bt_program_stem(app.shells[shell].program) == "ams-term-ssh"
+    let far: bool = id.starts_with("ssh:") && bt_doors_ours(app.shells[shell])
     if far && !again {
         let open: Option<PaneId> = .None
         let here: bool = false

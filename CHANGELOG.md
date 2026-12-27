@@ -14,6 +14,8 @@ Closer to the Rust program in what it does, one thing after another compared wit
 - Several lines are pasted without asking; only a text with control characters asks. Ctrl+Backspace erases a word. Shift with Page Up and Page Down goes through what was printed.
 - Shift with the arrows selects text in a terminal, and every field has a caret, a selection and the clipboard.
 - The tunnels go over the connection of their terminal.
+- A saved server that is open is not opened twice: the sidebar, Home and the palette go to its terminal, and once more opens another one.
+- The key of a new server is asked about once, not again for its files.
 - A new connection keeps the screen of the one before until the server lets it in, and so does a program that can't start again.
 - The editor has the map, tables for CSV files, more in its menu, and says when a file changed on disk. Files of a server too big to bring whole come in pieces.
 - Tabs scroll when they don't fit and are renamed in place.
