@@ -339,6 +339,10 @@ priv struct BtPaneEntry {
 }
 
 priv struct BtWinModel {
+    /// The colours of code: see bt_code_inks.
+    code_inks: Vec<ui.terminal.Srgb> = [],
+    /// The language that each rule of the editor asks for.
+    code_rules: Vec<(str, str)> = [],
     /// The pane being dragged, and where it would land.
     drop_shown: Option<BtDropShown> = .None,
     /// The pane whose header is pointed at, or that is being dragged.

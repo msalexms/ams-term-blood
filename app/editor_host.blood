@@ -23,7 +23,21 @@ priv fn bt_editor_load(mut app: BtApp, wi: u64) needs { std.sys.Env, std.sys.Fs 
     app.wins[wi].model.editor.map = s.editor_show_minimap
     app.wins[wi].model.editor.markdown = s.editor_markdown_preview
     app.wins[wi].model.editor.rules = s.editor_rules.clone()
+    app.wins[wi].model.code_rules.clear()
+    for r in s.editor_rules { app.wins[wi].model.code_rules.push((r.ext.clone(), r.syntax.clone())) }
+    bt_look_again(mut app.wins[wi].model.panes)
     app.wins[wi].model.dirty = true
+}
+
+/// The open editors take the colours of the theme of their window.
+priv fn bt_editor_theme(mut app: BtApp, wi: u64, mux: view BtMux) needs { pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    let m: view BtWinModel = app.wins[wi].model
+    let id: u64 = m.win_id
+    let orders: str = bt_theme_orders(m, bt_palette_of(m))
+    if m.editor.highlight { orders.push(bt_order("tint=${bt_line_color(app, id)}")) }
+    let told: Vec<PaneId> = []
+    for p in m.panes { if bt_doc(p) is .Some(d) && p.running && !bt_is_shown(d.path) { told.push(p.id) } }
+    for one in told { bt_doc_send(mut app, id, one, orders, mux) }
 }
 
 /// The page of Settings changes the rule of the files without one of their own.

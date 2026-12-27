@@ -106,6 +106,6 @@ test "which keys leave a rendered document" {
 
 test "code is a run for each kind of word" {
     let i: mdblocks.Inline = bt_md_code("rust", "fn a() {\n\tb\n}")
-    assert i.text == "fn a() {\n    b\n}" && i.runs[i.runs.len() - 1u64].end == i.text.len() && (i.runs[0u64].style / BT_MD_KIND) == 6u32
+    assert i.text == "fn a() {\n    b\n}" && i.runs[i.runs.len() - 1u64].end == i.text.len() && (i.runs[0u64].style / BT_MD_KIND) == 4u32
     for r in i.runs { assert bt_md_face(BT_TEST_FACES, r.style) == ui.FACE_MONO }
 }

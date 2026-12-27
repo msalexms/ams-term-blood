@@ -83,7 +83,7 @@ try {
     # Selecting, with the mouse and the keys.
     Set-Clipboard 'none'; Double ([int](894 * $s)) ([int](144 * $s)); Keys '^c'
     Check 'two clicks take a word' { (Get-Clipboard) -eq 'this' }
-    Drag ([int](851 * $s)) ([int](120 * $s)) ([int](909 * $s)) ([int](144 * $s)); if ($Shots) { Shot 'selected' }; Keys '^c'
+    Drag ([int](851 * $s)) ([int](120 * $s)) ([int](907 * $s)) ([int](144 * $s)); if ($Shots) { Shot 'selected' }; Keys '^c'
     Check 'dragging selects from one paragraph to another' { (Get-Clipboard -Raw) -match '^Tick this box\r?\nAnd this$' }
     Keys '^a'; Keys '^c'
     Check 'Ctrl+A takes all of it' { (Get-Clipboard -Raw) -match '^Tick this box' -and (Get-Clipboard -Raw) -match 'That was all\.$' }

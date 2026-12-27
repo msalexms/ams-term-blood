@@ -282,7 +282,7 @@ priv fn bt_md_code(name: str, source: str) -> mdblocks.Inline {
         } else {
             let (spans, next) = highlight.line(lang, one, state)
             state = next
-            for s in spans { runs.push(mdblocks.Run { end: at + s.end, style: BT_MD_BLOCK | BT_MD_KIND * bt_md_kind_ink(s.kind), link: 0u64 }) }
+            for s in spans { runs.push(mdblocks.Run { end: at + s.end, style: BT_MD_BLOCK | BT_MD_KIND * bt_code_place(s.kind).to_u32(), link: 0u64 }) }
         }
         at += one.len() + 1u64
     }
@@ -291,8 +291,3 @@ priv fn bt_md_code(name: str, source: str) -> mdblocks.Inline {
 
 /// A longer line has no colours.
 priv const BT_MD_LONG_LINE: u64 = 20000u64
-
-/// Which of the 16 colours of the terminal, plus one; 0 is that of the text.
-priv fn bt_md_kind_ink(k: highlight.Kind) -> u32 {
-    match k { .Text | .Punct => 0u32, .Comment => 9u32, .String | .Ok => 3u32, .Number | .Heading | .Warn => 4u32, .Keyword => 6u32, .Func | .Key => 5u32, .Type => 7u32, .Error => 2u32 }
-}

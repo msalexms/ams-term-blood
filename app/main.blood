@@ -2857,6 +2857,8 @@ priv fn bt_apply_config_to_win(
     win.model.cfg = cfg_clone(cfg)
     win.model.theme = bt_clone_theme(theme)
     win.model.is_dark = is_dark
+    win.model.code_inks = bt_code_inks(win.model, bt_palette_of(win.model))
+    bt_look_again(mut win.model.panes)
     if !win.chrome_theme_synced || win.last_chrome_dark != is_dark {
         win.chrome_theme_synced = true
         win.last_chrome_dark = is_dark
@@ -2898,6 +2900,8 @@ priv fn bt_apply_config_all(
     let i: u64 = 0u64
     while i < app.wins.len() {
         let wid: u64 = app.wins[i].model.win_id
+        let was: Vec<ui.terminal.Srgb> = app.wins[i].model.code_inks.clone()
+        let ground: ui.terminal.Srgb = app.wins[i].model.theme.bg
         let _ = bt_apply_config_to_win(
             mut app.wins[i],
             app.cfg,
@@ -2908,6 +2912,7 @@ priv fn bt_apply_config_all(
             force_remeasure,
             now_ns,
         )
+        if was != app.wins[i].model.code_inks || ground != app.wins[i].model.theme.bg { bt_editor_theme(mut app, i, mux) }
         bt_sync_window_layout(mut app, wid, mux, now_ns, false)
         i += 1u64
     }
@@ -6674,7 +6679,7 @@ priv fn bt_step_present_window(
             if win.model.panes[i].state.has_pending_media_sync() {
                 win.model.panes[i].state.sync_gpu_media(mut win.sh)
             }
-            bt_look_tick(mut win.model.panes[i], win.model.cfg)
+            bt_look_tick(mut win.model.panes[i], win.model.cfg, win.model.code_inks.view_of(), win.model.code_rules.view_of())
             bt_caret_tick(mut win.model.panes[i], win.model.cfg.cursor_smooth, win.model.cfg.cursor_blink && win.slow_ns == 0u64, now_ns)
             if win.model.panes[i].state.dirty {
                 any_pane_dirty = true
@@ -8787,21 +8792,26 @@ priv fn bt_line_color(app: BtApp, win_id: u64) -> str {
 /// That of the line between the numbers and the text.
 priv fn bt_edge_color(app: BtApp) -> str {
     if app.wins.is_empty() { return "303030" }
-    let c: ui.terminal.Srgb = bt_blend(app.wins[0u64].model.theme.bg, app.wins[0u64].model.theme.fg, 0.14)
-    settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
+    bt_six(bt_edge_ink(app.wins[0u64].model))
 }
 
 /// Behind what is selected in the editor.
 priv fn bt_mark_color(app: BtApp) -> str {
     if app.wins.is_empty() { return "404040" }
-    let c: ui.terminal.Srgb = bt_blend(app.wins[0u64].model.theme.bg, bt_palette_of(app.wins[0u64].model).accent, 0.3)
-    settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
+    bt_six(bt_mark_ink(app.wins[0u64].model, bt_palette_of(app.wins[0u64].model)))
 }
 
 priv fn bt_accent_color(app: BtApp) -> str {
     if app.wins.is_empty() { return "c0c0c0" }
     let c: ui.terminal.Srgb = bt_palette_of(app.wins[0u64].model).accent
     settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone()
+}
+
+/// Those of code, with commas.
+priv fn bt_code_colors(app: BtApp) -> str {
+    let all: Vec<str> = []
+    if !app.wins.is_empty() { for c in app.wins[0u64].model.code_inks { all.push(bt_six(c)) } }
+    std.text.join(all, ",")
 }
 
 /// The quiet row at the foot of the editor, that says whose the file is.
@@ -8819,6 +8829,8 @@ priv fn bt_bar_args(app: BtApp, path: str, mut args: Vec<str>) {
         }
     }
     let out: Vec<str> = if bt_is_shown(path) { ["--origin=\u{25cf} $from"] } else { ["--outside", "--rule-color=${bt_edge_color(app)}", "--mark-color=${bt_mark_color(app)}", "--accent=${bt_accent_color(app)}", "--origin=\u{25cf} $from"] }
+    let code: str = bt_code_colors(app)
+    if !bt_is_shown(path) && !code.is_empty() { out.push("--code-colors=$code") }
     if color is .Some(c) { out.push("--origin-color=${settings.Rgb { r: (c >> 16u32).to_u8(), g: ((c >> 8u32) & 255u32).to_u8(), b: (c & 255u32).to_u8() }.hex()[1u64..7u64]}") }
     for a in args { out.push(a.clone()) }
     args = move out

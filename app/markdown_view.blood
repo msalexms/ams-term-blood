@@ -4,7 +4,7 @@ namespace amsterm
 priv fn bt_md_ink(m: BtWinModel, pal: ChPalette, style: u32) -> ui.Color {
     if (style & BT_MD_BLOCK) != 0u32 {
         let n: u32 = style / BT_MD_KIND
-        return if n == 0u32 { ch_fg(pal, 0.92) } else { ui.terminal.srgb_to_ui(m.theme.ansi[(n - 1u32).to_u64()], 1.0) }
+        return if n == 0u32 || n.to_u64() > m.code_inks.len() { ch_fg(pal, 0.92) } else { ui.terminal.srgb_to_ui(m.code_inks[(n - 1u32).to_u64()], 1.0) }
     }
     if (style & mdblocks.LINK) != 0u32 { return ui.Color.from_rgb(if pal.is_dark { 0x6CB0FFu32 } else { 0x095BD0u32 }, 1.0) }
     ch_fg(pal, if (style & mdblocks.STRIKE) != 0u32 { 0.6 } else { 0.92 })
