@@ -1,5 +1,27 @@
 # Changes
 
+## 0.7.5
+
+Closer to the Rust program in what it does, one thing after another compared with its code.
+
+- Every panel is a tile: the sessions, the files, the editors and the terminals are dragged to any place, and each tab keeps its own.
+- Closing the last terminal goes Home. It closed the window before.
+- The shortcuts are those of the Rust program, F6 and F7 too, with the same page to change them.
+- The first start has no terminal, and new ones start in your folder. Ctrl+T opens the PowerShell of Windows.
+- Any path in a terminal opens with Ctrl and a click, not only one with its line. Links show while Ctrl is held.
+- Two clicks take a whole path or address.
+- When you have gone up in a terminal, a button says how many lines are below and goes back to the end.
+- Several lines are pasted without asking; only a text with control characters asks. Ctrl+Backspace erases a word. Shift with Page Up and Page Down goes through what was printed.
+- Shift with the arrows selects text in a terminal, and every field has a caret, a selection and the clipboard.
+- The tunnels go over the connection of their terminal.
+- A new connection keeps the screen of the one before until the server lets it in, and so does a program that can't start again.
+- The editor has the map, tables for CSV files, more in its menu, and says when a file changed on disk. Files of a server too big to bring whole come in pieces.
+- Tabs scroll when they don't fit and are renamed in place.
+- The palette puts first what the Rust program does.
+- Names of this computer are looked for with `*` and `?`.
+- Closing doesn't ask by default, and agents don't need the token unless you ask for it, both as in the Rust program.
+- The window is never smaller than 900 x 600.
+
 ## 0.7.4
 
 - A new window opens at 1360 x 860, the size of the Rust program. It was smaller. `--cols` and `--rows` still set another one.
