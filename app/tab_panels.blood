@@ -9,6 +9,7 @@ priv struct BtTabPanels { tab: TabId, sidebar: bool, files: bool }
 /// Takes the file panel away from a window. Its connection goes on.
 priv fn bt_files_hide(mut m: BtWinModel) {
     m.panel_rows = []
+    m.panel_asked = false
     m.panel_bars = []
     m.panel_status = ""
     m.file_at = .None
@@ -66,6 +67,8 @@ priv fn bt_tab_panels_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs {
     if app.is_headless { return }
     for wi in 0u64..app.wins.len() {
         if app.wins[wi].model.is_quick || app.wins[wi].model.ws.tabs.is_empty() || app.wins[wi].model.overlay is .Home { .. } { continue }
+        // The files that Home was asked for are its own: with a terminal in front they are of that one.
+        if app.wins[wi].model.home_under is .None { app.wins[wi].model.panel_asked = false }
         let at: u64 = app.wins[wi].model.ws.active
         if at >= app.wins[wi].model.ws.tabs.len() { continue }
         let tab: TabId = app.wins[wi].model.ws.tabs[at].id

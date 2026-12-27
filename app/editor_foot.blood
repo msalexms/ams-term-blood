@@ -244,7 +244,7 @@ priv fn bt_draw_doc_foot(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: 
                 if does is .Some(act) {
                     v.button_box("end$i", bit.text, .Fixed { pt: wide }, .Fixed { pt: 20.0 }, st, BtMsg.File(pane, act))
                     let named: str = match bt_doc(m.panes[pi]) { .Some(d) => bt_rule_key(bt_last_part(d.path)), .None => "" }
-                    v.describe(0u8, match bit.kind { 'W' => "Applies to all .$named files", 'E' => "Encoding \u{2014} reopen or save the file with another one", 'G' => bt_foot_small(foot, room), 'I' => "Indentation", _ => "Open the list in a tab of its own \u{b7} Ctrl+T" })
+                    v.describe(0u8, match bit.kind { 'W' => "Applies to all .$named files", 'E' => "Encoding \u{2014} reopen or save the file with another one", 'G' => bt_foot_small(foot, room), 'I' => "Indentation", _ => "Open the list in a tab of its own" })
                 } else {
                     v.text_box("end$i", bit.text, .Fixed { pt: wide }, .Hug, st)
                 }

@@ -184,7 +184,7 @@ priv fn bt_files_one_line(m: BtWinModel) -> bool { bt_files_width(m) - BT_PANEL_
 priv fn bt_files_top(m: BtWinModel) -> f32 { BT_FILES_TOP_PT + if bt_files_one_line(m) { 0.0 } else { BT_FILES_TOOL_PT + 8.0 } + bt_form_strip(m) }
 
 /// Whether the panel has the files of some place, and not only why it doesn't.
-priv fn bt_files_live(m: BtWinModel) -> bool { !m.panel_head.path.is_empty() && !(m.overlay is .Home { .. }) }
+priv fn bt_files_live(m: BtWinModel) -> bool { !m.panel_head.path.is_empty() && (m.panel_asked || !(bt_on_home(m))) }
 
 /// The row of the panel while it connects.
 priv const BT_FILES_WAIT: str = "Connecting..."
@@ -432,8 +432,8 @@ priv fn bt_draw_files_bar_at(m: BtWinModel, fits: u64, pal: ChPalette, mut v: ui
 
 /// What the panel says when it has no files.
 priv fn bt_files_why(m: BtWinModel) -> (str, str) {
-    if m.overlay is .Home { .. } || m.panel_rows.is_empty() || m.panel_rows[0u64].text.is_empty() { return ("No session open", "Files shows the folders of the focused terminal.") }
-    if ly_terminal(m.ws) is .Some(pid) && bt_find_pane_idx(m.panes.view_of(), pid) is .Some(pi) {
+    if (!m.panel_asked && bt_on_home(m)) || m.panel_rows.is_empty() || m.panel_rows[0u64].text.is_empty() { return ("No session open", "Files shows the folders of the focused terminal.") }
+    if !m.panel_asked && ly_terminal(m.ws) is .Some(pid) && bt_find_pane_idx(m.panes.view_of(), pid) is .Some(pi) {
         if m.panes[pi].program == "ssh" && m.panes[pi].exited_banner { return ("Disconnected", "Reconnect in the terminal to browse this server's files.") }
         if m.panes[pi].program == "wsl" && m.panel_rows[0u64].text != BT_FILES_WAIT { return ("WSL files aren't available", "Windows couldn't find this distro's files. Check that WSL is installed and the distro has started.") }
     }

@@ -39,7 +39,7 @@ priv fn bt_dock_items(m: BtWinModel) -> Vec<BtDockItem> {
     out.push(BtDockItem { icon: .Tunnel, label: bt_dock_tip(m, "SSH tunnels", .TunnelsPanel), act: .TunnelsPanel, active: bt_side_shows(m, .Tunnels) })
     out.push(BtDockItem { icon: .Robot, label: bt_dock_tip(m, "AI Hub & MCP", .AiHub), act: .AiHub, active: bt_side_shows(m, .Agents) })
     let panes: u64 = bt_terminals(m, m.ws.active)
-    let apart: bool = m.broadcast || (panes > 1u64 && !(m.overlay is .Home { .. }))
+    let apart: bool = m.broadcast || (panes > 1u64 && !(bt_on_home(m)))
     if apart {
         out.push(BtDockItem { icon: .Broadcast, label: bt_dock_tip(m, if m.broadcast { "Broadcast typing: ON \u{2014} typing goes to every pane" } else { "Broadcast typing to all panes" }, .Broadcast), act: .Broadcast, active: m.broadcast, apart: true })
     }
@@ -60,7 +60,7 @@ priv fn bt_dock_tip(m: BtWinModel, label: str, act: BtAction) -> str {
 
 /// Whether the terminal in front is of a server.
 priv fn bt_server_in_front(m: BtWinModel) -> bool {
-    if m.overlay is .Home { .. } { return false }
+    if bt_on_home(m) { return false }
     let .Some(front) = ly_terminal(m.ws) else { return false }
     bt_find_pane_idx(m.panes.view_of(), front) is .Some(pi) && m.panes[pi].program == "ssh"
 }

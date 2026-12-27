@@ -20,6 +20,9 @@ Closer to the Rust program in what it does, one thing after another compared wit
 - The palette puts first what the Rust program does.
 - Names of this computer are looked for with `*` and `?`.
 - Closing doesn't ask by default, and agents don't need the token unless you ask for it, both as in the Rust program.
+- Code has the colours of the theme in the editor, in Markdown and in what `cat` prints, which also follows the language chosen for each kind of file.
+- The search bar of a terminal keeps what was looked for last.
+- The files of a server open from Home too, without a terminal.
 - The window is never smaller than 900 x 600.
 
 ## 0.7.4

@@ -12,7 +12,7 @@ $Exe = (Resolve-Path $Exe).Path
 $utf8 = New-Object Text.UTF8Encoding($false)
 $root = Join-Path $env:TEMP ("ams-term-ssh-" + [guid]::NewGuid().ToString('N'))
 $run = "$root\server"; $remote = "$run\root"; $config = "$root\appdata\amstech\ams-term\config"
-New-Item -ItemType Directory -Force $config, "$root\home\Downloads", "$root\home\Desktop", "$root\local", "$root\appdata\ams-term-blood", "$remote\docs" | Out-Null
+New-Item -ItemType Directory -Force $config, "$root\home\Downloads", "$root\home\bajadas", "$root\home\otras", "$root\home\Desktop", "$root\local", "$root\appdata\ams-term-blood", "$remote\docs" | Out-Null
 [IO.File]::WriteAllText("$remote\hola.txt", "uno`n", $utf8)
 [IO.File]::WriteAllText("$remote\docs\dentro.txt", "dentro`n", $utf8)
 [IO.File]::WriteAllText("$root\appdata\ams-term-blood\agent-mode", 'full', $utf8)
@@ -34,9 +34,9 @@ function Panel([double]$right, [double]$y, [string]$button = 'left') {
     Click ($r.R - $r.L - ($right + 12) * $s) (($y + 38) * $s) $button; Start-Sleep -Milliseconds 400
 }
 # A row, counted after what is over the list; `-Menu` presses it with the right button.
-function Row([int]$n, [switch]$Menu) { Panel 200 (130 + 28 * $n) $(if ($Menu) { 'right' } else { 'left' }) }
+function Row([int]$n, [switch]$Menu) { Panel 200 (195 + 26 * $n) $(if ($Menu) { 'right' } else { 'left' }) }
 # What is over the list: the buttons and the titles of the columns.
-function Tool([string]$name) { $at = @{ reload = 21, 49; back = 279, 78; places = 196, 78; new = 164, 78; filter = 105, 78; search = 54, 78; options = 22, 78; name = 255, 103; size = 73, 103 }[$name]; Panel $at[0] $at[1] }
+function Tool([string]$name) { $at = @{ reload = 25, 62; back = 335, 97; places = 250, 97; new = 192, 97; filter = 218, 133; search = 63, 133; options = 27, 133; name = 293, 170; size = 80, 170 }[$name]; Panel $at[0] $at[1] }
 # A line of the open menu, counted without its titles.
 function Pick([int]$n) { Keys "{DOWN $n}{ENTER}" }
 # A button of the question under the list: the first one says yes, the second one no.
@@ -50,7 +50,7 @@ function Answer([int]$n) {
 function RowOf([string]$name, [string]$in = '') {
     Tool 'reload'
     $all = @(Get-ChildItem "$remote\$in" -Directory | Sort-Object Name) + @(Get-ChildItem "$remote\$in" -File | Sort-Object Name)
-    [array]::IndexOf(@($all.Name), $name) + $(if ($in) { 1 } else { 0 })
+    [array]::IndexOf(@($all.Name), $name)
 }
 function Typed { if (Test-Path "$run\typed.txt") { $(try { [IO.File]::ReadAllText("$run\typed.txt") } catch [IO.IOException] { '' }) } else { '' } }
 
@@ -109,28 +109,28 @@ try {
     Tool 'new'; Pick 3; Answer-Dialog "$root\home\subir.txt"
     Check 'the panel uploads a file' { (Test-Path "$remote\subir.txt") -and (Get-Item "$remote\subir.txt").Length -eq 600000 }
     Start-Sleep -Seconds 1; Shot 'uploaded'
-    Row (RowOf 'subir.txt') -Menu; Shot 'file-menu'; Pick 3
-    Check 'the panel downloads a file' { (Test-Path "$root\home\Downloads\subir.txt") -and (Get-FileHash "$root\home\Downloads\subir.txt").Hash -eq (Get-FileHash "$root\home\subir.txt").Hash }
+    Row (RowOf 'subir.txt') -Menu; Shot 'file-menu'; Pick 3; Answer-Dialog "$root\home\bajadas" -Folder
+    Check 'the panel downloads a file' { (Test-Path "$root\home\bajadas\subir.txt") -and (Get-FileHash "$root\home\bajadas\subir.txt").Hash -eq (Get-FileHash "$root\home\subir.txt").Hash }
     Start-Sleep -Seconds 1
-    Row (RowOf 'subir.txt') -Menu; Pick 9; Fill 'otro.txt'; Keys '{ENTER}'
+    Row (RowOf 'subir.txt') -Menu; Pick 8; Fill 'otro.txt'; Keys '{ENTER}'
     Check 'the panel renames a file' { (Test-Path "$remote\otro.txt") -and -not (Test-Path "$remote\subir.txt") }
-    Row (RowOf 'otro.txt') -Menu; Pick 7
+    Row (RowOf 'otro.txt') -Menu; Pick 6
     Check 'the panel duplicates a file' { (Test-Path "$remote\otro copy.txt") -and (Get-Item "$remote\otro copy.txt").Length -eq 600000 }
     Start-Sleep -Seconds 1
     # Cut, and pasted inside a folder from the menu of the folder.
-    Row (RowOf 'otro copy.txt') -Menu; Pick 5; Shot 'cut'; Row (RowOf 'nueva') -Menu; Shot 'folder-menu'; Pick 7
+    Row (RowOf 'otro copy.txt') -Menu; Pick 4; Shot 'cut'; Row (RowOf 'nueva') -Menu; Shot 'folder-menu'; Pick 6
     Check 'cutting and pasting moves a file' { (Test-Path "$remote\nueva\otro copy.txt") -and -not (Test-Path "$remote\otro copy.txt") }
     Start-Sleep -Seconds 1
     # A folder comes down with what it has.
-    Row (RowOf 'nueva') -Menu; Pick 3
-    Check 'the panel downloads a folder' { Test-Path "$root\home\Downloads\nueva\otro copy.txt" }
+    Row (RowOf 'nueva') -Menu; Pick 3; Answer-Dialog "$root\home\otras" -Folder
+    Check 'the panel downloads a folder' { Test-Path "$root\home\otras\nueva\otro copy.txt" }
     Start-Sleep -Seconds 1
-    Row (RowOf 'nueva') -Menu; Pick 13; Shot 'delete-folder'; Answer 1
+    Row (RowOf 'nueva') -Menu; Pick 12; Shot 'delete-folder'; Answer 1
     Check 'the panel deletes a folder with what it has' { -not (Test-Path "$remote\nueva") }
-    Row (RowOf 'docs'); Shot 'docs'; Tool 'places'; Pick 1; Tool 'back'; Tool 'places'; Shot 'places'; Keys '{ESC}'
+    Row (RowOf 'docs') -Menu; Pick 2; Row (RowOf 'docs'); Shot 'docs'; Tool 'back'; Tool 'places'; Shot 'places'; Keys '{ESC}'
     Check 'a folder is kept in the bookmarks' { (Test-Path "$root\appdata\ams-term-blood\files.txt") -and [IO.File]::ReadAllText("$root\appdata\ams-term-blood\files.txt") -match '/docs' }
     # The panel has the keyboard after a click in it: Supr asks as well.
-    Row (RowOf 'otro.txt') -Menu; Pick 13; Answer 2
+    Row (RowOf 'otro.txt') -Menu; Pick 12; Shot 'delete-file'; Answer 2
     Check 'delete asks first' { Test-Path "$remote\otro.txt" }
     Tool 'filter'; Keys 'OTRO'; Shot 'filter'; Keys '{DOWN}{DEL}'; Shot 'delete-key'; Answer 1
     Tool 'filter'; Keys '{ESC}'
@@ -139,7 +139,7 @@ try {
     # What is dragged onto a folder goes there after a yes. The titles sort the list.
     [IO.File]::WriteAllText("$remote\arrastrado.txt", 'aqui', $utf8); $n = RowOf 'arrastrado.txt'
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    $x = $r.R - $r.L - 220 * $s; Drag $x ((168 + 28 * $n) * $s) $x (168 * $s); Shot 'drag-asks'; Answer 1
+    $x = $r.R - $r.L - 250 * $s; Drag $x ((233 + 26 * $n) * $s) $x (233 * $s); Shot 'drag-asks'; Answer 1
     Check 'a file dragged onto a folder moves there' { (Test-Path "$remote\docs\arrastrado.txt") -and -not (Test-Path "$remote\arrastrado.txt") }
     Tool 'size'; Shot 'by-size'
     Check 'the titles of the columns sort' { [IO.File]::ReadAllText("$root\appdata\ams-term-blood\files.txt").StartsWith("*`tsize`t1") }

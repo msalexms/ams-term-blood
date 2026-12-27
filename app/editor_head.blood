@@ -228,7 +228,7 @@ priv fn bt_docs_open(m: BtWinModel) -> u64 {
 }
 
 /// Whether an editor is in sight.
-priv fn bt_editor_shows(m: BtWinModel) -> bool { !(m.overlay is .Home { .. }) && ly_editor_on(m.ws) }
+priv fn bt_editor_shows(m: BtWinModel) -> bool { !(bt_on_home(m)) && ly_editor_on(m.ws) }
 
 priv fn bt_doc_width(d: BtDoc) -> f32 { std.num.min(bt_letters(d.name), BT_DOC_NAME_MAX).to_f32() * BT_DOC_LETTER_PT + BT_DOC_EXTRA_PT }
 
@@ -379,7 +379,7 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
                 bt_draw_part_step(pal, true, p.end + 1u64 < p.total && !here.dirty, pane, mut v)
             }
             if here.dirty { bt_draw_head_pill("save", "Save", "Save \u{b7} Ctrl+S", pal.accent, BT_SAVE_PT, .File(pane, .Save), pal, mut v) }
-            if here.live { bt_draw_head_pill("live", "\u{25cf} Live", "Stop following \u{b7} Ctrl+T", pal.ok, BT_LIVE_PT, .File(pane, .Live), pal, mut v) }
+            if here.live { bt_draw_head_pill("live", "\u{25cf} Live", "Following live changes \u{2014} click to pause", pal.ok, BT_LIVE_PT, .File(pane, .Live), pal, mut v) }
             if bt_has_look(here, w) {
                 let looks: bool = bt_md_shown(m, pane).is_some()
                 bt_draw_head_pill("look", if looks { "Edit" } else { "Preview" }, if looks { "Show the text \u{b7} Ctrl+Shift+V" } else { "Show it as it looks \u{b7} Ctrl+Shift+V" }, pal.fg, BT_LOOK_PT, .File(pane, .Look), pal, mut v)

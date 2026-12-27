@@ -423,6 +423,8 @@ priv struct BtWinModel {
     asked_copied: u64 = 0u64,
     panel_rows: Vec<BtFileRow>,
     panel_head: BtFilesHead = BtFilesHead {},
+    /// Somebody asked on Home for the files that it has: there is no terminal in front to have others.
+    panel_asked: bool = false,
     panel_scroll: u64,
     /// What the wheel has moved and is less than a row yet, in points.
     wheel_left: f32 = 0.0,
@@ -1110,7 +1112,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
         if glows.is_some() && m.glows.image is .Some(art) {
             v.image("bt_glows", ui.Size { w: avail_w, h: std.f32.max(1.0, m.win_h) }, art)
             v.decorative()
-            if pal.is_dark && !(m.overlay is .Home { .. }) { bt_draw_shade(avail_w, bar_h + 18.0, root_alpha, mut v) }
+            if pal.is_dark && !bt_on_home(m) { bt_draw_shade(avail_w, bar_h + 18.0, root_alpha, mut v) }
         }
         v.col("bt_main", ui.Box.fill()) { mut v =>
             if bar_h > 0.0 {
@@ -1128,10 +1130,12 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             if bt_rail_width(m) > 0.0 { bt_draw_rail(m, pal, mut v) }
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
                 // The page lets the backdrop through, so the terminals can't be under it.
-                if !(m.overlay is .Home { .. }) { bt_draw_workspace(m, pal, room, mut v) }
                 if m.overlay is .Home { query, selected } {
                     bt_draw_first_page(m, pal, room, query, selected, mut v)
-                }
+                } else if bt_on_home(m) {
+                    // It stays under what is opened over it, with what was written.
+                    bt_draw_first_page(m, pal, room, if m.home_under is .Some(h) { h.0 } else { "" }, 0u64, mut v)
+                } else { bt_draw_workspace(m, pal, room, mut v) }
                 if m.bell_flash {
                     let bell_st: ui.StyleId = v.style(ui.Style {
                         bg: .Some(ch_accent(pal, 0.08)),

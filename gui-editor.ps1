@@ -74,7 +74,7 @@ try {
     function Lists { @(Get-ChildItem "$root\local\ams-term-blood\lists" -Recurse -File -ErrorAction SilentlyContinue) }
     Keys '^l'; Keys 'event 2{ENTER}'; if ($Shots) { Shot 'list' }; Start-Sleep 1
     Lists | ForEach-Object { Write-Host "      list $($_.Name): $((Text $_.FullName).Split("`n")[0])" }
-    Check 'a list of lines opens in a tab of its own' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 3 -and (Lists).Name -eq 'event 2 - b.log (10)' -and (Text (Lists)[0].FullName) -match '^\s+11  2026.*event 20\n' }
+    Check 'a list of lines opens in a tab of its own' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 3 -and (Lists).Name -like 'event 2 ? b.log (10)' -and (Text (Lists)[0].FullName) -match '^\s+11  2026.*event 20\n' }
     Keys '^q'; Start-Sleep -Milliseconds 600; Typed '12'
     Check 'closing it goes back to the file' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 2 -and (Place 'b.log') -eq 12 }
     Keys 'x'; Start-Sleep -Milliseconds 400

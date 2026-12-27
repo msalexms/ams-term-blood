@@ -2,7 +2,8 @@
 /// first page, and beside files that take the whole room, columns at the sides.
 namespace amsterm
 
-priv fn bt_on_home(m: BtWinModel) -> bool { m.overlay is .Home { .. } || (m.ws.tabs.is_empty() && !ly_editor_whole(m.ws)) }
+/// Whether Home is what the window has, also under a menu, a form or the settings.
+priv fn bt_on_home(m: BtWinModel) -> bool { m.overlay is .Home { .. } || (m.home_under.is_some() && !(m.overlay is .None)) || (m.ws.tabs.is_empty() && !ly_editor_whole(m.ws)) }
 
 /// The room for the panels and the lines between them, and what they leave.
 priv fn bt_home_columns(m: BtWinModel) -> (LyRect, Vec<LyPaneRect>, Vec<LyDivider>) { ly_columns(m.ws, bt_ws_bounds(m), bt_split_gap(m)) }

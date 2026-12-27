@@ -103,7 +103,7 @@ function Read-Config([string]$name) { if (Test-Path "$config\$name") { [IO.File]
 function Title { $app.Refresh(); $app.MainWindowTitle }
 function Child([string]$name) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='$name'").Count -gt 0 }
 # Writes `$path` in the window of the system that asks for a file, once it is in front.
-function Answer-Dialog([string]$path) {
+function Answer-Dialog([string]$path, [switch]$Folder) {
     for ($i = 0; $i -lt 60; $i++) {
         $h = [Win]::GetForegroundWindow(); $class = New-Object Text.StringBuilder 64; $owner = 0
         [void][Win]::GetClassNameW($h, $class, 64); [void][Win]::GetWindowThreadProcessId($h, [ref]$owner)
@@ -112,7 +112,8 @@ function Answer-Dialog([string]$path) {
             [Windows.Forms.SendKeys]::SendWait('^a' + ($path -replace '([+^%~(){}\[\]])', '{$1}'))
             Start-Sleep -Milliseconds 700
             if ($Shots) { Shot 'dialog' $h }
-            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            # For a folder, Enter only goes into it: its button is the one that chooses.
+            [Windows.Forms.SendKeys]::SendWait($(if ($Folder) { '{TAB}{ENTER}' } else { '{ENTER}' }))
             # Slow to open, it can lose the first keys: it is answered again until it closes.
             for ($w = 0; $w -lt 15 -and [Win]::GetForegroundWindow() -eq $h; $w++) { Start-Sleep -Milliseconds 200 }
             if ([Win]::GetForegroundWindow() -eq $app.MainWindowHandle) { return }

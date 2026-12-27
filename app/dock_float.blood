@@ -182,7 +182,7 @@ priv fn bt_draw_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     v.row("bt_foot", ui.Box { style: st, w: .Fill, h: .Fixed { pt: bt_dock_height(m) }, gap: 7.0, align: .Center }) { mut v =>
         let quiet: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.6)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })
         let strong: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 0.95)), font: ui.Font.sized(11.5, ui.FACE_REGULAR), text_trim: .Cap })
-        let home: bool = m.overlay is .Home { .. }
+        let home: bool = bt_on_home(m)
         let some: bool = !home && m.ws.active < m.ws.tabs.len()
         if some {
             bt_draw_icon(m, mut v, "what", bt_tab_icon(m, m.ws.tabs[m.ws.active]), 15.0, bt_ink(pal, 0.6))

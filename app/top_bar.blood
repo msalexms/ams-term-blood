@@ -278,7 +278,7 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
         if !m.is_quick {
             if bt_load_in_bar(m) { bt_draw_load(m, pal, mut v) }
             if bt_dock_bar_width(m) > 0.0 { bt_draw_dock_row(m, pal, BT_DOCK_SMALL_PT * bt_bar_scale(m.cfg.dock_scale), mut v) }
-            let several: bool = m.broadcast || (bt_terminals(m, m.ws.active) > 1u64 && !(m.overlay is .Home { .. }))
+            let several: bool = m.broadcast || (bt_terminals(m, m.ws.active) > 1u64 && !(bt_on_home(m)))
             bt_bar_button(m, pal, "layout", .Grid, "Layout of the panes", true, several, BtMsg.LayoutMenu, mut v)
             // Otherwise it is with the buttons of the panels.
             if m.cfg.dock == .Hidden { bt_bar_button(m, pal, "settings", .Settings, "Settings", true, false, BtMsg.OpenSettings, mut v) }
@@ -397,7 +397,7 @@ priv fn bt_draw_tabs(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<B
 /// Home, that has the look of a tab.
 priv fn bt_draw_home_pill(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
     let k: f32 = bt_bar_k(m)
-    let on: bool = m.overlay is .Home { .. }
+    let on: bool = bt_on_home(m)
     v.col("home_place", ui.Box { w: .Fixed { pt: BT_HOME_PILL_PT * k }, h: .Fixed { pt: bar_h } }) { mut v =>
         v.spacer("over", .Fill, .Fixed { pt: (bar_h - BT_TAB_H_PT * k) / 2.0 })
         let st: ui.StyleId = v.style(ui.Style { bg: .Some(if on { ui.terminal.srgb_to_ui(pal.bg, 1.0) } else { ui.Color.clear() }), hover_bg: .Some(ui.terminal.srgb_to_ui(if on { pal.bg } else { pal.hover }, 1.0)), radius: 9.0 })
@@ -422,7 +422,7 @@ priv fn bt_draw_foot_line(pal: ChPalette, wide: f32, k: f32, mut v: ui.View<BtMs
 
 priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, bar_h: f32, mut v: ui.View<BtMsg>) {
     let k: f32 = bt_bar_k(m)
-    let front: bool = i == m.ws.active && !(m.overlay is .Home { .. })
+    let front: bool = i == m.ws.active && !(bt_on_home(m))
     let clear: ui.Color = ui.Color.clear()
     let into: bool = m.tab_drop == .Some(.Into(i))
     let before: bool = m.tab_drop == .Some(.Before(i)) || (i + 1u64 == m.ws.tabs.len() && m.tab_drop == .Some(.Before(i + 1u64)))

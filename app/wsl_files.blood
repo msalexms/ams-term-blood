@@ -40,6 +40,7 @@ priv fn bt_saved_files(s: sessions.Session, shells: [winshells.Shell]) -> Option
 priv fn bt_open_files(mut app: BtApp, win_id: u64, session: str, title: str, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
     bt_dials_end(mut app)
     bt_drop_browser(mut app)
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.panel_asked = bt_on_home(app.wins[wi].model) }
     if bt_files_front(mut app, session) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.panel_title = title.clone() }
         bt_show_files(mut app, win_id, "")

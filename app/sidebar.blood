@@ -212,7 +212,7 @@ priv fn bt_live_panes(m: BtWinModel) -> Vec<u64> {
 }
 
 /// The terminal that is in use, and none from the home.
-priv fn bt_live_front(m: BtWinModel) -> Option<PaneId> { if m.overlay is .Home { .. } { .None } else { ly_terminal(m.ws) } }
+priv fn bt_live_front(m: BtWinModel) -> Option<PaneId> { if bt_on_home(m) { .None } else { ly_terminal(m.ws) } }
 
 priv fn bt_side_row_height(row: BtSideRow) -> f32 {
     match row { .Heading(_, _) => 28.0, .Folder(_, _, _, _) => 26.0, .Session(_, _) => 32.0, .Empty => 60.0, .Panel(row) => bt_panel_row_height(row), _ => 30.0 }
