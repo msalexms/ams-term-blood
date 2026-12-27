@@ -101,6 +101,7 @@ priv fn bt_doors_turn(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sy
             let text: str = try { std.sys.Fs.read_text(file)? } catch { _ => continue }
             if app.wins[wi].model.panes[pi].joined_ns == 0u64 {
                 app.wins[wi].model.panes[pi].joined_ns = now_ns
+                bt_pane_joined(mut app.wins[wi], pi)
                 app.wins[wi].model.dirty = true
             }
             let left: Vec<BtDoor> = []

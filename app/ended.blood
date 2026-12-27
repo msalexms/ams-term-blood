@@ -61,7 +61,8 @@ priv const BT_ENDED_LOW_PT: f32 = 150.0
 
 /// The card, at the foot of terminal `pi`, which is `w` x `h`.
 priv fn bt_draw_ended(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut v: ui.View<BtMsg>) {
-    let e: BtEnded = m.panes[pi].ended.clone()
+    let going: bool = !m.panes[pi].coming.is_empty()
+    let e: BtEnded = if going { BtEnded { title: "Reconnecting\u{2026}", why: "Establishing a new SSH session\u{2026}" } } else { m.panes[pi].ended.clone() }
     let pane: PaneId = m.panes[pi].id
     let ssh: bool = m.panes[pi].program == "ssh"
     let wide: f32 = std.f32.min(std.f32.max(w - 32.0, 200.0), if e.can_edit { 400.0 } else { 520.0 })
@@ -79,6 +80,10 @@ priv fn bt_draw_ended(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mu
             v.row("acts", ui.Box { style: gap, w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 let main: ui.StyleId = bt_form_button(pal, true, mut v)
                 let plain: ui.StyleId = bt_form_button(pal, false, mut v)
+                if going {
+                    v.button_box("again", "Retrying\u{2026}", .Hug, .Fixed { pt: 30.0 }, plain, BtMsg.Noop)
+                    return
+                }
                 v.button_box("again", if ssh { "Reconnect  R" } else { "Restart  R" }, .Hug, .Fixed { pt: 30.0 }, main, BtMsg.PaneDo(pane, .Reconnect))
                 if e.can_edit { v.button_box("edit", if wide < 330.0 { "Edit" } else { "Edit session" }, .Hug, .Fixed { pt: 30.0 }, plain, BtMsg.EndedEdit(pane)) }
                 // The last one is closed from its tab.

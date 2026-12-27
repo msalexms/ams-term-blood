@@ -41,7 +41,7 @@ try {
     }
     Palette 'New Tab: Command'; Start-Sleep -Seconds 1
 
-    foreach ($name in 'a.log', 'b.log') { Palette 'Edit Beside'; Answer-Dialog "$root\home\$name"; Start-Sleep -Seconds 1 }
+    foreach ($name in 'a.log', 'b.log') { Palette 'Edit File'; Answer-Dialog "$root\home\$name"; Start-Sleep -Seconds 1 }
     Check 'two editors are open' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 2 }
     # They share a place: each has its tab over it, and the count lists them.
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
@@ -87,7 +87,7 @@ try {
     Check 'the cross of a tab closes its file' { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count -eq 0 }
 
     # What the editor copies goes to the clipboard of the system, and what is there is pasted.
-    [IO.File]::WriteAllText("$root\home\copy.txt", "first`nsecond`n"); Palette 'Edit Beside'; Answer-Dialog "$root\home\copy.txt"; Start-Sleep -Seconds 1
+    [IO.File]::WriteAllText("$root\home\copy.txt", "first`nsecond`n"); Palette 'Edit File'; Answer-Dialog "$root\home\copy.txt"; Start-Sleep -Seconds 1
     Keys '^c'
     Check 'the editor copies to the clipboard of the system' { (Get-Clipboard -Raw) -match '^first\r?\n' }
     Set-Clipboard 'pasted '; Keys '^v'; Keys '^s'
@@ -101,8 +101,8 @@ try {
     # A picture is shown, not edited, and its keys make it larger and put it back.
     function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count }
     Copy-Item "$PSScriptRoot\assets\icon-256.png" "$root\home\photo.png"
-    Palette 'Edit Beside'; Answer-Dialog "$root\home\a.log"; Start-Sleep -Seconds 1
-    Palette 'Edit Beside'; Answer-Dialog "$root\home\photo.png"; Start-Sleep -Seconds 1
+    Palette 'Edit File'; Answer-Dialog "$root\home\a.log"; Start-Sleep -Seconds 1
+    Palette 'Edit File'; Answer-Dialog "$root\home\photo.png"; Start-Sleep -Seconds 1
     if ($Shots) { Shot 'picture' }
     Keys '{+}'; Keys '{+}'; if ($Shots) { Shot 'picture-large' }
     Keys '0'; if ($Shots) { Shot 'picture-back' }

@@ -100,7 +100,7 @@ try {
 
     # The editor in half of the terminal: the tab stays, and Ctrl+Q gives the space back.
     $open = @(Api Get '/sessions' | ForEach-Object { $_ }).Count
-    Palette 'Edit Beside'
+    Palette 'Edit File'
     Check 'the editor opens beside the terminal' { (Child 'ams-term-edit.exe') -and @(Api Get '/sessions' | ForEach-Object { $_ }).Count -eq $open + 1 }
     Keys '{END}!'; Keys '^s'
     Check 'the editor beside saves' { [IO.File]::ReadAllText("$root\home\docs\otra.txt") -match '!' }

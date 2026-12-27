@@ -913,7 +913,7 @@ priv fn km_palette_entries(platform: ui.terminal.HostPlatform) -> Vec<BtPaletteE
     km_push_palette_cmd(mut out, is_mac, "Restore a Backup...", "Config", .RestoreBackup, "", "")
     km_push_palette_cmd(mut out, is_mac, "AI Hub: agent access and setup", "Config", .AiHub, "", "Ctrl+Shift+A")
     km_push_palette_cmd(mut out, is_mac, "Edit File...", "Edit", .EditFile, "", "Ctrl+O")
-    km_push_palette_cmd(mut out, is_mac, "Edit Beside the Terminal...", "Edit", .EditBeside, "", "F7")
+    km_push_palette_cmd(mut out, is_mac, "Terminal and Editor Side by Side", "Edit", .EditBeside, "", "F7")
     km_push_palette_cmd(mut out, is_mac, "Switch between Editor and Terminal", "Edit", .EditorSwitch, "", "F6")
     km_push_palette_cmd(mut out, is_mac, "File to the Other Editor", "Edit", .EditorSide, "", "F9")
 

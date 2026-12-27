@@ -4548,6 +4548,7 @@ priv fn bt_exec_action(
         .CloseWindow => bt_request_close_window(mut app, win_id, mux),
         .QuitApp => bt_request_quit(mut app, mux, now_ns),
         .NextTab => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) && app.wins[w].model.ws.tabs.len() > 1u64 { bt_leave_home(mut app, win_id) }
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if ly_cycle_tab(mut app.wins[wi].model.ws, 1i64) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -4555,6 +4556,7 @@ priv fn bt_exec_action(
             }
         }
         .PrevTab => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) && app.wins[w].model.ws.tabs.len() > 1u64 { bt_leave_home(mut app, win_id) }
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if ly_cycle_tab(mut app.wins[wi].model.ws, -1i64) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -4562,6 +4564,7 @@ priv fn bt_exec_action(
             }
         }
         .SelectTab(idx) => {
+            bt_leave_home(mut app, win_id)
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 let n: u64 = app.wins[wi].model.ws.tabs.len()
                 let target: u64 = if idx == 8u64 && n > 0u64 {
@@ -4659,7 +4662,7 @@ priv fn bt_exec_action(
         }
         .Home => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                if app.wins[wi].model.overlay is .Home { .. } {
+                if app.wins[wi].model.overlay is .Home { .. } || app.wins[wi].model.home_under.is_some() {
                     bt_leave_home(mut app, win_id)
                     return
                 }
@@ -5776,6 +5779,10 @@ priv fn bt_forward_ev_to_pane(
         ime_text,
     )
     if inp_opt is .Some(pressed) {
+        if bt_key_select(mut app.wins[wi].model.panes[pi].state, mut app.wins[wi].model.panes[pi].key_sel, pressed) {
+            app.wins[wi].model.dirty = true
+            return
+        }
         if bt_erase_keys(app.wins[wi].model.panes[pi].state, pressed) is .Some(how) {
             // What was known of the line no longer holds.
             let _ = bt_suggest_key(mut app, wi, pi, .Key(vt.KeyEvent { key: .Home }), now_ns)
@@ -6838,12 +6845,9 @@ priv fn bt_apply_mux_events(
                         let _ = app.wins[wi].model.panes[pi].output.push(bytes.view_of())
                     }
                     bt_record(mut app, win_id, mux_id, bytes.view_of(), now_ns)
-                    app.wins[wi].model.panes[pi].state.feed_local_deferred(
-                        bytes.view_of(),
-                        now_ns,
-                        app.kitty_limits,
-                        mut actions,
-                    )
+                    if app.wins[wi].model.panes[pi].coming.is_empty() {
+                        app.wins[wi].model.panes[pi].state.feed_local_deferred(bytes.view_of(), now_ns, app.kitty_limits, mut actions)
+                    } else { app.wins[wi].model.panes[pi].coming[0u64].feed_local_deferred(bytes.view_of(), now_ns, app.kitty_limits, mut actions) }
                     for text in app.wins[wi].model.panes[pi].copies.feed(bytes.view_of()) { actions.push(ui.terminal.PaneAction.CopyText(text.clone())) }
                     let is_active_tab: bool = match ly_find_pane(app.wins[wi].model.ws, pane_id) {
                         .Some(loc) => loc.tab_idx == app.wins[wi].model.ws.active,
@@ -6873,6 +6877,8 @@ priv fn bt_apply_mux_events(
                     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                         if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) is .Some(pi) {
                             app.wins[wi].model.panes[pi].running = false
+                            // It never got in: what there was before stays.
+                            let _ = app.wins[wi].model.panes[pi].coming.try_remove(0u64)
                             app.wins[wi].model.panes[pi].state.set_password_input(false)
                             app.wins[wi].model.panes[pi].exit_status = status.clone()
                         }
@@ -7029,6 +7035,16 @@ priv fn bt_close_tabs(mut app: BtApp, win_id: u64, keep: u64, after: bool, mux: 
 
 priv fn bt_count_of(n: u64, what: str) -> str { if n == 1u64 { "1 $what" } else { "$n ${what}s" } }
 
+/// The server let pane `pi` in: its new screen takes the place of the one before.
+priv fn bt_pane_joined(mut win: BtWin, pi: u64) needs { ui.WindowHost } {
+    if win.model.panes[pi].coming.try_remove(0u64) is .Some(next) {
+        let old: ui.terminal.PaneState = std.mem.replace(mut win.model.panes[pi].state, move next)
+        old.release_gpu_media(mut win.sh)
+        win.lay_again = true
+        win.model.dirty = true
+    }
+}
+
 /// Starts the program of an ended pane again, in the same place.
 priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -7039,7 +7055,6 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     let .Some(entry) = app.wins[wi].model.panes.try_remove(pi) else { return }
     let BtPaneEntry { state, mux_id, launch, cwd, tries, doors_file, .. } = move entry
     bt_doors_forget(doors_file)
-    state.release_gpu_media(mut app.wins[wi].sh)
     if mux_id != 0u64 {
         bt_remove_pty(mut app, mux_id, mux)
     }
@@ -7054,6 +7069,7 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
         try { let _ = app.shells.pop()? } catch { _ => {} }
     }
     if !started {
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { state.release_gpu_media(mut app.wins[w].sh) }
         bt_close_pane_force(mut app, win_id, pane_id, mux, now_ns)
         bt_set_bad_toast(mut app, win_id, "Failed to start it again", now_ns)
         return
@@ -7062,6 +7078,10 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
         if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) {
             app.wins[wi2].model.panes[pi2].tries = tries
             app.wins[wi2].model.panes[pi2].again = true
+            // A server may take long, or not answer: until it lets it in, the screen of before stays.
+            if app.wins[wi2].model.panes[pi2].doors_file.is_empty() { state.release_gpu_media(mut app.wins[wi2].sh) } else {
+                app.wins[wi2].model.panes[pi2].coming.push(std.mem.replace(mut app.wins[wi2].model.panes[pi2].state, move state))
+            }
             app.wins[wi2].model.typing = typing
             // The same terminal for whoever is recording it.
             if bt_recording_at(app, mux_id) is .Some(r) {
@@ -7623,6 +7643,7 @@ priv fn bt_run_app_inner(
         bt_pictures_turn(mut app)
         bt_mds_turn(mut app, post_ns)
         bt_sheets_turn(mut app, post_ns)
+        if !app.is_headless { for wi in 0u64..app.wins.len() { bt_home_turn(mut app.wins[wi].model) } }
         bt_maps_turn(mut app)
         bt_viewers_turn(mut app, post_ns)
         bt_mirrors_turn(mut app)
@@ -8041,6 +8062,7 @@ priv fn bt_load_snippets() -> Vec<snippets.Snippet> needs { std.sys.Env, std.sys
 
 priv fn bt_leave_home(mut app: BtApp, win_id: u64) {
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        app.wins[wi].model.home_under = .None
         if app.wins[wi].model.overlay is .Home { .. } && (!app.wins[wi].model.ws.tabs.is_empty() || ly_editor_on(app.wins[wi].model.ws)) {
             app.wins[wi].model.overlay = BtOverlay.None
             app.wins[wi].model.dirty = true
@@ -8048,7 +8070,32 @@ priv fn bt_leave_home(mut app: BtApp, win_id: u64) {
     }
 }
 
+/// Home comes back when what was over it closes, and goes when there is another terminal.
+priv fn bt_home_turn(mut m: BtWinModel) {
+    if m.is_quick { return }
+    let tab: u64 = if m.ws.active < m.ws.tabs.len() { ly_tab_raw(m.ws.tabs[m.ws.active].id) } else { 0u64 }
+    let count: u64 = m.panes.len()
+    let more: bool = if m.home_under is .Some(h) { count > h.2 } else { false }
+    if m.overlay is .Home { query, .. } {
+        if more && !m.ws.tabs.is_empty() {
+            m.home_under = .None
+            m.overlay = BtOverlay.None
+            m.dirty = true
+        } else { m.home_under = .Some((query.clone(), tab, count)) }
+        return
+    }
+    if !(m.overlay is .None) { return }
+    let back: Option<str> = if m.ws.tabs.is_empty() && !ly_editor_whole(m.ws) { .Some(if m.home_under is .Some(h) { h.0.clone() } else { "" }) } else if m.home_under is .Some(h) && !more && (h.1 == tab || count < h.2) { .Some(h.0.clone()) } else { .None }
+    m.home_under = .None
+    if back is .Some(query) {
+        m.overlay = BtOverlay.Home { query: query.clone(), selected: 0u64 }
+        m.dirty = true
+    }
+}
+
 priv fn bt_show_home(mut win: BtWin) {
+    // The terminals there are now don't take it away.
+    win.model.home_under = .None
     win.model.overlay = BtOverlay.Home { query: "", selected: 0u64 }
     win.model.dirty = true
 }
@@ -8119,8 +8166,6 @@ priv fn bt_home_pick(mut app: BtApp, win_id: u64, row: u64, mux: view BtMux, now
     if row >= rows.len() {
         return
     }
-    app.wins[wi].model.overlay = BtOverlay.None
-    app.wins[wi].model.dirty = true
     bt_exec_new_tab(mut app, win_id, .Some(rows[row].shell), mux, now_ns)
 }
 
@@ -8141,8 +8186,6 @@ priv fn bt_home_go(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) ne
     }
     if address.is_none() { address = bt_quick_address(query) }
     if address is .Some(to) {
-        app.wins[wi].model.overlay = BtOverlay.None
-        app.wins[wi].model.dirty = true
         bt_dial_address(mut app, win_id, to, mux, now_ns)
     }
 }

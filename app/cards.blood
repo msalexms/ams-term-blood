@@ -239,7 +239,7 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
             v.row("sides", ui.Box.fill()) { mut v =>
                 v.stack("over", ui.Box { w: .Fixed { pt: sw }, h: .Fill }) { mut v =>
                     bt_draw_screen(m, pal, pi, sw, sh, mut v)
-                    if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
+                    if m.panes[pi].exited_banner || !m.panes[pi].coming.is_empty() { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
                     bt_draw_marks(m, pal, pi, sw, sh, mut v)
                 }
                 if map > 0.0 { bt_draw_map(m, pal, pi, map, sh, mut v) }

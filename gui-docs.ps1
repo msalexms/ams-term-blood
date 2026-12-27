@@ -26,7 +26,7 @@ try {
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
     Keys '^t'; Start-Sleep 2
-    foreach ($name in $open) { Palette 'Edit Beside'; Answer-Dialog "$kinds\$name"; Start-Sleep -Milliseconds 700 }
+    foreach ($name in $open) { Palette 'Edit File'; Answer-Dialog "$kinds\$name"; Start-Sleep -Milliseconds 700 }
     Check 'four files are open' { (Editors) -eq 4 }
 
     Open-List; if ($Shots) { Shot 'docs-list' }

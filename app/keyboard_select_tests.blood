@@ -1,0 +1,28 @@
+namespace amsterm
+
+priv fn kst_keys(text: str, keys: [(vt.Key, bool)]) -> str {
+    let s: ui.terminal.PaneState = ett_state(text)
+    let had: Option<BtKeySel> = .None
+    for k in keys {
+        assert bt_key_select(mut s, mut had, .Key(vt.KeyEvent { key: k.0, mods: vt.KeyMods { shift: true, ctrl: k.1, alt: false, super_key: false } }))
+    }
+    s.term.selected_text()
+}
+
+test "Shift and the arrows select from the cursor" {
+    let line: str = "one\r\nPS> git status --short"
+    assert kst_keys(line, [(.Left, false), (.Left, false)]) == "rt"
+    assert kst_keys(line, [(.Left, true)]) == "--short" && kst_keys(line, [(.Left, true), (.Left, true)]) == "status --short"
+    assert kst_keys(line, [(.Left, true), (.Left, true), (.Right, true)]) == "--short"
+    assert kst_keys(line, [(.Left, false), (.Right, false)]) == ""
+    assert kst_keys(line, [(.Home, false)]) == "PS> git status --short"
+    assert kst_keys("$line\x1b[5G", [(.End, false)]) == "git status --short"
+    assert kst_keys("$line\x1b[5G", [(.Right, true)]) == "git"
+    assert kst_keys("one\r\ntwo", [(.Up, false)]).trim() == "two" && kst_keys("one\r\ntwo\x1b[1G", [(.Up, false)]).trim() == "one"
+    // Not without Shift, nor when a program has the screen.
+    let had: Option<BtKeySel> = .None
+    let s: ui.terminal.PaneState = ett_state(line)
+    assert !bt_key_select(mut s, mut had, .Key(vt.KeyEvent { key: .Left }))
+    let full: ui.terminal.PaneState = ett_state("\x1b[?1049h")
+    assert !bt_key_select(mut full, mut had, .Key(vt.KeyEvent { key: .Left, mods: vt.KeyMods { shift: true, ctrl: false, alt: false, super_key: false } }))
+}

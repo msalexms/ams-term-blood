@@ -1,0 +1,85 @@
+/// Shift with the arrows, Home and End selects from the cursor, and with Ctrl by words, when no
+/// program has the whole screen or the mouse.
+namespace amsterm
+
+/// What was selected that way: where it began and where it goes, as places between characters, and
+/// the selection that came out. If there is another one now, this no longer counts.
+priv struct BtKeySel {
+    from: vt.AbsPoint,
+    to: vt.AbsPoint,
+    made: Option<vt.Selection>,
+}
+
+/// Whether `inp` is one of those keys, and whether it goes by words.
+priv fn bt_key_selects(inp: ui.terminal.PaneInput, modes: vt.Modes) -> Option<(vt.Key, bool)> {
+    let .Key(ev) = inp else { return .None }
+    if !ev.mods.shift || ev.mods.alt || !(modes.screen is .Primary) || !(modes.mouse_tracking is .None) { return .None }
+    match ev.key {
+        .Left | .Right | .Up | .Down | .Home | .End => .Some((ev.key, ev.mods.ctrl)),
+        _ => .None,
+    }
+}
+
+priv fn bt_blank_at(t: vt.Terminal, row: u64, col: u64) -> bool {
+    let at: vt.AbsPoint = vt.AbsPoint { abs_row: row, col }
+    vt.selection_extract_text(t.primary, vt.Selection { anchor: at, focus: at, kind: .Char }).trim().is_empty()
+}
+
+/// Where a key takes the end that moves.
+priv fn bt_key_goes(t: vt.Terminal, at: vt.AbsPoint, key: vt.Key, words: bool) -> vt.AbsPoint {
+    let cols: u64 = t.cols()
+    let (row, col): (u64, u64) = (at.abs_row, at.col)
+    match key {
+        .Left => if words {
+            while col > 0u64 && bt_blank_at(t, row, col - 1u64) { col -= 1u64 }
+            while col > 0u64 && !bt_blank_at(t, row, col - 1u64) { col -= 1u64 }
+        } else if col > 0u64 { col -= 1u64 } else if row > 0u64 {
+            row -= 1u64
+            col = cols - 1u64
+        },
+        .Right => if words {
+            while col < cols && !bt_blank_at(t, row, col) { col += 1u64 }
+            while col < cols && bt_blank_at(t, row, col) { col += 1u64 }
+        } else if col < cols { col += 1u64 } else if row + 1u64 < t.total_rows() {
+            row += 1u64
+            col = 0u64
+        },
+        .Up => { row = row.saturating_sub(1u64) }
+        .Down => { row = std.num.min(row + 1u64, t.total_rows() - 1u64) }
+        .Home => { col = 0u64 }
+        .End => {
+            col = cols
+            while col > 0u64 && bt_blank_at(t, row, col - 1u64) { col -= 1u64 }
+        }
+        _ => {}
+    }
+    vt.AbsPoint { abs_row: row, col }
+}
+
+/// The cells between two places, when there is any.
+priv fn bt_key_span(from: vt.AbsPoint, to: vt.AbsPoint, cols: u64) -> Option<vt.Selection> {
+    if from == to { return .None }
+    let back: bool = to.abs_row < from.abs_row || (to.abs_row == from.abs_row && to.col < from.col)
+    let (first, last): (vt.AbsPoint, vt.AbsPoint) = if back { (to, from) } else { (from, to) }
+    if last.col > 0u64 { last = vt.AbsPoint { abs_row: last.abs_row, col: last.col - 1u64 } } else { last = vt.AbsPoint { abs_row: last.abs_row - 1u64, col: cols - 1u64 } }
+    if first.col >= cols { first = vt.AbsPoint { abs_row: first.abs_row, col: cols - 1u64 } }
+    .Some(if back { vt.Selection { anchor: last, focus: first, kind: .Char } } else { vt.Selection { anchor: first, focus: last, kind: .Char } })
+}
+
+/// Selects with `inp`, if it is one of those keys. It doesn't go to the shell then.
+priv fn bt_key_select(mut state: ui.terminal.PaneState, mut had: Option<BtKeySel>, inp: ui.terminal.PaneInput) -> bool {
+    let .Some((key, words)) = bt_key_selects(inp, state.term.modes) else { return false }
+    if inp is .Key(ev) && ev.action is .Release { return true }
+    let cursor: vt.Cursor = state.term.cursor()
+    let here: vt.AbsPoint = vt.AbsPoint { abs_row: state.term.total_rows().saturating_sub(state.term.rows()) + cursor.row, col: cursor.col }
+    let (from, to): (vt.AbsPoint, vt.AbsPoint) = (here, here)
+    if had is .Some(h) && h.made == state.selection && state.selection.is_some() { from = h.from; to = h.to }
+    to = bt_key_goes(state.term, to, key, words)
+    let made: Option<vt.Selection> = bt_key_span(from, to, state.term.cols())
+    if made is .Some(sel) { state.term.set_selection(sel) } else { state.term.clear_selection() }
+    state.selection = made
+    state.sel_line_range = .None
+    state.dirty = true
+    had = .Some(BtKeySel { from, to, made })
+    true
+}

@@ -273,6 +273,8 @@ priv struct BtPaneEntry {
     exited_banner: bool,
     /// When an agent used it, while that is recent.
     helped_ns: u64 = 0u64,
+    /// What the keyboard selected.
+    key_sel: Option<BtKeySel> = .None,
     exit_status: str,
     /// What it runs, to open it again; `None` for the default shell.
     launch: Option<winshells.Shell>,
@@ -303,8 +305,10 @@ priv struct BtPaneEntry {
     doors: Vec<BtDoor> = [],
     door_next: u64 = 0u64,
     joined_ns: u64 = 0u64,
-    /// It is a new attempt of one that had ended.
+    /// It is a new attempt of one that had ended. Until the server lets it in, what is seen is still
+    /// the screen of the one before, and the new one waits here.
     again: bool = false,
+    coming: Vec<ui.terminal.PaneState> = [],
     /// Of a tunnel: its open connections and the bytes it has carried.
     visits: u64 = 0u64,
     carried: u64 = 0u64,
@@ -350,6 +354,9 @@ priv struct BtWinModel {
     tabs_seen: u64 = 0u64,
     /// The tab whose name is being written, by its number, and what there is.
     tab_naming: Option<(u64, str)> = .None,
+    /// Home, while something else is over it: what is written in it, and the tab and the terminals
+    /// that there were. It comes back when that closes.
+    home_under: Option<(str, u64, u64)> = .None,
     /// The first file drawn in the header of an editor after turning the wheel there: with which file in
     /// front, and which one.
     docs_from: Option<(PaneId, u64)> = .None,
@@ -596,6 +603,9 @@ priv fn bt_tab_label(m: BtWinModel, tab: LyTab, idx: u64) -> str {
         if title.len() > 0u64 && title != dm_DEFAULT_TITLE {
             return title.clone()
         }
+        // What was started in it, as in its header.
+        let head: str = bt_head_title(m, pi)
+        if !head.is_empty() { return head }
         let cwd: str = bt_short_cwd(m.panes[pi].cwd, m.home)
         if cwd.len() > 0u64 {
             return cwd
@@ -812,7 +822,7 @@ priv fn bt_draw_pane(m: BtWinModel, pal: ChPalette, pane: PaneId, w: f32, h: f32
         v.stack("over", ui.Box.fill()) { mut v =>
             bt_draw_screen(m, pal, pi, w, h, mut v)
             if bt_finds(m.panes[pi]) { bt_draw_find(m, pal, pi, w, mut v) }
-            if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, w, h, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, w, mut v) }
+            if m.panes[pi].exited_banner || !m.panes[pi].coming.is_empty() { bt_draw_ended(m, pal, pi, w, h, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, w, mut v) }
         }
     }
 }

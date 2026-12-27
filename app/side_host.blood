@@ -130,10 +130,21 @@ priv fn bt_side_enter(mut app: BtApp, win_id: u64, wi: u64, mux: view BtMux, now
     }
 }
 
+/// A port of this computer that nobody uses now.
+priv fn bt_free_port() -> Option<u16> needs { std.sys.Net, std.sys.Fs } {
+    try {
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.from_ip(std.sys.IpAddr.parse("127.0.0.1")?, 0u16), std.sys.ListenOptions {})?
+        defer std.sys.close_quiet(move socket)
+        .Some(std.sys.Net.local_port(socket)?)
+    } catch { _ => .None }
+}
+
 /// Opens the tunnel that the fields of the panel say, over the connection of the terminal in front.
-priv fn bt_tunnel_start(mut app: BtApp, wi: u64) needs { std.sys.Fs } {
+priv fn bt_tunnel_start(mut app: BtApp, wi: u64) needs { std.sys.Fs, std.sys.Net } {
     let .Some(pi) = bt_tunnel_pane(app.wins[wi].model) else { return }
     let part: Vec<str> = app.wins[wi].model.tunnel_draft.clone()
+    // 0 is any that is free.
+    if (std.num.parse_u64(part[1u64].trim()) ?? 1u64) == 0u64 && bt_free_port() is .Some(port) { part[1u64] = "$port" }
     let spec: str = "${part[0u64].trim()}:${part[1u64].trim()}:${part[2u64].trim()}:${part[3u64].trim()}"
     app.wins[wi].model.dirty = true
     let .Some(forward) = tunnel.parse(spec) else {
