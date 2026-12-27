@@ -74,10 +74,10 @@ try {
         Check 'the wheel over the size at the foot changes that of the terminals' { (Read-Config 'config.toml') -match '(?m)^font_size = 15' }
         if ($Shots) { Shot 'letters-foot' }
         Check 'the floating bar is dragged and its place kept' { $t = Read-Config 'config.toml'; $t -match '(?m)^dock_y = 0\.[456]' -and $t -match '(?m)^dock_x = 0\.4' -and $t -notmatch '(?m)^sidebar = false' }
-        Click ($middle - 184 * $k) ($low - 250 * $k)
+        Click ($middle - 161 * $k) ($low - 250 * $k)
         Check 'and its buttons work there' { (Read-Config 'config.toml') -match '(?m)^sidebar = false' }
-        Click ($middle - 184 * $k) ($low - 250 * $k)
-        [void][Win]::SetCursorPos($w.L + $middle - 206 * $k, $w.T + $low - 250 * $k); Start-Sleep -Milliseconds 500
+        Click ($middle - 161 * $k) ($low - 250 * $k)
+        [void][Win]::SetCursorPos($w.L + $middle - 183 * $k, $w.T + $low - 250 * $k); Start-Sleep -Milliseconds 500
         for ($i = 0; $i -lt 2; $i++) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
         Start-Sleep -Milliseconds 500
         Check 'pressed twice it goes back' { (Read-Config 'config.toml') -match '(?m)^dock_y = 0(\.0+)?\s*$' }

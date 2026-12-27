@@ -189,6 +189,43 @@ OWN_BAR = """    if !(state.snap.screen is .Primary) { return }
 """
 DAMAGE = open(os.path.join(HERE, "tools", "damage_win.c"), encoding="utf8", newline="\n").read()
 
+# What two clicks take: all between blanks, quotes, brackets and the like, as in the Rust ams-term, so that a path is one word.
+IS_WORD = """let is_word: bool = (cp >= 48u32 && cp <= 57u32)
+        || (cp >= 65u32 && cp <= 90u32)
+        || (cp >= 97u32 && cp <= 122u32)
+        || cp == 95u32
+        || cp >= 128u32"""
+OWN_WORD = """let is_word: bool = cp != 34u32 && cp != 39u32 && cp != 40u32 && cp != 41u32 && cp != 44u32 && cp != 58u32 && cp != 60u32 && cp != 62u32
+        && cp != 91u32 && cp != 93u32 && cp != 96u32 && cp != 123u32 && cp != 124u32 && cp != 125u32 && cp != 0x2502u32"""
+WORD_ENDS = """/// The ends of the word at a point of the screen, in the rows it goes on through.
+priv fn se_word_ends(state: PaneState, at: vt.AbsPoint) -> (vt.AbsPoint, vt.AbsPoint) {
+    let top: u64 = rn_viewport_abs_row(state.snap, 0u64)
+    let cols: u64 = state.snap.size.cols
+    let start: vt.AbsPoint = at
+    let end: vt.AbsPoint = at
+    if at.abs_row < top || at.abs_row - top >= state.snap.rows.len() || cols == 0u64 || at.col >= cols { return (start, end) }
+    if se_row_ends(state, at.abs_row - top, at.col).2 != 1u8 { return (start, end) }
+    while start.abs_row > top && se_row_ends(state, start.abs_row - top, start.col).0 == 0u64 && state.snap.rows[start.abs_row - top - 1u64].wrapped {
+        if se_row_ends(state, start.abs_row - top - 1u64, cols - 1u64).2 != 1u8 { break }
+        start = vt.AbsPoint.new(start.abs_row - 1u64, cols - 1u64)
+    }
+    while end.abs_row - top + 1u64 < state.snap.rows.len() && se_row_ends(state, end.abs_row - top, end.col).1 >= cols && state.snap.rows[end.abs_row - top].wrapped {
+        if se_row_ends(state, end.abs_row - top + 1u64, 0u64).2 != 1u8 { break }
+        end = vt.AbsPoint.new(end.abs_row + 1u64, 0u64)
+    }
+    (start, end)
+}
+
+/// Where the word at `col` of row `r` starts and ends in it, and of what kind it is.
+priv fn se_row_ends(state: PaneState, r: u64, col: u64) -> (u64, u64, u8) {
+    let cols: u64 = state.snap.size.cols
+    let cells: Vec<RnCellInfo> = rn_build_row_cells(state.snap.rows[r], r, cols, state.snap_width_method, state.snap_unmerged_ri.view_of(), state.snap_wide_pua.view_of())
+    let (lo, hi) = rn_expand_word_cells(cells.view_of(), col, cols)
+    (lo, hi, cells[col].cls)
+}
+
+"""
+
 PLAIN_PATHS = """priv fn lt_stops(b: u8) -> bool {
     b <= 32u8 || b == 34u8 || b == 39u8 || b == 96u8 || b == 60u8 || b == 62u8 || b == 40u8 || b == 41u8 || b == 91u8 || b == 93u8
         || b == 123u8 || b == 125u8 || b == 124u8 || b == 44u8 || b == 59u8 || b == 61u8
@@ -240,7 +277,12 @@ PATCHES = {
     ("pkg/ui/terminal", "links.blood"): [
         ("priv fn lt_has_sep_or_known_ext(raw: str) -> bool {", PLAIN_PATHS + "priv fn lt_has_sep_or_known_ext(raw: str) -> bool {"),
     ],
+    ("pkg/vt/screen", "select.blood"): [(IS_WORD, OWN_WORD)],
     ("pkg/ui/terminal", "session.blood"): [
+        ("priv fn se_detect_link_at_cell(", WORD_ENDS + "priv fn se_detect_link_at_cell("),
+        ("                    let sel: vt.Selection = vt.Selection { anchor, focus: anchor, kind }\n", """                    let ends: (vt.AbsPoint, vt.AbsPoint) = if (kind is .Word) && !held { se_word_ends(state, anchor) } else { (anchor, anchor) }
+                    let sel: vt.Selection = vt.Selection { anchor: ends.0, focus: ends.1, kind }
+"""),
         ("    let .Some(found) = detect_link_at(line, state.snap_cwd, hit_byte) else { return .None }", """    let known: Option<DetectedLink> = detect_link_at(line, state.snap_cwd, hit_byte)
     let .Some(found) = if known is .None { plain_path_at(line, hit_byte) } else { known } else { return .None }"""),
         # Links show with Ctrl held, also over a program that has the mouse.
@@ -259,6 +301,7 @@ PATCHES = {
         ("                matches: move matches,\n                active: 0u64,\n                case_sensitive: next_cs,", "                matches: move matches,\n                active: last,\n                case_sensitive: next_cs,"),
     ],
     ("pkg/ui/terminal", "render.blood"): [
+        (IS_WORD, OWN_WORD),
         # The bar at the right as in the Rust ams-term: always there with something above, thin until pointed at.
         ("priv const rn_MIN_THUMB_H: f32 = 24.0", "priv const rn_MIN_THUMB_H: f32 = 18.0"),
         ("priv const SCROLLBAR_WIDTH_PT: f32 = 5.0", "priv const SCROLLBAR_WIDTH_PT: f32 = 3.0"),

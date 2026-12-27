@@ -57,3 +57,17 @@ test "the button of a terminal gone up takes it back to the end" {
     bt_to_end(mut state)
     assert state.term.viewport_offset() == 0u64
 }
+
+priv fn btt_word(row: u64, col: u64) -> ui.terminal.PaneInput {
+    .PointerDown { button: .Left, col, row, x_pt: 1.0, y_pt: 1.0, clicks: .Double, mods: vt.KeyMods.none() }
+}
+
+test "two clicks take a whole path, also in two rows" {
+    let state: ui.terminal.PaneState = ui.terminal.PaneState.new(6u64, 20u64, .Dark)
+    let none: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    state.feed(std.bytes.of_str("ls (/etc/nginx.conf)\r\ncat /var/log/one/two/three.log now"), 2u64, mut none)
+    state.handle_input(btt_word(0u64, 8u64), 4u64, mut none)
+    assert state.term.selected_text() == "/etc/nginx.conf"
+    state.handle_input(btt_word(2u64, 2u64), 5u64, mut none)
+    assert state.term.selected_text() == "/var/log/one/two/three.log"
+}
