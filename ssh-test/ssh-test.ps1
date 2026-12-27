@@ -57,11 +57,11 @@ function Follow { Panel 431 26; Shot 'more'; Pick 2; Start-Sleep -Seconds 1 }
 function Typed { if (Test-Path "$run\typed.txt") { $(try { [IO.File]::ReadAllText("$run\typed.txt") } catch [IO.IOException] { '' }) } else { '' } }
 
 # A path of the server, clicked on the fourth line, where it was typed.
-function Test-Link {
+function Test-Link([double]$row = 184) {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     [IO.File]::WriteAllText("$remote\docs\enlace.txt", "uno`ndos`n", $utf8)
     Keys '/docs/enlace.txt:2{ENTER}'; Shot 'link'
-    Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (322 * $s) (110 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
+    Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (322 * $s) ($row * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Seconds 3; Keys 'x'; Keys '^s'; Shot 'link-editor'
     Check 'a clicked path of the server is edited there' { [IO.File]::ReadAllText("$remote\docs\enlace.txt") -eq "uno`nxdos`n" }
     Keys '^q'
@@ -76,7 +76,7 @@ function Test-Link {
     Check 'half of a terminal of the server is on the server too' { $before -ge 1 -and (Servers) -eq $before + 1 }
     # The field of the sidebar with one session left goes to the terminal that it has open.
     $before = Servers
-    Palette 'New Tab: Command'; Click (132 * $s) (60 * $s); Keys 'real'; Shot 'side-find'; Keys '{ENTER}'
+    Palette 'New Tab: Command'; Click (132 * $s) (104 * $s); Keys 'real'; Shot 'side-find'; Keys '{ENTER}'
     Check 'the sidebar goes to the terminal that is open' { (Title) -like 'Real*' -and (Servers) -eq $before }
 }
 
@@ -98,7 +98,7 @@ try {
     Start-Sleep -Seconds 3; Keys '{ESC}'
     if ($Links) {
         Palette 'SSH: Real'; Start-Sleep -Seconds 3; Keys 'echo desde la app{ENTER}'
-        Test-Link
+        Test-Link 149
         if ($script:failed) { 'ssh links: failed' } else { 'ssh links: passed' }
         return
     }
@@ -159,8 +159,8 @@ try {
     [IO.File]::WriteAllText("$remote\hola.txt", "de otra persona`n", $utf8)
     Keys '!'; Keys '^s'; Start-Sleep -Seconds 3; Shot 'conflict'
     Check "somebody else's change is not overwritten at once" { [IO.File]::ReadAllText("$remote\hola.txt") -eq "de otra persona`n" }
-    Keys '^s'
-    Check 'and saving again does' { [IO.File]::ReadAllText("$remote\hola.txt") -eq "uno dos!`n" }
+    Press 698 108
+    Check 'and its button writes over it' { [IO.File]::ReadAllText("$remote\hola.txt") -eq "uno dos!`n" }
     Keys '^q'
 
     # A log of the server is followed: what is added there shows here.
@@ -184,7 +184,7 @@ try {
     Row (RowOf 'enorme.log'); Start-Sleep -Seconds 3; Shot 'end-of'; Keys 'x'; Keys '^s'; Start-Sleep -Seconds 1; Keys '^q'
     Check 'the end of a huge one is edited, and the rest stays' { (Get-Item "$remote\enorme.log").Length -eq $lines.Length * 3 + 6 }
     Shot 'after-end'; Keys '{ESC}'
-    Row (RowOf 'enorme.log') -Menu; Shot 'whole-menu'; Pick 3; Start-Sleep -Seconds 8; Shot 'whole'; Keys 'z'; Keys '^s'
+    Row (RowOf 'enorme.log') -Menu; Shot 'whole-menu'; Pick 3; Start-Sleep -Seconds 8; Shot 'whole'; Keys '^{HOME}'; Keys 'z'; Keys '^s'
     Check 'or all of it is brought, and only what changed goes back' { $f = Get-Item "$remote\enorme.log"; $f.Length -eq $lines.Length * 3 + 7 -and [IO.File]::ReadAllText($f.FullName).StartsWith('zone line') }
     Keys '^q'
     Row (RowOf 'foto.png'); Start-Sleep -Seconds 2; Shot 'picture-there'; Keys '^w'
@@ -239,7 +239,7 @@ try {
     $held = [Net.Sockets.TcpClient]::new('127.0.0.1', $free); Start-Sleep -Seconds 1; Shot 'tunnel-held'
     # The port in use can't be opened again.
     Press 192 155; Keys '{ENTER}'; Start-Sleep -Milliseconds 900; Shot 'tunnel-refused'
-    Press 291 301; Start-Sleep -Milliseconds 900; Shot 'tunnel-stopped'
+    Press 227 308; Start-Sleep -Milliseconds 900; Shot 'tunnel-stopped'
     Check 'stopped, its port and its connections close' { $gone = try { $held.GetStream().ReadTimeout = 2000; $held.GetStream().ReadByte() -lt 0 } catch { $true }; $open = try { [Net.Sockets.TcpClient]::new('127.0.0.1', $free).Close(); $true } catch { $false }; $gone -and -not $open }
     $held.Close(); Keys '^+b'; Keys 'echo tras el tunel{ENTER}'
     Check 'and the terminal goes on' { (Typed) -match 'echo tras el tunel' }

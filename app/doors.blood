@@ -6,9 +6,12 @@ namespace amsterm
 priv const BT_DOORS_NS: u64 = 250_000_000u64
 priv const BT_DOORS_OLD_NS: i64 = 172_800_000_000_000i64
 
+/// Whether it is our own client, for which `bt_program_stem` says `ssh` as for any other.
+priv fn bt_doors_ours(shell: winshells.Shell) -> bool { bt_program_stem(shell.program) == "ssh" && shell.args.any { one => one == "--ask" } }
+
 /// A file for the tunnels of a new terminal that runs `shell`, if it can have them.
 priv fn bt_doors_file(shell: winshells.Shell) -> str needs { std.sys.Env, std.sys.Clock } {
-    if shell.args.is_empty() || shell.args[0u64] != "shell" || !bt_program_stem(shell.program).ends_with("ams-term-ssh") { return "" }
+    if shell.args.is_empty() || shell.args[0u64] != "shell" || !bt_doors_ours(shell) { return "" }
     bt_under(bt_ask_dir(), "doors-${std.sys.Clock.now()}.txt")
 }
 

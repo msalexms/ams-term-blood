@@ -6,3 +6,10 @@ test "what the client says of the tunnels of its terminal" {
     assert all[0u64].0 == 1u64 && all[0u64].1 == 2u64 && all[0u64].2 == 1536u64 && all[0u64].3.is_empty()
     assert all[1u64].0 == 3u64 && all[1u64].3 == "Failed to bind local tunnel listener on a:1: in use"
 }
+
+test "tunnels: only our own client is asked for them" {
+    let ours: winshells.Shell = winshells.Shell { id: "ssh:a", label: "x", program: "C:\\x\\ams-term-ssh.exe", args: ["shell", "a", "--ask", "d"] }
+    assert bt_doors_ours(ours)
+    assert !bt_doors_ours(winshells.Shell { id: "o", label: "x", program: "C:\\Windows\\System32\\OpenSSH\\ssh.exe", args: ["shell"] })
+    assert !bt_doors_ours(winshells.Shell { id: "c", label: "x", program: "cmd.exe", args: [] })
+}
