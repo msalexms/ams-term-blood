@@ -65,7 +65,7 @@ priv fn bt_key_change(mut app: BtApp, win_id: u64, row: u64, change: BtKeyChange
             let text: str = km_format_chord_display(chord, app.platform)
             let from: str = ""
             for r in app.wins[wi].model.key_rows {
-                for c in km_chords_of(app.keymap, r.action) { if c == chord && r.action != action { from = r.title.clone() } }
+                for c in km_chords_of(app.keymap, r.action) { if c == chord && r.action != action { from = if r.action is .Snippet(_) { "Snippet: ${r.title}" } else { r.title.clone() } } }
             }
             if from.is_empty() { "Set to $text" } else { "$text moved here from \"$from\"" }
         },

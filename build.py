@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.environ.get("BLOOD_PORT_ROOT") or os.path.expanduser("~/blood-port")
@@ -419,6 +420,13 @@ def environment():
 def no_console(exe):
     """Marks the program as one with windows: Windows gives a console of its own to the others when
     they are opened from the desktop, and it stays behind the window."""
+    # An antivirus may hold a program that has just been written.
+    for wait in range(20):
+        try:
+            open(exe, "r+b").close()
+            break
+        except PermissionError:
+            time.sleep(wait / 4)
     with open(exe, "r+b") as f:
         f.seek(60)
         header = int.from_bytes(f.read(4), "little")

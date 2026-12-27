@@ -79,6 +79,12 @@ try {
     if ($Shots) { Shot 'files-apart' }
     Palette 'File to the Other Editor'
     Check 'and to the files of the other editor' { (Tabs) -notmatch 'd\t1' -and (Tabs) -match 'one\.txt' -and (Tabs) -match 'two\.txt' }
+    # From the editor at full width the terminals come back, for the file to go among them.
+    Keys '{F7}'; Start-Sleep 1
+    if ($Shots) { Shot 'whole' }
+    Check 'the editor takes all the room' { (Tabs) -match '(?m)^w$' }
+    Carry 130 $head ($w - 60) ($h * 0.6) { Shot 'out-of-whole' }
+    Check 'and a file goes out of it among the terminals' { (Tabs) -notmatch '(?m)^w$' -and (Tabs) -match 'p:@side' }
 }
 finally {
     [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)

@@ -7045,6 +7045,8 @@ priv fn bt_pane_joined(mut win: BtWin, pi: u64) needs { ui.WindowHost } {
     }
 }
 
+priv const BT_NOT_AGAIN: str = "Its program could not be started."
+
 /// Starts the program of an ended pane again, in the same place.
 priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -7053,14 +7055,16 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
     let metrics: ui.terminal.CellMetrics = bt_measure_for(app.wins[wi].sh, app.cfg, bt_runs_editor(app.wins[wi].model.panes[pi]), app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     let .Some(entry) = app.wins[wi].model.panes.try_remove(pi) else { return }
-    let BtPaneEntry { state, mux_id, launch, cwd, tries, doors_file, .. } = move entry
-    bt_doors_forget(doors_file)
+    let mux_id: u64 = entry.mux_id
+    let cwd: str = entry.cwd.clone()
+    let tries: u64 = entry.tries
+    bt_doors_forget(entry.doors_file)
     if mux_id != 0u64 {
         bt_remove_pty(mut app, mux_id, mux)
     }
     let shell: Option<u64> = .None
-    if move launch is .Some(program) {
-        app.shells.push(move program)
+    if entry.launch is .Some(program) {
+        app.shells.push(bt_copy_shell(program))
         shell = .Some(app.shells.len() - 1u64)
     }
     let typing: BtTyping = app.wins[wi].model.typing
@@ -7069,11 +7073,18 @@ priv fn bt_reopen_pane(mut app: BtApp, win_id: u64, pane_id: PaneId, mux: view B
         try { let _ = app.shells.pop()? } catch { _ => {} }
     }
     if !started {
-        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { state.release_gpu_media(mut app.wins[w].sh) }
-        bt_close_pane_force(mut app, win_id, pane_id, mux, now_ns)
-        bt_set_bad_toast(mut app, win_id, "Failed to start it again", now_ns)
+        // It stays with what it had, to try again.
+        let .Some(w) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        entry.mux_id = 0u64
+        entry.doors_file = ""
+        entry.retry_at_ns = 0u64
+        entry.ended = BtEnded { title: if entry.program == "ssh" { "SSH connection failed" } else { "Shell stopped" }, why: BT_NOT_AGAIN }
+        app.wins[w].model.panes.push(move entry)
+        app.wins[w].model.dirty = true
+        bt_set_bad_toast(mut app, win_id, BT_NOT_AGAIN, now_ns)
         return
     }
+    let BtPaneEntry { state, .. } = move entry
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
         if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) {
             app.wins[wi2].model.panes[pi2].tries = tries
