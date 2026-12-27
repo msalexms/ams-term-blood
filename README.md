@@ -26,30 +26,38 @@
 
 ## Rust and Blood, measured
 
-| | Rust 0.7.1 | Blood 0.7.4 |
+| | Rust 0.7.1 | Blood 0.7.5 |
 | --- | --- | --- |
-| Window on the screen | 242 ms | **83 ms** |
-| First picture of the window | 773 ms | **330 ms** |
-| Ready to type | 986 ms | **730 ms** |
-| Printing 5 MB of plain text | 50.0 s | **6.9 s** |
-| Printing 3 MB in colours | 28.6 s | **4.5 s** |
-| Printing 2 MB of Unicode | 23.1 s | **2.3 s** |
-| Printing 1 MB of short lines | 40.9 s | **3.4 s** |
-| Processor time to print those 11 MB | 511 s | **10 s** |
-| From a key to the screen | 1,967 ms | **255 ms** |
-| Memory, just opened | 88 MB | **64 MB** |
-| Memory, after printing | 121 MB | **81 MB** |
-| Program file | 28.4 MB | **12.5 MB** |
-| Installer | 11.5 MB | **8.4 MB** |
-| Processor when idle | **0.0 %** | 0.3 % of a core |
-| Processor when minimized | **0.0 %** | 0.7 % of a core |
+| Window on the screen | 238 ms | **81 ms** |
+| First picture of the window | 762 ms | **322 ms** |
+| Ready to type | 871 ms | **662 ms** |
+| Printing 5 MB of plain text | 47.2 s | **6.9 s** |
+| Printing 3 MB in colours | 28.6 s | **4.4 s** |
+| Printing 2 MB of Unicode | 20.7 s | **2.2 s** |
+| Printing 1 MB of short lines | 38.9 s | **3.2 s** |
+| Processor time to print those 11 MB | 491 s | **10 s** |
+| From a key to the screen, AMD EPYC 7763 | 1,839 ms | **272 ms** |
+| From a key to the screen, Intel Xeon 8573C | **176 ms** | 250 ms |
+| Memory, just opened | 86 MB | **64 MB** |
+| Memory, after printing | 121 MB | **84 MB** |
+| Program file | 28.4 MB | **12.9 MB** |
+| Installer | 11.5 MB | **8.5 MB** |
+| Processor when idle | **0.0 % of a core** | 0.5 % of a core |
+| Processor when minimized | **0.0 % of a core** | 0.4 % of a core |
 
-Medians of two rounds, 30 launches and 8 loads of each app, on a clean Windows Server 2025 with 4 cores and no graphics
+Medians of three runs, 45 launches and 12 loads of each app, on a clean Windows Server 2025 with 4 cores and no graphics
 card. Both were installed from their releases and open a window of the same size, and the Rust one had its moving backdrop
 still, its best case: with it moving, as it comes, it takes more than one core when idle.
 
+The processor matters. Two runs were on an AMD EPYC 7763 and one on an Intel Xeon 8573C. On the Intel one Rust shows a key
+sooner, the first picture is a tie (278 ms and 275 ms) and Blood is ready 1.1 times sooner, against 1.4 to 1.5 on the AMD
+one. Printing plain text was 6.7 to 7.5 times as fast in all three. On the AMD one, 136 of the 240 keys pressed in Rust did not
+show within the 2 seconds that the test waits, and are not in its median.
+
+When minimized, Blood had 5 tabs open and Rust one: the test could not open more in it.
+
 The processor also draws the window there, so the ratios are not those of every computer. With a graphics card they will
-differ, and on a machine with 2 cores Blood 0.7.2 printed plain text 3.3 times as fast as Rust and not 7.2.
+differ, and on a machine with 2 cores Blood 0.7.2 printed plain text 3.3 times as fast as Rust and not 7.
 
 [`bench/bench.ps1`](bench/bench.ps1) measures them and the [`bench` workflow](.github/workflows/bench.yml) runs it.
 
