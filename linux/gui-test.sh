@@ -140,9 +140,10 @@ keys ctrl+w; sleep 1
 # What only Windows shows goes to the program of the system, which here is one that takes note.
 mkdir "$HOME/kinds"
 for f in app.log main.rs settings.toml notes.txt a.csv report.pdf a.zip data.db data.json movie.mp4 photo.png program run.sh song.mp3 Dockerfile .gitignore README.md id_ed25519; do echo one > "$HOME/kinds/$f"; done
-palette 'Edit File'; choose "$HOME/kinds/report.pdf"
-check 'a PDF opens with the program of the system' grep -qx "$HOME/kinds/report.pdf" "$root/outside.txt"
-for f in app.log main.rs notes.txt; do palette 'Edit File'; choose "$HOME/kinds/$f"; done
+cp "$HOME"/kinds/{report.pdf,app.log,main.rs,notes.txt} "$HOME"
+palette 'Edit File'; choose "$HOME/report.pdf"
+check 'a PDF opens with the program of the system' grep -qx "$HOME/report.pdf" "$root/outside.txt"
+for f in app.log main.rs notes.txt; do palette 'Edit File'; choose "$HOME/$f"; done
 keys F8; sleep 2; shot kinds
 kill $app; wait $app 2>/dev/null
 rm -rf "$config-blood"; mkdir -p "$config-blood"; printf '9.9.9\n1' > "$config-blood/welcomed"
