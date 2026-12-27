@@ -35,7 +35,9 @@ function Tab-Menu([int]$n) { Menu (240, 440)[$n - 1] 19 }
 function Side-Menu {
     Click ([int](130 * $s)) ([int](104 * $s) + $top); Keys '{ESC}'
     Click ([int](130 * $s)) ([int](104 * $s) + $top); Keys 'demo db'
-    Menu 140 178
+    # Under the terminals that are open, which the search leaves there, and its folder.
+    $open = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" | Where-Object Name -in 'cmd.exe', 'powershell.exe', 'pwsh.exe').Count
+    Menu 140 (215 + 31 * $open)
 }
 function Tabs { if (Test-Path "$state\tabs.txt") { [IO.File]::ReadAllText("$state\tabs.txt") } else { '' } }
 function Count-Tabs { ([regex]::Matches((Tabs), "(?m)^[01]\S*\t")).Count }
@@ -113,16 +115,17 @@ try {
 
     # The sidebar is made wider by its edge, and goes to the other side.
     function State-Config { [IO.File]::ReadAllText("$state\config.toml") }
-    Drag ([int](326 * $s)) ([int](300 * $s)) ([int](386 * $s)) ([int](300 * $s))
-    Check 'the edge of the sidebar is dragged' { (State-Config) -match 'sidebar_width = 3[12]\d' }
+    $before = Tabs
+    Drag ([int](321 * $s)) ([int](300 * $s)) ([int](381 * $s)) ([int](300 * $s))
+    Check 'the edge of the sidebar is dragged' { (Tabs) -ne $before -and (Tabs) -match 'h:2[67]\d\tp:@sessions' }
     if ($Shots) { Shot 'panels-wide' }
     # By its top it goes to the other side, and comes back.
     $r = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$r); $far = $r.R - $r.L
-    Drag ([int](172 * $s)) ([int](43 * $s)) ($far - [int](72 * $s)) ([int](59 * $s))
-    Check 'the sidebar is taken to the other side' { (State-Config) -match 'sidebar_right = true' }
+    Drag ([int](172 * $s)) ([int](43 * $s)) ($far - [int](72 * $s)) ([int](320 * $s))
+    Check 'the sidebar is taken to the other side' { (Tabs) -match '(?m)^1\S*\t.*p:cmd\S*.*\tp:@sessions' }
     if ($Shots) { Shot 'panels-taken' }
-    Drag ($far - [int](172 * $s)) ([int](43 * $s)) ([int](112 * $s)) ([int](59 * $s))
-    Check 'and brought back' { (State-Config) -match 'sidebar_right = false' }
+    Drag ($far - [int](172 * $s)) ([int](43 * $s)) ([int](112 * $s)) ([int](320 * $s))
+    Check 'and brought back' { (Tabs) -match '(?m)^1\S*\t.*p:@sessions\S*.*\tp:cmd' }
     Palette 'Sidebar on the Right'
     if ($Shots) { Shot 'panels-settings' }
     Keys '{ESC}'

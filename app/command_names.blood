@@ -42,7 +42,8 @@ priv fn km_palette_group(entry: BtPaletteEntry) -> u64 {
         .EditFile | .EditBeside | .EditorSwitch | .EditorSide => 6u64,
         .Setting(_) => 9u64,
         .Icons(_) | .RandomBackdrop => 8u64,
-        .CloseTab | .NextTab | .PrevTab | .MoveTabLeft | .MoveTabRight | .DuplicateTab | .CloseOtherTabs => 7u64,
+        .GoToDoc(_) => 0u64,
+        .EditorsByTime => 6u64,
         _ => if entry.category == "Tabs" { 1u64 } else if entry.category == "Panes" { 4u64 } else { 7u64 },
     }
 }
@@ -54,6 +55,7 @@ priv fn km_palette_place(entry: BtPaletteEntry) -> u64 {
         .NewShell(_) => if entry.category == "SSH" { 2u64 } else { 0u64 },
         .NewTab | .OpenFind | .CycleDock | .EditFile => 1u64,
         .Files(_) => 3u64,
+        .FollowFolder => 4u64,
         .Arrange(.Single) => 0u64,
         .Arrange(.Columns) => 1u64,
         .Arrange(.Rows) => 2u64,
@@ -68,22 +70,64 @@ priv fn km_palette_place(entry: BtPaletteEntry) -> u64 {
     }
 }
 
-/// How well `text` says `query`, both in lower case; 0 when it doesn't.
+/// How well `text` says `query`, both in lower case; 0 when it doesn't. The letters may come with
+/// others between them, unless they are so many that it is a coincidence.
 priv fn km_says(query: str, text: str) -> i64 {
     if text == query { return 2400i64 }
-    let long: i64 = std.num.min(text.len(), 200u64).to_i64()
-    let at: u64 = try { text.find(query)? } catch { _ => return 0i64 }
-    if at == 0u64 { return 2000i64 - long }
-    1500i64 - std.num.min(at, 150u64).to_i64() * 2i64 - long / 4i64
+    let long: i64 = std.num.min(bt_letters(text), 200u64).to_i64()
+    if text.starts_with(query) { return 2000i64 - long }
+    let found: Option<u64> = try { .Some(text.find(query)?) } catch { _ => .None }
+    if found is .Some(at) { return 1500i64 - std.num.min(bt_letters(text[0u64..at]), 150u64).to_i64() * 2i64 - long / 4i64 }
+    let asked: Vec<u32> = []
+    for c: u32 in query.chars() { asked.push(c) }
+    let (q, at): (u64, i64) = (0u64, 0i64)
+    let (first, last): (i64, i64) = (-1i64, -1i64)
+    let (together, gaps, starts): (i64, i64, i64) = (0i64, 0i64, 0i64)
+    let before: bool = false
+    for c: u32 in text.chars() {
+        if q == asked.len() { break }
+        if c == asked[q] {
+            if first < 0i64 { first = at }
+            if last >= 0i64 { if at == last + 1i64 { together += 1i64 } else { gaps += at - last - 1i64 } }
+            if !before { starts += 12i64 }
+            last = at
+            q += 1u64
+        }
+        before = c >= 0x80u32 || std.text.is_ascii_alnum(c.to_u8())
+        at += 1i64
+    }
+    if q < asked.len() || gaps > asked.len().to_i64() * 3i64 + 4i64 { return 0i64 }
+    std.num.max(1i64, std.num.min(1100i64, 320i64 + starts + together * 10i64 - gaps * 2i64 - first * 2i64))
 }
 
-/// How well a row answers to `query`: its name before its group, and that before its other words.
+/// The kind of a row, as the Rust app writes beside it.
+priv fn km_kind(entry: BtPaletteEntry) -> str {
+    match entry.action {
+        .NewShell(_) | .Snippet(_) | .GoToDoc(_) => entry.category.clone(),
+        .NewTab => "Shell",
+        .FollowFolder => "Files",
+        .SelectTab(_) => "Tab",
+        _ => BT_PALETTE_GROUPS[km_palette_group(entry)].clone(),
+    }
+}
+
+/// How well a row answers to `query`: its name before its kind, and that before its other words. 0
+/// when it doesn't.
 priv fn km_palette_score(entry: BtPaletteEntry, query: str) -> i64 {
-    let best: i64 = km_says(query, entry.title.ascii_lower_str())
-    let kind: i64 = km_says(query, BT_PALETTE_GROUPS[km_palette_group(entry)].ascii_lower_str()) - 120i64
-    let also: i64 = km_says(query, entry.also.ascii_lower_str()) - 200i64
+    let name: str = entry.title.lower()
+    // There are too many settings to look for scattered letters in them.
+    let best: i64 = if entry.action is .Setting(_) && !name.contains(query) { 0i64 } else { km_says(query, name) }
+    let kind: i64 = km_says(query, km_kind(entry).lower()) - 120i64
+    let also: str = if entry.theme_idx.is_some() { "theme appearance color ${entry.title}".lower() } else { entry.also.lower() }
+    let points: i64 = std.num.max(best, std.num.max(kind, if also.contains(query) { km_says(query, also) - 200i64 } else { 0i64 }))
     // A server is entered before its files are looked at.
-    std.num.max(best, std.num.max(kind, also)) - (if entry.action is .Files(_) { 300i64 } else { 0i64 })
+    std.num.max(0i64, points - (if entry.action is .Files(_) { 300i64 } else { 0i64 }))
+}
+
+/// Which goes first of two rows with the same points.
+priv fn km_palette_rank(entry: BtPaletteEntry) -> i64 {
+    if km_palette_place(entry) == 9u64 { return 9i64 }
+    match km_palette_group(entry) { 0u64 => 0i64, 1u64 => 2i64, 2u64 => if entry.category == "SSH" { 1i64 } else { 0i64 }, 3u64 => 3i64, 4u64 => 4i64, 5u64 => 5i64, 6u64 | 7u64 => 6i64, _ => 8i64 }
 }
 
 /// Puts the rows of `hits` with more points first, and leaves in their order those with the same.

@@ -8,7 +8,7 @@ priv const BT_FLOAT_GAP_PT: f32 = 4.0
 priv const BT_FLOAT_APART_PT: f32 = 9.0
 priv const BT_FLOAT_PAD_PT: f32 = 6.0
 /// From the foot of the window, where nobody moved it.
-priv const BT_FLOAT_FOOT_PT: f32 = 4.0
+priv const BT_FLOAT_FOOT_PT: f32 = 10.0
 /// How near of a button the mouse has to be for it to swell.
 priv const BT_SWELL_PT: f32 = 78.0
 priv const BT_SWELL_NS: u64 = 110_000_000u64

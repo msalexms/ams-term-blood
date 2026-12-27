@@ -51,6 +51,8 @@ priv extern service BtIconSys {
     @target(os = "windows")
     fn load_icon(module: u64, id: u64) -> u64 = "LoadIconW";
     @target(os = "windows")
+    fn flash(window: u64, on: i32) -> i32 = "FlashWindow";
+    @target(os = "windows")
     fn set_class(window: u64, index: i32, value: u64) -> u64 = "SetClassLongPtrW";
     @target(os = "windows")
     fn shell_execute(window: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW";
@@ -2932,6 +2934,7 @@ priv fn bt_sync_window_layout(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     bt_tiles_turn(mut app.wins[wi].model)
+    bt_tabs_follow(mut app.wins[wi].model)
     let res: LyLayoutResult = bt_cards(app.wins[wi].model)
     let active_pane: Option<PaneId> = ly_active_pane(app.wins[wi].model.ws)
     let is_multi: bool = res.panes.len() > 1u64
@@ -3107,7 +3110,8 @@ priv fn bt_dispatch_pane_actions(
                 }
                 if far && bt_remote_cwd(raw_title) is .Some(dir) { bt_far_at(mut app, wi, pi, dir, mux) }
                 if !far && is_windows { bt_pane_at(mut app.wins[wi], pi, bt_title_folder(raw_title)) }
-                let next_title: str = bt_tab_title(dm_sanitize_title(raw_title))
+                // Windows calls a terminal as its program at first, and one of a server is called as its session.
+                let next_title: str = if raw_title.lower().ends_with("ams-term-ssh.exe") { "" } else { bt_tab_title(dm_sanitize_title(raw_title)) }
                 if next_title != app.wins[wi].model.panes[pi].title {
                     app.wins[wi].model.panes[pi].title = move next_title
                     app.wins[wi].model.dirty = true
@@ -3642,19 +3646,6 @@ priv fn bt_count_running_all(wins: [BtWin]) -> u64 {
         i += 1u64
     }
     count
-}
-
-priv fn bt_focused_cwd(app: BtApp, win_id: u64) -> str {
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
-            if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
-                if app.wins[wi].model.panes[pi].cwd.len() > 0u64 {
-                    return app.wins[wi].model.panes[pi].cwd.clone()
-                }
-            }
-        }
-    }
-    app.initial_cwd.clone()
 }
 
 priv fn bt_request_close_pane(
@@ -4286,7 +4277,25 @@ priv fn bt_exec_new_tab(
     mux: view BtMux,
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    if bt_open_tab_in(mut app, win_id, shell, bt_focused_cwd(app, win_id), mux, now_ns) && shell is .Some(n) { bt_note_used(mut app, n) }
+    if shell is .Some(n) && bt_wants_user(mut app, win_id, n) { return }
+    if bt_open_tab_in(mut app, win_id, shell, bt_new_folder(app), mux, now_ns) && shell is .Some(n) { bt_note_used(mut app, n) }
+}
+
+/// Where a new terminal starts: the folder that the program was given, or else the user's own.
+priv fn bt_new_folder(app: BtApp) -> str needs { std.sys.Env, std.sys.Fs } {
+    if !app.initial_cwd.is_empty() { return app.initial_cwd.clone() }
+    if app.is_demo || app.is_headless { return "" }
+    bt_real_folder(std.sys.Env.var_non_empty(if bt_windows() { "USERPROFILE" } else { "HOME" }) ?? "")
+}
+
+/// Whether launch target `shell` is a saved server without its user: then its form opens to write it.
+priv fn bt_wants_user(mut app: BtApp, win_id: u64, shell: u64) -> bool needs { ui.WindowHost, sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let .Some(n) = bt_saved_index(app.shells.len(), app.sessions.len(), shell) else { return false }
+    // An address that was not saved is put after them.
+    if app.shells[shell].id != "ssh:${app.sessions[n].id}" || app.sessions[n].protocol != "ssh" || !app.sessions[n].username.trim().is_empty() { return false }
+    bt_edit_session(mut app, win_id, .Some(n), "")
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_form_say(mut app, wi, "Enter a username before connecting to this host.", false, false) }
+    true
 }
 
 /// Opens a tab running `shell` in folder `cwd`; whether it started.
@@ -4344,7 +4353,7 @@ priv fn bt_split_same(mut app: BtApp, win_id: u64, dir: SplitDir, mux: view BtMu
             }
         }
     }
-    let done: bool = bt_split_with(mut app, win_id, dir, shell, bt_focused_cwd(app, win_id), mux, now_ns)
+    let done: bool = bt_split_with(mut app, win_id, dir, shell, bt_new_folder(app), mux, now_ns)
     if shell is .Some(_) { try { let _ = app.shells.pop()? } catch { _ => {} } }
     done
 }
@@ -4393,8 +4402,7 @@ priv fn bt_far_at(mut app: BtApp, wi: u64, pi: u64, dir: str, mux: view BtMux) n
 /// Opens the tabs of the last time. False when there was none.
 priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if !app.cfg.restore_tabs { return false }
-    let file: str = bt_workspace_file()
-    let text: str = try { std.sys.Fs.read_text(file)? } catch { _ => return false }
+    let .Some(text) = bt_workspace_kept() else { return false }
     app.workspace = text.clone()
     let front: u64 = 0u64
     let opened: u64 = 0u64
@@ -4749,7 +4757,7 @@ priv fn bt_exec_action(
             }
         }
         .NewWindow => {
-            let cwd: str = bt_focused_cwd(app, win_id)
+            let cwd: str = bt_new_folder(app)
             if bt_open_window(mut app, mux, false, app.default_cols, app.default_rows, cwd, "", true, now_ns) is .Some(new_id) {
                 if bt_find_win_idx(app.wins.view_of(), new_id) is .Some(nwi) {
                     bt_step_present_window(mut app.wins[nwi], now_ns, false, true)
@@ -4775,6 +4783,7 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
                 bt_drop_browser(mut app)
+                app.wins[wi].model.set_follow = bt_follows(app)
                 bt_open_palette(mut app.wins[wi], app.keymap)
             }
         }
@@ -4899,6 +4908,9 @@ priv fn bt_exec_action(
         .CheckUpdates => bt_update_command(mut app, win_id, now_ns),
         .SettingsFolder => bt_show_folder(mut app, win_id, bt_config_folder()),
         .BackupsFolder => bt_show_folder(mut app, win_id, bt_under(bt_config_folder(), "backups")),
+        .GoToDoc(raw) => bt_doc_show(mut app, win_id, PaneId { raw }, mux, now_ns),
+        .FollowFolder => bt_follow_switch(mut app, win_id),
+        .EditorsByTime => bt_editors_by_time(mut app, win_id, now_ns),
         .RandomBackdrop => bt_set_backdrop(mut app, win_id, backdrop.random(now_ns).text(), mux, now_ns),
         .OpenTunnel => bt_choose_tunnel(mut app, win_id),
         .TunnelsPanel => bt_side_toggle(mut app, win_id, .Tunnels, mux, now_ns),
@@ -5072,7 +5084,7 @@ priv fn bt_handle_msg(
         },
         .MenuClose => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_menu_hide(mut app.wins[wi].model) },
         .TabDo(i, act) => bt_tab_do(mut app, win_id, i, act, mux, now_ns),
-        .TabName(i) => bt_tab_name(mut app, win_id, i),
+        .TabName(i) => bt_tab_name(mut app, win_id, i, mux, now_ns),
         .NewTabMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             let rows: Vec<BtMenuRow> = bt_new_tab_menu(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.side_icons.view_of(), bt_windows())
             let end: f32 = bt_bar_end_y(app.wins[wi].model)
@@ -5206,7 +5218,7 @@ priv fn bt_handle_msg(
             }
         }
         .ToggleDim => {
-            app.cfg.unfocused_split_opacity = if app.cfg.unfocused_split_opacity < 0.999 { 1.0 } else { 0.85 }
+            app.cfg.unfocused_split_opacity = if app.cfg.unfocused_split_opacity < 0.999 { 1.0 } else { 0.75 }
             bt_persist_field(mut app, win_id, "unfocused_split_opacity", bt_fmt_f32_toml(app.cfg.unfocused_split_opacity), false, now_ns)
             bt_apply_config_all(mut app, mux, now_ns, false)
         }
@@ -5389,6 +5401,7 @@ priv fn bt_handle_msg(
             app.load_ns = 0u64
             bt_persist_field(mut app, win_id, "server_load", if app.cfg.server_load { "true" } else { "false" }, false, now_ns)
         }
+        .UpdateOpen(row) => bt_update_row(mut app, win_id, row, now_ns),
         .ToggleCheckUpdates => {
             app.cfg.check_updates = !app.cfg.check_updates
             bt_persist_field(mut app, win_id, "check_updates", if app.cfg.check_updates { "true" } else { "false" }, false, now_ns)
@@ -6185,6 +6198,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
+    if bt_tab_typed(mut app, wi, ev, ime_text) { return true }
     if bt_doc_key(mut app, win_id, wi, ev, mux, now_ns) || bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
     if bt_map_event(mut app, win_id, wi, ev, mux) || bt_sheet_event(mut app.wins[wi], ev, app.platform) { return true }
     if bt_picture_wheel(mut app.wins[wi], ev, app.platform) || bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
@@ -6247,6 +6261,10 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
+        if app.wins[wi].model.tab_naming is .Some(_) {
+            if py < bar_h && bt_tab_under(app.wins[wi].model, px) is .Some(n) && bt_tab_named_now(app.wins[wi].model, n) { return true }
+            bt_tab_name_end(mut app, wi, true)
+        }
         bt_files_pressed(mut app.wins[wi], ui.terminal.mods_from_host_for(ev.mods, app.platform), px, py)
         let res: LyLayoutResult = bt_cards(app.wins[wi].model)
         let below: bool = py >= bar_h && !bt_over_foot(app.wins[wi].model, py) && px >= bt_rail_width(app.wins[wi].model)
@@ -6277,7 +6295,7 @@ priv fn bt_handle_host_event(
             app.wins[wi].bar_press_active = true
             app.wins[wi].last_ptr_in_bar = true
             if py < bar_h && bt_tab_pressed(mut app.wins[wi], px, now_ns) is .Some(i) {
-                bt_tab_name(mut app, win_id, i)
+                bt_tab_name(mut app, win_id, i, mux, now_ns)
                 return true
             }
             let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
@@ -6337,7 +6355,15 @@ priv fn bt_handle_host_event(
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             return true
         }
-        if bt_doc_dragged(mut app.wins[wi], px, py) || bt_tab_dragged(mut app.wins[wi], px) || bt_session_dragged(mut app.wins[wi], px, py) || bt_files_moved(mut app, wi, px, py) { return true }
+        let (held, front): (bool, u64) = (app.wins[wi].tab_moving, app.wins[wi].model.ws.active)
+        if bt_tab_dragged(mut app.wins[wi], px, py) {
+            if !held {
+                bt_leave_home(mut app, win_id)
+                if front != app.wins[wi].model.ws.active { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
+            }
+            return true
+        }
+        if bt_doc_dragged(mut app.wins[wi], px, py) || bt_session_dragged(mut app.wins[wi], px, py) || bt_files_moved(mut app, wi, px, py) { return true }
         if app.wins[wi].pane_drag_active {
             if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                 let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pid)
@@ -6428,6 +6454,10 @@ priv fn bt_handle_host_event(
             && (app.wins[wi].model.overlay is BtOverlay.None)
         {
             bt_files_scroll(mut app.wins[wi].model, ev.b)
+            return true
+        }
+        if app.wins[wi].has_ptr && py < bar_h && px >= bt_tabs_left(app.wins[wi].model) && px < bt_tabs_end(app.wins[wi].model) {
+            let _ = bt_tabs_wheel(mut app.wins[wi].model, ev.b < 0i32)
             return true
         }
         if app.wins[wi].has_ptr && (app.wins[wi].model.overlay is BtOverlay.None) && bt_head_at(app.wins[wi].model, px, py) is .Some(head) {
@@ -6958,7 +6988,7 @@ priv fn bt_duplicate_tab(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pid) = ly_terminal(app.wins[wi].model.ws) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) else { return }
-    let cwd: str = app.wins[wi].model.panes[pi].cwd.clone()
+    let cwd: str = bt_new_folder(app)
     let shell: Option<u64> = .None
     if app.wins[wi].model.panes[pi].launch is .Some(program) {
         app.shells.push(bt_copy_shell(program))
@@ -7132,7 +7162,7 @@ priv fn bt_count_tunnels(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, tun
     }
 }
 
-priv fn bt_watch_panes(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+priv fn bt_watch_panes(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { BtIconSys, ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let due: Vec<(u64, PaneId)> = Vec.new<(u64, PaneId)>()
     let done: Vec<(u64, str, bool)> = Vec.new<(u64, str, bool)>()
     for wi in 0u64..app.wins.len() {
@@ -7151,11 +7181,8 @@ priv fn bt_watch_panes(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.
             }
             if app.wins[wi].model.panes[pi].watch.finished(now_ns) is .Some(ran) {
                 let focused: bool = app.wins[wi].model.is_focused
-                if app.cfg.notify_long_commands && (!focused || !bt_pane_in_active_tab(app.wins[wi].model.ws, pid)) {
-                    let title: str = app.wins[wi].model.panes[pi].title.clone()
-                    if app.wins[wi].model.panes[pi].launch is .Some(shell) {
-                        title = shell.label.clone()
-                    }
+                if app.cfg.notify_long_commands && (!focused || app.wins[wi].model.overlay is .Home { .. } || ly_terminal(app.wins[wi].model.ws) != .Some(pid)) {
+                    let title: str = bt_head_title(app.wins[wi].model, pi)
                     done.push((win_id, "$title: output stopped after ${sessionwatch.human(ran)}", focused))
                 }
             }
@@ -7163,7 +7190,9 @@ priv fn bt_watch_panes(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { ui.
     }
     for item in done {
         bt_set_toast(mut app, item.0, item.1, now_ns)
-        if !item.2 {
+        if !item.2 && std.os.target() is .Windows {
+            if bt_find_win_idx(app.wins.view_of(), item.0) is .Some(w) { if app.wins[w].native != 0u64 { let _ = BtIconSys.flash(app.wins[w].native, 1i32) } }
+        } else if !item.2 {
             try {
                 ui.desktop.notify(ui.desktop.Notification { title: "AMS Term", body: item.1.clone(), identifier: .None })?
             } catch {

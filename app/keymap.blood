@@ -98,6 +98,12 @@ priv enum BtAction {
     WhatsNew,
     CheckUpdates,
     RandomBackdrop,
+    /// The file of the editor whose pane has this number.
+    GoToDoc(u64),
+    /// The panel of files goes where the terminal goes, or stops.
+    FollowFolder,
+    /// The editors move together by the time of their lines.
+    EditorsByTime,
     SettingsFolder,
     BackupsFolder,
     /// Opens the remote file browser for the saved session with this index.
@@ -652,6 +658,9 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .WhatsNew
         | .CheckUpdates
         | .RandomBackdrop
+        | .GoToDoc(_)
+        | .FollowFolder
+        | .EditorsByTime
         | .SettingsFolder
         | .BackupsFolder
         | .NewWindow
@@ -1190,9 +1199,15 @@ priv fn km_filter_palette(entries: [BtPaletteEntry], query: str) -> Vec<u64> {
         }
         return hits
     }
-    let asked: str = query.trim().ascii_lower_str()
+    let asked: str = query.trim().lower()
+    // What answers to the words one by one goes after what answers to all of it.
     let points: Vec<i64> = []
-    for k in hits { points.push(km_palette_score(entries[k], asked)) }
+    for k in hits { points.push(km_palette_score(entries[k], asked) * 16i64 + 15i64 - km_palette_rank(entries[k])) }
+    for k in 0u64..n {
+        if hits.contains(k) { continue }
+        let score: i64 = km_palette_score(entries[k], asked)
+        if score > 0i64 { hits.push(k); points.push(score * 16i64 + 15i64 - km_palette_rank(entries[k])) }
+    }
     hits = km_by_points(hits.view_of(), points.view_of())
     // What only resembles it goes after what says it.
     for k in 0u64..n {

@@ -1,0 +1,43 @@
+namespace amsterm
+
+test "the tabs of the Rust program come as they were" {
+    let text: str = bt_rust_tabs("""
+workspace_tab_active = 1
+workspace_files = ["/tmp/a.txt", "/tmp/b.txt"]
+workspace_active_file = { saved_id = "", path = "/tmp/b.txt" }
+
+[[workspace_remote_files]]
+saved_id = "abc"
+path = "/etc/hosts"
+
+[[workspace_tabs]]
+panes = [{ kind = "local", shell = "pwsh", cwd = "/src" }]
+layout = { t = "pane", idx = 0 }
+
+[[workspace_tabs]]
+panes = [{ kind = "local", shell = "wsl:Ubuntu" }, { kind = "ssh", saved_id = "abc", cwd = "/var/log" }]
+layout = { t = "split", vertical = false, ratio = 0.2, first = { t = "sessions" }, second = { t = "split", vertical = true, ratio = 0.6, first = { t = "pane", idx = 0 }, second = { t = "pane", idx = 1 } } }
+""")
+    assert text == "0--\t0\t\tp:pwsh|/src\n1s-\t0\t\th:200\tp:@sessions|\tv:600\tp:wsl:Ubuntu|\tp:ssh:abc|/var/log\nd\t0\t0\t/tmp/a.txt\nd\t0\t1\t/tmp/b.txt\nr\tabc\t/etc/hosts\n"
+    let lines: Vec<str> = []
+    for one in text.split("\n") { lines.push(one.clone()) }
+    let .Some(tab) = bt_read_saved(lines[1u64]) else { assert false; return }
+    assert tab.front && tab.panels == .Some((true, false)) && tab.nodes.len() == 5u64
+    assert bt_read_doc(lines[3u64]) is .Some(d) && d.front && d.path == "/tmp/b.txt"
+}
+
+test "what is hidden there keeps its place, and what is not there is left out" {
+    let text: str = bt_rust_tabs("""
+[[workspace_tabs]]
+panes = [{ kind = "local", shell = "cmd" }]
+layout = { t = "pane", idx = 0 }
+panels = { t = "split", vertical = false, ratio = 0.7, first = { t = "pane", idx = 0 }, second = { t = "files" } }
+hidden = [{ t = "files" }]
+
+[[workspace_tabs]]
+panes = []
+layout = { t = "pane", idx = 3 }
+""")
+    assert text == "1--\t0\t\th:700\tp:cmd|\tp:@files|\n" || text == "0--\t0\t\th:700\tp:cmd|\tp:@files|\n"
+    assert bt_rust_tabs("").is_empty() && bt_rust_tabs("workspace_tabs = 3").is_empty() && bt_rust_tabs("[[").is_empty()
+}

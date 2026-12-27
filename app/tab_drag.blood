@@ -12,7 +12,7 @@ priv fn bt_tab_pressed(mut win: BtWin, x: f32, now_ns: u64) -> Option<u64> {
     win.tab_moving = false
     win.tab_last = .None
     let spans: Vec<(f32, f32)> = bt_tab_spans(win.model)
-    let .Some(i) = bt_tab_at(spans.view_of(), x) else { return .None }
+    let .Some(i) = bt_tab_under(win.model, x) else { return .None }
     // Its close button.
     if x > spans[i].0 + spans[i].1 - 26.0 { return .None }
     if last is .Some(one) && one.0 == i && now_ns.saturating_sub(one.1) < BT_TWICE_NS {
@@ -24,14 +24,17 @@ priv fn bt_tab_pressed(mut win: BtWin, x: f32, now_ns: u64) -> Option<u64> {
     .None
 }
 
-/// The pointer is at `x`. Whether a tab is being dragged.
-priv fn bt_tab_dragged(mut win: BtWin, x: f32) -> bool {
+/// The pointer is at `x`, `y`. Whether a tab is being dragged; it comes to the front.
+priv fn bt_tab_dragged(mut win: BtWin, x: f32, y: f32) -> bool {
     let .Some(from) = win.tab_from else { return false }
     if !win.tab_moving && std.f32.abs(x - from.1) < BT_TAB_DRAG_PT { return false }
+    if !win.tab_moving { let _ = ly_select_tab(mut win.model.ws, from.0) }
     win.tab_moving = true
     win.tab_last = .None
     let spans: Vec<(f32, f32)> = bt_tab_spans(win.model)
-    let drop: Option<BtTabDrop> = bt_tab_drop(spans.view_of(), from.0, x)
+    let tall: f32 = BT_TAB_H_PT * bt_bar_k(win.model)
+    let near: bool = std.f32.abs(y - bt_chrome_bar_height(win.model) / 2.0) <= tall / 2.0 + 6.0
+    let drop: Option<BtTabDrop> = bt_tab_drop(spans.view_of(), from.0, x, near)
     if drop != win.model.tab_drop {
         win.model.tab_drop = drop
         win.model.dirty = true
@@ -118,4 +121,35 @@ priv fn bt_docs_wheel(mut m: BtWinModel, pane: PaneId, later: bool) {
     if to == first { return }
     m.docs_from = .Some((pane, to))
     m.dirty = true
+}
+
+/// The name of the tab that is being written is kept, or not. Without a name it has that of its program.
+priv fn bt_tab_name_end(mut app: BtApp, wi: u64, keep: bool) {
+    let .Some(one) = std.mem.replace(mut app.wins[wi].model.tab_naming, .None) else { return }
+    app.wins[wi].model.dirty = true
+    if keep { bt_tab_named(mut app, wi, one.0, one.1) }
+}
+
+/// Whether what was typed was for the name of a tab.
+priv fn bt_tab_typed(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent, ime_text: str) -> bool needs { ui.WindowHost } {
+    let .Some(one) = app.wins[wi].model.tab_naming else { return false }
+    let was: str = one.1.clone()
+    let id: u64 = one.0
+    match bt_field_typed(mut app.wins[wi], .TabName, was, ev, ime_text, app.platform) {
+        .NotHere => {
+            // The other shortcuts go on; a letter is never for the terminal behind.
+            if ev.kind != ui.engine.EV_KEY && ev.kind != ui.engine.EV_TEXT && ev.kind != ui.engine.EV_PREEDIT { return false }
+            let held: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+            if ev.kind == ui.engine.EV_KEY && (held.ctrl || held.alt || held.super_key) {
+                bt_tab_name_end(mut app, wi, true)
+                return false
+            }
+        }
+        .Same => {}
+        .Leave => bt_tab_name_end(mut app, wi, false),
+        .Enter => bt_tab_name_end(mut app, wi, true),
+        .Now(text) => app.wins[wi].model.tab_naming = .Some((id, text.clone())),
+    }
+    app.wins[wi].model.dirty = true
+    true
 }

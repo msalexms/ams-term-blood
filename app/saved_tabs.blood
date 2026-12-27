@@ -100,7 +100,7 @@ priv fn bt_saved_start(mut app: BtApp, idx: Option<u64>, cwd: str) -> str needs 
 /// with it. `None` when there is none, and for what needs more than a shell of this computer.
 priv fn bt_first_start(app: BtApp) -> Option<(Option<u64>, str)> needs { std.sys.Env, std.sys.Fs } {
     if !app.cfg.restore_tabs { return .None }
-    let text: str = try { std.sys.Fs.read_text(bt_workspace_file())? } catch { _ => return .None }
+    let .Some(text) = bt_workspace_kept() else { return .None }
     for line in text.split("\n") {
         let .Some(tab) = bt_read_saved(line) else { continue }
         let .Some((shell, cwd)) = bt_first_saved(tab.nodes.view_of()) else { continue }
@@ -307,6 +307,16 @@ priv fn bt_workspace_text(app: BtApp) -> str {
 priv fn bt_workspace_file() -> str needs { std.sys.Env } {
     let dir: str = bt_own_dir()
     if dir.is_empty() { "" } else { bt_under(dir, "tabs.txt") }
+}
+
+/// What was open the last time; without a last time, what the Rust program had.
+priv fn bt_workspace_kept() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let file: str = bt_workspace_file()
+    if file.is_empty() { return .None }
+    try { return .Some(std.sys.Fs.read_text(file)?) } catch { _ => {} }
+    if bt_settings_base().is_empty() { return .None }
+    let text: str = bt_rust_tabs(try { std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))? } catch { _ => return .None })
+    if text.is_empty() { .None } else { .Some(text) }
 }
 
 /// Writes the open tabs when they have changed. The windows are still open when this is called, so

@@ -19,6 +19,10 @@ priv fn bt_settings_about(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) 
                 .New(one) => ("Version $one available", pal.accent),
             }
             if !word.is_empty() { v.text("word", word, v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })) }
+            if m.update_word is .New(_) {
+                st_button("get", "Download", "Download the new version", 84.0, true, true, pal, BtMsg.UpdateOpen(1u64), mut v)
+                st_button("notes", "Notes", "See what changed", 66.0, false, true, pal, BtMsg.UpdateOpen(2u64), mut v)
+            }
         }
     }
     st_card(1u64, "Help & local data", pal, mut v) { mut v =>

@@ -119,7 +119,7 @@ priv fn bt_tab_menu(i: u64, named: bool) -> Vec<BtMenuRow> {
         bt_menu_row("Duplicate tab", .TabDo(i, .DuplicateTab)),
         bt_menu_row("Rename tab\u{2026}", .TabName(i)),
     ]
-    if named { out.push(bt_menu_row("Reset tab name", .TabNoName(i))) }
+    if named { out.push(bt_menu_row("Reset Tab Name", .TabNoName(i))) }
     out.push(BtMenuRow { apart: true, ..bt_menu_row("Split right", .TabDo(i, .SplitRight)) })
     out.push(bt_menu_row("Split down", .TabDo(i, .SplitDown)))
     out.push(BtMenuRow { apart: true, ..bt_menu_row("Close other tabs", .TabDo(i, .CloseOtherTabs)) })

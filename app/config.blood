@@ -59,7 +59,7 @@ priv struct BtConfig {
     padding_y: f32 = 0.0,
     background_opacity: f32 = 1.0,
     glass: bool = false,
-    unfocused_split_opacity: f32 = 0.85,
+    unfocused_split_opacity: f32 = 0.75,
     option_as_alt: vt.OptionAsAlt = .None,
     scrollback_lines: u64 = 10000u64,
     shell_integration: bool = true,
@@ -101,9 +101,9 @@ priv struct BtConfig {
     /// The list of the file panel: taller rows, its letter, and names in the font of the terminal kind.
     files_roomy: bool = false,
     files_mono: bool = false,
-    files_font_size: f32 = 12.0,
+    files_font_size: f32 = 12.5,
     /// The letters of the files in the editor.
-    editor_font_size: f32 = 13.0,
+    editor_font_size: f32 = 13.5,
     /// The sidebar and the file panel: whether the first one is open, how wide they are, and at
     /// which side. `files_outer` says which one is at the edge when both are at the same side.
     sidebar: bool = true,

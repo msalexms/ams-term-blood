@@ -1,25 +1,30 @@
 namespace amsterm
 
-test "tabs take what their names need, or all the same without room" {
+test "tabs take what their names need, and without room the bar moves" {
     assert bt_tab_needs("a", 1u64) == BT_TAB_REST_PT + BT_TAB_NAME_MIN_PT && bt_tab_needs("a", 2u64) > bt_tab_needs("a", 1u64)
     assert bt_tab_needs("one whose name is a very long one", 1u64) == BT_TAB_REST_PT + BT_TAB_NAME_MAX_PT
-    let free = bt_spans_of([100.0, 210.0], 40.0, 600.0, 1.0)
+    let free = bt_spans_of([100.0, 210.0], 40.0, 600.0, 1.0, 0u64)
     assert free[0u64] == (40.0, 100.0) && free[1u64] == (40.0 + 100.0 + BT_TAB_GAP_PT, 210.0)
-    let tight = bt_spans_of([92.0, 210.0, 90.0], 40.0, 300.0, 1.0)
-    assert tight[0u64].1 == 96.0 && tight[1u64] == (140.0, 96.0) && tight[2u64] == (240.0, 96.0)
-    assert bt_spans_of([], 40.0, 300.0, 1.0).is_empty() && bt_spans_of([80.0, 80.0], 0.0, 10.0, 1.0)[1u64].1 == BT_TAB_MIN_PT
+    // Those that don't fit are not made narrower: the bar goes to them.
+    let tight = bt_spans_of([92.0, 210.0, 90.0], 40.0, 300.0, 1.0, 0u64)
+    assert tight[0u64] == (40.0, 92.0) && tight[1u64] == (136.0, 210.0) && tight[2u64] == (350.0, 90.0)
+    assert bt_first_most([92.0, 210.0, 90.0], 310.0, 1.0) == 1u64 && bt_first_most([92.0, 210.0, 90.0], 300.0, 1.0) == 2u64 && bt_first_most([92.0, 210.0], 600.0, 1.0) == 0u64
+    let later = bt_spans_of([92.0, 210.0, 90.0], 40.0, 300.0, 1.0, 9u64)
+    assert later[2u64] == (40.0, 90.0) && later[0u64].0 < 0.0
+    assert bt_spans_of([], 40.0, 300.0, 1.0, 0u64).is_empty() && bt_spans_of([80.0, 80.0], 0.0, 10.0, 1.0, 5u64)[1u64] == (0.0, 80.0)
 }
 
 test "where a dragged tab goes" {
     let spans: Vec<(f32, f32)> = [(0.0, 100.0), (104.0, 100.0), (208.0, 100.0)]
     assert bt_tab_at(spans.view_of(), 150.0) == .Some(1u64) && bt_tab_at(spans.view_of(), 102.0).is_none()
     // The middle of another one joins them, and its sides are before and after it.
-    assert bt_tab_drop(spans.view_of(), 0u64, 160.0) == .Some(BtTabDrop.Into(1u64))
-    assert bt_tab_drop(spans.view_of(), 0u64, 195.0) == .Some(BtTabDrop.Before(2u64))
-    assert bt_tab_drop(spans.view_of(), 0u64, 400.0) == .Some(BtTabDrop.Before(3u64))
-    assert bt_tab_drop(spans.view_of(), 2u64, 5.0) == .Some(BtTabDrop.Before(0u64))
+    assert bt_tab_drop(spans.view_of(), 0u64, 160.0, true) == .Some(BtTabDrop.Into(1u64))
+    assert bt_tab_drop(spans.view_of(), 0u64, 160.0, false) == .Some(BtTabDrop.Before(2u64))
+    assert bt_tab_drop(spans.view_of(), 0u64, 195.0, true) == .Some(BtTabDrop.Before(2u64))
+    assert bt_tab_drop(spans.view_of(), 0u64, 400.0, true) == .Some(BtTabDrop.Before(3u64))
+    assert bt_tab_drop(spans.view_of(), 2u64, 5.0, true) == .Some(BtTabDrop.Before(0u64))
     // Beside itself it stays.
-    assert bt_tab_drop(spans.view_of(), 1u64, 154.0).is_none() && bt_tab_drop(spans.view_of(), 0u64, 110.0).is_none()
+    assert bt_tab_drop(spans.view_of(), 1u64, 154.0, true).is_none() && bt_tab_drop(spans.view_of(), 0u64, 110.0, true).is_none()
 }
 
 test "the menus of the top bar" {

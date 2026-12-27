@@ -94,8 +94,8 @@ function Drag([int]$x, [int]$y, [int]$toX, [int]$toY) {
 }
 function Palette([string]$command) {
     Focus
-    foreach ($k in 0x11, 0x10, 0x50) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
-    foreach ($k in 0x50, 0x10, 0x11) { [Win]::keybd_event($k, 0, 2, [IntPtr]::Zero) }
+    foreach ($k in 0x11, 0x4B) { [Win]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
+    foreach ($k in 0x4B, 0x11) { [Win]::keybd_event($k, 0, 2, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 600
     Keys $command; Keys '{ENTER}'
 }
@@ -113,9 +113,12 @@ function Answer-Dialog([string]$path) {
             Start-Sleep -Milliseconds 700
             if ($Shots) { Shot 'dialog' $h }
             [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-            Start-Sleep -Milliseconds 700
-            if ($Shots -and [Win]::GetForegroundWindow() -ne $app.MainWindowHandle) { Shot 'dialog-after' ([Win]::GetForegroundWindow()) }
-            return
+            # Slow to open, it can lose the first keys: it is answered again until it closes.
+            for ($w = 0; $w -lt 15 -and [Win]::GetForegroundWindow() -eq $h; $w++) { Start-Sleep -Milliseconds 200 }
+            if ([Win]::GetForegroundWindow() -eq $app.MainWindowHandle) { return }
+            if ($Shots) { Shot 'dialog-after' ([Win]::GetForegroundWindow()) }
+            if ([Win]::GetForegroundWindow() -ne $h) { [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 400 }
+            continue
         }
         Start-Sleep -Milliseconds 150
     }

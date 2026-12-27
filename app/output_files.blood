@@ -135,7 +135,7 @@ priv fn bt_save_output(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.desk
     while count > 0u64 && lines[count - 1u64].trim().is_empty() { count -= 1u64 }
     let out = std.bytes.Bytes.new()
     for i in 0u64..count { out.push_str("${lines[i].trim_end()}\n") }
-    let name: str = "${bt_file_word(bt_pane_label(app.wins[wi].model, pi))}-${bt_stamp(true)}.log"
+    let name: str = "ams-term-${bt_file_word(bt_pane_label(app.wins[wi].model, pi))}.log"
     let picked: Option<str> = bt_ask_where(mut app, win_id, "Save the output of this terminal", name, now_ns)
     let .Some(path) = picked else { return }
     let saved: bool = try { std.sys.Fs.write(path, out.into_vec())?; true } catch { _ => false }

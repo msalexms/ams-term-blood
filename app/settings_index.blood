@@ -15,7 +15,7 @@ priv struct BtSetting {
     tab: BtSettingsTab,
 }
 
-priv const BT_SETTINGS: [BtSetting; 96] = [
+priv const BT_SETTINGS: [BtSetting; 93] = [
     BtSetting { title: "Space between islands", card: "Layout", words: "gap cards panes separation margin panels", tab: .Appearance },
     BtSetting { title: "Dim panels without focus", card: "Layout", words: "unfocused split opacity panes dark", tab: .Appearance },
     BtSetting { title: "Dimming strength", card: "Layout", words: "dim panels opacity", tab: .Appearance },
@@ -58,9 +58,6 @@ priv const BT_SETTINGS: [BtSetting; 96] = [
     BtSetting { title: "Confirm before closing", card: "More", words: "ask quit exit", tab: .Terminal },
     BtSetting { title: "Clipboard write", card: "More", words: "osc 52 copy", tab: .Terminal },
     BtSetting { title: "Visual bell", card: "More", words: "flash beep", tab: .Terminal },
-    BtSetting { title: "Haptic bell", card: "More", words: "vibration beep", tab: .Terminal },
-    BtSetting { title: "Option as Alt", card: "More", words: "meta key mac", tab: .Terminal },
-    BtSetting { title: "Quick terminal hotkey", card: "More", words: "global drop down quake", tab: .Terminal },
     BtSetting { title: "Font size", card: "Display", words: "editor letter text zoom", tab: .Editor },
     BtSetting { title: "Line numbers", card: "Display", words: "editor gutter", tab: .Editor },
     BtSetting { title: "Highlight current line", card: "Display", words: "editor cursor row", tab: .Editor },
@@ -147,7 +144,7 @@ priv fn bt_settings_found(query: str) -> Vec<u64> {
     for turn in 0u64..3u64 {
         for i in 0u64..BT_SETTINGS.len() {
             let title: str = std.text.ascii_lower_str(BT_SETTINGS[i].title)
-            let score: u64 = if title.starts_with(q) { 0u64 } else if title.contains(q) || " ${BT_SETTINGS[i].words}".contains(" $q") { 1u64 } else if std.text.ascii_lower_str(BT_SETTINGS[i].card).contains(q) { 2u64 } else { 3u64 }
+            let score: u64 = if title.starts_with(q) { 0u64 } else if title.contains(q) || " ${BT_SETTINGS[i].words}".contains(" $q") { 1u64 } else if std.text.ascii_lower_str(BT_SETTINGS[i].card).contains(q) || std.text.ascii_lower_str(bt_tab_word(BT_SETTINGS[i].tab)).contains(q) { 2u64 } else { 3u64 }
             if score == turn && out.len() < BT_FOUND_MOST { out.push(i) }
         }
     }

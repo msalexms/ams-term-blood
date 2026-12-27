@@ -300,6 +300,8 @@ priv fn bt_settings_terminal(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
         st_action("clip", pal, "Clipboard write", "What a program may copy on its own.", ch_clipboard_label(m.cfg.clipboard_write), BtMsg.CycleClipboardWrite, mut v)
         st_line("l4", pal, mut v)
         st_toggle("bell", pal, "Visual bell", "Flash a brief accent ring around the workspace.", m.cfg.bell_visual, BtMsg.ToggleBellVisual, mut v)
+        // These are only of a Mac.
+        if !(m.platform is ui.terminal.HostPlatform.MacOs) { return }
         st_line("l5", pal, mut v)
         st_toggle("haptic", pal, "Haptic bell", "", m.cfg.bell_haptic, BtMsg.ToggleBellHaptic, mut v)
         st_line("l6", pal, mut v)

@@ -45,7 +45,7 @@ try {
 
     # New keys for a command, from Settings: the search leaves one row and the mouse presses its button.
     Palette 'Keyboard Shortcuts'
-    Keys 'broadcast'; Keys '{ESC}'; Keys 'random backdrop'
+    Keys 'broadcast'; Keys '^a'; Keys 'random backdrop'
     if ($Shots) { Shot 'shortcuts' }
     Press 878 232; Keys '^%b'
     Check 'new keys are written in the configuration' { (Read-Config 'config.toml') -match '"ctrl\+alt\+b" = "random_backdrop"' }
@@ -74,10 +74,10 @@ try {
         Check 'the wheel over the size at the foot changes that of the terminals' { (Read-Config 'config.toml') -match '(?m)^font_size = 15' }
         if ($Shots) { Shot 'letters-foot' }
         Check 'the floating bar is dragged and its place kept' { $t = Read-Config 'config.toml'; $t -match '(?m)^dock_y = 0\.[456]' -and $t -match '(?m)^dock_x = 0\.4' -and $t -notmatch '(?m)^sidebar = false' }
-        Click ($middle - 160 * $k) ($low - 250 * $k)
+        Click ($middle - 184 * $k) ($low - 250 * $k)
         Check 'and its buttons work there' { (Read-Config 'config.toml') -match '(?m)^sidebar = false' }
-        Click ($middle - 160 * $k) ($low - 250 * $k)
-        [void][Win]::SetCursorPos($w.L + $middle - 184 * $k, $w.T + $low - 250 * $k); Start-Sleep -Milliseconds 500
+        Click ($middle - 184 * $k) ($low - 250 * $k)
+        [void][Win]::SetCursorPos($w.L + $middle - 206 * $k, $w.T + $low - 250 * $k); Start-Sleep -Milliseconds 500
         for ($i = 0; $i -lt 2; $i++) { [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }
         Start-Sleep -Milliseconds 500
         Check 'pressed twice it goes back' { (Read-Config 'config.toml') -match '(?m)^dock_y = 0(\.0+)?\s*$' }
@@ -121,7 +121,7 @@ try {
     # The files in the editor come back with the tabs, a picture too.
     [IO.File]::WriteAllText("$root\home\kept.txt", "kept`n"); Copy-Item "$PSScriptRoot\assets\icon-256.png" "$root\home\kept.png"
     foreach ($name in 'kept.txt', 'kept.png') { Palette 'Edit File'; Answer-Dialog "$root\home\$name"; Start-Sleep -Seconds 1 }
-    Check 'the open files are written with the tabs' { (Tabs) -match 'p:edit\|.*kept\.txt' -and (Tabs) -match 'p:edit\|.*kept\.png' }
+    Check 'the open files are written with the tabs' { (Tabs) -match '(?m)^d\t.*kept\.txt' -and (Tabs) -match '(?m)^d\t.*kept\.png' }
     $before = Tabs
     Stop-Process -Id $app.Id -Force; Start-Sleep -Seconds 1
     Open-App

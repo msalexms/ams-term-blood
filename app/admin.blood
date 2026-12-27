@@ -46,6 +46,6 @@ priv fn bt_open_admin(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_
     bt_leave_home(mut app, win_id)
     // A one-off launch target.
     app.shells.push(move shell)
-    let _ = bt_open_tab_in(mut app, win_id, .Some(app.shells.len() - 1u64), bt_focused_cwd(app, win_id), mux, now_ns)
+    let _ = bt_open_tab_in(mut app, win_id, .Some(app.shells.len() - 1u64), bt_new_folder(app), mux, now_ns)
     try { let _ = app.shells.pop()? } catch { _ => {} }
 }

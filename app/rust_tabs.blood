@@ -1,0 +1,80 @@
+/// The tabs that the Rust program had open, from its `settings.toml`, in the lines of `saved_tabs`: who
+/// changes from that program to this one goes on where they were.
+namespace amsterm
+
+/// The id that a shell has here.
+priv fn bt_rust_shell(entry: toml.Value) -> str {
+    if (entry.get_str("kind") ?? "") == "ssh" { return "ssh:${entry.get_str("saved_id") ?? ""}" }
+    let name: str = entry.get_str("shell") ?? ""
+    let low: str = name.trim().lower()
+    if low.starts_with("wsl:") { "wsl:${name.trim()[4u64..name.trim().len()]}" } else { low }
+}
+
+/// A tile and what it contains, before that: `h:500`, `p:pwsh|C:\\src` or `p:@files|`.
+priv fn bt_rust_tile(tile: toml.Value, panes: [toml.Value], deep: u64) -> str {
+    if deep > 24u64 { return "" }
+    match tile.get_str("t") ?? "" {
+        "pane" => {
+            let i: i64 = tile.get_int("idx") ?? -1i64
+            if i < 0i64 || i.to_u64() >= panes.len { return "" }
+            "\tp:${bt_plain_field(bt_rust_shell(panes[i.to_u64()]))}|${bt_plain_field(panes[i.to_u64()].get_str("cwd") ?? "")}"
+        }
+        "sessions" => "\tp:@sessions|",
+        "files" => "\tp:@files|",
+        "editor" => "\tp:@editor|",
+        "editor_side" => "\tp:@side|",
+        "split" => {
+            let .Some(a) = tile.get("first") else { return "" }
+            let .Some(b) = tile.get("second") else { return "" }
+            let one: str = bt_rust_tile(a, panes, deep + 1u64)
+            let two: str = bt_rust_tile(b, panes, deep + 1u64)
+            if one.is_empty() { return two }
+            if two.is_empty() { return one }
+            let ratio: f64 = tile.get_float("ratio") ?? 0.5f64
+            "\t${if tile.get_bool("vertical") ?? false { "v" } else { "h" }}:${(ratio * 1000.0f64 + 0.5f64).to_u64()}$one$two"
+        }
+        _ => "",
+    }
+}
+
+/// Whether the tile `kind` is anywhere under `tile`.
+priv fn bt_rust_has(tile: toml.Value, kind: str, deep: u64) -> bool {
+    if deep > 24u64 { return false }
+    if (tile.get_str("t") ?? "") == kind { return true }
+    (tile.get("first") is .Some(a) && bt_rust_has(a, kind, deep + 1u64)) || (tile.get("second") is .Some(b) && bt_rust_has(b, kind, deep + 1u64))
+}
+
+/// All of it, or nothing when there were no tabs.
+priv fn bt_rust_tabs(text: str) -> str {
+    let doc: toml.Value = try { toml.parse(text)? } catch { _ => return "" }
+    let out: str = ""
+    let tabs: Vec<toml.Value> = doc.get_array("workspace_tabs") ?? []
+    let front: u64 = std.num.max(0i64, doc.get_int("workspace_tab_active") ?? 0i64).to_u64()
+    for i in 0u64..tabs.len() {
+        let panes: Vec<toml.Value> = tabs[i].get_array("panes") ?? []
+        let shown: Option<toml.Value> = tabs[i].get("layout")
+        // With the hidden ones in their places, when it says so.
+        let whole: Option<toml.Value> = tabs[i].get("panels")
+        let .Some(tile) = (if whole.is_some() { whole } else { shown }) else { continue }
+        let nodes: str = bt_rust_tile(tile, panes.view_of(), 0u64)
+        if nodes.is_empty() { continue }
+        let hidden: Vec<toml.Value> = tabs[i].get_array("hidden") ?? []
+        let flags: str = ""
+        for (kind, letter) in [("sessions", "s"), ("files", "f"), ("editor", "e")] {
+            let away: bool = false
+            for one in hidden { if (one.get_str("t") ?? "") == kind { away = true } }
+            let on: bool = !away && bt_rust_has(tile, kind, 0u64)
+            if on { flags.push(letter) } else if kind != "editor" { flags.push("-") }
+        }
+        out.push("${if i == std.num.min(front, tabs.len() - 1u64) { "1" } else { "0" }}$flags\t0\t$nodes\n")
+    }
+    if out.is_empty() { return "" }
+    let ahead: Option<toml.Value> = doc.get("workspace_active_file")
+    for file in doc.get_array("workspace_files") ?? [] {
+        let .Str(path) = file else { continue }
+        let first: bool = ahead is .Some(one) && (one.get_str("saved_id") ?? "").is_empty() && (one.get_str("path") ?? "") == path
+        out.push("d\t0\t${if first { "1" } else { "0" }}\t${bt_plain_field(path)}\n")
+    }
+    for file in doc.get_array("workspace_remote_files") ?? [] { out.push("r\t${bt_plain_field(file.get_str("saved_id") ?? "")}\t${bt_plain_field(file.get_str("path") ?? "")}\n") }
+    out
+}

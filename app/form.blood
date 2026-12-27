@@ -16,8 +16,6 @@ pub enum BtFormFor {
     /// `all`: in every pane of the tab.
     Snippet { n: u64, all: bool },
     SnippetEdit { id: str },
-    /// The name of the tab whose number is `id`.
-    TabName { id: u64 },
     /// What the file panel needs to do `act`: a name, a folder or the permissions.
     File { act: BtFileAct },
 }

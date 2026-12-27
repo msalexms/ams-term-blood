@@ -11,10 +11,12 @@ priv fn bt_bar_scale(saved: f32) -> f32 { if std.f32.is_finite(saved) { ch_clamp
 
 /// The bar of a window; with the buttons of the panels in it, enough for them too.
 priv fn bt_tab_bar_height(cfg: BtConfig) -> f32 {
-    let h: f32 = BT_TABBAR_H_PT * bt_bar_scale(cfg.top_bar_scale)
-    if cfg.dock == .Top { std.f32.max(h, BT_DOCK_SMALL_PT * bt_bar_scale(cfg.dock_scale) + 12.0) } else { h }
+    let h: f32 = (if cfg.dock == .Floating { BT_TABBAR_TALL_PT } else { BT_TABBAR_H_PT }) * bt_bar_scale(cfg.top_bar_scale)
+    std.f32.floor((if cfg.dock == .Top { std.f32.max(h, BT_DOCK_SMALL_PT * bt_bar_scale(cfg.dock_scale) + 10.0) } else { h }) + 0.5)
 }
 
+/// How tall it is over the floating bar of buttons, that leaves it alone.
+priv const BT_TABBAR_TALL_PT: f32 = 46.0
 priv const BT_BAR_BTN_PT: f32 = 28.0
 priv const BT_BAR_GAP_PT: f32 = 6.0
 /// Home and the tabs are as tall, with their line this far below.
@@ -24,12 +26,13 @@ priv const BT_HOME_PILL_PT: f32 = 36.0
 /// The layout button, and the search of a narrow window.
 priv const BT_BAR_BIG_PT: f32 = 32.0
 priv const BT_TAB_GAP_PT: f32 = 4.0
-priv const BT_TAB_MIN_PT: f32 = 46.0
 /// What a tab has besides its name, how wide that is, and with how many letters.
 priv const BT_TAB_REST_PT: f32 = 58.0
 priv const BT_TAB_NAME_MIN_PT: f32 = 22.0
 priv const BT_TAB_NAME_MAX_PT: f32 = 152.0
 priv const BT_TAB_NAME_MOST: u64 = 26u64
+/// The field for a new name.
+priv const BT_TAB_FIELD_PT: f32 = 132.0
 /// What the letters from the space to `~` take in the font of the window, in thousandths of its size:
 /// the pointer looks for a tab without a view that could measure them.
 priv const BT_LETTER_W: [u16; 95] = [
@@ -69,6 +72,20 @@ priv fn bt_tab_needs(name: str, panes: u64) -> f32 {
     BT_TAB_REST_PT + ch_clamp_f32(bt_text_width(name, 12.0) + 0.5, BT_TAB_NAME_MIN_PT, BT_TAB_NAME_MAX_PT) + more
 }
 
+/// The same for tab `i`: with a field when its name is being written, and with a mark while an agent uses it.
+priv fn bt_tab_needs_at(m: BtWinModel, i: u64) -> f32 {
+    let panes: u64 = bt_terminals(m, i)
+    let mark: f32 = if bt_tab_helped(m, i) { 17.0 } else { 0.0 }
+    if bt_tab_named_now(m, i) { return BT_TAB_REST_PT + BT_TAB_FIELD_PT + mark + (if panes > 1u64 { 5.0 + bt_tab_badge(panes) } else { 0.0 }) }
+    bt_tab_needs(bt_tab_short(m, i), panes) + mark
+}
+
+/// Whether the name of tab `i` is being written.
+priv fn bt_tab_named_now(m: BtWinModel, i: u64) -> bool { m.tab_naming is .Some(one) && one.0 == ly_tab_raw(m.ws.tabs[i].id) }
+
+/// Whether an agent has just used the terminal in front of tab `i`.
+priv fn bt_tab_helped(m: BtWinModel, i: u64) -> bool { bt_find_pane_idx(m.panes.view_of(), m.ws.tabs[i].focused) is .Some(p) && m.panes[p].helped_ns > 0u64 }
+
 priv fn bt_tab_badge(panes: u64) -> f32 { bt_text_width("${panes}x", 9.5) + 9.0 }
 
 priv fn bt_tab_short(m: BtWinModel, i: u64) -> str { ch_truncate_utf8(bt_tab_label(m, m.ws.tabs[i], i), BT_TAB_NAME_MOST) }
@@ -76,7 +93,8 @@ priv fn bt_tab_short(m: BtWinModel, i: u64) -> str { ch_truncate_utf8(bt_tab_lab
 /// Where the tabs and the button after them end.
 priv fn bt_tabs_end(m: BtWinModel) -> f32 {
     let spans: Vec<(f32, f32)> = bt_tab_spans(m)
-    let tabs: f32 = if spans.is_empty() { bt_tabs_left(m) } else { spans[spans.len() - 1u64].0 + spans[spans.len() - 1u64].1 }
+    let last: f32 = if spans.is_empty() { bt_tabs_left(m) } else { spans[spans.len() - 1u64].0 + spans[spans.len() - 1u64].1 }
+    let tabs: f32 = std.f32.min(last, bt_tabs_left(m) + bt_tabs_room(m))
     tabs + BT_BAR_GAP_PT + BT_BAR_BTN_PT * bt_bar_k(m)
 }
 
@@ -128,32 +146,79 @@ priv fn bt_bar_right(m: BtWinModel) -> f32 {
     wide
 }
 
-/// Where each tab is, and how wide: what its name needs while there is room for all of them.
+/// What the tabs have for them.
+priv fn bt_tabs_room(m: BtWinModel) -> f32 { std.f32.max(1.0, m.win_w - bt_tabs_left(m) - bt_bar_right(m) - BT_BAR_BTN_PT * bt_bar_k(m) - BT_BAR_GAP_PT * 2.0) }
+
+/// Where each tab is, and how wide: what its name needs. Those that don't fit are reached with the wheel.
 priv fn bt_tab_spans(m: BtWinModel) -> Vec<(f32, f32)> {
-    let k: f32 = bt_bar_k(m)
     let need: Vec<f32> = []
-    for i in 0u64..m.ws.tabs.len() { need.push(bt_tab_needs(bt_tab_short(m, i), bt_terminals(m, i))) }
-    let left: f32 = bt_tabs_left(m)
-    bt_spans_of(need.view_of(), left, m.win_w - left - bt_bar_right(m) - BT_BAR_BTN_PT * k - BT_BAR_GAP_PT * 2.0, k)
+    for i in 0u64..m.ws.tabs.len() { need.push(bt_tab_needs_at(m, i)) }
+    bt_spans_of(need.view_of(), bt_tabs_left(m), bt_tabs_room(m), bt_bar_k(m), m.tabs_first)
 }
 
-priv fn bt_spans_of(need: [f32], left: f32, room: f32, k: f32) -> Vec<(f32, f32)> {
-    let wide: Vec<f32> = []
-    let all: f32 = 0.0
-    for one in need {
-        wide.push(one * k)
-        all += one * k + BT_TAB_GAP_PT
-    }
-    // Without room for that, all of them take the same.
-    let most: f32 = if need.len == 0u64 { 0.0 } else { std.f32.max(BT_TAB_MIN_PT * k, room / need.len.to_f32() - BT_TAB_GAP_PT) }
-    let out: Vec<(f32, f32)> = []
+/// With tab `first` at the left, unless there would be room left at the right.
+priv fn bt_spans_of(need: [f32], left: f32, room: f32, k: f32, first: u64) -> Vec<(f32, f32)> {
+    let at: u64 = std.num.min(first, bt_first_most(need, room, k))
     let x: f32 = left
-    for one in wide {
-        let w: f32 = if all <= room { one } else { most }
-        out.push((x, w))
-        x += w + BT_TAB_GAP_PT
+    for i in 0u64..at { x -= need[i] * k + BT_TAB_GAP_PT }
+    let out: Vec<(f32, f32)> = []
+    for one in need {
+        out.push((x, one * k))
+        x += one * k + BT_TAB_GAP_PT
     }
     out
+}
+
+/// The first tab that is at the left when the last one is seen whole.
+priv fn bt_first_most(need: [f32], room: f32, k: f32) -> u64 {
+    let i: u64 = need.len
+    let sum: f32 = 0.0 - BT_TAB_GAP_PT
+    while i > 0u64 {
+        sum += need[i - 1u64] * k + BT_TAB_GAP_PT
+        if sum > room { return std.num.min(i, need.len - 1u64) }
+        i -= 1u64
+    }
+    0u64
+}
+
+/// The first tab that shows.
+priv fn bt_tabs_from(m: BtWinModel) -> u64 {
+    let spans: Vec<(f32, f32)> = bt_tab_spans(m)
+    let left: f32 = bt_tabs_left(m)
+    for i in 0u64..spans.len() { if spans[i].0 >= left - 0.5 { return i } }
+    0u64
+}
+
+/// The wheel over the tabs. Whether there were more.
+priv fn bt_tabs_wheel(mut m: BtWinModel, later: bool) -> bool {
+    let from: u64 = bt_tabs_from(m)
+    let to: u64 = if later { from + 1u64 } else { from.saturating_sub(1u64) }
+    m.tabs_first = to
+    m.tabs_first = bt_tabs_from(m)
+    if m.tabs_first == from { return false }
+    m.dirty = true
+    true
+}
+
+/// Another tab in front is seen whole.
+priv fn bt_tabs_follow(mut m: BtWinModel) {
+    let at: u64 = m.ws.active
+    if at >= m.ws.tabs.len() || m.tabs_seen == ly_tab_raw(m.ws.tabs[at].id) { return }
+    m.tabs_seen = ly_tab_raw(m.ws.tabs[at].id)
+    for _ in 0u64..m.ws.tabs.len() {
+        let spans: Vec<(f32, f32)> = bt_tab_spans(m)
+        let from: u64 = bt_tabs_from(m)
+        if at < from { m.tabs_first = at; return }
+        if at == from || spans[at].0 + spans[at].1 <= bt_tabs_left(m) + bt_tabs_room(m) + 0.5 { return }
+        m.tabs_first = from + 1u64
+        m.dirty = true
+    }
+}
+
+/// The tab that is seen at `x`.
+priv fn bt_tab_under(m: BtWinModel, x: f32) -> Option<u64> {
+    if x < bt_tabs_left(m) || x >= bt_tabs_left(m) + bt_tabs_room(m) { return .None }
+    bt_tab_at(bt_tab_spans(m).view_of(), x)
 }
 
 /// The tab at `x` of the bar.
@@ -162,12 +227,13 @@ priv fn bt_tab_at(spans: [(f32, f32)], x: f32) -> Option<u64> {
     .None
 }
 
-/// Where tab `from` would go if it were let go at `x`; `.None` when it would stay.
-priv fn bt_tab_drop(spans: [(f32, f32)], from: u64, x: f32) -> Option<BtTabDrop> {
+/// Where tab `from` would go if it were let go at `x`; `.None` when it would stay. Into another one
+/// only `near` them, and not from what is below.
+priv fn bt_tab_drop(spans: [(f32, f32)], from: u64, x: f32, near: bool) -> Option<BtTabDrop> {
     let to: u64 = spans.len
     for i in 0u64..spans.len {
         let middle: f32 = spans[i].0 + spans[i].1 / 2.0
-        if i != from && std.f32.abs(x - middle) < spans[i].1 * 0.28 { return .Some(.Into(i)) }
+        if near && i != from && std.f32.abs(x - middle) < spans[i].1 * 0.28 { return .Some(.Into(i)) }
         if x < middle && to == spans.len { to = i }
     }
     if to == from || to == from + 1u64 { .None } else { .Some(.Before(to)) }
@@ -312,12 +378,19 @@ priv fn bt_draw_search(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 priv fn bt_draw_tabs(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
     let k: f32 = bt_bar_k(m)
     let spans: Vec<(f32, f32)> = bt_tab_spans(m)
+    let from: u64 = bt_tabs_from(m)
     let wide: f32 = 0.0
-    for one in spans { wide += one.1 + BT_TAB_GAP_PT }
-    let room: f32 = std.f32.max(1.0, m.win_w - bt_tabs_left(m) - bt_bar_right(m) - BT_BAR_BTN_PT * k - BT_BAR_GAP_PT * 2.0)
+    for i in from..spans.len() { wide += spans[i].1 + BT_TAB_GAP_PT }
+    let room: f32 = bt_tabs_room(m)
     let strip_st: ui.StyleId = v.style(ui.Style { clip_children: true })
-    v.row("bt_tabs", ui.Box { style: strip_st, w: .Fixed { pt: std.f32.max(1.0, std.f32.min(room, wide - BT_TAB_GAP_PT)) }, h: .Fixed { pt: bar_h }, gap: BT_TAB_GAP_PT, align: .Center }) { mut v =>
-        for i in 0u64..m.ws.tabs.len() { bt_draw_tab(m, pal, i, spans[i].1, bar_h, mut v) }
+    v.stack("bt_tabs", ui.Box { style: strip_st, w: .Fixed { pt: std.f32.max(1.0, std.f32.min(room, wide - BT_TAB_GAP_PT)) }, h: .Fixed { pt: bar_h } }) { mut v =>
+        v.row("line", ui.Box { w: .Fixed { pt: std.f32.max(1.0, wide) }, h: .Fixed { pt: bar_h }, gap: BT_TAB_GAP_PT, align: .Center }) { mut v =>
+            for i in from..m.ws.tabs.len() { bt_draw_tab(m, pal, i, spans[i].1, bar_h, mut v) }
+        }
+        // There are more.
+        if wide - BT_TAB_GAP_PT > room + 1.0 {
+            for n in 0u64..6u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(room - 24.0 + n.to_f32() * 4.0, 0.0, 4.0, bar_h), fill: ui.terminal.srgb_to_ui(pal.back, (n.to_f32() + 1.0) / 6.5), radius: 0.0 }) }
+        }
     }
 }
 
@@ -384,16 +457,26 @@ priv fn bt_draw_tab(m: BtWinModel, pal: ChPalette, i: u64, wide: f32, bar_h: f32
                 v.spacer("after_icon", .Fixed { pt: 7.0 * k }, .Fill)
                 let badge_w: f32 = if panes > 1u64 { 5.0 + bt_tab_badge(panes) } else { 0.0 }
                 let shows_badge: bool = panes > 1u64 && wide > 100.0 * k
-                let room: f32 = wide - (BT_TAB_REST_PT + if shows_badge { badge_w } else { 0.0 }) * k
+                let room: f32 = wide - (BT_TAB_REST_PT + (if shows_badge { badge_w } else { 0.0 }) + if bt_tab_helped(m, i) { 17.0 } else { 0.0 }) * k
                 let font: ui.Font = ui.Font.aligned(12.0 * k, ui.FACE_REGULAR, .Left)
                 let name_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(if front { pal.fg } else { pal.muted }, 1.0)), font, text_align: .Some(.Left), text_trim: .Cap })
-                v.text_box("tab_lbl", if room < 8.0 { "" } else { bt_elided(ch_truncate_utf8(label, BT_TAB_NAME_MOST), font, room + 1.0, false, mut v) }, .Fill, .Hug, name_st)
+                if bt_tab_named_now(m, i) {
+                    let field: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.back, 1.0)), border: .Some(ch_accent(pal, 1.0)), border_w: 1.0, radius: 7.0, pad: ui.Insets.xy(6.0, 0.0), clip_children: true })
+                    v.row("name", ui.Box { style: field, w: .Fill, h: .Fixed { pt: 22.0 * k }, align: .Center }) { mut v =>
+                        let text: str = match m.tab_naming { .Some(one) => one.1.clone(), .None => "" }
+                        bt_draw_write(m, .TabName, text, true, BtWriteLook { font: ui.Font.sized(12.0 * k, ui.FACE_REGULAR), ink: ch_fg(pal, 0.95), caret: ch_fg(pal, 0.9), room: BT_TAB_FIELD_PT * k - 14.0 }, mut v)
+                    }
+                } else { v.text_box("tab_lbl", if room < 8.0 { "" } else { bt_elided(ch_truncate_utf8(label, BT_TAB_NAME_MOST), font, room + 1.0, false, mut v) }, .Fill, .Hug, name_st) }
                 if shows_badge {
                     let badge: ui.StyleId = v.style(ui.Style {
                         bg: .Some(ui.terminal.srgb_to_ui(pal.muted, 0.16)), radius: 6.0, color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.aligned(9.5 * k, ui.FACE_REGULAR, .Center), text_align: .Some(.Center), text_trim: .Cap,
                     })
                     v.spacer("before_badge", .Fixed { pt: 5.0 * k }, .Fill)
                     v.text_box("panes", "${panes}\u{00D7}", .Fixed { pt: bt_tab_badge(panes) * k }, .Fixed { pt: 14.0 * k }, badge)
+                }
+                if bt_tab_helped(m, i) {
+                    v.spacer("before_mark", .Fixed { pt: 5.0 * k }, .Fill)
+                    bt_draw_icon(m, mut v, "helped", .Spark, 12.0 * k, ch_accent(pal, 1.0))
                 }
                 v.spacer("before_close", .Fixed { pt: 4.0 * k }, .Fill)
                 let close_st: ui.StyleId = v.style(ui.Style { bg: .Some(clear), hover_bg: .Some(ch_fg(pal, 0.14)), pressed_bg: .Some(ch_fg(pal, 0.2)), radius: 6.0 })

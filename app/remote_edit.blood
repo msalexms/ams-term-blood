@@ -79,8 +79,7 @@ priv fn bt_edit_fetch_path(mut b: BtBrowser, remote: str, folder: str, line: u64
             modified = info.modified ?? 0u32
             let shown: bool = !outside && bt_is_shown(name)
             if shown && !bt_is_media(name) && size > (if bt_is_pdf(name) { BT_PDF_MAX_BYTES } else { BT_PICTURE_MAX_BYTES }) { return "Too large to show: ${bt_file_size(size)}" }
-            if outside && size > BT_EDIT_MAX_BYTES { return "Larger than 4 MB: download it instead" }
-            part = !shown && size > BT_EDIT_MAX_BYTES
+            part = !shown && !outside && size > BT_EDIT_MAX_BYTES
             if !part && size > BT_EDIT_NOW_BYTES {
                 if bt_job_brings(b, remote) { return "" }
                 std.sys.Fs.make_dir_all(folder)?

@@ -8,7 +8,6 @@ priv fn bt_doc_keys(act: BtFileDo) -> str {
         .Live => "\x14",
         .Find => "\x06",
         .Json => "\x1b[15~",
-        .Sync => "\x1b[17~",
         .Wrap => "\x1b[20~",
         .Encoding => "\x1b[13~",
         .SaveEncoding => "\x1b[13;2~",
@@ -211,6 +210,16 @@ priv fn bt_docs_but(m: BtWinModel, pane: PaneId, after: bool) -> Vec<PaneId> {
 }
 
 /// Does `act` with the file in `pane`.
+/// The editors move together by the time of their lines, or stop: what they share says so to all.
+priv fn bt_editors_by_time(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.Env, std.sys.Fs } {
+    let on: bool = try { std.sys.Fs.stat(bt_editor_sync())?.len == 0u64 } catch { _ => true }
+    try {
+        std.sys.Fs.make_dir_all(bt_scratch_dir())?
+        std.sys.Fs.write(bt_editor_sync(), std.bytes.of_str(if on { "on" } else { "" }))?
+    } catch { _ => return }
+    bt_set_toast(mut app, win_id, if on { "Editors synced by timestamp \u{2014} moving in one scrolls the other" } else { "Editor time sync off" }, now_ns)
+}
+
 priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
@@ -240,6 +249,10 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
             let pill: Option<(f32, f32, f32)> = bt_docs_pill_at(app.wins[wi].model, pane)
             bt_menu_show(mut app.wins[wi].model, x, y, move rows)
             if app.wins[wi].model.menu is .Some(_) { app.wins[wi].model.menu = bt_menu_hung(app.wins[wi].model.menu, pill) }
+            return
+        }
+        .Sync => {
+            bt_editors_by_time(mut app, win_id, now_ns)
             return
         }
         .Path => {

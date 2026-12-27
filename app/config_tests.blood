@@ -14,7 +14,7 @@ test "cfg_default sets expected field defaults and field scopes" {
     assert cfg.padding_y == 0.0
     assert cfg.background_opacity == 1.0
     assert !cfg.glass
-    assert cfg.unfocused_split_opacity == 0.85
+    assert cfg.unfocused_split_opacity == 0.75
     assert cfg.option_as_alt == vt.OptionAsAlt.None
     assert cfg.scrollback_lines == 10000u64
     assert cfg.shell_integration

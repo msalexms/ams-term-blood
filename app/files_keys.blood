@@ -50,7 +50,7 @@ priv fn bt_files_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostE
     let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
     let plain: bool = !mods.ctrl && !mods.alt && !mods.super_key
     if app.wins[wi].model.typing == BtTyping.FileList {
-        if ev.kind != ui.engine.EV_KEY { return bt_files_list_text(mut app, wi, ev) }
+        if ev.kind != ui.engine.EV_KEY { return bt_files_list_text(ev) }
         let at: Option<u64> = app.wins[wi].model.file_at
         if plain && (ev.a == ui.engine.HOST_KEY_UP || ev.a == ui.engine.HOST_KEY_DOWN) {
             let to: Option<u64> = bt_file_step(app.wins[wi].model.panel_rows.view_of(), at, ev.a == ui.engine.HOST_KEY_DOWN)
@@ -61,9 +61,9 @@ priv fn bt_files_typed(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostE
         }
         let letter: i32 = if mods.ctrl && !mods.alt && !mods.super_key { km_normalize_host_key(ev.a, mods) ?? 0i32 } else { 0i32 }
         let .Some(act) = bt_files_key(app.browsers[0u64], app.wins[wi].model.panel_rows.view_of(), at, ev.a, letter, plain, letter != 0i32) else {
-            // Anything else is for the terminal, which has the keyboard again.
-            if ev.a != 0i32 && (plain || letter != 0i32) { app.wins[wi].model.typing = .Nowhere; app.wins[wi].model.dirty = true }
-            return false
+            // The shortcuts still work. Nothing else reaches the terminal until it is pressed, or Esc.
+            if letter == 99i32 || letter == 118i32 || letter == 120i32 { return true }
+            return km_match_event_full(app.keymap, ev, app.platform) == BtKeyMatch.Unmatched
         }
         if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
         if act == BtFileAct.Nothing {
@@ -135,14 +135,8 @@ priv fn bt_field_typed(mut win: BtWin, who: BtWriter, was: str, ev: ui.engine.Ho
 }
 
 /// Text while the rows have the keyboard goes to the terminal, which has it from then on.
-priv fn bt_files_list_text(mut app: BtApp, wi: u64, ev: ui.engine.HostEvent) -> bool {
-    if ev.kind == ui.engine.EV_KEY_UP { return true }
-    if ev.kind == ui.engine.EV_TEXT && ev.b < 32i32 { return true }
-    if ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT {
-        app.wins[wi].model.typing = .Nowhere
-        app.wins[wi].model.dirty = true
-    }
-    false
+priv fn bt_files_list_text(ev: ui.engine.HostEvent) -> bool {
+    ev.kind == ui.engine.EV_KEY_UP || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
 }
 
 /// The left button went down at a point of the window: the panel remembers what was held and which

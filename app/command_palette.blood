@@ -13,6 +13,17 @@ priv fn bt_palette_tabs(mut m: BtWinModel) {
         let name: str = bt_tab_label(m, m.ws.tabs[i], i)
         m.palette_entries.push(BtPaletteEntry { title: "Go to tab $name", category: "Tabs", shortcut: "", action: .SelectTab(i), theme_idx: .None })
     }
+    for g in 0u64..2u64 {
+        for pane in m.ws.piles[g] {
+            let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { continue }
+            let .Some(doc) = bt_doc(m.panes[pi]) else { continue }
+            let from: str = match m.panes[pi].launch { .Some(shell) => (bt_shell_option(shell, "--origin=") ?? "").replace("\u{25cf} ", ""), .None => "" }
+            let place: str = if from.is_empty() { bt_pc_title() } else { from }
+            m.palette_entries.push(BtPaletteEntry { title: "Go to ${doc.name}", category: place, shortcut: "", action: .GoToDoc(pane.raw), theme_idx: .None, also: "file editor open ${doc.name} $place" })
+        }
+    }
+    m.palette_entries.push(BtPaletteEntry { title: if m.set_follow { "Files: stop following the terminal's folder" } else { "Files: follow the terminal's folder" }, category: "Files", shortcut: "", action: .FollowFolder, theme_idx: .None, also: "sftp follow terminal folder sync cwd" })
+    m.palette_entries.push(BtPaletteEntry { title: "Sync editors by time", category: "Editor", shortcut: "", action: .EditorsByTime, theme_idx: .None, also: "log time sync editors side scroll timestamp" })
 }
 
 /// The lines of the list: a row, or the heading of the group that starts there.
@@ -91,7 +102,7 @@ priv fn bt_palette_icon(m: BtWinModel, e: BtPaletteEntry) -> icons.Icon {
     match e.action {
         .NewShell(n) => bt_launch_icon(m, n),
         .SelectTab(n) => if n < m.ws.tabs.len() { bt_tab_icon(m, m.ws.tabs[n]) } else { .Console },
-        .Files(_) | .FilesHere => .RemoteFolder,
+        .Files(_) | .FilesHere | .FollowFolder => .RemoteFolder,
         .Browse(_) => .Folder,
         .NewTab | .SaveSession | .PaneToTab | .NewWindow | .DuplicateTab => .Plus,
         .Snippet(_) | .SaveSnippet | .ManageSnippets => .Snippets,
@@ -102,7 +113,7 @@ priv fn bt_palette_icon(m: BtWinModel, e: BtPaletteEntry) -> icons.Icon {
         .ToggleSidebar | .CycleDock | .Dock(_) | .SessionsPanel => .Sidebar,
         .Broadcast | .BroadcastSkip => .Broadcast,
         .OpenFind => .Search,
-        .EditFile | .EditBeside | .EditorSwitch | .EditorSide => .FileCode,
+        .EditFile | .EditBeside | .EditorSwitch | .EditorSide | .GoToDoc(_) | .EditorsByTime => .FileCode,
         .ImportSshConfig | .TrustedServers => .Key,
         .ImportSessions | .RestoreBackup | .CheckUpdates => .Download,
         .ExportSessions | .SaveOutput | .RecordOutput => .Upload,

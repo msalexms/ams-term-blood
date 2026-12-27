@@ -376,20 +376,17 @@ priv fn bt_tab_do(mut app: BtApp, win_id: u64, i: u64, act: BtAction, mux: view 
     bt_exec_action(mut app, win_id, act, mux, now_ns)
 }
 
-/// Asks for the name of tab `i`.
-priv fn bt_tab_name(mut app: BtApp, win_id: u64, i: u64) needs { ui.WindowHost } {
+/// Writes the name of tab `i` in its place; it comes to the front.
+priv fn bt_tab_name(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    bt_leave_home(mut app, win_id)
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if i >= app.wins[wi].model.ws.tabs.len() { return }
+    if ly_select_tab(mut app.wins[wi].model.ws, i) { bt_sync_window_layout(mut app, win_id, mux, now_ns, false) }
     let tab: LyTab = app.wins[wi].model.ws.tabs[i].clone()
-    let now: str = bt_tab_label(app.wins[wi].model, tab, i)
-    bt_open_form(mut app, win_id, BtForm {
-        purpose: .TabName { id: ly_tab_raw(tab.id) },
-        title: "Rename tab",
-        fields: [bt_field("name", "NAME", .Text, now, "Empty for the one its program gives")],
-        focus: 0u64,
-        buttons: ["Rename"],
-        message: "",
-    })
+    app.wins[wi].model.tab_naming = .Some((ly_tab_raw(tab.id), bt_tab_label(app.wins[wi].model, tab, i)))
+    app.wins[wi].model.write = BtWrite { who: .TabName }
+    app.wins[wi].model.typing = .Nowhere
+    app.wins[wi].model.dirty = true
 }
 
 /// Gives a name to the tab whose number is `id`, or takes it away when `name` is empty.
@@ -412,8 +409,9 @@ priv fn bt_saved_do(mut app: BtApp, win_id: u64, i: u64, what: BtSavedDo, mux: v
         }
         .SplitRight | .SplitDown => {
             bt_leave_home(mut app, win_id)
+            if bt_wants_user(mut app, win_id, shell) { return }
             let dir: SplitDir = if what == BtSavedDo.SplitRight { .Horizontal } else { .Vertical }
-            if bt_split_with(mut app, win_id, dir, .Some(shell), "", mux, now_ns) { bt_note_used(mut app, shell) }
+            if bt_split_with(mut app, win_id, dir, .Some(shell), bt_new_folder(app), mux, now_ns) { bt_note_used(mut app, shell) }
         }
         .Files => {
             bt_leave_home(mut app, win_id)

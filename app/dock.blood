@@ -4,13 +4,13 @@ namespace amsterm
 
 priv const BT_RAIL_W_PT: f32 = 46.0
 /// The strip at the foot with the floating bar, and without it.
-priv const BT_FLOAT_H_PT: f32 = 62.0
+priv const BT_FLOAT_H_PT: f32 = 58.0
 priv const BT_FOOT_H_PT: f32 = 30.0
 /// How big the buttons are, of what the user chose.
 priv fn bt_dock_k(cfg: BtConfig) -> f32 { bt_bar_scale(cfg.dock_scale) }
 
 /// What the strip at the foot takes with the floating bar.
-priv fn bt_float_strip(cfg: BtConfig) -> f32 { BT_FLOAT_H_PT + BT_FLOAT_BTN_PT * (bt_dock_k(cfg) - 1.0) }
+priv fn bt_float_strip(cfg: BtConfig) -> f32 { std.f32.floor(BT_FLOAT_H_PT * bt_dock_k(cfg) + 0.5) }
 
 priv const BT_DOCK_BTN_PT: f32 = 36.0
 /// The buttons in the tab bar.
@@ -27,20 +27,42 @@ priv struct BtDockItem {
 }
 
 priv fn bt_dock_items(m: BtWinModel) -> Vec<BtDockItem> {
-    let out: Vec<BtDockItem> = [BtDockItem { icon: .Server, label: "Sessions", act: .SessionsPanel, active: bt_side_shows(m, .Sessions) }]
+    let own: str = bt_dock_keys(m, .ToggleSidebar)
+    let sessions: str = bt_dock_keys(m, .SessionsPanel)
+    let keys: str = if own.is_empty() || sessions.is_empty() { "$own$sessions" } else { "$own / $sessions" }
+    let out: Vec<BtDockItem> = [BtDockItem { icon: .Server, label: if keys.is_empty() { "Sessions & hosts" } else { "Sessions & hosts \u{b7} $keys" }, act: .SessionsPanel, active: bt_side_shows(m, .Sessions) }]
     let files: bool = !m.panel_rows.is_empty()
-    out.push(BtDockItem { icon: .RemoteFolder, label: "Files", act: .FilesHere, active: files })
-    if bt_docs_open(m) > 0u64 { out.push(BtDockItem { icon: .FileCode, label: "Editor and terminal", act: .EditorSwitch, active: bt_editor_shows(m) }) }
-    out.push(BtDockItem { icon: .Snippets, label: "Snippets", act: .ManageSnippets, active: bt_side_shows(m, .Snippets) })
-    out.push(BtDockItem { icon: .Tunnel, label: "SSH tunnels", act: .TunnelsPanel, active: bt_side_shows(m, .Tunnels) })
-    out.push(BtDockItem { icon: .Robot, label: "AI Hub", act: .AiHub, active: bt_side_shows(m, .Agents) })
+    if files || bt_server_in_front(m) { out.push(BtDockItem { icon: .RemoteFolder, label: bt_dock_tip(m, "Files of the server, next to the terminal", .FilesHere), act: .FilesHere, active: files }) }
+    let docs: u64 = bt_docs_open(m)
+    if docs > 0u64 { out.push(BtDockItem { icon: .FileCode, label: bt_dock_tip(m, "Editor \u{2194} Terminal \u{b7} ${bt_count_of(docs, "open file")}", .EditorSwitch), act: .EditorSwitch, active: bt_editor_shows(m) }) }
+    out.push(BtDockItem { icon: .Snippets, label: bt_dock_tip(m, "Snippets & macros", .ManageSnippets), act: .ManageSnippets, active: bt_side_shows(m, .Snippets) })
+    out.push(BtDockItem { icon: .Tunnel, label: bt_dock_tip(m, "SSH tunnels", .TunnelsPanel), act: .TunnelsPanel, active: bt_side_shows(m, .Tunnels) })
+    out.push(BtDockItem { icon: .Robot, label: bt_dock_tip(m, "AI Hub & MCP", .AiHub), act: .AiHub, active: bt_side_shows(m, .Agents) })
     let panes: u64 = bt_terminals(m, m.ws.active)
     let apart: bool = m.broadcast || (panes > 1u64 && !(m.overlay is .Home { .. }))
     if apart {
-        out.push(BtDockItem { icon: .Broadcast, label: "Type in every pane", act: .Broadcast, active: m.broadcast, apart: true })
+        out.push(BtDockItem { icon: .Broadcast, label: bt_dock_tip(m, if m.broadcast { "Broadcast typing: ON \u{2014} typing goes to every pane" } else { "Broadcast typing to all panes" }, .Broadcast), act: .Broadcast, active: m.broadcast, apart: true })
     }
-    out.push(BtDockItem { icon: .Settings, label: "Settings", act: .OpenSettings, apart: !apart })
+    out.push(BtDockItem { icon: .Settings, label: bt_dock_tip(m, "Settings", .OpenSettings), act: .OpenSettings, apart: !apart })
     out
+}
+
+/// The keys of what a button does, as the palette has them.
+priv fn bt_dock_keys(m: BtWinModel, act: BtAction) -> str {
+    for e in m.palette_entries { if e.action == act && e.theme_idx.is_none() { return e.shortcut.clone() } }
+    ""
+}
+
+priv fn bt_dock_tip(m: BtWinModel, label: str, act: BtAction) -> str {
+    let keys: str = bt_dock_keys(m, act)
+    if keys.is_empty() { label.clone() } else { "$label \u{b7} $keys" }
+}
+
+/// Whether the terminal in front is of a server.
+priv fn bt_server_in_front(m: BtWinModel) -> bool {
+    if m.overlay is .Home { .. } { return false }
+    let .Some(front) = ly_terminal(m.ws) else { return false }
+    bt_find_pane_idx(m.panes.view_of(), front) is .Some(pi) && m.panes[pi].program == "ssh"
 }
 
 /// What the rail takes from the left of the window.

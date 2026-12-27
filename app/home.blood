@@ -70,10 +70,10 @@ priv fn bt_home_address(text: str) -> Option<str> {
     bt_quick_address(text)
 }
 
-/// Every word of `query` appears in `text`, ignoring ASCII case.
+/// Every word of `query` appears in `text`, ignoring case.
 priv fn bt_home_matches(text: str, query: str) -> bool {
-    let hay: str = text.ascii_lower_str()
-    let needle: str = query.ascii_lower_str()
+    let hay: str = text.lower()
+    let needle: str = query.lower()
     let start: u64 = 0u64
     for i in 0u64..needle.len() + 1u64 {
         if i < needle.len() && needle.byte(i) != ' ' {

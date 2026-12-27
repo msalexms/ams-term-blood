@@ -72,11 +72,13 @@ try {
     # A file out of its editor.
     foreach ($name in 'one.txt', 'two.txt') { Palette 'Edit File'; Answer-Dialog "$root\home\$name"; Start-Sleep -Seconds 1 }
     if ($Shots) { Shot 'files' }
-    Carry 230 $head ($w - 150) ($h * 0.5) { Shot 'file-out' }
-    Check 'a file goes out of its editor to a place' { (Tabs) -match 'h:500\tp:edit\|[^\t]*one\.txt[^\t]*\tp:edit\|[^\t]*two\.txt' }
+    # The editor is a tile at the right of the terminals; its first file starts a little after its edge.
+    $edge = 58 + ($w - 70) / 2
+    Carry ($edge + 60) $head ($w - 60) ($h * 0.5) { Shot 'file-out' }
+    Check 'a file goes out of its editor to a place' { (Tabs) -match 'p:@side' -and (Tabs) -match 'd\t1\t1\t[^\n]*\.txt' }
     if ($Shots) { Shot 'files-apart' }
-    Carry ($line + 80) $head 300 ($h * 0.5) { Shot 'file-joins' }
-    Check 'and to the files of another editor' { (Tabs) -notmatch 'h:500\tp:edit' -and (Tabs) -match 'one\.txt.*two\.txt' }
+    Palette 'File to the Other Editor'
+    Check 'and to the files of the other editor' { (Tabs) -notmatch 'd\t1' -and (Tabs) -match 'one\.txt' -and (Tabs) -match 'two\.txt' }
 }
 finally {
     [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)

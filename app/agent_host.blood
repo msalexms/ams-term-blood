@@ -330,7 +330,7 @@ priv fn bt_agent_open_tab(mut app: BtApp, shell: Option<u64>, folder: Option<str
     }
     let cwd: str = match folder {
         .Some(path) => path.clone(),
-        .None => bt_focused_cwd(app, win_id),
+        .None => bt_new_folder(app),
     }
     let mux_id: u64 = app.next_mux_id
     bt_leave_home(mut app, win_id)
@@ -402,7 +402,20 @@ priv fn bt_agent_progress(mut app: BtApp, now_ms: u64) needs { std.sys.Net, std.
 }
 
 /// Answers the requests waiting this turn of the loop.
+/// The mark of a tab goes 5 seconds after the last thing that an agent did there.
+priv fn bt_agent_marks(mut app: BtApp) needs { std.sys.Clock } {
+    let now_ns: u64 = std.sys.Clock.now()
+    for w in 0u64..app.wins.len() {
+        for p in 0u64..app.wins[w].model.panes.len() {
+            if app.wins[w].model.panes[p].helped_ns == 0u64 || now_ns.saturating_sub(app.wins[w].model.panes[p].helped_ns) < 5_000_000_000u64 { continue }
+            app.wins[w].model.panes[p].helped_ns = 0u64
+            app.wins[w].model.dirty = true
+        }
+    }
+}
+
 priv fn bt_agent_turn(mut app: BtApp, mux: view BtMux) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    bt_agent_marks(mut app)
     if app.agent_servers.is_empty() {
         return
     }
@@ -515,6 +528,10 @@ priv fn bt_agent_note(action: agent.Action, ok: bool) -> BtAgentSaid {
 
 priv fn bt_agent_log(mut app: BtApp, move said: BtAgentSaid) needs { std.sys.Clock } {
     let at: std.time.DateTime = try { std.time.local(std.sys.Clock.wall())? } catch { _ => std.time.utc(std.sys.Clock.wall()) }
+    if !said.session.is_empty() && bt_agent_find(app, said.session) is .Some((w, p)) {
+        app.wins[w].model.panes[p].helped_ns = std.sys.Clock.now()
+        app.wins[w].model.dirty = true
+    }
     app.agent_count += 1u64
     app.agent_calls.push(BtAgentCall { id: app.agent_count, day: std.time.format_date(at.date), clock: bt_day_time(at.time.hour.to_u64(), at.time.minute.to_u64(), at.time.second.to_u64()), said })
     if app.agent_calls.len() > BT_AGENT_LOG {

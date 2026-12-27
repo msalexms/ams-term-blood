@@ -467,11 +467,6 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
                 }
             }
         },
-        .TabName { id } => {
-            let name: str = app.wins[wi].model.form.text("name")
-            bt_close_form(mut app, wi)
-            bt_tab_named(mut app, wi, id, name)
-        },
         .File { act } => {
             if app.browsers.is_empty() {
                 bt_close_form(mut app, wi)
@@ -603,4 +598,4 @@ priv fn bt_choose_tunnel(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
 }
 
 /// Whether the keys of the program work over the form: it isn't an answer that something waits for.
-priv fn bt_form_lets_keys(m: BtWinModel) -> bool { m.form.purpose is .Session { .. } | .SnippetEdit { .. } | .TabName { .. } | .File { .. } }
+priv fn bt_form_lets_keys(m: BtWinModel) -> bool { m.form.purpose is .Session { .. } | .SnippetEdit { .. } | .File { .. } }

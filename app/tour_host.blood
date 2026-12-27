@@ -13,9 +13,16 @@ priv fn bt_seen_read() -> (str, str) needs { std.sys.Env, std.sys.Fs } {
     let path: str = bt_seen_file()
     if path.is_empty() { return (VERSION, BT_TOUR_VERSION) }
     let text: str = try { if std.sys.Fs.exists(path)? { std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of()) } else { "" } } catch { _ => "" }
+    // Who did the tour of the Rust program knows this one.
+    if text.is_empty() && bt_rust_toured() { return ("", BT_TOUR_VERSION) }
     let lines: Vec<str> = []
     for line in text.split("\n") { lines.push(line.trim().clone()) }
     (lines[0u64].clone(), if lines.len() > 1u64 { lines[1u64].clone() } else { "" })
+}
+
+priv fn bt_rust_toured() -> bool needs { std.sys.Env, std.sys.Fs } {
+    if bt_settings_base().is_empty() { return false }
+    try { (toml.parse(std.sys.Fs.read_text(bt_under(bt_config_folder(), "settings.toml"))?)?.get_int("tour_seen") ?? 0i64) > 0i64 } catch { _ => false }
 }
 
 priv fn bt_seen_write(tour: str) needs { std.sys.Env, std.sys.Fs } {

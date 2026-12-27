@@ -186,6 +186,8 @@ priv enum BtMsg {
     ToggleReconnect,
     ToggleServerLoad,
     ToggleCheckUpdates,
+    /// Opens the file of the new version, 1, or what changed in it, 2.
+    UpdateOpen(u64),
     /// A button of the bar that looks for text in that terminal.
     Find(PaneId, BtFind),
     /// What a command of the palette does.
@@ -269,6 +271,8 @@ priv struct BtPaneEntry {
     cwd: str,
     running: bool,
     exited_banner: bool,
+    /// When an agent used it, while that is recent.
+    helped_ns: u64 = 0u64,
     exit_status: str,
     /// What it runs, to open it again; `None` for the default shell.
     launch: Option<winshells.Shell>,
@@ -341,6 +345,11 @@ priv struct BtWinModel {
     head_open: Option<PaneId> = .None,
     /// Where the tab being dragged would go.
     tab_drop: Option<BtTabDrop> = .None,
+    /// The first tab that shows in the bar, and the one that was in front when that was seen to.
+    tabs_first: u64 = 0u64,
+    tabs_seen: u64 = 0u64,
+    /// The tab whose name is being written, by its number, and what there is.
+    tab_naming: Option<(u64, str)> = .None,
     /// The first file drawn in the header of an editor after turning the wheel there: with which file in
     /// front, and which one.
     docs_from: Option<(PaneId, u64)> = .None,
