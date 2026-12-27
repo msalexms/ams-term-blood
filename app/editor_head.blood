@@ -272,7 +272,7 @@ priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
         if !d.view {
             if !d.dirty { out.push(BtMenuRow { apart: true, keys: "F3", ..bt_menu_row("Reopen with encoding", .File(one, .Encoding)) }) }
             out.push(BtMenuRow { apart: d.dirty, keys: "Shift+F3", ..bt_menu_row("Save with encoding", .File(one, .SaveEncoding)) })
-            if !d.dirty { out.push(BtMenuRow { keys: "Ctrl+B", ..bt_menu_row("Show bytes (hex)", .File(one, .Bytes)) }) }
+            if !d.dirty { out.push(bt_menu_row("Show bytes (hex)", .File(one, .Bytes))) }
         }
     }
     if at.beside { out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("Full width", .File(one, .Whole)) }) }

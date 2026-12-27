@@ -1,6 +1,8 @@
 namespace amsterm
 
 test "where dropped files go" {
-    assert bt_drop_to(true, true) == BtDropTo.Panel && bt_drop_to(true, false) == BtDropTo.Panel
-    assert bt_drop_to(false, false) == BtDropTo.Editor && bt_drop_to(false, true) == BtDropTo.Server
+    assert bt_drop_to(true, true, true) == BtDropTo.Panel && bt_drop_to(true, false, false) == BtDropTo.Panel
+    assert bt_drop_to(false, false, true) == BtDropTo.Editor && bt_drop_to(false, true, true) == BtDropTo.Server
+    // With the editor or Home in sight it opens.
+    assert bt_drop_to(false, true, false) == BtDropTo.Editor
 }

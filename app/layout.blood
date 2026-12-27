@@ -835,6 +835,9 @@ priv fn ly_compute_rects(ws: LyWorkspace, bounds: LyRect, divider_px: f32) -> Ly
 /// Gives the focus to the nearest tile in `dir`.
 priv fn ly_focus_dir(mut ws: LyWorkspace, dir: NavDir, bounds: LyRect) -> bool {
     if ws.active >= ws.tabs.len() || ly_editor_whole(ws) { return false }
-    let .Some(next) = ly_neighbour(ly_tiles(ws, bounds, 0.0).view_of(), ws.tabs[ws.active].tile, dir) else { return false }
+    let safe: LyRect = ly_sanitize_rect(bounds)
+    if safe.w <= 0.0 || safe.h <= 0.0 { return false }
+    // From the origin: a large offset would lose precision.
+    let .Some(next) = ly_neighbour(ly_tiles(ws, LyRect { x: 0.0, y: 0.0, w: safe.w, h: safe.h }, 0.0).view_of(), ws.tabs[ws.active].tile, dir) else { return false }
     ly_focus_pane(mut ws, ly_resolve(ws, next))
 }

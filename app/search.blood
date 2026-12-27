@@ -3,8 +3,8 @@
 namespace amsterm
 
 priv const BT_SEARCH_MOST: u64 = 100u64
-/// A search that takes longer ends with what it has.
-priv const BT_SEARCH_NS: u64 = 20_000_000_000u64
+/// A search that takes longer is given up.
+priv const BT_SEARCH_NS: u64 = 12_000_000_000u64
 
 priv struct BtHit {
     path: str
@@ -55,7 +55,7 @@ priv fn bt_search_hit(raw: str, inside: bool) -> Option<BtHit> {
         if n > 0u64 && j < line.len() && line.byte(j) == ':' {
             let clean = std.bytes.Bytes.new()
             for b in std.bytes.of_str(line[j + 1u64..line.len()].trim()) { clean.push_byte(if b < 32u8 || b == 127u8 { ' ' } else { b }) }
-            return .Some(BtHit { path: line[0u64..i].clone(), line: n, text: ch_truncate_utf8(std.text.from_utf8_lossy(clean.view_of()), 160u64) })
+            return .Some(BtHit { path: line[0u64..i].clone(), line: n, text: ch_truncate_utf8(std.text.from_utf8_lossy(clean.view_of()), 180u64) })
         }
     }
     .None
@@ -72,20 +72,12 @@ priv fn bt_search_hits(answer: str, inside: bool) -> Vec<BtHit> {
 
 /// The rows of what was found.
 priv fn bt_found_rows(b: BtBrowser, mut out: Vec<BtFileRow>) {
-    if !b.search.is_empty() {
-        out.push(bt_quiet_row("Searching ${bt_short_path(b.search[0u64].query, 24u64)}..."))
-        out.push(bt_danger_row("Stop searching", .StopSearch))
-        return
-    }
-    out.push(bt_quiet_row(b.found_text))
-    out.push(bt_file_row("Search again...", .Search))
-    out.push(bt_file_row("Back to the list", .List))
+    if b.found.is_empty() && !b.search.is_empty() { out.push(bt_quiet_row("Running search on remote host\u{2026}")) }
     let base: str = if b.found_in.ends_with("/") { b.found_in.clone() } else { "${b.found_in}/" }
     for i in 0u64..b.found.len() {
         let path: str = b.found[i].path.clone()
         let short: str = if path.starts_with(base) { path[base.len()..path.len()].clone() } else { path }
-        out.push(BtFileRow { text: bt_short_path(short, 32u64), detail: if b.found[i].line > 0u64 { "${b.found[i].line}" } else { "" }, act: .Found(i) })
-        if !b.found[i].text.is_empty() { out.push(bt_quiet_row(ch_truncate_utf8(b.found[i].text, 40u64))) }
+        out.push(BtFileRow { text: if b.found[i].line > 0u64 { "$short :${b.found[i].line}" } else { short }, act: .Found(i), under: b.found[i].text.clone() })
     }
 }
 
@@ -107,14 +99,12 @@ priv fn bt_search_turn(mut b: BtBrowser, now_ns: u64) -> bool needs { sftp.WinPi
     let late: bool = now_ns > b.search[0u64].began_ns + BT_SEARCH_NS
     if !ended && !late { return false }
     let answer: str = std.text.from_utf8_lossy(b.search[0u64].read.view_of())
-    let query: str = bt_short_path(b.search[0u64].query, 20u64)
-    b.found = bt_search_hits(answer, b.search[0u64].inside)
+    b.found = if late { [] } else { bt_search_hits(answer, b.search[0u64].inside) }
     b.found_in = b.search[0u64].dir.clone()
-    let why: str = if b.found.is_empty() { proc.diagnostics().replace("ams-term: ", "") } else { "" }
-    let n: u64 = b.found.len()
-    b.found_text = if late { "$n found in 20 seconds: $query" } else if !why.is_empty() { bt_short_path(why, 40u64) } else if n == 0u64 {
-        "Nothing found: $query"
-    } else if n >= BT_SEARCH_MOST { "The first $n: $query" } else { "$n found: $query" }
+    b.seek_wrong = if late { "The search took more than ${BT_SEARCH_NS / 1000000000u64} seconds" } else if b.found.is_empty() { bt_short_path(proc.diagnostics().replace("ams-term: ", ""), 80u64) } else { "" }
+    b.found_text = "${b.found.len()} result(s)"
+    // With nothing to show, the folder is seen again.
+    if b.view == BtBrowserView.Found && b.found.is_empty() { b.view = .Listing } else if b.view == BtBrowserView.Listing && b.seek && !b.found.is_empty() { b.view = .Found }
     bt_search_stop(mut b)
     true
 }

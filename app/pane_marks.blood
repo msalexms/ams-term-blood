@@ -1,0 +1,122 @@
+/// What a terminal shows over its text for a moment: that it is connecting and that something was
+/// copied.
+namespace amsterm
+
+priv const BT_COPIED_NS: u64 = 900000000u64
+priv const BT_COPIED_FADES_NS: u64 = 600000000u64
+/// A server that answers at once shows nothing.
+priv const BT_WAIT_SHOWS_NS: u64 = 350000000u64
+priv const BT_WAIT_FRAME_NS: u64 = 33000000u64
+
+/// How much of the mark is left of what was copied at `at`.
+priv fn bt_copied_ink(at: u64, now_ns: u64) -> f32 {
+    if at == 0u64 || now_ns < at { return 0.0 }
+    let gone: u64 = now_ns - at
+    if gone >= BT_COPIED_NS { 0.0 } else if gone <= BT_COPIED_FADES_NS { 1.0 } else { (BT_COPIED_NS - gone).to_f32() / (BT_COPIED_NS - BT_COPIED_FADES_NS).to_f32() }
+}
+
+/// Whether something is written on the screen.
+priv fn bt_screen_says(snap: vt.Snapshot) -> bool {
+    for row in snap.rows { for run in row.runs { if !run.text.trim().is_empty() { return true } } }
+    false
+}
+
+/// Moves on the marks of `p`. Whether they changed.
+priv fn bt_marks_step(mut p: BtPaneEntry, recent: bool, now_ns: u64) -> bool {
+    let changed: bool = false
+    if p.wait_ns > 0u64 {
+        if !p.running || p.exited_banner || bt_screen_says(p.state.snap) {
+            p.wait_ns = 0u64
+            p.waited = 0.0
+            changed = true
+        } else if now_ns >= p.wait_ns + BT_WAIT_SHOWS_NS {
+            p.waited = (now_ns - p.wait_ns).to_f32() / 1.0e9
+            changed = true
+        }
+    }
+    if p.copied_ns > 0u64 {
+        let ink: f32 = bt_copied_ink(p.copied_ns, now_ns)
+        if ink != p.copied { changed = true }
+        p.copied = ink
+        if ink <= 0.0 { p.copied_ns = 0u64 }
+    }
+    if p.by_agent != recent {
+        p.by_agent = recent
+        changed = true
+    }
+    changed
+}
+
+/// When they change again by themselves.
+priv fn bt_marks_due(p: BtPaneEntry, now_ns: u64) -> Option<u64> {
+    if p.wait_ns > 0u64 { return .Some(std.num.max(p.wait_ns + BT_WAIT_SHOWS_NS, now_ns + BT_WAIT_FRAME_NS)) }
+    if p.copied_ns > 0u64 { return .Some(if p.copied <= 0.0 { now_ns } else { std.num.max(p.copied_ns + BT_COPIED_FADES_NS, now_ns + BT_WAIT_FRAME_NS) }) }
+    if p.by_agent { .Some(now_ns + 500000000u64) } else { .None }
+}
+
+/// Where terminal `pi` connects to.
+priv fn bt_wait_target(m: BtWinModel, pi: u64) -> str {
+    let .Some(shell) = m.panes[pi].launch else { return "" }
+    for one in m.saved {
+        if "ssh:${one.id}" == shell.id && one.meta.contains("@") { return one.meta.clone() }
+    }
+    shell.label.clone()
+}
+
+/// Over a terminal that is `w` x `h`.
+priv fn bt_draw_marks(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let p = m.panes[pi]
+    if p.waited > 0.0 && w > 120.0 && h > 90.0 {
+        let ink: f32 = std.f32.min(1.0, (p.waited - 0.35) / 0.25)
+        v.col("waits", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 0.0 }) { mut v =>
+            v.spacer("over", .Fixed { pt: 1.0 }, .Fixed { pt: 14.0 })
+            v.row("dots", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
+                let turn: f32 = p.waited * 5.0
+                for i in 0u64..8u64 {
+                    let a: f32 = turn + i.to_f32() * 0.7853982
+                    let part: f32 = i.to_f32() / 8.0 + turn / 6.2831855
+                    let lit: f32 = part - std.f32.floor(part)
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(10.0 + std.f32.cos(a) * 10.0, 10.0 + std.f32.sin(a) * 10.0, 4.0, 4.0), fill: ui.terminal.srgb_to_ui(pal.accent, std.f32.max(0.0, (0.25 + 0.75 * lit * std.f32.sqrt(lit)) * ink)), radius: 2.0 })
+                }
+            }
+            v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 7.0 })
+            let font: ui.Font = ui.Font.aligned(12.5, ui.FACE_REGULAR, .Center)
+            v.text("to", bt_elided("Connecting to ${bt_wait_target(m, pi)}\u{2026}", font, w - 24.0, false, mut v), v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.fg, std.f32.max(0.0, ink))), font }))
+            v.spacer("gap2", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 })
+            v.row("time", ui.Box { w: .Fixed { pt: 60.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center }) { mut v =>
+                if p.waited > 4.0 { v.text("secs", "${(p.waited + 0.5).to_u64()}s", v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.sized(10.5, ui.FACE_MONO) })) }
+            }
+        }
+    }
+    if p.copied > 0.0 {
+        let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 8.0, right: 2.0, bottom: 0.0 } })
+        v.col("copied_at", ui.Box { style: place, w: .Fill, h: .Fill, align: .End, justify: .Start }) { mut v =>
+            let pill: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(pal.surface, p.copied)), border: .Some(ui.terminal.srgb_to_ui(pal.line, p.copied)), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(9.0, 0.0) })
+            v.row("copied", ui.Box { style: pill, w: .Hug, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v =>
+                v.text("text", "Copied", v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.accent, p.copied)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap }))
+            }
+        }
+    }
+}
+
+/// How many presses of an arrow take the cursor of the shell to where the line was clicked: the right
+/// one when they are positive. None when the click was not in what is being typed.
+priv fn bt_steps_to(snap: vt.Snapshot, row: u64, target: u64) -> i64 {
+    let .Visible { row: at, col, .. } = snap.cursor else { return 0i64 }
+    if at != row || row >= snap.rows.len() || !(snap.screen is .Primary) || snap.scroll.viewport_offset != 0u64 { return 0i64 }
+    let chars: Vec<(u64, u32)> = bt_row_chars(snap.rows[row])
+    let right: i64 = 0i64
+    let left: i64 = 0i64
+    let last: u64 = 0u64
+    for c in chars {
+        if c.0 >= col && c.0 < target { right += 1i64 }
+        if c.0 >= target && c.0 < col { left += 1i64 }
+        last = c.0 + 1u64
+    }
+    // The blanks before the cursor are typed too.
+    while last < col {
+        if last >= target { left += 1i64 }
+        last += 1u64
+    }
+    if right > 0i64 { right } else { 0i64 - left }
+}

@@ -1,0 +1,15 @@
+namespace amsterm
+
+test "what was copied is said for a moment" {
+    assert bt_copied_ink(0u64, 5u64) == 0.0 && bt_copied_ink(1u64, 2u64) == 1.0
+    let half: f32 = bt_copied_ink(1u64, 750000001u64)
+    assert half > 0.45 && half < 0.55 && bt_copied_ink(1u64, 900000001u64) == 0.0
+}
+
+test "a click in the line that is typed goes there with the arrows" {
+    let s: ui.terminal.PaneState = ett_state("$ one two")
+    let snap = s.snap
+    assert bt_steps_to(snap, 0u64, 2u64) == 0i64 - 7i64
+    assert bt_steps_to(snap, 0u64, 15u64) == 0i64 && bt_steps_to(snap, 1u64, 2u64) == 0i64
+    assert bt_screen_says(snap)
+}

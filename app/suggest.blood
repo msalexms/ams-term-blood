@@ -49,7 +49,7 @@ priv fn bt_history_ready(mut app: BtApp) needs { std.sys.Env, std.sys.Fs } {
 /// Whether a terminal may get suggestions now.
 priv fn bt_suggests_in(app: BtApp, wi: u64, pi: u64) -> bool {
     let s = app.wins[wi].model.panes[pi].state
-    app.cfg.suggest_commands && app.wins[wi].model.panes[pi].running && s.focused && (s.overlay is .None) && (s.term.modes.mouse_tracking is .None)
+    app.cfg.suggest_commands && app.wins[wi].model.panes[pi].running && !app.wins[wi].model.panes[pi].agent_only && s.focused && (s.overlay is .None) && (s.snap.screen is .Primary) && s.snap.scroll.viewport_offset == 0u64 && (s.term.modes.mouse_tracking is .None)
 }
 
 /// Remembers the commands that were entered.

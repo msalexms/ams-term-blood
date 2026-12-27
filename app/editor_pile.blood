@@ -173,7 +173,12 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
             return
         }
         .CloseRest | .CloseAfter => {
-            for one in bt_docs_but(app.wins[wi].model, pane, act == .CloseAfter) { bt_doc_close(mut app, win_id, one, mux, now_ns) }
+            let kept: u64 = 0u64
+            for one in bt_docs_but(app.wins[wi].model, pane, act == .CloseAfter) {
+                let dirty: bool = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), one) is .Some(p) && bt_doc(app.wins[wi].model.panes[p]) is .Some(d) && d.dirty
+                if dirty { kept += 1u64 } else { bt_doc_close(mut app, win_id, one, mux, now_ns) }
+            }
+            if kept > 0u64 { bt_set_toast(mut app, win_id, "$kept file(s) with unsaved changes were left open", now_ns) }
             return
         }
         .List => {

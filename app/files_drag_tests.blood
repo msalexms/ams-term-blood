@@ -1,0 +1,7 @@
+namespace amsterm
+
+test "a path that is dropped on a terminal is one word for its shell" {
+    assert bt_path_arg("/home/it's", "ssh") == "'/home/it'\\''s'"
+    assert bt_path_arg("/C:/My files/a.txt", "cmd.exe") == "\"C:\\My files\\a.txt\"" && bt_path_arg("/D:/", "cmd") == "D:\\"
+    assert bt_path_arg("/C:/it's", "pwsh") == "'C:\\it''s'" && bt_path_arg("/C:/a", "bash.exe") == "'C:/a'"
+}

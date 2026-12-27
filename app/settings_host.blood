@@ -96,6 +96,16 @@ priv fn bt_slide(mut app: BtApp, win_id: u64, what: BtSlide, kind: ui.DragKind, 
         }
         return
     }
+    if what == .Files {
+        let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+        let fits: u64 = bt_files_fits(app.wins[wi].model, bt_panel_rect(app.wins[wi].model, LY_FILES).h)
+        let rows: u64 = app.wins[wi].model.panel_rows.len()
+        if rows <= fits { return }
+        let tall: f32 = bt_file_row_height(app.wins[wi].model)
+        app.wins[wi].model.panel_scroll = std.num.min((bt_set_thumb_to(fits.to_f32() * tall, (rows - fits).to_f32() * tall, x) / tall + 0.5).to_u32().to_u64(), rows - fits)
+        app.wins[wi].model.dirty = true
+        return
+    }
     let to: f32 = bt_slide_at(what, x)
     let done: bool = kind is .End | .Cancel
     match what {
@@ -107,7 +117,7 @@ priv fn bt_slide(mut app: BtApp, win_id: u64, what: BtSlide, kind: ui.DragKind, 
             if !(kind is .Cancel) { app.cfg.background_opacity = to }
             if done { bt_persist_field(mut app, win_id, "background_opacity", bt_fmt_f32_toml(app.cfg.background_opacity), false, now_ns) }
         }
-        .Page => {}
+        .Page | .Files => {}
         .Motion | .Glow(_) => {
             if !(kind is .Cancel) && bt_glow_slid(app.cfg.backdrop, what, to) is .Some(text) { app.cfg.backdrop = text }
             if done {

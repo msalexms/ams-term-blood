@@ -55,7 +55,10 @@ try {
     if ($Shots) { Shot 'link-missing' }
     Check 'a path that is not there opens nothing' { @(Editors).Count -eq 0 }
 
-    Focus; Drop-File "$root\home\notes.txt" (492 * $s) (269 * $s)
+    Focus; Drop-File "$root\home\notes.txt" (492 * $s) (269 * $s); Start-Sleep -Milliseconds 700
+    if ($Shots) { Shot 'dropped-asks' }
+    # Upload, Open or Cancel: the second one.
+    Keys '{TAB}{ENTER}'
     if ($Shots) { Shot 'dropped-here' }
     Check 'a dropped file opens in the editor' { @(Editors).Count -eq 1 -and @(Editors)[0].CommandLine -match 'notes\.txt' }
     Focus; Keys '^q'

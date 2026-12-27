@@ -17,20 +17,20 @@ priv struct BtJob {
     shown: str
     /// The file that is brought to open it here.
     opens: Option<BtRemoteEdit> = .None
+    /// Where to, for the message at the end.
+    to: str = ""
+    /// Since when: it is also what tells it from the others.
+    since_ns: u64 = 0u64
 }
 
-/// What to show in the panel while `j` runs.
+
 priv fn bt_job_text(j: BtJob) -> str {
-    let p: sftp.Progress = j.batch.progress()
-    let much: str = if p.total > 0u64 {
-        "${std.num.min(p.moved * 100u64 / p.total, 100u64)}%"
-    } else if p.found > 1u64 { "${p.items} of ${p.found}" } else { "" }
-    "${j.doing} ${bt_short_path(p.name, 18u64)} $much".trim()
+    if j.opens is .Some(e) { return "Opening ${e.name}" }
+    "${j.doing} ${j.count} item(s)"
 }
 
 /// Starts working. `""`, or why not.
 priv fn bt_job_start(mut b: BtBrowser, move tasks: Vec<sftp.Task>, doing: str, did: str) -> str {
-    if !b.jobs.is_empty() { return "Wait for the current work" }
     if tasks.is_empty() { return "" }
     let count: u64 = tasks.len()
     b.jobs.push(BtJob { batch: sftp.Batch.new(move tasks), doing: doing.clone(), did: did.clone(), count, shown: "" })
@@ -40,10 +40,16 @@ priv fn bt_job_start(mut b: BtBrowser, move tasks: Vec<sftp.Task>, doing: str, d
     ""
 }
 
+/// Whether `remote` is already on its way to be opened.
+priv fn bt_job_brings(b: BtBrowser, remote: str) -> bool {
+    for j in b.jobs { if j.opens is .Some(e) && e.remote == remote { return true } }
+    false
+}
+
 /// Brings a file to open it here. It is opened when it is whole.
 priv fn bt_job_opens(mut b: BtBrowser, move edit: BtRemoteEdit) -> str {
     let why: str = bt_job_start(mut b, [.Download { path: edit.remote.clone(), to_dir: edit.folder.clone() }], "Opening", "Opened")
-    if why.is_empty() { b.jobs[0u64].opens = .Some(move edit) }
+    if why.is_empty() { b.jobs[b.jobs.len() - 1u64].opens = .Some(move edit) }
     why
 }
 
@@ -51,14 +57,18 @@ priv fn bt_job_opens(mut b: BtBrowser, move edit: BtRemoteEdit) -> str {
 priv fn bt_browser_download(mut b: BtBrowser, folder: str) -> str {
     let tasks = Vec.new<sftp.Task>()
     for e in b.target { tasks.push(.Download { path: e.path.clone(), to_dir: folder.clone() }) }
-    bt_job_start(mut b, move tasks, "Downloading", "Saved in $folder:")
+    let why: str = bt_job_start(mut b, move tasks, "Downloading", "Downloaded")
+    if why.is_empty() && !b.jobs.is_empty() { b.jobs[b.jobs.len() - 1u64].to = if b.session == BT_PC { bt_pc_native(folder, bt_windows()) } else { folder.clone() } }
+    why
 }
 
 /// Sends files and folders of this computer to the current folder.
 priv fn bt_browser_upload(mut b: BtBrowser, paths: [str]) -> str {
     let tasks = Vec.new<sftp.Task>()
     for path in paths { tasks.push(.Upload { path: path.clone(), to_dir: b.dir.clone() }) }
-    bt_job_start(mut b, move tasks, "Uploading", "Uploaded")
+    let why: str = bt_job_start(mut b, move tasks, "Uploading", "Uploaded")
+    if why.is_empty() && !b.jobs.is_empty() { b.jobs[b.jobs.len() - 1u64].to = b.dir.clone() }
+    why
 }
 
 /// One turn of the work in progress. Returns what to say in the panel, if it changed.
@@ -72,7 +82,10 @@ priv fn bt_browser_step(mut b: BtBrowser) -> Option<str> needs { sftp.WinPipeSys
         }
         return .None
     }
-    let j: BtJob = try { b.jobs.pop()? } catch { _ => return .None }
+    // Each one in its turn, the first ones together.
+    let first: u64 = std.num.min(b.jobs.len(), BT_JOBS_AT_ONCE)
+    b.turn = if b.turn + 1u64 >= first { 0u64 } else { b.turn + 1u64 }
+    let j: BtJob = try { b.jobs.remove(b.turn)? } catch { _ => return .None }
     let proc = b.proc
     let done: bool = false
     let lost: str = ""
@@ -84,13 +97,12 @@ priv fn bt_browser_step(mut b: BtBrowser) -> Option<str> needs { sftp.WinPipeSys
         // Without a connection only the partial copy on this computer can still go.
         if !lost.is_empty() { j.batch.cancel(mut b.client) }
     }
+    b.went_bad = !lost.is_empty() || !j.batch.problems().is_empty()
     if !lost.is_empty() { return .Some(lost) }
     if !done {
-        let text: str = bt_job_text(j)
-        let changed: bool = text != j.shown
-        j.shown = text
-        b.jobs.push(move j)
-        return if changed { .Some("") } else { .None }
+        b.went_bad = false
+        try { b.jobs.insert(b.turn, move j)? } catch { _ => {} }
+        return .None
     }
     b.stale = true
     b.after = bt_job_result(j)
@@ -101,19 +113,30 @@ priv fn bt_browser_step(mut b: BtBrowser) -> Option<str> needs { sftp.WinPipeSys
 priv fn bt_job_result(j: BtJob) -> str {
     let bad: Vec<str> = []
     for line in j.batch.problems() { bad.push(line.clone()) }
-    if bad.is_empty() {
-        let p: sftp.Progress = j.batch.progress()
-        return if j.count == 1u64 { "${j.did} ${bt_short_path(p.name, 24u64)}" } else { "${j.did} ${j.count} items" }
-    }
-    if bad.len() == 1u64 { "Not done: ${bad[0u64]}" } else { "${bad.len()} not done: ${bad[0u64]}" }
+    // What was deleted is no longer in the list: that says it.
+    if bad.is_empty() && j.doing == "Deleting" { return "" }
+    if bad.is_empty() && j.doing == "Changing" { return "${j.did} ${j.to}" }
+    if bad.is_empty() { return "${j.did} ${j.count} item(s)${if j.to.is_empty() { "" } else { " to ${j.to}" }}" }
+    let all: str = std.text.join(bad, "; ")
+    let what: str = match j.doing { "Uploading" => "Upload", "Downloading" => "Download", "Copying" => "Copy", "Moving" => "Move", "Opening" => "Open", "Deleting" => "", "Changing" => "Permissions", _ => j.doing }
+    if what.is_empty() { "${bad.len()} not deleted \u{2014} $all" } else { "$what failed \u{2014} $all" }
 }
 
-/// Stops the work in progress; a file that was half moved goes away.
-priv fn bt_job_stop(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
-    let j: BtJob = try { b.jobs.pop()? } catch { _ => return "" }
+/// Stops the work `id`, or with 0 all of it; a file that was half moved goes away.
+priv fn bt_job_stop(mut b: BtBrowser, id: u64) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
+    let said: str = ""
+    let n: u64 = 0u64
     let proc = b.proc
-    provide { sftp.Stream.Process(proc) } { j.batch.cancel(mut b.client) }
-    b.stale = true
-    b.after = "Stopped"
-    "Stopped"
+    while n < b.jobs.len() {
+        if id != 0u64 && b.jobs[n].since_ns != id {
+            n += 1u64
+            continue
+        }
+        let j: BtJob = try { b.jobs.remove(n)? } catch { _ => return said }
+        provide { sftp.Stream.Process(proc) } { j.batch.cancel(mut b.client) }
+        said = "${match j.doing { "Uploading" => "Upload", "Downloading" => "Download", "Copying" => "Copy", "Moving" => "Move", _ => j.doing }} cancelled"
+        b.stale = true
+    }
+    if !said.is_empty() { b.after = said.clone() }
+    said
 }

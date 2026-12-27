@@ -148,7 +148,7 @@ test "mcp: the port and the token live in settings.toml, beside the rest" {
     assert bt_mcp_setup(7878u16, "abc").contains("http://127.0.0.1:7878/mcp")
     assert bt_mcp_json(bt_mcp_setup(7878u16, "abc")).is_some() && bt_mcp_json(bt_mcp_setup(7878u16, "")).is_some()
     assert !bt_mcp_setup(7878u16, "").contains("Bearer")
-    assert bt_mcp_needs("") && bt_mcp_needs("not toml [") && !bt_mcp_needs("agent_require_token = false\n")
+    assert !bt_mcp_needs("") && bt_mcp_needs("not toml [") && !bt_mcp_needs("agent_require_token = false\n")
     let .Some(free) = bt_mcp_with_need(old, false) else { assert false; return }
     assert !bt_mcp_needs(free) && free.contains("# mine\n")
 }

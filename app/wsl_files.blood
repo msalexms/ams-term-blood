@@ -6,7 +6,8 @@ namespace amsterm
 priv fn bt_files_of(shell: winshells.Shell) -> Option<str> {
     let stem: str = bt_program_stem(shell.program)
     if stem == "wsl" { return .Some(bt_wsl_id(shell.args.view_of())) }
-    // Without a saved session it isn't known where it connects.
+    // One that isn't saved is known by its address.
+    if shell.id == "ssh:home" { return .Some(bt_mcp_word(shell.args.view_of(), "shell")) }
     if stem == "ssh" || stem == "ams-term-ssh" { return if shell.id.starts_with("ssh:") { .Some(shell.id[4u64..shell.id.len()].clone()) } else { .None } }
     if bt_is_pc_shell(shell) { .Some(BT_PC) } else { .None }
 }
@@ -61,6 +62,10 @@ priv fn bt_open_files(mut app: BtApp, win_id: u64, session: str, title: str, mux
 priv fn bt_open_files_of(mut app: BtApp, win_id: u64, session: str, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Clock } {
     if bt_is_wsl(session) || session == BT_PC {
         bt_open_files(mut app, win_id, session, if session == BT_PC { bt_pc_title() } else { bt_wsl_title(session) }, mux, now_ns)
+        return true
+    }
+    if session.contains("@") {
+        bt_open_files(mut app, win_id, session, session, mux, now_ns)
         return true
     }
     for i in 0u64..app.sessions.len() {

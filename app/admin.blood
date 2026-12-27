@@ -42,7 +42,7 @@ priv fn bt_open_admin(mut app: BtApp, win_id: u64, i: u64, mux: view BtMux, now_
     if !bt_can_admin(app.shells.len(), app.sessions.len(), i) { return }
     let shell: winshells.Shell = bt_copy_shell(app.shells[i])
     shell.id = "$BT_ADMIN${shell.id}"
-    shell.label = "${shell.label} (admin)"
+    shell.label = "Admin \u{b7} ${shell.label}"
     bt_leave_home(mut app, win_id)
     // A one-off launch target.
     app.shells.push(move shell)

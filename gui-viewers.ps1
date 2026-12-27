@@ -29,7 +29,7 @@ try {
         try { for ($i = [int](700 * $s); $i -lt $x.Width - 40; $i += 8) { for ($j = [int](120 * $s); $j -lt $x.Height - 20; $j += 8) { if ($x.GetPixel($i, $j) -ne $y.GetPixel($i, $j)) { $n++ } } } } finally { $x.Dispose(); $y.Dispose() }
         $n
     }
-    function Show([string]$name, [int]$wait = 1500) { Set-Clipboard "$root\home\$name"; Palette 'Edit Beside'; Start-Sleep -Milliseconds $wait; Shot ($name -replace '\W', '-') }
+    function Show([string]$name, [int]$wait = 1500) { Palette 'Edit Beside'; Answer-Dialog "$root\home\$name"; Start-Sleep -Milliseconds $wait; Shot ($name -replace '\W', '-') }
     foreach ($name in 'many.ico', 'pages.tif', 'two.pdf') { Show $name }
     Keys '{+}'; Keys '{+}'; Start-Sleep -Milliseconds 700; Shot 'pdf-large'
     Check 'a document gets larger' { (Differ 'two-pdf' 'pdf-large') -gt 50 }

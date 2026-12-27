@@ -68,6 +68,15 @@ priv struct BtBrowser {
     found_text: str
     /// The last folder of the terminal that was followed.
     followed: str
+    /// Which work moves on next, and whether the last one that ended went wrong.
+    turn: u64 = 0u64
+    went_bad: bool = false
+    /// The strip that searches in the folder: whether it is there, what is written in it, whether it
+    /// looks inside the files, and what went wrong.
+    seek: bool = false
+    seek_text: str = ""
+    seek_inside: bool = true
+    seek_wrong: str = ""
 }
 
 priv fn bt_file_size(n: u64) -> str {
@@ -113,13 +122,19 @@ priv fn bt_files_head(b: BtBrowser) -> BtFilesHead {
         sort: b.options.sort,
         reverse: b.options.reverse,
         listing: bt_browser_lists(b),
+        seek: b.seek,
+        seek_text: b.seek_text.clone(),
+        seek_inside: b.seek_inside,
+        seek_wrong: b.seek_wrong.clone(),
+        found: if bt_browser_lists(b) { "" } else { b.found_text.clone() },
     }
 }
 
 priv fn bt_browser_lists(b: BtBrowser) -> bool { b.view is .Listing | .Confirm | .Move }
 
-/// Whether the filter lets entry `i` be seen.
+/// Whether the filter lets entry `i` be seen, and it isn't one of those that are hidden.
 priv fn bt_shown(b: BtBrowser, i: u64) -> bool {
+    if !b.options.hidden && b.entries[i].name.starts_with(".") { return false }
     b.filter.is_empty() || std.text.ascii_lower_str(b.entries[i].name).contains(std.text.ascii_lower_str(b.filter))
 }
 
@@ -146,7 +161,6 @@ priv fn bt_browser_rows(b: BtBrowser) -> Vec<BtFileRow> needs { std.sys.Clock } 
 /// What is said under the rows: the work under way, `notice`, and what is waiting for an answer.
 priv fn bt_browser_bars(b: BtBrowser, notice: str) -> Vec<BtFilesBar> {
     let out = Vec.new<BtFilesBar>()
-    if !b.jobs.is_empty() { out.push(BtFilesBar { lines: [bt_job_text(b.jobs[0u64])], chips: [("Stop", .Stop)] }) }
     if !notice.is_empty() { out.push(BtFilesBar { lines: bt_wrap(notice, 40u64) }) }
     if b.view == BtBrowserView.Confirm {
         let one: bool = b.target.len() == 1u64
@@ -263,16 +277,14 @@ priv fn bt_sort_entries(mut list: Vec<sftp.Entry>, o: BtFileOptions) {
 priv fn bt_browser_enter(mut b: BtBrowser, dir: str) needs { sftp.WinPipeSys, std.sys.Fs } fails { sftp.SftpError } {
     let proc = b.proc
     let found: Vec<sftp.Entry> = provide { sftp.Stream.Process(proc) } { b.client.list_dir(dir)? }
-    if !b.options.hidden { found.retain({ (e: sftp.Entry) -> bool => !e.name.starts_with(".") }) }
     bt_sort_entries(mut found, b.options)
     b.entries = move found
     b.view = .Listing
     b.target = []
-    if b.dir != dir {
-        b.marked = []
-        b.marking = false
-        b.filter = ""
-    }
+    // What was marked and isn't here is marked no more; the filter and the marking go on.
+    let here: Vec<str> = []
+    for e in b.entries { if b.marked.contains(e.path) { here.push(e.path.clone()) } }
+    b.marked = move here
     b.dir = dir.clone()
 }
 
@@ -443,7 +455,6 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
             b.view = .Listing
             match act {
                 .Kill(_) => { b.view = .Confirm; "" },
-                .Fetch(_) => bt_browser_download(mut b, downloads),
                 _ => "",
             }
         },
@@ -484,7 +495,8 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
         },
         .MarkTo(i) => {
             if i >= b.entries.len() { return "" }
-            let from: u64 = i
+            // Without one marked before, from the first.
+            let from: u64 = 0u64
             for k in 0u64..b.entries.len() { if b.entries[k].path == b.anchor { from = k } }
             b.marked = []
             for k in std.num.min(from, i)..std.num.max(from, i) + 1u64 { if bt_shown(b, k) { b.marked.push(b.entries[k].path.clone()) } }
@@ -493,7 +505,7 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
         },
         .MarkMode => { b.marking = true; b.view = .Listing; "" },
         .MarkOne => {
-            b.marked = bt_target_paths(b)
+            for path in bt_target_paths(b) { bt_toggle(mut b.marked, path) }
             b.marking = true
             b.view = .Listing
             ""
@@ -526,9 +538,7 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
             b.clip = bt_target_paths(b)
             b.clip_moves = act == BtFileAct.Cut
             b.view = .Listing
-            b.marked = []
-            b.marking = false
-            "Go to the other folder"
+            ""
         },
         .Forget => { b.clip = []; b.view = .Listing; "" },
         .Paste => { let dir: str = b.dir.clone(); bt_browser_paste(mut b, dir) },
@@ -576,21 +586,27 @@ priv fn bt_browser_do(mut b: BtBrowser, act: BtFileAct, downloads: str) -> str n
         .Hidden | .Follow => {
             if act == BtFileAct.Follow { b.options.follow = !b.options.follow; return "" }
             b.options.hidden = !b.options.hidden
-            let dir: str = b.dir.clone()
-            try { bt_browser_enter(mut b, dir)?; "" } catch { e => bt_browser_error(e) }
-        },
-        .Stop => bt_job_stop(mut b),
-        .StopSearch => { bt_search_stop(mut b); b.view = .Listing; "Stopped" },
-        .Found(i) => {
-            if i >= b.found.len() { b.view = .Found; return "" }
-            let path: str = b.found[i].path.clone()
-            let why: str = bt_browser_go(mut b, sftp.parent(path))
-            if !why.is_empty() { return why }
-            for e in b.entries { if e.path == path { b.target = [e.clone()] } }
-            if b.target.is_empty() { return "It is not there any more, or it is hidden" }
             ""
         },
-        .Nothing | .Info | .Filter | .New | .Here | .Places | .Options | .EditAt(_) | .Search | .Edit | .EditWhole | .OpenWith | .DownloadTo | .CopyPath | .Rename | .Modes | .NewFolder | .NewFile | .Upload | .UploadFolder | .GoTo | .Terminal => "",
+        .Stop => bt_job_stop(mut b, 0u64),
+        .Search => {
+            b.seek = !b.seek
+            if !b.seek && b.view == BtBrowserView.Found { b.view = .Listing } else if b.seek && !b.found.is_empty() { b.view = .Found }
+            ""
+        },
+        .SeekOff => {
+            b.seek = false
+            if b.view == BtBrowserView.Found { b.view = .Listing }
+            ""
+        },
+        .StopSearch => {
+            bt_search_stop(mut b)
+            b.found = []
+            b.seek = false
+            b.view = .Listing
+            ""
+        },
+        .Nothing | .Rest | .Info | .Filter | .New | .Here | .Places | .Options | .EditAt(_) | .Found(_) | .SeekIn(_) | .Seek | .SeekType | .Edit | .EditWhole | .OpenWith | .DownloadTo | .CopyPath | .Rename | .Modes | .NewFolder | .NewFile | .Upload | .UploadFolder | .GoTo | .Terminal => "",
     }
 }
 
@@ -603,7 +619,7 @@ priv fn bt_browser_error(e: sftp.SftpError) -> str {
 }
 
 priv fn bt_browser_close(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
-    let _ = bt_job_stop(mut b)
+    let _ = bt_job_stop(mut b, 0u64)
     bt_search_stop(mut b)
     let _ = bt_edit_sync(mut b, true)
     while !b.sending.is_empty() { let _ = bt_sending_turn(mut b) }

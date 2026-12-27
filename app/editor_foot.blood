@@ -83,7 +83,7 @@ priv fn bt_foot_of(m: BtWinModel, pi: u64) -> BtFoot {
         says = if m.pictures[n].image.is_some() { bt_picture_facts(m.pictures[n]) } else { "" }
     } else if bt_pdf_of(m, pane) is .Some(n) {
         kind = "PDF"
-        says = if !m.pdfs[n].why.is_empty() { m.pdfs[n].why.clone() } else if m.pdfs[n].sizes.is_empty() { "Loading\u{2026}" } else { "Page ${bt_pdf_page(m.pdfs[n]) + 1u64} / ${m.pdfs[n].sizes.len()}  \u{b7}  ${(m.pdfs[n].zoom * 100.0 + 0.5).to_u32()} %" }
+        says = if !m.pdfs[n].why.is_empty() { m.pdfs[n].why.clone() } else if m.pdfs[n].sizes.is_empty() { "Loading\u{2026}" } else { "Page ${bt_pdf_page(m.pdfs[n])} / ${m.pdfs[n].sizes.len()}  \u{b7}  ${(m.pdfs[n].zoom * 100.0 + 0.5).to_u32()} %" }
     } else if bt_play_of(m, pane) is .Some(n) {
         kind = "Media"
         let p: mediaplay.Player = m.plays[n].player

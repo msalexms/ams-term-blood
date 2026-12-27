@@ -39,7 +39,7 @@ priv fn bt_whole_fetch(mut b: BtBrowser, remote: str, folder: str, line: u64) ->
     let name: str = bt_last_part(remote)
     if !sftp.is_safe_name(name) || name.contains(":") { return "Not opened: unsafe file name" }
     if bt_edit_of(b, remote) is .Some(n) { return if b.edits[n].part { "Close its end first" } else { "It is already open" } }
-    if !b.jobs.is_empty() { return "Wait for the current work" }
+    if bt_job_brings(b, remote) { return "" }
     try {
         let proc = b.proc
         let info: sftp.Attrs = provide { sftp.Stream.Process(proc) } { b.client.stat(remote)? }

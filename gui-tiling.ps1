@@ -70,7 +70,7 @@ try {
     Check 'pressed twice, it goes back to the middle' { (Tabs) -notmatch 'h:3\d\d' }
 
     # A file out of its editor.
-    foreach ($name in 'one.txt', 'two.txt') { Set-Clipboard "$root\home\$name"; Palette 'Edit File'; Start-Sleep -Seconds 1 }
+    foreach ($name in 'one.txt', 'two.txt') { Palette 'Edit File'; Answer-Dialog "$root\home\$name"; Start-Sleep -Seconds 1 }
     if ($Shots) { Shot 'files' }
     Carry 230 $head ($w - 150) ($h * 0.5) { Shot 'file-out' }
     Check 'a file goes out of its editor to a place' { (Tabs) -match 'h:500\tp:edit\|[^\t]*one\.txt[^\t]*\tp:edit\|[^\t]*two\.txt' }

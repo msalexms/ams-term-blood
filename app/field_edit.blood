@@ -4,7 +4,7 @@ namespace amsterm
 
 /// The fields that keep only their text, by what they are for.
 @derive(Copy, Eq, Show)
-priv enum BtWriter { Nobody, Home, Palette, Side, Files, Tunnel(u64), Settings, Keys, Port }
+priv enum BtWriter { Nobody, Home, Palette, Side, Files, Seek, Tunnel(u64), Settings, Keys, Port }
 
 /// The caret of the field that has the keyboard and the other end of what is selected, in bytes
 /// from the end of the text: one that is changed from elsewhere leaves them at its end.

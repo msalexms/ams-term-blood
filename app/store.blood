@@ -203,16 +203,15 @@ priv fn bt_import_file(path: str, file: str, stamp: u64) -> std.Result<str, str>
 }
 
 /// Writes `list` to a new file in `folder`. There are no passwords in it.
-priv fn bt_export_sessions(folder: str, list: [sessions.Session]) -> std.Result<str, str> needs { std.sys.Fs } {
+priv fn bt_export_sessions(path: str, list: [sessions.Session]) -> std.Result<str, str> needs { std.sys.Fs } {
     if list.is_empty() {
         return .Err("There are no saved sessions to export yet")
     }
     try {
-        let name: str = bt_free_name(folder, "ams-term-sessions.json")?
-        std.sys.Fs.write(bt_under(folder, name), std.bytes.of_str(sessions.to_json(list)))?
-        .Ok("Exported ${list.len()} session(s) to ${bt_under(folder, name)} (passwords are not included)")
+        std.sys.Fs.write(path, std.bytes.of_str(sessions.to_json(list)))?
+        .Ok("Exported ${list.len()} session(s) to $path (passwords are not included)")
     } catch {
-        _ => .Err("Export failed: ${folder} could not be written"),
+        _ => .Err("Export failed: $path could not be written"),
     }
 }
 

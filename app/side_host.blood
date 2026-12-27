@@ -68,7 +68,9 @@ priv fn bt_side_open(mut app: BtApp, win_id: u64, shell: u64, mux: view BtMux, n
     app.last_dial = .None
     let id: str = app.shells[shell].id.clone()
     let home: bool = app.wins[wi].model.overlay is .Home { .. }
-    if id.starts_with("ssh:") && !again {
+    // One of this computer is always another terminal.
+    let far: bool = id.starts_with("ssh:") && bt_program_stem(app.shells[shell].program) == "ams-term-ssh"
+    if far && !again {
         let open: Option<PaneId> = .None
         let here: bool = false
         for p in app.wins[wi].model.panes {
@@ -85,7 +87,7 @@ priv fn bt_side_open(mut app: BtApp, win_id: u64, shell: u64, mux: view BtMux, n
     }
     bt_leave_home(mut app, win_id)
     bt_exec_action(mut app, win_id, BtAction.NewShell(shell), mux, now_ns)
-    if id.starts_with("ssh:") { app.last_dial = .Some((shell, now_ns)) }
+    if far { app.last_dial = .Some((shell, now_ns)) }
 }
 
 /// Opens a tab on an address that is not saved.

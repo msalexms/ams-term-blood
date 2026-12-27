@@ -37,8 +37,27 @@ priv fn bt_files_marks(m: BtWinModel, act: BtFileAct) -> BtFileAct {
 priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     // While it connects, what is in front is another one.
     if app.browsers.is_empty() || !app.dials.is_empty() || pressed == BtFileAct.Nothing { return }
+    if pressed == BtFileAct.Rest {
+        // Under the rows: nothing is marked, and the list has the keyboard.
+        app.browsers[0u64].marked = []
+        app.browsers[0u64].marking = false
+        app.browsers[0u64].anchor = ""
+        bt_show_files(mut app, win_id, "")
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { app.wins[w].model.typing = .FileList }
+        return
+    }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let act: BtFileAct = bt_files_marks(app.wins[wi].model, pressed)
+    if pressed is .Mark(i) && i < app.browsers[0u64].entries.len() && !app.wins[wi].model.press_ctrl && !app.wins[wi].model.press_shift {
+        // Pressed twice it opens, and nothing is marked any more.
+        let again: bool = app.wins[wi].file_last is .Some(last) && last.0 == i && now_ns.saturating_sub(last.1) < BT_TWICE_NS
+        app.wins[wi].file_last = if again { .None } else { .Some((i, now_ns)) }
+        if again {
+            app.browsers[0u64].marked = []
+            app.browsers[0u64].marking = false
+            act = if app.browsers[0u64].entries[i].attrs.is_dir() || app.browsers[0u64].entries[i].attrs.is_symlink() { .Open(i) } else { .EditAt(i) }
+        }
+    }
     // A folder of the menu pressed with Ctrl takes the terminal there too.
     let both: bool = app.wins[wi].model.press_ctrl && (act is .Place(_) | .Recent(_) | .Home | .Reload)
     app.wins[wi].model.press_ctrl = false
@@ -57,23 +76,36 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
             return
         }
         act = .Edit
-    } else if act is .Found(i) && i < app.browsers[0u64].found.len() {
+    } else if act is .Found(i) {
+        if i >= app.browsers[0u64].found.len() { return }
+        // It opens where it is: the panel stays in its folder.
+        app.wins[wi].model.typing = .Nowhere
+        let path: str = app.browsers[0u64].found[i].path.clone()
         line = app.browsers[0u64].found[i].line
-        notice = bt_browser_do(mut app.browsers[0u64], act, "")
-        if !notice.is_empty() {
-            bt_show_files(mut app, win_id, notice)
-            return
-        }
-        act = if app.browsers[0u64].target[0u64].attrs.is_dir() { .OpenIt } else if line > 0u64 && (app.browsers[0u64].target[0u64].attrs.size ?? 0u64) > BT_EDIT_MAX_BYTES { .EditWhole } else { .Edit }
+        let said: str = if app.browsers[0u64].session == BT_PC { bt_pc_open(mut app, win_id, path, line, false, mux, now_ns) } else { bt_open_there(mut app, win_id, path, line, mux, now_ns) }
+        if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+        return
     }
     // What has the keyboard from now on.
     app.wins[wi].model.typing = match act {
         .Filter => .FileFilter,
-        .Open(_) | .OpenIt | .Up | .Crumb(_) | .Back | .Forward | .Mark(_) | .MarkTo(_) | .MarkMode | .MarkAll => .FileList,
+        .SeekType | .SeekIn(_) | .Seek => .FileSeek,
+        .Search => if app.browsers[0u64].seek { .Nowhere } else { .FileSeek },
+        .Open(_) | .OpenIt | .Up | .Crumb(_) | .Back | .Forward | .Mark(_) | .MarkTo(_) | .MarkMode | .MarkOne | .MarkAll | .Unmark | .Kill(_) | .Delete | .Marked(_) | .Cut | .Copy | .Paste | .PasteInto | .List | .Really | .ReallyMove | .MoveInto(_) | .Forget | .Reload => .FileList,
         _ => .Nowhere,
     }
     app.wins[wi].model.dirty = true
-    if act == BtFileAct.Filter { return }
+    if act is .Filter | .SeekType { return }
+    if act is .Seek | .SeekIn(_) {
+        if act is .SeekIn(inside) {
+            if app.browsers[0u64].seek_inside == inside { return }
+            app.browsers[0u64].seek_inside = inside
+        }
+        if !app.browsers[0u64].seek_text.trim().is_empty() { bt_search_start(mut app, now_ns) }
+        bt_show_files(mut app, win_id, "")
+        app.wins[wi].model.typing = .FileSeek
+        return
+    }
     if act is .Menu(_) | .MenuMarked { let _ = bt_browser_do(mut app.browsers[0u64], act, "") }
     let menu: Vec<BtMenuRow> = bt_files_menu(app.browsers[0u64], app.cfg, act)
     if !menu.is_empty() {
@@ -83,14 +115,14 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
         return
     }
     match act {
-        .Rename | .Modes | .NewFolder | .NewFile | .GoTo | .Search => {
+        .Rename | .Modes | .NewFolder | .NewFile | .GoTo => {
             if bt_file_form(app.browsers[0u64], act) is .Some(form) { bt_open_form(mut app, win_id, form.clone()) }
             return
         },
         .Info => {
             if app.browsers[0u64].target.is_empty() { return }
             app.wins[wi].model.asked = bt_entry_facts(app.browsers[0u64].target[0u64], !bt_no_modes(app.browsers[0u64].session))
-            app.wins[wi].model.asked_copied = false
+            app.wins[wi].model.asked_copied = 0u64
             app.wins[wi].model.overlay = BtOverlay.Confirm { kind: .Facts, running_count: 0u64, title: app.browsers[0u64].target[0u64].name.clone() }
             app.browsers[0u64].view = .Listing
         },
@@ -108,6 +140,11 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
             if !said.is_empty() { bt_set_bad_toast(mut app, win_id, said, now_ns) }
             return
         },
+        .Edit | .EditWhole | .OpenWith if bt_target_open(app).is_some() => {
+            app.browsers[0u64].view = .Listing
+            let .Some(n) = bt_target_open(app) else { return }
+            bt_edit_show(mut app, win_id, n, line, mux, now_ns)
+        },
         .EditWhole => {
             let path: str = app.browsers[0u64].target[0u64].path.clone()
             notice = bt_whole_fetch(mut app.browsers[0u64], path, bt_edit_folder(), line)
@@ -121,8 +158,10 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
                 if act == BtFileAct.OpenWith { notice = "Saving it there saves it on the server too" }
             }
         },
-        .DownloadTo => {
-            let picked: Vec<str> = bt_ask_files(mut app, win_id, "Download to", true, now_ns)
+        .DownloadTo | .Fetch(_) | .Marked(.Download) => {
+            if !(act is .DownloadTo) { let _ = bt_browser_do(mut app.browsers[0u64], match act { .Fetch(i) => .Take(i), _ => .MenuMarked }, "") }
+            if app.browsers[0u64].target.is_empty() { return }
+            let picked: Vec<str> = bt_ask_files(mut app, win_id, "Download to folder", true, now_ns)
             if picked.is_empty() { return }
             notice = bt_browser_download(mut app.browsers[0u64], picked[0u64])
         },
@@ -143,12 +182,19 @@ priv fn bt_files_act(mut app: BtApp, win_id: u64, pressed: BtFileAct, mux: view 
         },
     }
     // Marking and ticking don't move what is under the mouse.
-    if act is .Mark(_) | .MarkTo(_) | .MarkMode | .MarkOne | .Unmark | .Kill(_) | .Fetch(_) | .Delete | .Marked(_) | .MoveInto(_) | .Star | .StarThis | .StarPlace(_) | .StarRecent(_) | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
+    if act is .Mark(_) | .MarkTo(_) | .MarkMode | .MarkOne | .Unmark | .Kill(_) | .Fetch(_) | .Delete | .Marked(_) | .MoveInto(_) | .Star | .StarThis | .StarPlace(_) | .StarRecent(_) | .Sort(_) | .SortBy(_) | .Reverse | .Hidden | .Follow | .Cut | .Copy { bt_fill_files(mut app, wi, notice) } else { bt_show_files(mut app, win_id, notice) }
     if both && notice.is_empty() && bt_files_pane(app, win_id).is_some() {
         let line: str = bt_cd_there(app, win_id)
         bt_send_snippet(mut app, win_id, line, true, false, mux, now_ns)
     }
     if act is .Edit | .OpenWith { bt_open_remote_edit(mut app, win_id, mux, now_ns) }
+}
+
+/// The edit of what the menu is about, when it is already open.
+priv fn bt_target_open(app: BtApp) -> Option<u64> {
+    if app.browsers[0u64].target.is_empty() { return .None }
+    let .Some(n) = bt_edit_of(app.browsers[0u64], app.browsers[0u64].target[0u64].path) else { return .None }
+    if app.browsers[0u64].edits[n].mux_id == 0u64 { .None } else { .Some(n) }
 }
 
 priv fn bt_ask_files(mut app: BtApp, win_id: u64, title: str, folder: bool, now_ns: u64) -> Vec<str> needs { ui.desktop.Host } {
@@ -173,11 +219,6 @@ priv fn bt_file_form(b: BtBrowser, act: BtFileAct) -> Option<BtForm> {
         .NewFolder => bt_write_form(act, "New folder", "NAME", "", "In ${b.dir}", "Create"),
         .NewFile => bt_write_form(act, "New empty file", "NAME", "", "In ${b.dir}", "Create"),
         .GoTo => bt_write_form(act, "Go to a folder", if b.session == BT_PC { "FOLDER" } else { "FOLDER OF THE SERVER" }, if b.session == BT_PC { bt_pc_native(b.dir, bt_windows()) } else { b.dir.clone() }, if bt_no_modes(b.session) && b.session == BT_PC { "C:\\Users" } else { "/var/log" }, "Go"),
-        .Search => .Some(BtForm {
-            purpose: .File { act }, title: "Search in ${bt_short_path(b.dir, 40u64)}",
-            fields: [bt_field("value", "WHAT", .Text, "", "error"), bt_choice("where", "WHERE", "inside", [("inside", "Inside the files"), ("names", "In the names")])],
-            focus: 0u64, buttons: ["Search"], message: "",
-        }),
         .Rename => if b.target.is_empty() { .None } else { bt_write_form(act, "Rename", "NEW NAME", b.target[0u64].name, "", "Rename") },
         .Modes => if b.target.is_empty() { .None } else { .Some(bt_modes_form(b.target[0u64])) },
         _ => .None,
@@ -198,10 +239,16 @@ priv fn bt_file_form_done(mut b: BtBrowser, act: BtFileAct, f: BtForm) -> str ne
             bt_browser_go(mut b, real)
         },
         .Modes => {
-            let .Some(mode) = bt_parse_octal(f.text("octal")) else { return "Write three or four digits from 0 to 7" }
+            let .Some(mode) = bt_parse_octal(f.text("octal")) else { return "Write up to four digits from 0 to 7" }
             if b.target.is_empty() { return "" }
             let path: str = b.target[0u64].path.clone()
-            bt_job_start(mut b, [.SetMode { path, mode, recursive: f.on("inside") }], "Changing", "Changed")
+            let why: str = bt_job_start(mut b, [.SetMode { path, mode, recursive: f.on("inside") }], "Changing", "Permissions set to")
+            if why.is_empty() && !b.jobs.is_empty() { 
+                let digits: str = bt_mode_octal(mode)
+                while digits.len() < 4u64 { digits = "0$digits" }
+                b.jobs[b.jobs.len() - 1u64].to = digits
+            }
+            why
         },
         .Rename | .NewFolder | .NewFile => {
             if !sftp.is_safe_name(typed) { return "Write a name, without /" }
@@ -217,20 +264,21 @@ priv fn bt_file_form_done(mut b: BtBrowser, act: BtFileAct, f: BtForm) -> str ne
     }
 }
 
-/// Starts the search that the form asks for. Why it can't, or `""`.
-priv fn bt_search_start(mut app: BtApp, wi: u64, now_ns: u64) -> str needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let query: str = app.wins[wi].model.form.text("value").trim().clone()
-    let inside: bool = app.wins[wi].model.form.text("where") != "names"
-    if query.is_empty() { return "Write what to look for" }
+/// Looks for what the strip has.
+priv fn bt_search_start(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let query: str = app.browsers[0u64].seek_text.trim().clone()
+    let inside: bool = app.browsers[0u64].seek_inside
     bt_search_stop(mut app.browsers[0u64])
+    app.browsers[0u64].found = []
+    app.browsers[0u64].seek_wrong = ""
     let dir: str = app.browsers[0u64].dir.clone()
     try {
         let how: Vec<str> = if app.browsers[0u64].session == BT_PC { ["find", dir.clone(), if inside { "inside" } else { "names" }, query.clone()] } else { ["exec", app.browsers[0u64].session.clone(), bt_search_command(dir, query, inside), "--ask", bt_ask_dir()] }
         let proc: sftp.Process = sftp.Process.spawn(bt_ssh_program(), how)?
         app.browsers[0u64].search.push(BtSearch { proc, query, dir, inside, began_ns: now_ns, read: std.bytes.Bytes.new() })
+        app.browsers[0u64].found_text = "Searching folder\u{2026}"
         app.browsers[0u64].view = .Found
-        ""
-    } catch { e => bt_browser_error(e) }
+    } catch { e => { app.browsers[0u64].seek_wrong = bt_browser_error(e) } }
 }
 
 /// The places and the way of listing kept in `files.txt`: one line with the options, and one for
@@ -328,17 +376,14 @@ priv fn bt_followed_cwd(app: BtApp, win_id: u64) -> str {
 /// Takes the panel to the terminal's folder when it changes, unless something is being done there.
 priv fn bt_files_follow(mut app: BtApp) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
     if app.browsers.is_empty() || !app.browsers[0u64].options.follow { return }
-    if app.browsers[0u64].view != BtBrowserView.Listing || app.browsers[0u64].marking { return }
+    if app.browsers[0u64].view != BtBrowserView.Listing { return }
     let win_id: u64 = app.focused_win_id
     let cwd: str = bt_followed_cwd(app, win_id)
     if cwd.is_empty() || cwd == app.browsers[0u64].followed { return }
-    let first: bool = app.browsers[0u64].followed.is_empty()
     app.browsers[0u64].followed = cwd.clone()
     if cwd == app.browsers[0u64].dir { return }
     // A folder that can't be read is only not followed.
     if bt_browser_go(mut app.browsers[0u64], cwd).is_empty() {
-        // Where the panel starts is not a place to go back from.
-        if first { app.browsers[0u64].past = [cwd.clone()]; app.browsers[0u64].at = 0u64 }
         bt_show_files(mut app, win_id, "")
     }
 }

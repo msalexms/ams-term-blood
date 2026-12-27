@@ -81,7 +81,8 @@ priv fn bt_draw_ended(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mu
                 let plain: ui.StyleId = bt_form_button(pal, false, mut v)
                 v.button_box("again", if ssh { "Reconnect  R" } else { "Restart  R" }, .Hug, .Fixed { pt: 30.0 }, main, BtMsg.PaneDo(pane, .Reconnect))
                 if e.can_edit { v.button_box("edit", if wide < 330.0 { "Edit" } else { "Edit session" }, .Hug, .Fixed { pt: 30.0 }, plain, BtMsg.EndedEdit(pane)) }
-                v.button_box("close", "Close", .Hug, .Fixed { pt: 30.0 }, plain, BtMsg.PaneDo(pane, .ClosePane))
+                // The last one is closed from its tab.
+                if bt_terminals(m, m.ws.active) > 1u64 && (!e.can_edit || wide >= 342.0) { v.button_box("close", "Close", .Hug, .Fixed { pt: 30.0 }, plain, BtMsg.PaneDo(pane, .ClosePane)) }
             }
         }
     }

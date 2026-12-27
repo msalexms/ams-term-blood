@@ -491,7 +491,7 @@ priv fn bt_mcp_with_value(text: str, key: str, value: str) -> Option<str> {
 }
 
 /// Whether the token has to be shown, as the Rust program keeps it.
-priv fn bt_mcp_needs(text: str) -> bool { try { toml.parse(text)?.get_bool("agent_require_token") ?? true } catch { _ => true } }
+priv fn bt_mcp_needs(text: str) -> bool { try { toml.parse(text)?.get_bool("agent_require_token") ?? false } catch { _ => true } }
 
 priv fn bt_mcp_with_need(text: str, on: bool) -> Option<str> {
     let made: str = try { toml.set_value_with(text, "agent_require_token", if on { "true" } else { "false" }, .V1_0)? } catch { _ => return .None }

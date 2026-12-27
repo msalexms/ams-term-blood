@@ -22,11 +22,11 @@ priv fn bt_set_room(m: BtWinModel) -> f32 { bt_set_w(m) - BT_SET_NAV_PT - 1.0 - 
 
 /// What a slider changes.
 @derive(Copy, Eq, Show)
-priv enum BtSlide { Dim, Tint, Motion, Glow(u64), Page }
+priv enum BtSlide { Dim, Tint, Motion, Glow(u64), Page, Files }
 
 /// Its least and its most.
 priv fn BtSlide.ends(what: BtSlide) -> (f32, f32) {
-    match what { .Dim => (0.05, 0.6), .Tint => (0.2, 1.0), .Motion | .Page => (0.0, 1.0), .Glow(_) => (0.15, 0.9) }
+    match what { .Dim => (0.05, 0.6), .Tint => (0.2, 1.0), .Motion | .Page | .Files => (0.0, 1.0), .Glow(_) => (0.15, 0.9) }
 }
 
 /// The value where `x`, from 0 to 1 along the slider, was pressed.

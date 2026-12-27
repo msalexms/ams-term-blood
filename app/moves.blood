@@ -1,0 +1,83 @@
+/// The card over the window with what is being copied, sent and brought: how much of it there is,
+/// how fast it goes and how long is left.
+namespace amsterm
+
+/// How many go at the same time. The others wait.
+priv const BT_JOBS_AT_ONCE: u64 = 3u64
+/// One that ends sooner isn't shown.
+priv const BT_MOVE_SHOWS_NS: u64 = 300000000u64
+
+/// What the card of the transfers says of one.
+@derive(Eq)
+pub struct BtMove {
+    id: u64,
+    label: str,
+    /// Bytes.
+    done: u64,
+    total: u64,
+    secs: f32,
+}
+
+/// "12s", "3m 04s" or "1h 02m".
+priv fn bt_time_left(secs: u64) -> str {
+    let two: fn(u64) -> str = { (n: u64) -> str => if n < 10u64 { "0$n" } else { "$n" } }
+    if secs >= 3600u64 { return "${secs / 3600u64}h ${two(secs % 3600u64 / 60u64)}m" }
+    if secs >= 60u64 { "${secs / 60u64}m ${two(secs % 60u64)}s" } else { "${secs}s" }
+}
+
+priv fn bt_tenths(x: f32) -> str {
+    let all: u64 = (std.f32.max(0.0, x) * 10.0 + 0.5).to_u64()
+    "${all / 10u64}.${all % 10u64}"
+}
+
+/// Under its bar: how much there is, how fast it goes and how long is left.
+priv fn bt_move_says(one: BtMove) -> str {
+    if one.total == 0u64 { return "Working\u{2026}" }
+    let mb: f32 = 1048576.0
+    let secs: f32 = std.f32.max(one.secs, 0.001)
+    let rate: f32 = one.done.to_f32() / secs
+    let left: str = if one.done > 0u64 && one.done < one.total && secs >= 0.3 && rate > 1.0 { "  \u{b7}  ETA ${bt_time_left(((one.total - one.done).to_f32() / rate + 0.5).to_u64())}" } else { "" }
+    "${bt_tenths(one.done.to_f32() / mb)} / ${bt_tenths(one.total.to_f32() / mb)} MB  \u{b7}  ${bt_tenths(rate / mb)} MB/s$left"
+}
+
+/// What is being moved, with how far it is.
+priv fn bt_draw_moves(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let place: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 20.0, bottom: 72.0 } })
+    v.col("bt_moves", ui.Box { style: place, w: .Fill, h: .Fill, align: .End, justify: .End }) { mut v =>
+        let card: ui.StyleId = v.style(ui.Style {
+            bg: .Some(ui.terminal.srgb_to_ui(pal.surface, 1.0)), border: .Some(ui.terminal.srgb_to_ui(pal.line, 1.0)), border_w: 1.0, radius: 13.0,
+            pad: ui.Insets.xy(14.0, 11.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.31, blocks_input: true,
+        })
+        v.col("card", ui.Box { style: card, w: .Fixed { pt: 328.0 }, h: .Hug, gap: 8.0 }) { mut v =>
+            for n in 0u64..m.moves.len() {
+                let one: BtMove = m.moves[n].clone()
+                v.col_ix(n, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, gap: 6.0, align: .Center }) { mut v =>
+                        let name: ui.StyleId = v.style(ui.Style { color: .Some(ch_fg(pal, 1.0)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), text_trim: .Cap })
+                        v.text_box("name", ch_truncate_utf8(one.label, 44u64), .Fill, .Hug, name)
+                        let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.12)), radius: 4.0 })
+                        v.row("stop", ui.Box { style: st, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
+                            v.on_click(BtMsg.StopMove(one.id))
+                            v.describe(0u8, "Cancel transfer")
+                            bt_draw_icon(m, mut v, "icon", .Close, 10.0, ui.terminal.srgb_to_ui(pal.muted, 1.0))
+                        }
+                    }
+                    v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 } }) { mut v =>
+                        let w: f32 = 300.0
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, 6.0), fill: ch_fg(pal, 0.10), radius: 3.0 })
+                        let x: f32 = 0.0
+                        let long: f32 = w * std.f32.max(0.02, std.f32.min(1.0, if one.total > 0u64 { one.done.to_f32() / one.total.to_f32() } else { 0.0 }))
+                        if one.total == 0u64 {
+                            // How much there is isn't known: a piece that goes from side to side.
+                            let at: f32 = 0.5 - 0.5 * std.f32.cos(one.secs * 1.6)
+                            long = w * 0.28
+                            x = (w - long) * at * at * (3.0 - 2.0 * at)
+                        }
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 0.0, long, 6.0), fill: ch_accent(pal, 1.0), radius: 3.0 })
+                    }
+                    v.text("says", bt_move_says(one), v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.muted, 1.0)), font: ui.Font.sized(10.5, ui.FACE_REGULAR) }))
+                }
+            }
+        }
+    }
+}

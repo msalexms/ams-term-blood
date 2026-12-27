@@ -161,6 +161,10 @@ priv fn bt_clicked(mut app: BtApp, win_id: u64, click: clicks.Click, x: f32, y: 
         return
     }
     if !right { return }
+    if msg == .LookMenu {
+        bt_handle_msg(mut app, win_id, BtMsg.PickTheme(bt_theme_after(app.cfg.theme)), mux, now_ns)
+        return
+    }
     let snippet: Option<u64> = match msg { .Side(.Run(i)) | .Side(.SnipMenu(i)) => .Some(i), _ => bt_snip_at(app.wins[wi].model, x, y) }
     if snippet is .Some(i) {
         bt_menu_show(mut app.wins[wi].model, x, y, bt_snip_menu(i))
@@ -207,7 +211,7 @@ priv fn bt_files_right(b: BtBrowser, msg: BtMsg) -> Option<BtFileAct> {
                 if i >= b.entries.len() { return .None }
                 .Some(if b.marked.contains(b.entries[i].path) { BtFileAct.MenuMarked } else { BtFileAct.Menu(i) })
             }
-            .Nothing => .Some(.Here),
+            .Nothing | .Rest => .Some(.Here),
             _ => .None,
         },
         .Noop => .Some(.Here),

@@ -363,9 +363,9 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
                 return
             }
             bt_test_stop(mut app)
-            let why: str = bt_put_session(bt_config_file("sessions.toml"), s)
             let secret: str = bt_form_secret(app.wins[wi].model.form)
-            if why.is_empty() && !secret.is_empty() && !bt_secret("set", s.id, secret) { why = "The session is saved, but ${if bt_windows() { "Windows" } else { "the keyring" }} did not keep the password" }
+            // Its password first: without it the session isn't saved either.
+            let why: str = if !secret.is_empty() && !bt_secret("set", s.id, secret) { "${if bt_windows() { "Windows" } else { "The keyring" }} did not keep the password, so the session was not saved" } else { bt_put_session(bt_config_file("sessions.toml"), s) }
             bt_reload_sessions(mut app)
             if !why.is_empty() {
                 bt_form_say(mut app, wi, why, false, false)
@@ -453,7 +453,7 @@ priv fn bt_form_press(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_
                 bt_close_form(mut app, wi)
                 return
             }
-            let why: str = if act == BtFileAct.Search { bt_search_start(mut app, wi, now_ns) } else { bt_file_form_done(mut app.browsers[0u64], act, app.wins[wi].model.form) }
+            let why: str = bt_file_form_done(mut app.browsers[0u64], act, app.wins[wi].model.form)
             if !why.is_empty() {
                 bt_form_say(mut app, wi, why, false, false)
                 return
@@ -497,9 +497,12 @@ priv fn bt_edit_snippet(mut app: BtApp, win_id: u64, idx: Option<u64>) needs { u
 }
 
 /// Asks for the values of snippet `n`.
-priv fn bt_ask_values(mut app: BtApp, win_id: u64, n: u64, all: bool) needs { ui.WindowHost } {
+priv fn bt_ask_values(mut app: BtApp, win_id: u64, n: u64, all: bool, known: Map<str, str>) needs { ui.WindowHost } {
     let fields: Vec<BtField> = []
-    for p in snippets.params(app.snippets[n].command) { fields.push(bt_field(p.name, p.name.ascii_upper_str(), .Text, p.default_value ?? "", p.default_value ?? "Enter value\u{2026}")) }
+    for p in snippets.params(app.snippets[n].command) {
+        let value: str = try { "${known.get(p.name)?}" } catch { _ => p.default_value ?? "" }
+        fields.push(bt_field(p.name, p.name.ascii_upper_str(), .Text, value, p.default_value ?? "Enter value\u{2026}"))
+    }
     // Its hint keeps the command as it was written.
     fields.push(bt_field("command shown", "PREVIEW", .Card, "", app.snippets[n].command))
     let run: bool = app.snippets[n].send_enter

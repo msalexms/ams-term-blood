@@ -16,10 +16,10 @@ priv fn bt_mode_octal(mode: u32) -> str {
     "$out${(mode >> 6u32) & 7u32}${(mode >> 3u32) & 7u32}${mode & 7u32}"
 }
 
-/// `644` or `0755`; nothing else.
+/// `644` or `0755`: one to four digits.
 priv fn bt_parse_octal(text: str) -> Option<u32> {
     let t: str = text.trim()
-    if t.len() < 3u64 || t.len() > 4u64 { return .None }
+    if t.is_empty() || t.len() > 4u64 { return .None }
     let mode: u32 = 0u32
     for i in 0u64..t.len() {
         let c: u8 = t.byte(i)

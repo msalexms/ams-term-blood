@@ -212,7 +212,7 @@ priv fn bt_draw_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
         bt_foot_line(mut v, "l4", pal)
         bt_foot_button(m, pal, "size", .None, "${(m.cfg.font_size + 0.5).to_u32()} pt", "Text size", .None, BtMsg.SizeMenu, mut v)
         bt_foot_line(mut v, "l5", pal)
-        bt_foot_button(m, pal, "look", .Some(.Settings), "", "Themes and icons", .Some(pal.accent), BtMsg.Act(.Setting(0u64)), mut v)
+        bt_foot_button(m, pal, "look", .Some(.Settings), "", "Theme: ${m.cfg.theme} \u{2014} click for themes and icon packs, right-click for the next one", .Some(pal.accent), BtMsg.LookMenu, mut v)
     }
 }
 
@@ -250,6 +250,33 @@ priv fn bt_agent_menu(mode: u8) -> Vec<BtMenuRow> {
         BtMenuRow { apart: true, ..bt_menu_row("Open AI Hub", BtMsg.Act(.AiHub)) },
         bt_menu_row("MCP settings", BtMsg.Side(.AgentPage)),
     ]
+}
+
+/// The themes, dark and then light, and the sets of icons: a row for each group, whose menu opens beside.
+priv fn bt_look_menu(theme: str, now: BtIcons) -> (Vec<BtMenuRow>, Vec<(u64, Vec<BtMenuRow>)>) {
+    let rows: Vec<BtMenuRow> = []
+    let subs: Vec<(u64, Vec<BtMenuRow>)> = []
+    for group in 0u64..3u64 {
+        let list: Vec<BtMenuRow> = []
+        for i in bt_themes_of(group) { list.push(BtMenuRow { ticked: theme.trim().eq_ignore_ascii_case(BT_THEME_NAMES[i]), ..bt_menu_row(if i >= BT_FIRST_AMS_THEME { settings.theme(bt_ams_theme_name(i)).kind.label() } else { BT_THEME_NAMES[i].clone() }, BtMsg.PickTheme(i)) }) }
+        if list.is_empty() { continue }
+        let name: str = if group == 0u64 { "Dark themes" } else if group == 1u64 { "Light themes" } else { "Terminal themes" }
+        rows.push(BtMenuRow { more: true, ..bt_menu_row("$name \u{b7} ${list.len()}", BtMsg.Noop) })
+        subs.push((rows.len() - 1u64, move list))
+    }
+    let icons_: Vec<BtMenuRow> = []
+    for set in BT_ICONS { icons_.push(BtMenuRow { ticked: set == now, ..bt_menu_row(set.label(), BtMsg.Act(.Icons(set))) }) }
+    rows.push(BtMenuRow { more: true, apart: true, ..bt_menu_row("Icon style \u{b7} ${BT_ICONS.len()}", BtMsg.Noop) })
+    subs.push((rows.len() - 1u64, move icons_))
+    (move rows, move subs)
+}
+
+/// The theme after `name` in that menu.
+priv fn bt_theme_after(name: str) -> u64 {
+    let all: Vec<u64> = []
+    for group in 0u64..3u64 { for i in bt_themes_of(group) { all.push(i) } }
+    for k in 0u64..all.len() { if name.trim().eq_ignore_ascii_case(BT_THEME_NAMES[all[k]]) { return all[(k + 1u64) % all.len()] } }
+    all[0u64]
 }
 
 priv fn bt_size_menu(entries: [BtPaletteEntry]) -> Vec<BtMenuRow> {

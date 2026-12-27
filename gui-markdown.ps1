@@ -71,7 +71,7 @@ try {
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     function At([int]$x, [int]$y) { Click ([int]($x * $s)) ([int]($y * $s)) }
 
-    Set-Clipboard $readme; Palette 'Edit Beside'; Start-Sleep -Seconds 2
+    Palette 'Edit Beside'; Answer-Dialog $readme; Start-Sleep -Seconds 2
     Check 'the file is open' { (Editors) -eq 1 }
     if ($Shots) { Shot 'rendered' }
     # The box is ticked in the editor too, where it can be undone.

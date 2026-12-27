@@ -37,8 +37,8 @@ priv enum BtCursor { Bar, Block, Underline }
 /// How wide the sidebar and the file panel can be, in points.
 priv const BT_SIDE_W_MIN: f32 = 150.0
 priv const BT_SIDE_W_MAX: f32 = 420.0
-priv const BT_FILES_W_MIN: f32 = 220.0
-priv const BT_FILES_W_MAX: f32 = 640.0
+priv const BT_FILES_W_MIN: f32 = 190.0
+priv const BT_FILES_W_MAX: f32 = 900.0
 priv const BT_FILES_FONT_MIN: f32 = 10.5
 priv const BT_FILES_FONT_MAX: f32 = 16.0
 priv const BT_EDITOR_FONT_MIN: f32 = 9.0

@@ -2,16 +2,13 @@
 /// anywhere else they open in the editor, as in the Rust ams-term.
 namespace amsterm
 
-/// Files opened at most from one drop.
-priv const BT_DROP_OPENS: u64 = 5u64
-
 @derive(Copy, Eq, Show)
 priv enum BtDropTo { Panel, Server, Editor }
 
-/// Where a drop goes, over the panel or not. Over the terminal of a server nothing says
-/// whether to upload or to open, so it is asked.
-priv fn bt_drop_to(on_panel: bool, on_server: bool) -> BtDropTo {
-    if on_panel { .Panel } else if on_server { .Server } else { .Editor }
+/// Where a drop goes, over the panel or not. With only terminals in sight, and files where the one
+/// in use runs, nothing says whether to upload or to open, so it is asked.
+priv fn bt_drop_to(on_panel: bool, has_files: bool, only_terminals: bool) -> BtDropTo {
+    if on_panel { .Panel } else if has_files && only_terminals { .Server } else { .Editor }
 }
 
 /// Lets files be dropped on the windows, and does what was dropped on any.
@@ -34,8 +31,8 @@ priv fn bt_drops_turn(mut app: BtApp, mux: view BtMux, now_ns: u64) needs { file
 priv fn bt_dropped(mut app: BtApp, win_id: u64, paths: [str], x: f32, y: f32, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if paths.is_empty() { return }
-    let on_server: bool = (bt_front_files(app.wins[wi].model) ?? BT_PC) != BT_PC
-    match bt_drop_to(bt_panel_at(app.wins[wi].model, x, y) == .Some(LY_FILES), on_server) {
+    let only_terminals: bool = !ly_editor_on(app.wins[wi].model.ws) && !(app.wins[wi].model.overlay is .Home { .. })
+    match bt_drop_to(bt_panel_at(app.wins[wi].model, x, y) == .Some(LY_FILES), bt_front_files(app.wins[wi].model).is_some(), only_terminals) {
         .Panel => {
             if app.browsers.is_empty() {
                 bt_set_bad_toast(mut app, win_id, "The files are not connected yet", now_ns)
@@ -49,10 +46,11 @@ priv fn bt_dropped(mut app: BtApp, win_id: u64, paths: [str], x: f32, y: f32, mu
             for path in paths { app.dropped.push(path.clone()) }
             app.drop_goes = false
             app.drop_session = bt_front_files(app.wins[wi].model) ?? ""
-            app.drop_dir = ""
-            if ly_active_pane(app.wins[wi].model.ws) is .Some(front) && bt_find_pane_idx(app.wins[wi].model.panes.view_of(), front) is .Some(pi) { app.drop_dir = app.wins[wi].model.panes[pi].far_cwd.clone() }
-            if app.drop_dir.is_empty() && !app.browsers.is_empty() && app.browsers[0u64].session == app.drop_session { app.drop_dir = app.browsers[0u64].dir.clone() }
+            // The folder the panel shows, or else the one of the terminal.
+            app.drop_dir = if !app.browsers.is_empty() && app.browsers[0u64].session == app.drop_session { app.browsers[0u64].dir.clone() } else { "" }
+            if app.drop_dir.is_empty() && ly_active_pane(app.wins[wi].model.ws) is .Some(front) && bt_find_pane_idx(app.wins[wi].model.panes.view_of(), front) is .Some(pi) { app.drop_dir = app.wins[wi].model.panes[pi].far_cwd.clone() }
             let server: str = app.drop_session.clone()
+            if server == BT_PC { server = "This PC" } else if server.starts_with("wsl") { server = bt_wsl_title(server) }
             for s in app.sessions { if s.id == app.drop_session || "ssh:${s.id}" == app.drop_session { server = s.name.clone() } }
             app.wins[wi].model.asked = [(server, if app.drop_dir.is_empty() { "~" } else { app.drop_dir.clone() })]
             app.wins[wi].model.overlay = BtOverlay.Confirm { kind: .Dropped, running_count: 0u64, title: if paths.len() == 1u64 { bt_last_part(paths[0u64]) } else { "${paths.len()} files" } }
@@ -64,16 +62,10 @@ priv fn bt_dropped(mut app: BtApp, win_id: u64, paths: [str], x: f32, y: f32, mu
 
 /// Opens in the editor what was dropped.
 priv fn bt_drop_open(mut app: BtApp, win_id: u64, paths: [str], mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let n: u64 = 0u64
     for path in paths {
-        if n == BT_DROP_OPENS {
-            bt_set_toast(mut app, win_id, "Only the first $n were opened", now_ns)
-            return
-        }
         bt_leave_home(mut app, win_id)
         let said: str = bt_open_here(mut app, win_id, path, 0u64, mux, now_ns)
         if !said.is_empty() { bt_set_bad_toast(mut app, win_id, said, now_ns) }
-        n += 1u64
     }
 }
 

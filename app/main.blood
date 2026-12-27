@@ -1693,17 +1693,13 @@ priv fn bt_poll_ms(quiet_ns: u64) -> u64 {
     if quiet_ns < 2_000_000_000u64 { 4u64 } else if quiet_ns < 5_000_000_000u64 { 30u64 } else { 100u64 }
 }
 
-priv const bt_SCROLLBACK_PRESETS: [u64; 10] = [
-    0u64,
+priv const bt_SCROLLBACK_PRESETS: [u64; 6] = [
     1_000u64,
     5_000u64,
     10_000u64,
     25_000u64,
     50_000u64,
     100_000u64,
-    250_000u64,
-    500_000u64,
-    1_000_000u64,
 ]
 
 priv enum BtMux {
@@ -1761,6 +1757,9 @@ priv struct BtWin {
     drag_off: f32 = 0.0,
     /// The last line pressed, and when.
     line_last: Option<(SplitId, u64)> = .None,
+    /// The cell of a terminal that was pressed, which had the focus already.
+    press_cell: Option<(PaneId, u64, u64)> = .None,
+    press_front: Option<PaneId> = .None,
     bar_press_active: bool = false,
     pane_drag_active: bool = false,
     /// The pane held by its header, or anywhere with Ctrl+Alt.
@@ -1777,6 +1776,11 @@ priv struct BtWin {
     dock_last_ns: u64 = 0u64,
     /// The same with a row of the file panel.
     file_from: Option<BtFileGrab> = .None,
+    /// The one pressed last while marking, and when.
+    file_last: Option<(u64, u64)> = .None,
+    /// What was marked before marking by dragging, and when the rows go by again.
+    file_sweep: Option<Vec<str>> = .None,
+    file_sweep_ns: u64 = 0u64,
     /// And with a session of the sidebar.
     side_from: Option<BtSideGrab> = .None,
     /// The tab that was last pressed and when: twice in a row gives it a name.
@@ -1920,6 +1924,10 @@ priv struct BtApp {
     mice: Vec<clicks.Clicks> = [],
     /// A copy of a server's file to open with its own program.
     open_outside: str = "",
+    /// The file of `--edit`, until there is a window.
+    edit_first: str = "",
+    /// When the card of the transfers is drawn again.
+    moves_ns: u64 = 0u64,
     /// Where the terminal that is about to open was the last time, on its server or distribution.
     back_to: str = "",
     /// Paths clicked in a terminal, to open in the editor.
@@ -3020,7 +3028,11 @@ priv fn bt_dispatch_pane_actions(
             }
             .CopyText(text) => {
                 if from_user {
-                    let _ = app.wins[wi].sh.clipboard_write(text)
+                    if app.wins[wi].sh.clipboard_write(text) && !text.is_empty() && !bt_is_editor(app.wins[wi].model, pane_id) {
+                        app.wins[wi].model.panes[pi].copied_ns = now_ns
+                        app.wins[wi].model.panes[pi].copied = 1.0
+                        bt_set_toast(mut app, win_id, "Copied to clipboard", now_ns)
+                    }
                 } else {
                     // What the editor copies is copied by the user.
                     match if bt_is_editor(app.wins[wi].model, pane_id) { BtClipboardPolicy.Allow } else { app.cfg.clipboard_write } {
@@ -3094,6 +3106,11 @@ priv fn bt_dispatch_pane_actions(
                     app.wins[wi].model.panes[pi].title = move next_title
                     app.wins[wi].model.dirty = true
                     bt_sync_native_title(mut app.wins[wi])
+                    if app.wins[wi].model.panes[pi].close_ns > 0u64 && bt_doc(app.wins[wi].model.panes[pi]) is .Some(d) && !d.dirty {
+                        let soon: bool = now_ns.saturating_sub(app.wins[wi].model.panes[pi].close_ns) < BT_SAVE_CLOSES_NS
+                        app.wins[wi].model.panes[pi].close_ns = 0u64
+                        if soon { bt_doc_send(mut app, win_id, pane_id, bt_doc_keys(.Close), mux) }
+                    }
                 }
             }
             .CwdChanged(raw_cwd) => {
@@ -3230,6 +3247,7 @@ priv fn bt_spawn_pane(
         }
     }
     let program: str = bt_program_name(app.shells.view_of(), shell)
+    let waits: bool = program == "ssh" && is_running
     let launch: Option<winshells.Shell> = match shell {
         .Some(idx) => if idx < app.shells.len() { .Some(bt_copy_shell(app.shells[idx])) } else { .None },
         .None => .None,
@@ -3254,6 +3272,7 @@ priv fn bt_spawn_pane(
         notif_buf: Vec.new<DmNotifPending>(),
         a11y_tracker: DmA11yTracker {},
         back_to,
+        wait_ns: if waits { std.num.max(now_ns, 1u64) } else { 0u64 },
     })
     // What is typed is for the new terminal.
     app.wins[wi].model.typing = .Nowhere
@@ -4281,11 +4300,12 @@ priv fn bt_open_tab_in(
         bt_set_bad_toast(mut app, win_id, "Failed to start shell", now_ns)
         return false
     }
-    // A tab opened from the list keeps the name picked there.
     if shell is .Some(idx) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi3) {
             let active: u64 = app.wins[wi3].model.ws.active
-            if idx < app.shells.len() && active < app.wins[wi3].model.ws.tabs.len() {
+            // The others are called as their terminal says.
+            let named: bool = idx < app.shells.len() && (app.shells[idx].id == "tunnel" || bt_is_agent_view(.Some(bt_copy_shell(app.shells[idx]))))
+            if named && active < app.wins[wi3].model.ws.tabs.len() {
                 app.wins[wi3].model.ws.tabs[active].title = .Some(app.shells[idx].label.clone())
             }
         }
@@ -4383,7 +4403,7 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         // A session that was deleted, or a shell that was uninstalled.
         if idx is .None && !shell.is_empty() { continue }
         if opened == 0u64 && first is .Some(had) {
-            if had.0 is .Some(n) && bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) { app.wins[w].model.ws.tabs[0u64].title = .Some(app.shells[n].label.clone()) }
+            let _ = had
         } else if !bt_open_tab_in(mut app, win_id, idx, bt_saved_start(mut app, idx, cwd), mux, now_ns) { continue }
         opened += 1u64
         if tab.front { front = opened }
@@ -4391,7 +4411,11 @@ priv fn bt_restore_tabs(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u6
         bt_restore_tiles(mut app, win_id, tab.nodes.view_of(), mux, now_ns)
         let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return true }
         let at: u64 = app.wins[wi].model.ws.active
-        if !tab.title.is_empty() { app.wins[wi].model.ws.tabs[at].title = .Some(tab.title.clone()) }
+        // Before 0.7.5 what was started gave its name to the tab.
+        let given: bool = false
+        for s in app.shells { if s.label == tab.title { given = true } }
+        for s in app.sessions { if s.name == tab.title { given = true } }
+        if !tab.title.is_empty() && !given { app.wins[wi].model.ws.tabs[at].title = .Some(tab.title.clone()) }
         if tab.panels is .Some(had) { app.wins[wi].tab_panels.push(BtTabPanels { tab: app.wins[wi].model.ws.tabs[at].id, sidebar: had.0, files: had.1 }) }
         if tab.editor { edited.push(app.wins[wi].model.ws.tabs[at].id) }
         let panes: Vec<PaneId> = ly_tab_panes(app.wins[wi].model.ws.tabs[at])
@@ -4777,8 +4801,13 @@ priv fn bt_exec_action(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                     if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
-                        app.wins[wi].model.panes[pi].state.clear_scrollback()
-                        app.wins[wi].model.dirty = true
+                        // The shell clears its own screen.
+                        if app.wins[wi].model.panes[pi].running && !app.wins[wi].model.panes[pi].agent_only && !bt_runs_editor(app.wins[wi].model.panes[pi]) {
+                            let program: str = app.wins[wi].model.panes[pi].program.lower()
+                            let line: str = if program == "cmd" { "cls\r" } else if program == "powershell" || program == "pwsh" { "Clear-Host\r" } else { "\u{c}" }
+                            let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+                            bt_send_pty_bytes(mut app, mux_id, std.bytes.Bytes.from_vec(std.bytes.of_str(line)), mux)
+                        }
                     }
                 }
             }
@@ -4887,22 +4916,20 @@ priv fn bt_exec_action(
             bt_show_notice(mut app, win_id, notice)
         }
         .ImportSessions => {
-            let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                bt_browser_clip(app.wins[wi].sh.clipboard_read() ?? "")
-            } else {
-                ""
-            }
-            bt_drop_browser(mut app)
+            let picked: Option<Vec<str>> = try {
+                ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Import sessions"), allowed_extensions: ["json", "mxtsessions", "ini"] })?
+            } catch { _ => .None }
+            let .Some(paths) = picked else { return }
+            if paths.is_empty() { return }
             app.pick_import = true
-            if bt_holds_sessions(clipboard) && bt_is_file(clipboard) {
-                bt_picked(mut app, win_id, clipboard, mux, now_ns)
-            } else {
-                bt_pick_show(mut app, win_id, bt_pick_home(), "Sessions of AMS Term (.json) or of MobaXterm")
-            }
+            bt_picked(mut app, win_id, paths[0u64], mux, now_ns)
         }
         .ExportSessions => {
-            bt_drop_browser(mut app)
-            let notice: std.Result<str, str> = bt_export_sessions(bt_downloads_dir(), app.sessions.view_of())
+            let picked: Option<str> = try {
+                ui.desktop.save_file(ui.desktop.SaveFileOptions { title: .Some("Export sessions"), default_name: .Some("ams-term-sessions.json"), allowed_extensions: ["json"] })?
+            } catch { _ => .None }
+            let .Some(path) = picked else { return }
+            let notice: std.Result<str, str> = bt_export_sessions(path, app.sessions.view_of())
             bt_show_notice(mut app, win_id, notice)
         }
         .SendText(idx) => {
@@ -5041,6 +5068,18 @@ priv fn bt_handle_msg(
             let subs: Vec<(u64, Vec<BtMenuRow>)> = []
             for i in 0u64..rows.len() { if rows[i].msg == .AdminMenu { subs.push((i, bt_admin_rows(app.wins[wi].model.side_titles.view_of(), app.wins[wi].model.side_icons.view_of()))) } }
             bt_menu_under(mut app.wins[wi], end, move rows)
+            bt_menu_hang(mut app.wins[wi].model, move subs)
+        },
+        .StopMove(id) => for bi in 0u64..app.browsers.len() {
+            let said: str = bt_job_stop(mut app.browsers[bi], id)
+            if !said.is_empty() {
+                app.browsers[bi].after = ""
+                bt_set_toast(mut app, win_id, said, now_ns)
+            }
+        },
+        .LookMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            let (rows, subs) = bt_look_menu(app.cfg.theme, app.cfg.icons)
+            bt_menu_show(mut app.wins[wi].model, app.wins[wi].pointer_x, app.wins[wi].pointer_y, move rows)
             bt_menu_hang(mut app.wins[wi].model, move subs)
         },
         .AgentMenu => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -5539,13 +5578,19 @@ priv fn bt_handle_msg(
         .ConfirmOther => if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             if bt_overlay_is_confirm_kind(app.wins[wi].model.overlay, .Facts) {
                 if !app.wins[wi].model.asked.is_empty() { let _ = app.wins[wi].sh.clipboard_write(app.wins[wi].model.asked[0u64].1) }
-                app.wins[wi].model.asked_copied = true
+                app.wins[wi].model.asked_copied = now_ns
                 app.wins[wi].model.dirty = true
             } else if bt_overlay_is_confirm_kind(app.wins[wi].model.overlay, .Dropped) {
                 app.wins[wi].model.overlay = BtOverlay.None
                 app.wins[wi].model.dirty = true
                 let paths: Vec<str> = std.mem.replace(mut app.dropped, [])
                 bt_drop_open(mut app, win_id, paths.view_of(), mux, now_ns)
+            } else if app.wins[wi].model.overlay is .Confirm { kind, .. } && kind is .CloseFile(raw) {
+                app.wins[wi].model.overlay = BtOverlay.None
+                app.wins[wi].model.dirty = true
+                let .Some(pane) = bt_find_pane_by_raw(app.wins[wi].model.panes.view_of(), raw) else { return }
+                if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) is .Some(pi) { app.wins[wi].model.panes[pi].close_ns = now_ns }
+                bt_doc_send(mut app, win_id, pane, bt_doc_keys(.Save), mux)
             }
         }
     }
@@ -5706,6 +5751,7 @@ priv fn bt_forward_ev_to_pane(
             if !how.0.is_empty() { erasing.push(ui.terminal.PaneAction.CopyText(how.0.clone())) }
             for key in how.1 { app.wins[wi].model.panes[pi].state.handle_input(key.clone(), now_ns, mut erasing) }
             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut erasing, mux, now_ns, true, true)
+            for key in how.1 { bt_broadcast_input(mut app, win_id, pane_id, key.clone(), mux, now_ns) }
             return
         }
         let inp: ui.terminal.PaneInput = bt_suggest_key(mut app, wi, pi, pressed, now_ns)
@@ -5718,8 +5764,35 @@ priv fn bt_forward_ev_to_pane(
         if actions.len() > 0u64 {
             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, true, true)
         }
+        bt_line_pressed(mut app, win_id, pane_id, pressed, mux, now_ns)
         bt_broadcast_input(mut app, win_id, pane_id, inp, mux, now_ns)
     }
+}
+
+/// A click on the line that is being typed takes the cursor of the shell there, as the arrows would.
+priv fn bt_line_pressed(mut app: BtApp, win_id: u64, pane: PaneId, inp: ui.terminal.PaneInput, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
+    if inp is .PointerDown { button, col, row, clicks, mods, .. } {
+        let plain: bool = (button is .Left) && (clicks is .Single) && !mods.ctrl && !mods.alt && !mods.shift
+        app.wins[wi].press_cell = if plain && app.wins[wi].press_front == .Some(pane) { .Some((pane, col, row)) } else { .None }
+        return
+    }
+    let .PointerUp { col, row, x_pt, .. } = inp else { return }
+    let .Some(at) = std.mem.replace(mut app.wins[wi].press_cell, .None) else { return }
+    if at.0 != pane || at.1 != col || at.2 != row { return }
+    let p = app.wins[wi].model.panes[pi]
+    if !p.running || p.agent_only || bt_runs_editor(p) || p.state.selection.is_some() || !(p.state.term.modes.mouse_tracking is .None) || !(p.state.overlay is .None) { return }
+    // The nearer side of the letter.
+    let target: u64 = std.f32.max(0.0, (x_pt - p.state.metrics.pad_x) / p.state.metrics.cell_w + 0.5).to_u64()
+    let steps: i64 = bt_steps_to(p.state.snap, row, target)
+    if steps == 0i64 { return }
+    let keys: Vec<ui.terminal.PaneInput> = Vec.new<ui.terminal.PaneInput>()
+    let many: i64 = if steps < 0i64 { 0i64 - steps } else { steps }
+    for i in 0i64..many { bt_tap(mut keys, if steps > 0i64 { .Right } else { .Left }) }
+    // What was suggested was for the end of the line.
+    let _ = bt_suggest_key(mut app, wi, pi, .Key(vt.KeyEvent { key: .Home }), now_ns)
+    for key in keys { bt_send_pane_input(mut app, win_id, pane, key.clone(), mux, now_ns) }
 }
 
 /// Whether the keys of the program work with what is over the window: not while it waits for an answer.
@@ -6218,6 +6291,7 @@ priv fn bt_handle_host_event(
                 bt_drain_win_msgs(mut app, win_id, mux, now_ns)
                 return true
             }
+            app.wins[wi].press_front = if bt_tile_in_use(app.wins[wi].model.ws, pr.pane) { .Some(pr.pane) } else { .None }
             if !bt_tile_in_use(app.wins[wi].model.ws, pr.pane) {
                 if ly_focus_pane(mut app.wins[wi].model.ws, pr.pane) {
                     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -6251,7 +6325,7 @@ priv fn bt_handle_host_event(
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
             return true
         }
-        if bt_doc_dragged(mut app.wins[wi], px, py) || bt_tab_dragged(mut app.wins[wi], px) || bt_session_dragged(mut app.wins[wi], px, py) || bt_files_dragged(mut app.wins[wi], px, py) { return true }
+        if bt_doc_dragged(mut app.wins[wi], px, py) || bt_tab_dragged(mut app.wins[wi], px) || bt_session_dragged(mut app.wins[wi], px, py) || bt_files_moved(mut app, wi, px, py) { return true }
         if app.wins[wi].pane_drag_active {
             if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
                 let rect: LyRect = bt_pane_rect_for(app.wins[wi].model, pid)
@@ -6387,7 +6461,7 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
             want_kind = 2u8
             want_cursor = ui.PointerCursor.ResizeNS
         }
-    } else if win.model.drop_shown is .Some(_) {
+    } else if win.model.drop_shown.is_some() || win.model.file_held.is_some() {
         want_kind = 4u8
         want_cursor = ui.PointerCursor.Pointer
     } else if win.model.overlay is BtOverlay.None {
@@ -7085,12 +7159,33 @@ priv fn bt_any_ssh(app: BtApp) -> bool {
     false
 }
 
+/// How long the button of the facts says that the path was copied.
+priv const BT_ASKED_NS: u64 = 1500000000u64
+
+/// Moves on what the terminals show over their text.
+priv fn bt_marks_turn(mut app: BtApp, now_ns: u64) {
+    for wi in 0u64..app.wins.len() {
+        if app.wins[wi].model.asked_copied > 0u64 && now_ns >= app.wins[wi].model.asked_copied + BT_ASKED_NS {
+            app.wins[wi].model.asked_copied = 0u64
+            app.wins[wi].model.dirty = true
+        }
+        for pi in 0u64..app.wins[wi].model.panes.len() {
+            let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+            let recent: bool = !app.mcp.seen.is_empty() && mux_id > 0u64 && bt_mcp_history(app, mux_id).1
+            if bt_marks_step(mut app.wins[wi].model.panes[pi], recent, now_ns) { app.wins[wi].model.dirty = true }
+        }
+    }
+}
+
 priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
     if bt_draw_waits(w) { return std.num.min(cur_wait, 4u64) }
     if w.model.dirty || w.input_dirty || w.first_frame || w.pending_show || w.sh.has_pending_submit() {
         return 0u64
     }
     let wait: u64 = if w.scene.wants_frame() && cur_wait > 16u64 { 16u64 } else { cur_wait }
+    if w.file_sweep.is_some() { wait = std.num.min(wait, 30u64) }
+    if !w.model.moves.is_empty() { wait = std.num.min(wait, 33u64) }
+    if w.model.asked_copied > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.asked_copied + BT_ASKED_NS)) }
     // How long a drawing took is known by looking often.
     if w.drawing { wait = std.num.min(wait, 4u64) }
     if bt_hint_deadline(w) is .Some(at) { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(at)) }
@@ -7117,6 +7212,7 @@ priv fn bt_win_wait_ms(w: BtWin, now_ns: u64, cur_wait: u64) -> u64 {
         if w.model.panes[pi].retry_at_ns > 0u64 {
             wait = std.num.min(dm_clamp_deadline_ms(wait, now_ns, .Some(w.model.panes[pi].retry_at_ns)), 250u64)
         }
+        wait = dm_clamp_deadline_ms(wait, now_ns, bt_marks_due(w.model.panes[pi], now_ns))
         if in_active {
             if w.model.panes[pi].caret.next_ns > 0u64 { wait = dm_clamp_deadline_ms(wait, now_ns, .Some(std.num.max(w.model.panes[pi].caret.next_ns, w.last_present_ns.saturating_add(w.pace_ns)))) }
             wait = dm_clamp_deadline_ms(wait, now_ns, w.model.panes[pi].state.next_animation_deadline_ns())
@@ -7435,6 +7531,11 @@ priv fn bt_run_app_inner(
         if app.quitting || app.wins.len() == 0u64 {
             break
         }
+        if !app.edit_first.is_empty() {
+            let path: str = std.mem.replace(mut app.edit_first, "")
+            let to: u64 = app.focused_win_id
+            bt_open_editor(mut app, to, path, false, mux, post_ns)
+        }
         bt_tick_windows(mut app, mux, post_ns)
         bt_watch_panes(mut app, mux, post_ns)
         bt_history_turn(mut app)
@@ -7450,6 +7551,9 @@ priv fn bt_run_app_inner(
         bt_ask_turn(mut app, post_ns)
         bt_drift(mut app, post_ns)
         bt_settings_turn(mut app, post_ns)
+        bt_marks_turn(mut app, post_ns)
+        bt_moves_turn(mut app, post_ns)
+        bt_files_sweep_turn(mut app, post_ns)
         bt_guides_turn(mut app, post_ns)
         bt_open_remote_edit(mut app, app.focused_win_id, mux, post_ns)
         bt_pictures_turn(mut app)
@@ -7568,6 +7672,8 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         bt_import_rust_settings(mut cfg, platform)
     }
     if !is_demo && parsed.config_path.is_none() { bt_red_once(mut cfg, mut cfg_store) }
+    if parsed.theme_name is .Some(name) { cfg.theme = name.clone() }
+    if parsed.icons is .Some(set) { cfg.icons = set }
     let theme_override: Option<ui.terminal.ThemeKind> = if parsed.theme_override {
         .Some(parsed.theme)
     } else {
@@ -7608,6 +7714,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         initial_cmd,
         initial_cwd,
         theme_override,
+        edit_first: parsed.edit.clone(),
         platform,
         home,
         local_host: bt_local_hostname(),
@@ -8081,10 +8188,18 @@ priv fn bt_dial_turn(mut app: BtApp) needs { ui.WindowHost, sftp.WinPipeSys, std
     } else {
         proc.abort()
     }
-    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { bt_files_hide(mut app.wins[wi].model) }
+    // It stays there to say why.
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) && !app.wins[wi].model.panel_rows.is_empty() {
+        app.wins[wi].model.panel_head = BtFilesHead {}
+        app.wins[wi].model.panel_rows = [bt_quiet_row(why)]
+        app.wins[wi].model.dirty = true
+    }
     app.files_failed = true
     bt_show_notice(mut app, win_id, .Err(why))
 }
+
+/// How long a file may take to be saved to close after it.
+priv const BT_SAVE_CLOSES_NS: u64 = 15000000000u64
 
 /// Says how something went.
 priv fn bt_show_notice(mut app: BtApp, win_id: u64, said: std.Result<str, str>) {
@@ -8105,7 +8220,19 @@ priv fn bt_files_turn(mut app: BtApp, now_ns: u64) needs { sftp.WinPipeSys, std.
 
 /// The same for connection `bi`; the panel shows the first one. `check` looks at the files being edited.
 priv fn bt_browser_turn(mut app: BtApp, bi: u64, check: bool, now_ns: u64) needs { sftp.WinPipeSys, std.sys.Fs, std.sys.Clock } {
+    let working: u64 = app.browsers[bi].jobs.len()
     let changed: Option<str> = bt_browser_step(mut app.browsers[bi])
+    if app.browsers[bi].jobs.len() < working {
+        // The end of a work is said over the window: the panel may be closed.
+        if changed is .Some(said) && !said.is_empty() {
+            let win_id: u64 = app.focused_win_id
+            if app.browsers[bi].went_bad { bt_set_bad_toast(mut app, win_id, said, now_ns) } else { bt_set_toast(mut app, win_id, said, now_ns) }
+        }
+        if !app.browsers[bi].went_bad {
+            app.browsers[bi].after = ""
+            changed = .Some("")
+        }
+    }
     bt_watch_turn(mut app.browsers[bi], now_ns)
     if bt_sending_turn(mut app.browsers[bi]) is .Some(said) {
         let win_id: u64 = app.focused_win_id
@@ -8166,13 +8293,11 @@ priv fn bt_edit_folder() -> str needs { std.sys.Env, std.sys.Clock } {
 
 /// Opens the editor on the copy just fetched, if there is one.
 priv fn bt_open_remote_edit(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    if app.browsers.is_empty() || app.browsers[0u64].edits.is_empty() {
-        return
-    }
-    let n: u64 = app.browsers[0u64].edits.len() - 1u64
-    if app.browsers[0u64].edits[n].mux_id != 0u64 {
-        return
-    }
+    if app.browsers.is_empty() { return }
+    // Several can come at the same time: one in each turn.
+    let n: u64 = 0u64
+    while n < app.browsers[0u64].edits.len() && app.browsers[0u64].edits[n].mux_id != 0u64 { n += 1u64 }
+    if n >= app.browsers[0u64].edits.len() { return }
     let local: str = app.browsers[0u64].edits[n].local.clone()
     if app.browsers[0u64].edits[n].outside || bt_left_to_system(local, bt_windows()) {
         app.browsers[0u64].edits[n].mux_id = BT_OUTSIDE
@@ -8489,23 +8614,10 @@ priv fn bt_pick_home() -> str needs { std.sys.Env } {
     if !home.is_empty() { home } else if bt_windows() { "C:\\" } else { "/" }
 }
 
-/// Opens the editor. A file path on the clipboard opens at once; otherwise the palette shows
-/// your folders, starting at the home folder, to pick one.
+/// Asks for the files to open in the editor.
 priv fn bt_edit_file(mut app: BtApp, win_id: u64, beside: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let clipboard: str = if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-        app.wins[wi].sh.clipboard_read() ?? ""
-    } else {
-        ""
-    }
-    bt_drop_browser(mut app)
-    let path: str = bt_browser_clip(clipboard)
-    if bt_is_file(path) {
-        bt_open_editor(mut app, win_id, path, beside, mux, now_ns)
-        return
-    }
-    let home: str = bt_pick_home()
-    app.pick_beside = beside
-    bt_pick_show(mut app, win_id, home, "")
+    let picked: Vec<str> = bt_ask_files(mut app, win_id, "Open file", false, now_ns)
+    for path in picked { bt_open_editor(mut app, win_id, path, beside, mux, now_ns) }
 }
 
 /// Room, in points, that a terminal needs to be split in two.
@@ -8742,4 +8854,25 @@ priv fn bt_copy_and_clear(mut app: BtApp, win_id: u64, wi: u64, pi: u64, mux: vi
     app.wins[wi].model.panes[pi].state.dirty = true
     app.wins[wi].model.panes[pi].state.selection = .None
     app.wins[wi].model.dirty = true
+}
+
+/// What goes on for long enough to be seen, for the card over the window.
+priv fn bt_moves_turn(mut app: BtApp, now_ns: u64) {
+    let list: Vec<BtMove> = []
+    for bi in 0u64..app.browsers.len() {
+        for n in 0u64..app.browsers[bi].jobs.len() {
+            if app.browsers[bi].jobs[n].since_ns == 0u64 { app.browsers[bi].jobs[n].since_ns = now_ns + n }
+            let since: u64 = app.browsers[bi].jobs[n].since_ns
+            if now_ns < since + BT_MOVE_SHOWS_NS || list.len() == BT_JOBS_AT_ONCE { continue }
+            let p: sftp.Progress = app.browsers[bi].jobs[n].batch.progress()
+            list.push(BtMove { id: since, label: bt_job_text(app.browsers[bi].jobs[n]), done: p.moved, total: p.total, secs: (now_ns - since).to_f32() / 1.0e9 })
+        }
+    }
+    for wi in 0u64..app.wins.len() {
+        if list.is_empty() && app.wins[wi].model.moves.is_empty() { continue }
+        if list.len() == app.wins[wi].model.moves.len() && now_ns < app.moves_ns { continue }
+        app.wins[wi].model.moves = list.clone()
+        app.wins[wi].model.dirty = true
+    }
+    if now_ns >= app.moves_ns { app.moves_ns = now_ns + 33000000u64 }
 }

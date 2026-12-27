@@ -103,25 +103,20 @@ priv fn bt_wrap(text: str, max: u64) -> Vec<str> {
     rows
 }
 
-/// What a tab shows for a terminal title. Windows consoles report the program's full path,
-/// followed by ` - command` while one runs: the command, or else the program's name, says more.
+/// What a tab shows for a terminal title: the console of Windows reports the full path of the
+/// program, and the shells of other machines the folder after the name.
 priv fn bt_tab_title(title: str) -> str {
-    if title.len() < 3u64 || title.byte(1u64) != ':' || title.byte(2u64) != '\\' {
-        return title.clone()
-    }
-    if title.ends_with(".exe") || title.ends_with(".EXE") {
+    let low: str = title.lower()
+    if low.ends_with("powershell.exe") { return "PowerShell" }
+    if low.ends_with("pwsh.exe") { return "PowerShell 7" }
+    if low.ends_with("cmd.exe") { return "Command Prompt" }
+    if low.ends_with("bash.exe") || low.starts_with("mingw64:") || low.starts_with("mingw32:") { return "Git Bash" }
+    let who: str = title.split(":")[0u64].clone()
+    if who.len() < title.len() && who.contains("@") && !who.contains(" ") && !who.contains("\t") { return who }
+    if title.contains(":\\") || title.contains("/") {
         let cut: u64 = 0u64
-        for i in 0u64..title.len() {
-            if title.byte(i) == '\\' {
-                cut = i + 1u64
-            }
-        }
-        return title[cut..title.len() - 4u64].clone()
-    }
-    for i in 0u64..title.len() {
-        if title.byte(i) == '.' && title[i..title.len()].starts_with(".exe - ") {
-            return title[i + 7u64..title.len()].clone()
-        }
+        for i in 0u64..title.len() { if title.byte(i) == '\\' || title.byte(i) == '/' { cut = i + 1u64 } }
+        if cut < title.len() { return title[cut..title.len()].clone() }
     }
     title.clone()
 }

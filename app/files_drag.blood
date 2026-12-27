@@ -1,0 +1,160 @@
+/// A row of the file panel that is dragged: over the rows while marking it marks those that it goes
+/// by, over an editor it opens there and over a terminal its path is written.
+namespace amsterm
+
+priv const BT_SWEEP_EDGE_PT: f32 = 14.0
+priv const BT_SWEEP_STEP_NS: u64 = 40000000u64
+
+/// The pointer moved. Whether a row is being dragged.
+priv fn bt_files_moved(mut app: BtApp, wi: u64, x: f32, y: f32) -> bool needs { std.sys.Clock } {
+    if !bt_files_dragged(mut app.wins[wi], x, y) { return false }
+    let .Some(from) = app.wins[wi].file_from else { return true }
+    if app.browsers.is_empty() || from.entry >= app.browsers[0u64].entries.len() { return true }
+    let marked: bool = app.browsers[0u64].marked.contains(app.browsers[0u64].entries[from.entry].path)
+    if app.wins[wi].file_sweep is .None && app.browsers[0u64].marking && !marked {
+        app.wins[wi].file_sweep = .Some(if app.wins[wi].model.press_ctrl { app.browsers[0u64].marked.clone() } else { [] })
+        app.browsers[0u64].anchor = app.browsers[0u64].entries[from.entry].path.clone()
+    }
+    if app.wins[wi].file_sweep is .Some(_) { bt_files_sweep(mut app, wi, y) } else { app.wins[wi].model.file_held = .Some(bt_files_held(app.wins[wi].model, app.browsers[0u64], from.entry, x, y)) }
+    app.wins[wi].model.dirty = true
+    true
+}
+
+/// Marks the rows between the one that was pressed and the one at `y`.
+priv fn bt_files_sweep(mut app: BtApp, wi: u64, y: f32) needs { std.sys.Clock } {
+    let .Some(from) = app.wins[wi].file_from else { return }
+    let .Some(base) = app.wins[wi].file_sweep else { return }
+    let rows: u64 = app.wins[wi].model.panel_rows.len()
+    if rows == 0u64 { return }
+    let room: LyRect = bt_panel_rect(app.wins[wi].model, LY_FILES)
+    let down: f32 = std.f32.max(0.0, y - room.y - bt_files_top(app.wins[wi].model))
+    let fits: u64 = std.num.max(bt_files_fits(app.wins[wi].model, room.h), 1u64)
+    let at: u64 = std.num.min(app.wins[wi].model.panel_scroll + std.num.min((down / bt_file_row_height(app.wins[wi].model)).to_u32().to_u64(), fits - 1u64), rows - 1u64)
+    let start: u64 = std.num.min(from.row, rows - 1u64)
+    let marked: Vec<str> = base.clone()
+    for n in std.num.min(at, start)..std.num.max(at, start) + 1u64 {
+        if app.wins[wi].model.panel_rows[n].entry is .Some(i) && i < app.browsers[0u64].entries.len() {
+            let path: str = app.browsers[0u64].entries[i].path.clone()
+            if !marked.contains(path) { marked.push(path) }
+        }
+    }
+    app.wins[wi].model.file_drop = .None
+    app.browsers[0u64].marked = move marked
+    bt_fill_files(mut app, wi, "")
+}
+
+/// Held at an edge, the rows go by.
+priv fn bt_files_sweep_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Clock } {
+    if app.browsers.is_empty() { return }
+    for wi in 0u64..app.wins.len() {
+        if app.wins[wi].file_sweep is .None || now_ns < app.wins[wi].file_sweep_ns { continue }
+        app.wins[wi].file_sweep_ns = now_ns + BT_SWEEP_STEP_NS
+        let room: LyRect = bt_panel_rect(app.wins[wi].model, LY_FILES)
+        let fits: u64 = bt_files_fits(app.wins[wi].model, room.h)
+        let top: f32 = room.y + bt_files_top(app.wins[wi].model)
+        let y: f32 = app.wins[wi].pointer_y
+        let scroll: u64 = app.wins[wi].model.panel_scroll
+        if y < top + BT_SWEEP_EDGE_PT && scroll > 0u64 {
+            app.wins[wi].model.panel_scroll = scroll - 1u64
+        } else if y > top + fits.to_f32() * bt_file_row_height(app.wins[wi].model) - BT_SWEEP_EDGE_PT && scroll + fits < app.wins[wi].model.panel_rows.len() {
+            app.wins[wi].model.panel_scroll = scroll + 1u64
+        } else { continue }
+        bt_files_sweep(mut app, wi, y)
+    }
+}
+
+/// The paths that go with entry `i`: all the marked ones when it is one of them.
+priv fn bt_held_paths(b: BtBrowser, i: u64) -> Vec<str> {
+    if b.marked.contains(b.entries[i].path) { b.marked.clone() } else { [b.entries[i].path.clone()] }
+}
+
+/// Those that aren't folders.
+priv fn bt_only_files(b: BtBrowser, paths: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in paths {
+        let dir: bool = false
+        for e in b.entries { if e.path == path && e.attrs.is_dir() { dir = true } }
+        if !dir { out.push(path.clone()) }
+    }
+    out
+}
+
+/// The terminal or the editor at a point, and which editor.
+priv fn bt_tile_under(m: BtWinModel, x: f32, y: f32) -> Option<(PaneId, LyRect, Option<u64>)> {
+    if bt_panel_at(m, x, y).is_some() { return .None }
+    let .Some(pr) = bt_hit_pane(bt_cards(m).panes.view_of(), x, y) else { return .None }
+    .Some((pr.pane, pr.rect, ly_pile_at(m.ws, pr.pane)))
+}
+
+/// What is said by the pointer and where it would go.
+priv fn bt_files_held(m: BtWinModel, b: BtBrowser, i: u64, x: f32, y: f32) -> BtFileHeld {
+    let paths: Vec<str> = bt_held_paths(b, i)
+    let n: u64 = paths.len()
+    if bt_tile_under(m, x, y) is .Some(under) {
+        if under.2.is_none() {
+            return BtFileHeld { says: if n == 1u64 { "Type this path into the terminal" } else { "Type these $n paths into the terminal" }, x, y, to: .Some(under.1) }
+        }
+        let files: Vec<str> = bt_only_files(b, paths.view_of())
+        let says: str = if files.is_empty() { "Folders can't be opened in the editor" } else if files.len() == 1u64 { "Open ${bt_last_part(files[0u64])} here" } else { "Open ${files.len()} files here" }
+        return BtFileHeld { says, x, y, to: .Some(under.1), bad: files.is_empty() }
+    }
+    BtFileHeld { says: if n == 1u64 { "Move 1 item" } else { "Move $n items" }, x, y }
+}
+
+/// `path` of the panel as one word for the shell `program`. The path of a drive goes as Windows
+/// writes it, but for the shells that come from Unix.
+priv fn bt_path_arg(path: str, program: str) -> str {
+    let drive: bool = path.len() >= 3u64 && path.byte(0u64) == '/' && path.byte(2u64) == ':' && (path.len() == 3u64 || path.byte(3u64) == '/')
+    let stem: str = bt_program_stem(program)
+    if !drive { return bt_shell_word(path) }
+    match stem {
+        "cmd" => {
+            let native: str = bt_pc_native(path, true)
+            // `"D:\"` would end in a quote that most programs take as part of it.
+            if path.len() <= 4u64 { native } else { "\"$native\"" }
+        },
+        "powershell" | "pwsh" => "'${bt_pc_native(path, true).replace("'", "''")}'",
+        _ => bt_shell_word(path[1u64..path.len()]),
+    }
+}
+
+/// What was held was let go over a terminal or an editor. Whether it was.
+priv fn bt_files_landed(mut app: BtApp, win_id: u64, wi: u64, entry: u64, x: f32, y: f32, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if app.browsers.is_empty() || entry >= app.browsers[0u64].entries.len() { return false }
+    let .Some(under) = bt_tile_under(app.wins[wi].model, x, y) else { return false }
+    let paths: Vec<str> = bt_held_paths(app.browsers[0u64], entry)
+    let pane: PaneId = under.0
+    if under.2 is .Some(group) {
+        let files: Vec<str> = bt_only_files(app.browsers[0u64], paths.view_of())
+        if files.is_empty() { return true }
+        app.wins[wi].model.ws.group = group
+        bt_doc_show(mut app, win_id, pane, mux, now_ns)
+        for path in files {
+            let said: str = if app.browsers[0u64].session == BT_PC { bt_pc_open(mut app, win_id, path, 0u64, false, mux, now_ns) } else { bt_open_there(mut app, win_id, path, 0u64, mux, now_ns) }
+            if !said.is_empty() { bt_set_toast(mut app, win_id, said, now_ns) }
+        }
+        return true
+    }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return true }
+    if app.wins[wi].model.panes[pi].agent_only || !app.wins[wi].model.panes[pi].running { return true }
+    let program: str = match app.wins[wi].model.panes[pi].launch { .Some(shell) => shell.program.clone(), .None => dm_pick_local_shell(bt_windows()) }
+    let words: Vec<str> = []
+    for path in paths { words.push(bt_path_arg(path, program)) }
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    bytes.push_str("${std.text.join(words, " ")} ")
+    let mux_id: u64 = app.wins[wi].model.panes[pi].mux_id
+    bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
+    app.wins[wi].model.typing = .Nowhere
+    bt_doc_show(mut app, win_id, pane, mux, now_ns)
+    true
+}
+
+/// The place that what is held would take, and what would be done with it by the pointer.
+priv fn bt_draw_files_held(held: BtFileHeld, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    if held.to is .Some(r) {
+        let tone: ui.terminal.Srgb = if held.bad { pal.danger } else { pal.accent }
+        let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(tone, 0.10)), border: .Some(ui.terminal.srgb_to_ui(tone, 0.85)), border_w: 2.0, radius: BT_CARD_RADIUS })
+        bt_draw_at(v.style(ui.Style { pad: ui.Insets { left: r.x + 1.0, top: r.y + 1.0, right: 0.0, bottom: 0.0 } }), "bt_file_to", st, r.w - 2.0, r.h - 2.0, mut v)
+    }
+    bt_draw_held(held.says, held.x, held.y, pal, mut v)
+}

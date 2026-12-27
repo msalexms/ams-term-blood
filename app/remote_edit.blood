@@ -82,7 +82,7 @@ priv fn bt_edit_fetch_path(mut b: BtBrowser, remote: str, folder: str, line: u64
             if outside && size > BT_EDIT_MAX_BYTES { return "Larger than 4 MB: download it instead" }
             part = !shown && size > BT_EDIT_MAX_BYTES
             if !part && size > BT_EDIT_NOW_BYTES {
-                if !b.jobs.is_empty() { return "Wait for the current work" }
+                if bt_job_brings(b, remote) { return "" }
                 std.sys.Fs.make_dir_all(folder)?
                 return bt_job_opens(mut b, BtRemoteEdit {
                     remote: remote.clone(), name, folder: folder.clone(), local, sent_ns: 0i64, seen_ns: 0i64, size, modified, mux_id: 0u64, failed: false, outside, line,

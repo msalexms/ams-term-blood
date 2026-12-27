@@ -92,6 +92,10 @@ priv enum BtMsg {
     Noop,
     /// The buttons of a window without a title bar.
     Window(BtWindowDo),
+    /// The menu with the themes and the icons.
+    LookMenu,
+    /// Ends what is being moved, by its number.
+    StopMove(u64),
     SelectTab(u64),
     CloseTab(u64),
     NewTab,
@@ -294,6 +298,16 @@ priv struct BtPaneEntry {
     /// Only an agent types in it, and when the user last tried.
     agent_only: bool = false,
     refused_ns: u64 = 0u64,
+    /// Since when it connects (0: it doesn't), and for how many seconds, once that is shown.
+    wait_ns: u64 = 0u64,
+    waited: f32 = 0.0,
+    /// When something was copied from it, and how much is left of the mark that says so.
+    copied_ns: u64 = 0u64,
+    copied: f32 = 0.0,
+    /// An agent used it just now.
+    by_agent: bool = false,
+    /// Of an editor: since when it closes as soon as its file is saved.
+    close_ns: u64 = 0u64,
 }
 
 priv struct BtWinModel {
@@ -364,7 +378,7 @@ priv struct BtWinModel {
     panel_title: str,
     /// What the dialog over the window says, by name.
     asked: Vec<(str, str)> = [],
-    asked_copied: bool = false,
+    asked_copied: u64 = 0u64,
     panel_rows: Vec<BtFileRow>,
     panel_head: BtFilesHead = BtFilesHead {},
     panel_scroll: u64,
@@ -372,6 +386,8 @@ priv struct BtWinModel {
     wheel_left: f32 = 0.0,
     /// What it says under the rows: with buttons, and in its last line.
     panel_bars: Vec<BtFilesBar> = [],
+    /// What is being moved, for the card over the window.
+    moves: Vec<BtMove> = [],
     panel_status: str = "",
     /// What of the panel has the keyboard, and the row it is at.
     typing: BtTyping = .Nowhere,
@@ -384,6 +400,7 @@ priv struct BtWinModel {
     /// The row under the mouse, and the folder that what is dragged would go to.
     file_over: Option<u64> = .None,
     file_drop: Option<u64> = .None,
+    file_held: Option<BtFileHeld> = .None,
     /// The saved sessions, in the order of their launch targets.
     saved: Vec<BtSaved> = [],
     /// Their folders, the empty ones too, and those that are closed.
@@ -955,7 +972,7 @@ priv fn bt_draw_confirm(
 ) {
     let no: BtMsg = BtMsg.ConfirmCancel
     if kind is .Facts {
-        let buttons: [(str, BtDialogLook, BtMsg); 2] = [("Close", .Main, no), (if m.asked_copied { "Copied!" } else { "Copy path" }, .Plain, BtMsg.ConfirmOther)]
+        let buttons: [(str, BtDialogLook, BtMsg); 2] = [("Close", .Main, no), (if m.asked_copied > 0u64 { "Copied!" } else { "Copy path" }, .Plain, BtMsg.ConfirmOther)]
         bt_draw_dialog(m, "Properties", title, 430.0, buttons, no, pal, mut v) { mut v => bt_draw_facts(m.asked.view_of(), pal, mut v) }
         return
     }
@@ -966,6 +983,11 @@ priv fn bt_draw_confirm(
             for (server, dir) in m.asked { bt_dialog_text("place", "$server  \u{00B7}  $dir", 12.5, false, pal, mut v) }
             bt_dialog_text("or", "Or open it here, in the editor.", 12.0, true, pal, mut v)
         }
+        return
+    }
+    if kind is .CloseFile(_) {
+        let buttons: [(str, BtDialogLook, BtMsg); 3] = [("Save & close", .Main, BtMsg.ConfirmOther), ("Discard", .Danger, BtMsg.ConfirmAccept), ("Cancel", .Plain, no)]
+        bt_draw_dialog(m, "Unsaved changes", "", 400.0, buttons, no, pal, mut v) { mut v => bt_dialog_text("detail", "${ch_truncate_utf8(title, 60u64)} has unsaved changes.", 12.5, false, pal, mut v) }
         return
     }
     let (heading, action) = match kind {
@@ -1072,6 +1094,8 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
         if bt_floats(m) { bt_draw_floating(m, pal, mut v) }
         if m.overlay is .None { bt_draw_line_handle(m, pal, mut v) }
         if m.drop_shown is .Some(shown) { bt_draw_drop(m, shown, pal, mut v) }
+        if m.file_held is .Some(held) { bt_draw_files_held(held, pal, mut v) }
+        if !m.moves.is_empty() { bt_draw_moves(m, pal, mut v) }
         bt_draw_toasts(m, pal, mut v)
         match m.overlay {
             .None => {}
@@ -1087,6 +1111,14 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .Settings { tab } => bt_draw_settings(m, pal, tab, mut v),
             .Confirm { kind, running_count, title } => {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)
+            }
+        }
+        // The guides cover the whole window, whose buttons stay.
+        if m.bare && (m.overlay is .Tour | .News) {
+            let over: ui.StyleId = v.style(ui.Style { overlay: true })
+            v.row("bt_guide_bar", ui.Box { style: over, w: .Fill, h: .Fixed { pt: bar_h } }) { mut v =>
+                v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+                bt_draw_window_buttons(m, pal, bar_h, mut v)
             }
         }
         if m.side_drag is .Some(held) { bt_draw_held(held.0, held.1, held.2, pal, mut v) }

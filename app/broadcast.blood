@@ -14,6 +14,8 @@ priv fn bt_broadcast_input(mut app: BtApp, win_id: u64, from: PaneId, inp: ui.te
     if !typed { return }
     // An editor is not a terminal: its text is its own, and what is typed in the terminals isn't for it.
     if bt_is_editor(app.wins[wi].model, from) { return }
+    // Nor what one that only an agent uses doesn't take.
+    if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), from) is .Some(own) && app.wins[wi].model.panes[own].agent_only && !app.wins[wi].model.panes[own].exited_banner { return }
     let .Some(at) = ly_find_pane(app.wins[wi].model.ws, from) else { return }
     let others: Vec<PaneId> = ly_tab_panes(app.wins[wi].model.ws.tabs[at.tab_idx])
     for pid in others {

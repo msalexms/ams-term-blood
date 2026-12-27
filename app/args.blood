@@ -41,6 +41,10 @@ priv struct DmArgs {
     mode: DmMode,
     theme: ui.terminal.ThemeKind,
     theme_override: bool = false,
+    /// What `--theme`, `--icons` and `--edit` say.
+    theme_name: Option<str> = .None,
+    icons: Option<BtIcons> = .None,
+    edit: str = "",
     cols: u64,
     /// Whether the size came as columns or rows; otherwise a window opens at BT_WINDOW_PT.
     sized: bool,
@@ -56,7 +60,7 @@ priv struct DmArgs {
 }
 
 priv fn dm_help_text() -> str {
-    "usage: ams-term [OPTIONS]\n\n  --demo                Show static ANSI/Unicode/vector showcase\n  --ws <url>            Attach to a remote /api/pty WebSocket URL\n  --auth-env <var>      Read the HTTP Authorization header value from env var <var> (for --ws)\n  --allow-insecure      Allow cleartext ws:// (and http:// resize) with --ws\n  --allow-private-ips   Allow loopback/private IP addresses with --ws\n  --cmd <command>       Run a shell command instead of the login shell\n  --dir <path>          Start the shell in the given working directory\n  --config <path>       Load and save TOML configuration at <path> (interactive and --demo;\n                        ignored by --ws and non-demo --screenshot)\n  --light               Override the configured theme with Blood Light\n  --dark                Override the configured theme with Blood Dark\n  --cols <n>            Target column count (window resizes after font measurement; default 100)\n  --rows <n>            Target row count (window resizes after font measurement; default 30)\n  --screenshot <path>   Render one headless 2x PNG and exit (immediate for --demo; polls up to\n                        500 ms (2 s on Windows) until visible output settles for 80 ms or exits)\n  --headless-mode <m>   Initial view for --demo --screenshot: terminal, settings, palette, files, or splits\n  --check-update        Say whether there is a newer version and exit\n  -V, --version         Print version and exit\n  -h, --help            Print this help text\n"
+    "usage: ams-term [OPTIONS]\n\n  --demo                Show static ANSI/Unicode/vector showcase\n  --ws <url>            Attach to a remote /api/pty WebSocket URL\n  --auth-env <var>      Read the HTTP Authorization header value from env var <var> (for --ws)\n  --allow-insecure      Allow cleartext ws:// (and http:// resize) with --ws\n  --allow-private-ips   Allow loopback/private IP addresses with --ws\n  --cmd <command>       Run a shell command instead of the login shell\n  --dir <path>          Start the shell in the given working directory\n  --config <path>       Load and save TOML configuration at <path> (interactive and --demo;\n                        ignored by --ws and non-demo --screenshot)\n  --light               Override the configured theme with Blood Light\n  --dark                Override the configured theme with Blood Dark\n  --theme <name>        Start with this theme of the app, such as carbon_mono or gruvbox_retro\n  --icons <pack>        Start with this set of icons, such as signal or win2k\n  --edit <file>         Open a file in the editor\n  --cols <n>            Target column count (window resizes after font measurement; default 100)\n  --rows <n>            Target row count (window resizes after font measurement; default 30)\n  --screenshot <path>   Render one headless 2x PNG and exit (immediate for --demo; polls up to\n                        500 ms (2 s on Windows) until visible output settles for 80 ms or exits)\n  --headless-mode <m>   Initial view for --demo --screenshot: terminal, settings, palette, files, or splits\n  --check-update        Say whether there is a newer version and exit\n  -V, --version         Print version and exit\n  -h, --help            Print this help text\n"
 }
 
 priv fn dm_parse_headless_mode(raw: str) -> Option<DmHeadlessMode> {
@@ -105,6 +109,34 @@ priv fn dm_is_valid_env_var_name(name: str) -> bool {
     true
 }
 
+/// The theme that `--theme` names, with the short names that the Rust version takes too.
+priv fn bt_theme_of_word(word: str) -> Option<str> {
+    let low: str = word.ascii_lower_str()
+    let key: str = ""
+    for part in low.split("-") { key = if key.is_empty() { part.clone() } else { "${key}_$part" } }
+    let long: str = match key {
+        "ice" | "mono" => "mono_ice", "signal" | "signal_graphite" | "orange" => "signal_orange", "lime" | "acid" => "acid_lime", "violet" => "violet_night",
+        "mint" => "mint_phosphor", "amber_signal" => "amber_instrument", "paper_signal" => "signal_paper", "aurora" | "midnight" | "dark" => "cupertino_dark",
+        "graphite" => "moba_graphite", "classic" | "moba" => "moba_classic", "carbon" => "carbon_mono", "light" => "paper_light", "gruvbox" => "gruvbox_retro",
+        "win2k" | "steel" => "win2k_steel", "thinkpad" | "crimson" => "thinkpad_crimson", "phosphor" | "moss" => "phosphor_moss", "nordic" | "nord" => "nordic_slate",
+        "parchment" => "warm_parchment", "copper" | "amber" => "obsidian_copper", "anomaly" => "anomaly_ink", "cupertino" | "apple" => "cupertino_silver", _ => key,
+    }
+    for i in BT_FIRST_AMS_THEME..BT_THEME_NAMES.len() { if bt_ams_theme_name(i).key() == long { return .Some(BT_THEME_NAMES[i].clone()) } }
+    bt_theme_index(word)?
+    .Some(word.clone())
+}
+
+/// The set that `--icons` names.
+priv fn bt_icons_of_word(word: str) -> Option<BtIcons> {
+    let key: str = ""
+    for part in word.ascii_lower_str().split("-") { key = if key.is_empty() { part.clone() } else { "${key}_$part" } }
+    match key {
+        "circuit" => .Some(.Signal), "win2k" | "classic" => .Some(.Win2k), "beos" | "iso" => .Some(.IsoBeos), "aseprite" | "indie" => .Some(.IndieAseprite),
+        "pc98" | "enamel" => .Some(.Pc98), "crt" | "dither" => .Some(.CrtDither), "anomaly" | "editorial" => .Some(.Anomaly), "apple" | "cupertino" | "sf" => .Some(.Soft),
+        _ => bt_parse_icons(key),
+    }
+}
+
 priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
     let is_demo: bool = false
     let ws_url: Option<str> = .None
@@ -114,6 +146,9 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
     let command: str = ""
     let theme: ui.terminal.ThemeKind = ui.terminal.ThemeKind.Dark
     let theme_override: bool = false
+    let theme_name: Option<str> = .None
+    let icons: Option<BtIcons> = .None
+    let edit: str = ""
     let cols: u64 = dm_DEFAULT_COLS
     let sized: bool = false
     let rows: u64 = dm_DEFAULT_ROWS
@@ -207,6 +242,16 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
                 cwd = .Some(words[i + 1u64].clone())
                 i += 2u64
             }
+        } else if arg == "--theme" || arg == "--icons" || arg == "--edit" {
+            if i + 1u64 >= n {
+                error = .Some("missing value for $arg")
+            } else {
+                // As in the Rust version, a name that isn't known changes nothing.
+                if arg == "--theme" { theme_name = bt_theme_of_word(words[i + 1u64]) }
+                if arg == "--icons" { icons = bt_icons_of_word(words[i + 1u64]) }
+                if arg == "--edit" { edit = words[i + 1u64].clone() }
+                i += 2u64
+            }
         } else if arg == "--config" {
             if i + 1u64 >= n {
                 error = .Some("missing value for --config")
@@ -259,6 +304,9 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
         mode,
         theme,
         theme_override,
+        theme_name,
+        icons,
+        edit,
         cols,
         sized,
         rows,

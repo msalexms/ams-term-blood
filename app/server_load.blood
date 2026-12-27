@@ -131,5 +131,8 @@ priv fn bt_files_here(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64)
         return
     }
     if bt_files_beside(app.wins[wi].model) is .Some(session) { if bt_open_files_of(mut app, win_id, session, mux, now_ns) { return } }
-    bt_set_bad_toast(mut app, win_id, "Save this SSH session to see its files", now_ns)
+    app.wins[wi].model.panel_head = BtFilesHead {}
+    app.wins[wi].model.panel_rows = [bt_quiet_row("This terminal reaches another machine through ssh.exe. Open it as an SSH session to browse its files.")]
+    app.wins[wi].model.dirty = true
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
 }

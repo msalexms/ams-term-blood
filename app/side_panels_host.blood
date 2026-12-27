@@ -373,6 +373,31 @@ priv fn bt_side_do(mut app: BtApp, win_id: u64, what: BtSideDo, mux: view BtMux,
     }
 }
 
+/// What the blanks `host`, `user` and `cwd` of a snippet are for the terminal in front.
+priv fn bt_snippet_knows(app: BtApp, wi: u64) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let m = app.wins[wi].model
+    let .Some(pid) = ly_terminal(m.ws) else { return out }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pid) else { return out }
+    let target: str = bt_mcp_target(m.panes[pi].launch)
+    if target.is_empty() { return out }
+    let (user, host): (str, str) = ("", "")
+    if target.contains("@") {
+        let halves: Vec<str> = target.split("@")
+        user = halves[0u64].clone()
+        host = halves[1u64].split(":")[0u64].clone()
+    }
+    for s in app.sessions {
+        if s.id != target || s.protocol == "local" { continue }
+        user = if s.username.is_empty() { "root" } else { s.username.clone() }
+        host = s.host.clone()
+    }
+    if !user.is_empty() { out.insert("user", user) }
+    if !host.is_empty() { out.insert("host", host) }
+    if !app.browsers.is_empty() && app.browsers[0u64].session == target && !app.browsers[0u64].dir.is_empty() { out.insert("cwd", app.browsers[0u64].dir.clone()) }
+    out
+}
+
 /// Types snippet `n` in the terminal in front or, with `all`, in every pane of its tab. One with
 /// blanks asks for them first.
 priv fn bt_run_snippet(mut app: BtApp, win_id: u64, n: u64, all: bool, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
@@ -382,11 +407,14 @@ priv fn bt_run_snippet(mut app: BtApp, win_id: u64, n: u64, all: bool, mux: view
         bt_set_bad_toast(mut app, win_id, "Open a terminal tab first", now_ns)
         return
     }
-    if !snippets.params(app.snippets[n].command).is_empty() {
-        bt_ask_values(mut app, win_id, n, all)
-        return
+    let known: Map<str, str> = bt_snippet_knows(app, here)
+    for p in snippets.params(app.snippets[n].command) {
+        if !(try { !known.get(p.name)?.is_empty() } catch { _ => false }) {
+            bt_ask_values(mut app, win_id, n, all, known)
+            return
+        }
     }
-    let text: str = snippets.render(app.snippets[n].command, Map.new())
+    let text: str = snippets.render(app.snippets[n].command, known)
     let enter: bool = app.snippets[n].send_enter
     bt_send_snippet(mut app, win_id, text, enter, all, mux, now_ns)
 }

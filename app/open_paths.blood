@@ -136,10 +136,27 @@ priv fn bt_open_there(mut app: BtApp, win_id: u64, path: str, line: u64, mux: vi
         bt_show_files(mut app, win_id, why)
         return ""
     }
+    if bt_edit_of(app.browsers[0u64], full) is .Some(n) && app.browsers[0u64].edits[n].mux_id != 0u64 {
+        bt_edit_show(mut app, win_id, n, line, mux, now_ns)
+        return ""
+    }
     let why: str = bt_edit_fetch_path(mut app.browsers[0u64], full, bt_edit_folder(), line, false)
     if !why.is_empty() { return why }
     bt_open_remote_edit(mut app, win_id, mux, now_ns)
     ""
+}
+
+/// Goes to a file of the server that is already open.
+priv fn bt_edit_show(mut app: BtApp, win_id: u64, n: u64, line: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let local: str = app.browsers[0u64].edits[n].local.clone()
+    if app.browsers[0u64].edits[n].mux_id == BT_OUTSIDE {
+        app.open_outside = local
+        return
+    }
+    let mux_id: u64 = app.browsers[0u64].edits[n].mux_id
+    let at: u64 = win_id
+    for w in app.wins { for p in w.model.panes { if p.mux_id == mux_id { at = w.model.win_id } } }
+    bt_open_editor_at(mut app, at, local, line, true, mux, now_ns)
 }
 
 priv fn bt_browser_has_folder(mut b: BtBrowser, path: str) -> bool needs { sftp.WinPipeSys, std.sys.Fs } {

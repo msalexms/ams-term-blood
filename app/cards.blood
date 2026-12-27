@@ -184,7 +184,7 @@ priv fn bt_head_buttons(m: BtWinModel) -> Vec<BtHeadButton> {
     }
     out.push(BtHeadButton { icon: .SplitRight, label: "Split Right", act: .SplitRight })
     out.push(BtHeadButton { icon: .SplitDown, label: "Split Down", act: .SplitDown })
-    out.push(BtHeadButton { icon: .Close, label: "Close pane", act: .ClosePane })
+    if bt_terminals(m, m.ws.active) > 1u64 { out.push(BtHeadButton { icon: .Close, label: "Close pane", act: .ClosePane }) }
     out
 }
 
@@ -238,6 +238,7 @@ priv fn bt_draw_card(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, h: f32, mut
             v.stack("over", ui.Box.fill()) { mut v =>
                 bt_draw_screen(m, pal, pi, sw, sh, mut v)
                 if m.panes[pi].exited_banner { bt_draw_ended(m, pal, pi, sw, sh, mut v) } else if m.panes[pi].agent_only { bt_draw_agent_only(m, pal, pi, sw, mut v) }
+                bt_draw_marks(m, pal, pi, sw, sh, mut v)
             }
         }
         if doc { bt_draw_doc_foot(m, pal, pi, w, mut v) }
@@ -265,13 +266,19 @@ priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool
         }
         v.col("head_col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("line", ui.Box { style: row_st, w: .Fill, h: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                bt_draw_lamp(pal, if (m.panes[pi].running && !m.panes[pi].exited_banner) || bt_is_agent_view(m.panes[pi].launch) { pal.ok } else { pal.danger }, true, mut v)
+                bt_draw_lamp(pal, bt_lamp_ink(pal, m.panes[pi]), true, mut v)
                 bt_draw_icon(m, mut v, "icon", bt_program_icon(m.panes[pi].program), 15.0, bt_ink(pal, if front { 0.7 } else { 0.5 }))
                 let title_st: ui.StyleId = v.style(ui.Style {
                     color: .Some(ch_fg(pal, if front { 0.96 } else { 0.55 })), font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Left), text_align: .Some(.Left), text_trim: .Cap,
                 })
-                let used: f32 = 86.0 + std.num.max(1u64, shown.len()).to_f32() * BT_HEAD_BTN_STEP + bt_letters(mark).to_f32() * 7.5 + (if shares { 28.0 } else { 0.0 })
+                let used: f32 = 86.0 + std.num.max(1u64, shown.len()).to_f32() * BT_HEAD_BTN_STEP + bt_letters(mark).to_f32() * 7.5 + (if shares { 28.0 } else { 0.0 }) + (if m.panes[pi].by_agent { 19.0 } else { 0.0 })
                 v.text_box("title", ch_truncate_utf8(bt_head_title(m, pi), std.f32.max(4.0, (w - used) / 6.8).to_u32().to_u64()), .Fill, .Hug, title_st)
+                if m.panes[pi].by_agent {
+                    v.row("by_agent", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 } }) { mut v =>
+                        v.describe(0u8, "An agent is using it")
+                        bt_draw_icon(m, mut v, "icon", .Spark, 12.0, ch_accent(pal, 1.0))
+                    }
+                }
                 if shares || !mark.is_empty() { bt_draw_mark(m, pal, mark, pane, m.panes[pi].skips_typing, shares, mut v) }
                 if shown.is_empty() {
                     // Only where there are more, or under the pointer.
@@ -294,11 +301,19 @@ priv fn bt_draw_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool
     }
 }
 
-/// What the header calls a terminal: the name of its server, or its own title.
+/// What the header calls a terminal: its own title, or else what was started in it.
 priv fn bt_head_title(m: BtWinModel, pi: u64) -> str {
-    if m.panes[pi].launch is .Some(shell) { if !shell.label.is_empty() { return shell.label.clone() } }
     let title: str = m.panes[pi].title.trim()
-    if title.is_empty() || title == dm_DEFAULT_TITLE { m.panes[pi].program.clone() } else { title.clone() }
+    // One of an administrator says always that it is so.
+    if !title.is_empty() && title != dm_DEFAULT_TITLE && !bt_is_admin(m.panes[pi].launch) { return title.clone() }
+    if m.panes[pi].launch is .Some(shell) { if !shell.label.is_empty() { return shell.label.clone() } }
+    m.panes[pi].program.clone()
+}
+
+/// The colour of the light of a terminal.
+priv fn bt_lamp_ink(pal: ChPalette, p: BtPaneEntry) -> ui.terminal.Srgb {
+    if !((p.running && !p.exited_banner) || bt_is_agent_view(p.launch)) { return pal.danger }
+    if p.wait_ns > 0u64 { pal.warn } else { pal.ok }
 }
 
 /// The light of a terminal, with a soft one around in its header.

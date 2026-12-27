@@ -1,0 +1,94 @@
+/// The menus at the foot of an editor, as in the Rust ams-term: the language, the indentation and the
+/// encoding. What the first two change is a rule for every file of the kind.
+namespace amsterm
+
+/// The languages, by the name that a rule has for each and the one to show.
+priv const BT_LANGUAGES: [(str, str); 23] = [
+    ("rust", "Rust"), ("python", "Python"), ("javascript", "JavaScript / TypeScript"), ("json", "JSON"), ("toml", "TOML"), ("yaml", "YAML"), ("shell", "Shell"), ("ini", "Config / INI"),
+    ("nginx", "Nginx"), ("markdown", "Markdown"), ("html", "HTML / XML"), ("css", "CSS / SCSS"), ("go", "Go"), ("c", "C / C++"), ("java", "Java / C# / Kotlin"), ("php", "PHP"),
+    ("sql", "SQL"), ("lua", "Lua"), ("dockerfile", "Dockerfile"), ("make", "Makefile"), ("generic", "Generic"), ("log", "Log"), ("plain", "Plain text"),
+]
+
+/// The encodings, as ams-term-edit calls them, and what they are for.
+priv const BT_ENCODINGS: [(str, str); 25] = [
+    ("UTF-8", "Unicode"), ("UTF-8 BOM", "Unicode"), ("UTF-16 LE", "Unicode"), ("UTF-16 BE", "Unicode"), ("windows-1252", "Western"), ("ISO-8859-15", "Western"),
+    ("windows-1250", "Central European"), ("ISO-8859-2", "Central European"), ("windows-1251", "Cyrillic"), ("KOI8-R", "Cyrillic"), ("IBM866", "Cyrillic"), ("windows-1253", "Greek"),
+    ("windows-1254", "Turkish"), ("windows-1255", "Hebrew"), ("windows-1256", "Arabic"), ("windows-1257", "Baltic"), ("windows-1258", "Vietnamese"), ("windows-874", "Thai"),
+    ("macintosh", "Mac Roman"), ("Shift_JIS", "Japanese"), ("EUC-JP", "Japanese"), ("GBK", "Simplified Chinese"), ("gb18030", "Simplified Chinese"), ("Big5", "Traditional Chinese"), ("EUC-KR", "Korean"),
+]
+
+/// The rule that the file `name` has, or would have, for itself: its extension, or all of its name
+/// when it has none.
+priv fn bt_rule_key(name: str) -> str {
+    let low: str = name.lower()
+    let dot: u64 = 0u64
+    for i in 0u64..low.len() { if low.byte(i) == '.' { dot = i } }
+    if dot > 0u64 { return low[dot + 1u64..low.len()].clone() }
+    if low.starts_with(".") { low[1u64..low.len()].clone() } else { low }
+}
+
+priv fn bt_rule_row(text: str, on: bool, pane: PaneId, change: BtEditorChange) -> BtMenuRow { BtMenuRow { ticked: on, ..bt_menu_row(text, .File(pane, .Rule(change))) } }
+
+/// The menu of the indentation of the files like `name`.
+priv fn bt_indent_menu(pane: PaneId, name: str, rule: settings.EditorRule) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = [bt_menu_title("Indentation for .${bt_rule_key(name)} files")]
+    let choices: [(bool, u8); 5] = [(true, 2u8), (true, 4u8), (true, 8u8), (false, 4u8), (false, 8u8)]
+    for one in choices {
+        out.push(bt_rule_row(if one.0 { "Spaces: ${one.1}" } else { "Tabs (width ${one.1})" }, rule.use_spaces == one.0 && rule.tab_width == one.1, pane, .IndentTo(one.0, one.1)))
+    }
+    out.push(BtMenuRow { apart: true, ..bt_rule_row("Trim trailing whitespace on save", rule.trim_trailing_ws, pane, .Trim) })
+    out.push(bt_rule_row("Ensure final newline on save", rule.final_newline, pane, .FinalNewline))
+    out.push(bt_rule_row("Auto-indent", rule.auto_indent, pane, .Indent))
+    out
+}
+
+/// That of the language, with what the foot, `wide` wide, has no room for.
+priv fn bt_language_menu(pane: PaneId, name: str, rule: settings.EditorRule, wide: f32) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = []
+    if wide < 380.0 { out.push(bt_rule_row("Word wrap", rule.word_wrap, pane, .Wrap)) }
+    if wide < 460.0 { out.push(BtMenuRow { more: true, ..bt_menu_row("Indentation", .File(pane, .Indents)) }) }
+    out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_title("Syntax for .${bt_rule_key(name)} files") })
+    out.push(bt_rule_row("Auto-detect", rule.syntax == "auto", pane, .Syntax(BT_LANGUAGES.len.to_u8())))
+    for i in 0u64..BT_LANGUAGES.len { out.push(BtMenuRow { apart: i == 0u64, ..bt_rule_row(BT_LANGUAGES[i].1, rule.syntax == BT_LANGUAGES[i].0, pane, .Syntax(i.to_u8())) }) }
+    out
+}
+
+/// The encodings, to read the file again in one or to save it in one; `why` they can't be chosen, if so.
+priv fn bt_encoding_rows(pane: PaneId, now: str, save: bool, why: str, off: bool) -> Vec<BtMenuRow> {
+    let out: Vec<BtMenuRow> = []
+    if !why.is_empty() { out.push(bt_menu_title(why)) }
+    for i in 0u64..BT_ENCODINGS.len {
+        let n: u8 = i.to_u8()
+        out.push(BtMenuRow { ticked: BT_ENCODINGS[i].0 == now, off, ..bt_menu_row("${BT_ENCODINGS[i].0}  \u{b7}  ${BT_ENCODINGS[i].1}", .File(pane, if save { .SaveAs(n) } else { .ReopenAs(n) })) })
+    }
+    out
+}
+
+/// The menu of the encoding, `now` being the one it has, and those beside its rows.
+priv fn bt_encoding_menu(d: BtDoc, now: str) -> (Vec<BtMenuRow>, Vec<(u64, Vec<BtMenuRow>)>) {
+    let part: bool = d.part.is_some()
+    (
+        [
+            BtMenuRow { more: true, ..bt_menu_row("Reopen with encoding", .File(d.pane, .Encoding)) },
+            BtMenuRow { more: true, ..bt_menu_row("Save with encoding", .File(d.pane, .SaveEncoding)) },
+            BtMenuRow { apart: true, off: d.dirty || part, ..bt_menu_row("Show bytes (hex)", .File(d.pane, .Bytes)) },
+        ],
+        [
+            (0u64, bt_encoding_rows(d.pane, now, false, if d.dirty { "Save or undo your changes first" } else { "" }, d.dirty || part)),
+            (1u64, bt_encoding_rows(d.pane, now, true, "", d.view || part)),
+        ],
+    )
+}
+
+/// What an order for ams-term-edit starts with; it ends with Enter.
+priv const BT_ORDER: str = "\x1b[24;6~"
+
+priv fn bt_order(text: str) -> str { "$BT_ORDER$text\r" }
+
+/// What tells an open editor the rule `r`.
+priv fn bt_rule_orders(r: settings.EditorRule) -> str {
+    let wide: u64 = r.tab_width.to_u64()
+    let columns: u64 = if wide >= 1u64 && wide <= 16u64 { wide } else { 4u64 }
+    let saving: str = "${if r.trim_trailing_ws { "t" } else { "" }}${if r.final_newline { "n" } else { "" }}"
+    "${bt_order("${if r.use_spaces { "spaces" } else { "tabs" }}=$columns")}${bt_order("wrap=${if r.word_wrap { "1" } else { "0" }}")}${bt_order("indent=${if r.auto_indent { "1" } else { "0" }}")}${bt_order("syntax=${r.syntax}")}${bt_order("saving=$saving")}"
+}

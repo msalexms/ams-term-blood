@@ -78,8 +78,8 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert bt_press(mut b, "note.txt", false, local) == ""
     assert bt_browser_do(mut b, .Download, local) == ""
     let _ = bt_press(mut b, "note.txt", false, local)
-    assert bt_browser_do(mut b, .Download, local) == "Wait for the current work"
-    assert bt_browser_wait(mut b).starts_with("Saved in $local")
+    assert bt_browser_do(mut b, .Download, local) == "" && b.jobs.len() == 2u64
+    assert bt_browser_wait(mut b).starts_with("Downloaded 1 item(s) to ")
     let _ = bt_press(mut b, "note.txt", false, local)
     let _ = bt_browser_do(mut b, .Download, local)
     let _ = bt_browser_wait(mut b)
@@ -91,11 +91,11 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert bt_press(mut b, "up", false, local) == ""
     let here: str = b.dir.clone()
     assert bt_browser_upload(mut b, ["$local/note.txt", "$local/big.bin"]) == ""
-    assert bt_browser_wait(mut b) == "Uploaded 2 items"
+    assert bt_browser_wait(mut b) == "Uploaded 2 item(s) to ${b.dir}"
     assert bt_names(b) == "big.bin note.txt"
     assert bt_browser_upload(mut b, ["$local/big.bin"]) == ""
     let _ = bt_browser_step(mut b)
-    assert bt_press(mut b, "Stop", false, local) == "Stopped"
+    assert bt_browser_do(mut b, .Stop, local) == "Upload cancelled"
     let _ = bt_browser_wait(mut b)
     assert bt_names(b) == "big.bin note.txt"
 
@@ -116,7 +116,7 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     let _ = bt_browser_do(mut b, .Marked(.Cut), local)
     let _ = bt_browser_do(mut b, .Up, local)
     assert bt_press(mut b, "Paste here", false, local) == ""
-    assert bt_browser_wait(mut b) == "Moved 2 items"
+    assert bt_browser_wait(mut b) == "Moved 2 item(s)"
     assert bt_names(b) == "up big.bin note.txt"
     assert b.clip.is_empty()
 
@@ -125,7 +125,7 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     let _ = bt_press(mut b, "Copy", false, local)
     let _ = bt_press(mut b, "up", true, local)
     assert bt_press(mut b, "Paste into folder", false, local) == ""
-    assert bt_browser_wait(mut b) == "Copied note.txt"
+    assert bt_browser_wait(mut b) == "Copied 1 item(s)"
     let _ = bt_browser_do(mut b, .Forget, local)
     let _ = bt_press(mut b, "note.txt", false, local)
     assert bt_press(mut b, "Duplicate", false, local) == ""
@@ -141,7 +141,7 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert bt_browser_change(mut b, .File(sftp.join(b.dir, ".dot"))) == ""
     assert bt_names(b).contains(".dot")
     let _ = bt_browser_do(mut b, .Hidden, local)
-    assert !bt_names(b).contains(".dot")
+    assert !bt_browser_rows(b).any({ (r: BtFileRow) -> bool => r.text == ".dot" })
     assert bt_browser_change(mut b, .File(sftp.join(b.dir, ".dot"))) != ""
     // The filter hides names, also from what is marked; the titles of the columns turn round.
     b.filter = "NOTE"
@@ -151,8 +151,9 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     b.filter = "zzz"
     assert bt_browser_rows(b)[0u64].text == "No files match this filter."
     b.filter = ""
+    let _ = bt_browser_do(mut b, .Unmark, local)
     let _ = bt_browser_do(mut b, .Mark(0u64), local)
-    let _ = bt_browser_do(mut b, .MarkTo(2u64), local)
+    let _ = bt_browser_do(mut b, .MarkTo(3u64), local)
     assert b.marked.len() == 3u64
     let _ = bt_browser_do(mut b, .Unmark, local)
     let _ = bt_browser_do(mut b, .SortBy(.Name), local)
@@ -220,7 +221,7 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     let far: str = sftp.join(b.dir, "slow.log")
     provide { sftp.Stream.Process(proc) } { b.client.write_file(far, much.view_of())? }
     assert bt_edit_fetch_path(mut b, far, "${local}/slow", 7u64, false) == "" && b.edits.is_empty()
-    assert bt_edit_fetch_path(mut b, far, "${local}/again", 7u64, false) == "Wait for the current work"
+    assert bt_edit_fetch_path(mut b, far, "${local}/again", 7u64, false) == "" && b.jobs.len() == 1u64
     assert bt_browser_wait(mut b) == ""
     assert b.edits.len() == 1u64 && b.edits[0u64].line == 7u64 && std.sys.Fs.stat(b.edits[0u64].local)?.len == much.len()
     bt_edit_drop(mut b, 0u64)
@@ -353,7 +354,7 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     let _ = bt_browser_do(mut b, .MoveInto(0u64), local)
     assert b.view == BtBrowserView.Move
     assert bt_press(mut b, "Move", false, local) == ""
-    assert bt_browser_wait(mut b) == "Moved zz.txt" && !bt_names(b).contains("zz.txt")
+    assert bt_browser_wait(mut b) == "Moved 1 item(s)" && !bt_names(b).contains("zz.txt")
 
     // Deleting asks first.
     let _ = bt_press(mut b, "up", true, local)
@@ -364,7 +365,7 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     let _ = bt_press(mut b, "Delete", false, local)
     assert bt_browser_bars(b, "")[0u64].warn
     assert bt_press(mut b, "Delete", false, local) == ""
-    assert bt_browser_wait(mut b) == "Deleted up"
+    assert bt_browser_wait(mut b) == ""
     assert bt_names(b) == "big.bin note.txt other.txt"
     bt_browser_close(mut b)
 }
@@ -399,7 +400,7 @@ test "permissions as switches and as a number" {
     bt_form_changed(mut f)
     assert f.text("octal") == "1700"
     assert bt_parse_octal("0644") == .Some(0o644u32)
-    assert bt_parse_octal("888") is .None && bt_parse_octal("44") is .None
+    assert bt_parse_octal("888") is .None && bt_parse_octal("44") == .Some(0o44u32) && bt_parse_octal("12345") is .None && bt_parse_octal("") is .None
     assert bt_mode_text(0o754u32) == "rwxr-xr--"
 }
 
@@ -550,7 +551,7 @@ test "snippets change one at a time and sessions go out and come back" {
         assert !store.snippets[0u64].send_enter
 
         let hosts = sessions.parse_ssh_config("Host one\n User me\nHost two\n HostName 2.2.2.2\n", dir)
-        assert (bt_export_sessions(dir, hosts.view_of()).ok() ?? "").starts_with("Exported 2 session(s)")
+        assert (bt_export_sessions(bt_under(dir, "ams-term-sessions.json"), hosts.view_of()).ok() ?? "").starts_with("Exported 2 session(s)")
         let saved: str = "${dir}/sessions.toml"
         assert (bt_import_file(saved, "${dir}/ams-term-sessions.json", 7u64).ok() ?? "") == "Imported 2 new session(s) (0 already existed)"
         assert (bt_import_file(saved, "${dir}/ams-term-sessions.json", 8u64).ok() ?? "").starts_with("Nothing new")
@@ -579,4 +580,11 @@ test "the configuration is copied once a day and a copy can be restored" {
         assert std.sys.Fs.read_text("${dir}/sessions.toml.before-restore")? == "second"
         std.sys.Fs.remove_tree(dir)?
     }
+}
+
+test "the card of the transfers says how much, how fast and how long" {
+    let half: BtMove = BtMove { id: 1u64, label: "Uploading 1 item(s)", done: 5242880u64, total: 10485760u64, secs: 2.0 }
+    assert bt_move_says(half) == "5.0 / 10.0 MB  \u{b7}  2.5 MB/s  \u{b7}  ETA 2s"
+    assert bt_move_says(BtMove { total: 0u64, ..half }) == "Working\u{2026}"
+    assert bt_time_left(184u64) == "3m 04s" && bt_time_left(3725u64) == "1h 02m"
 }
