@@ -7,3 +7,9 @@ test "searching in this computer" {
     assert some.len() == 2 && some[0].0 == 2 && some[0].1 == "two needle" && some[1].0 == 3
     assert lines_with("a\0needle", "needle").is_empty()
 }
+
+test "a name is found by a part of it and with wildcards" {
+    assert name_has("report-2026.txt", "2026") && name_has("report-2026.txt", "rep*.txt") && name_has("aab", "ab")
+    assert name_has("a.log", "?.log") && name_has("a.log", "*") && name_has("abcabd", "a*bd")
+    assert !name_has("report.txt", "rep*.md") && !name_has("log", "?log") && !name_has("", "a")
+}

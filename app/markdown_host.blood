@@ -250,7 +250,7 @@ priv fn bt_md_switch(mut app: BtApp, win_id: u64, pane: PaneId, on: bool, mux: v
         app.wins[wi].model.mds[n].looked_ns = 0u64
         if !app.wins[wi].model.mds[n].ready { bt_md_read_file(mut app.wins[wi].model.mds[n]) }
         let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
-        let line: u64 = bt_first_number(app.wins[wi].model.panes[pi].state)
+        let line: u64 = match bt_foot_says(app.wins[wi].model.panes[pi].foot, 'F') { .Some(n) => (bt_number(n) ?? 0i64).to_u64(), .None => bt_first_number(app.wins[wi].model.panes[pi].state) }
         if line > 1u64 { app.wins[wi].model.mds[n].show_byte = .Some(bt_md_byte_of(app.wins[wi].model.mds[n].source, line)) } else { app.wins[wi].model.mds[n].offset = 0.0 }
         return
     }
@@ -486,6 +486,12 @@ priv fn bt_md_tick(mut app: BtApp, win_id: u64, wi: u64, n: u64, at: u64, now_ns
     let was: str = app.wins[wi].model.mds[n].source.clone()
     let now: str = mdblocks.toggle_task(was, at)
     if now == was { return }
+    if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), app.wins[wi].model.mds[n].pane) is .Some(pi) {
+        if bt_foot_says(app.wins[wi].model.panes[pi].foot, 'R').is_some() {
+            bt_set_toast(mut app, win_id, "This view is read-only", now_ns)
+            return
+        }
+    }
     let file: str = "${app.wins[wi].model.mds[n].mirror}.put"
     let made: str = "$at 3\n${was[at..at + 3u64]}${now[at..at + 3u64]}"
     try { std.sys.Fs.write(file, std.bytes.of_str(made))? } catch { _ => {

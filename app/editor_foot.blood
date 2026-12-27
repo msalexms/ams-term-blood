@@ -86,7 +86,7 @@ priv fn bt_foot_left(bits: [BtFootBit], part: Option<BtPart>, left: f32, map: Op
     let out: Vec<BtFootBit> = []
     let more: Vec<BtFootBit> = []
     for one in bits {
-        if one.kind == 'V' || one.kind == 'Q' || one.kind == 'T' || (one.kind == 'R' && (part.is_some() || left <= 170.0)) { continue }
+        if one.kind == 'V' || one.kind == 'Q' || one.kind == 'T' || one.kind == 'F' || (one.kind == 'R' && (part.is_some() || left <= 170.0)) { continue }
         if one.kind == 'P' || one.kind == 'X' || one.kind == 'H' { out.push(one.clone()) } else { more.push(one.clone()) }
     }
     if part is .Some(p) {
@@ -133,7 +133,11 @@ priv fn bt_foot_of(m: BtWinModel, pi: u64) -> BtFoot {
         let p: mediaplay.Player = m.plays[n].player
         says = if p.problem is .Some(why) { bt_play_problem(why) } else if !p.loaded { "Loading\u{2026}" } else { "${bt_play_time(p.at)} / ${bt_play_time(p.length)}${if p.has_video && p.w > 0u64 { "  \u{b7}  ${p.w} \u{d7} ${p.h}" } else { "" }}" }
     } else if bt_md_shown(m, pane).is_some() {
-        if !foot.left.is_empty() && foot.left[0u64].kind == 'P' { foot.left[0u64] = BtFootBit { kind: 'H', text: "Markdown" } }
+        for i in 0u64..foot.left.len() {
+            if foot.left[i].kind != 'P' { continue }
+            foot.left[i] = BtFootBit { kind: 'H', text: "Markdown" }
+            break
+        }
         return foot
     } else {
         return foot
