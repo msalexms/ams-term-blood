@@ -942,6 +942,8 @@ priv fn dm_windows_shell_override(value: str) -> bool {
 /// ams-term opens PowerShell on Windows, not %ComSpec%; `SHELL` wins when it is a Windows path.
 priv fn dm_pick_local_shell(is_windows: bool) -> str needs { std.sys.Env, std.sys.Fs } {
     if is_windows && !dm_windows_shell_override(std.sys.Env.var("SHELL") ?? "") {
+        // That of Windows, also with a newer one installed, as the Rust app does.
+        for one in winshells.detect_shells() { if one.id == "powershell" { return one.program.clone() } }
         if winshells.default_shell() is .Some(shell) {
             return shell.clone()
         }
