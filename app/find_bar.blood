@@ -34,14 +34,9 @@ priv fn bt_draw_find(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.V
                 v.describe(0u8, "Find in the terminal")
                 bt_draw_icon(m, mut v, "icon", .Search, 16.0, muted)
                 v.row("write", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
-                    let text: ui.StyleId = v.style(ui.Style {
-                        bg: .Some(if f.all_selected { ui.Color.over_srgb(ground, accent, 0.35) } else { ui.Color.clear() }),
-                        color: .Some(ui.terminal.srgb_to_ui(pal.fg, 1.0)),
-                        font: ui.Font.sized(13.0, ui.FACE_REGULAR),
-                    })
-                    if !f.query.is_empty() { v.text("query", f.query, text) }
-                    v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(accent) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 16.0 } })
-                    v.decorative()
+                    let held: bool = f.all_selected && m.write.who != .Find
+                    let look: BtWriteLook = BtWriteLook { font: ui.Font.sized(13.0, ui.FACE_REGULAR), ink: ui.terminal.srgb_to_ui(pal.fg, 1.0), caret: accent, wide: 1.5, tall: 16.0, room: std.f32.max(60.0, width - 262.0) }
+                    bt_draw_write_at(if held { BtWrite { who: .Find, held: f.query.len() } } else if m.write.who == .Find { m.write } else { BtWrite { who: .Find } }, f.query, look, mut v)
                     if f.query.is_empty() { v.text("hint", "Find in scrollback\u{2026}", v.style(ui.Style { color: .Some(muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })) }
                 }
                 bt_draw_find_button(pal, "case", "Aa", "Match case", 28.0, f.case_sensitive, BtMsg.Find(pane, .Case), mut v)

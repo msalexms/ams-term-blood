@@ -4804,6 +4804,7 @@ priv fn bt_exec_action(
                 app.wins[wi].model.dirty = true
             }
             bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.OpenFind, mux, now_ns)
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.write = BtWrite {} }
         }
         .Copy => bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Copy, mux, now_ns),
         .Paste => {
@@ -6220,6 +6221,7 @@ priv fn bt_handle_host_event(
         return true
     }
     if bt_tab_typed(mut app, wi, ev, ime_text) { return true }
+    if app.wins[wi].model.typing == BtTyping.Nowhere && bt_find_typed(mut app, wi, ev, ime_text) { return true }
     if bt_doc_key(mut app, win_id, wi, ev, mux, now_ns) || bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
     if bt_map_event(mut app, win_id, wi, ev, mux) || bt_sheet_event(mut app.wins[wi], ev, app.platform) { return true }
     if bt_picture_wheel(mut app.wins[wi], ev, app.platform) || bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
