@@ -26,6 +26,32 @@
 
 ## Rust and Blood, measured
 
+### On a PC with a graphics card
+
+| | Rust 0.7.1 | Blood 0.7.5 |
+| --- | --- | --- |
+| Window on the screen | 447 ms | **320 ms** |
+| First picture of the window | 518 ms | **395 ms** |
+| Ready to type | 723 ms | **615 ms** |
+| From a key to the screen | 60 ms | **49 ms** |
+| Printing 5 MB of plain text | 3.1 s | 2.9 s |
+| Printing 3 MB in colours | 1.9 s | 1.9 s |
+| Printing 2 MB of Unicode | 1.2 s | 1.1 s |
+| Printing 1 MB of short lines | 2.0 s | 2.0 s |
+| Processor time to print those 11 MB | 1.2 s | 1.2 s |
+| Memory, just opened | 164 MB | **138 MB** |
+| Memory, after printing | 201 MB | **157 MB** |
+| Processor when idle | **0.0 % of a core** | 0.3 % of a core |
+| Processor when minimized | **0.0 % of a core** | 1.8 % of a core |
+
+Medians of one run on one desktop PC: Windows 11, 6 cores, 15 launches, 5 loads and 60 keys for each app. What is within 5 %
+is a tie and is not in bold. Both print text equally fast here; Blood starts a little sooner and uses less memory, and Rust
+uses less processor when nothing happens.
+
+### On a server without a graphics card
+
+There the processor has to draw the window too, and the difference is large. Do not expect these ratios on a normal PC.
+
 | | Rust 0.7.1 | Blood 0.7.5 |
 | --- | --- | --- |
 | Window on the screen | 238 ms | **81 ms** |
@@ -56,8 +82,7 @@ show within the 2 seconds that the test waits, and are not in its median.
 
 When minimized, Blood had 5 tabs open and Rust one: the test could not open more in it.
 
-The processor also draws the window there, so the ratios are not those of every computer. With a graphics card they will
-differ, and on a machine with 2 cores Blood 0.7.2 printed plain text 3.3 times as fast as Rust and not 7.
+On a machine with 2 cores Blood 0.7.2 printed plain text 3.3 times as fast as Rust and not 7.
 
 [`bench/bench.ps1`](bench/bench.ps1) measures them and the [`bench` workflow](.github/workflows/bench.yml) runs it.
 
