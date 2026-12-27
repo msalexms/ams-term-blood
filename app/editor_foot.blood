@@ -66,7 +66,51 @@ priv fn bt_foot_asks(foot: str) -> bool { !foot.is_empty() && !foot.ends_with(BT
 /// What the header of a terminal takes, `card_h` tall, and what the bar under that of an editor does.
 priv fn bt_head_height(m: BtWinModel, pi: u64) -> f32 { if bt_runs_editor(m.panes[pi]) { BT_DOC_HEAD_PT } else { BT_HEAD_PT } }
 
-priv fn bt_ask_height(p: BtPaneEntry) -> f32 { if bt_runs_editor(p) && (bt_foot_asks(p.foot) || bt_foot_is_bytes(p.foot)) { BT_ASK_PT } else { 0.0 } }
+priv fn bt_ask_height(p: BtPaneEntry) -> f32 { if bt_runs_editor(p) && (bt_foot_asks(p.foot) || bt_foot_is_bytes(p.foot) || bt_foot_says(p.foot, 'Q').is_some()) { BT_ASK_PT } else { 0.0 } }
+
+/// The piece `kind` of the left of what the editor says.
+priv fn bt_foot_says(foot: str, kind: u8) -> Option<str> {
+    let bits: BtFoot = bt_foot_read(foot)
+    for one in bits.left { if one.kind == kind { return .Some(one.text.clone()) } }
+    .None
+}
+
+priv fn bt_mb(bytes: u64) -> str {
+    let tenths: u64 = (bytes * 10u64 + 524288u64) / 1048576u64
+    "${tenths / 10u64}.${tenths % 10u64}"
+}
+
+/// The pieces of the left as they are drawn in `left`: those of a big file after the place, and
+/// without those for other parts of the window.
+priv fn bt_foot_left(bits: [BtFootBit], part: Option<BtPart>, left: f32, map: Option<bool>) -> Vec<BtFootBit> {
+    let out: Vec<BtFootBit> = []
+    let more: Vec<BtFootBit> = []
+    for one in bits {
+        if one.kind == 'V' || one.kind == 'Q' || one.kind == 'T' || (one.kind == 'R' && (part.is_some() || left <= 170.0)) { continue }
+        if one.kind == 'P' || one.kind == 'X' || one.kind == 'H' { out.push(one.clone()) } else { more.push(one.clone()) }
+    }
+    if part is .Some(p) {
+        if left >= 300.0 { out.push(BtFootBit { kind: 'b', text: "BIG FILE" }) }
+        out.push(BtFootBit { kind: 'r', text: "${bt_mb(p.start)}\u{2013}${bt_mb(p.end)} of ${bt_mb(p.total)} MB" })
+        if map is .Some(big) { out.push(BtFootBit { kind: 'm', text: if big { "\u{25a5} Map \u{25b8}" } else { "\u{25a5} Map" } }) }
+    }
+    for one in more { out.push(one.clone()) }
+    out
+}
+
+/// Those of the right, from left to right, for a foot `room` wide: the least useful goes first.
+priv fn bt_foot_right(bits: [BtFootBit], room: f32) -> Vec<BtFootBit> {
+    let out: Vec<BtFootBit> = []
+    let kinds: Vec<u8> = ['K', 'I', 'W', 'G', 'Z', 'C', 'E', 'N']
+    for kind in kinds {
+        for one in bits {
+            if one.kind != kind || !bt_foot_fits(kind, room) { continue }
+            // The size and the line ending are one.
+            if kind == 'C' && !out.is_empty() && out[out.len() - 1u64].kind == 'Z' { out[out.len() - 1u64].text = "${out[out.len() - 1u64].text}  \u{b7}  ${one.text}" } else { out.push(one.clone()) }
+        }
+    }
+    out
+}
 
 /// What of the card of a terminal is over it and under it, with a header.
 priv fn bt_head_whole(m: BtWinModel, pi: u64) -> f32 { bt_head_height(m, pi) + bt_ask_height(m.panes[pi]) }
@@ -113,7 +157,7 @@ priv fn bt_foot_fits(kind: u8, room: f32) -> bool {
 }
 
 priv fn bt_foot_does(kind: u8) -> Option<BtFileDo> {
-    match kind { 'B' => .Some(.Book), 'W' => .Some(.Wrap), 'E' => .Some(.Encoding), 'K' => .Some(.Keep), _ => .None }
+    match kind { 'B' => .Some(.Book), 'W' => .Some(.Rule(.Wrap)), 'I' => .Some(.Indents), 'G' => .Some(.Languages), 'E' => .Some(.Encodings), 'K' => .Some(.Keep), 'm' => .Some(.Map), _ => .None }
 }
 
 /// The row at the foot, `w` wide.
@@ -138,8 +182,7 @@ priv fn bt_draw_doc_foot(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: 
                 used = v.measure_text(fits, mono) + 2.0
                 ends.push((BtFootBit { kind: 'P', text: fits }, used))
             } else {
-                for bit in foot.right {
-                    if !bt_foot_fits(bit.kind, room) { continue }
+                for bit in bt_foot_right(foot.right.view_of(), room) {
                     let wide: f32 = v.measure_text(bit.text, plain) + 17.0
                     used += wide + 2.0
                     ends.push((bit.clone(), wide))
@@ -148,12 +191,13 @@ priv fn bt_draw_doc_foot(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: 
             let left: f32 = std.f32.max(0.0, room - used - 12.0)
             v.row("left", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
                 let n: u64 = 0u64
-                for bit in foot.left {
+                let far: bool = bt_doc(m.panes[pi]) is .Some(d) && d.ink.is_some()
+                for bit in bt_foot_left(foot.left.view_of(), bt_part_of(m.panes[pi].foot), left, if m.editor.map { .Some(m.map_big) } else { .None }) {
                     n += 1u64
                     // The header has a button for it.
                     if bit.kind == 'L' || left <= 8.0 { continue }
                     let font: ui.Font = if bit.kind == 'P' || bit.kind == 'X' { mono } else if bit.kind == 'O' || bit.kind == 'M' { plain } else { small }
-                    let said: str = if bit.kind == 'O' { bit.text.replace("\u{25cf} ", "\u{25cf}  ") } else if bit.kind == 'X' { "\u{b7}  ${bit.text}" } else if bit.kind == 'B' { " ${bit.text} " } else { bit.text.clone() }
+                    let said: str = if bit.kind == 'O' { bit.text.replace("\u{25cf} ", "\u{25cf}  ") } else if bit.kind == 'X' { "\u{b7}  ${bit.text}" } else if bit.kind == 'B' || bit.kind == 'b' || bit.kind == 'm' { " ${bit.text} " } else { bit.text.clone() }
                     let text: str = bt_elided(said, font, left, false, mut v)
                     let wide: f32 = v.measure_text(text, font) + 1.0
                     left -= wide + 6.0
@@ -161,15 +205,24 @@ priv fn bt_draw_doc_foot(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: 
                         'H' => ui.terminal.srgb_to_ui(pal.accent, 1.0),
                         'M' | 'R' => ui.terminal.srgb_to_ui(pal.warn, 1.0),
                         'B' => bt_rgb(0x7AA2F7u32),
+                        'b' => ui.terminal.srgb_to_ui(pal.warn, 1.0),
+                        'r' => ui.terminal.srgb_to_ui(pal.fg, 1.0),
+                        'm' => if m.map_big { ch_accent(pal, 1.0) } else { bt_ink(pal, 0.6) },
                         'N' => ui.terminal.srgb_to_ui(if bt_foot_is_bad(bit.text) { pal.danger } else { pal.ok }, 1.0),
                         'O' => match bt_doc(m.panes[pi]) { .Some(d) => match d.ink { .Some(c) => bt_rgb(c), .None => bt_ink(pal, 0.6) }, .None => bt_ink(pal, 0.6) },
                         _ => bt_ink(pal, 0.6),
                     }
-                    let st: ui.StyleId = v.style(ui.Style { color: .Some(ink), bg: .Some(if bit.kind == 'B' { bt_rgb(0x7AA2F7u32).with_alpha(0.12) } else { ui.Color.clear() }), font, text_align: .Some(.Left), text_trim: .Cap, radius: 3.0 })
+                    let st: ui.StyleId = v.style(ui.Style { color: .Some(ink), bg: .Some(match bit.kind { 'B' => bt_rgb(0x7AA2F7u32).with_alpha(0.12), 'b' => ui.terminal.srgb_to_ui(pal.warn, 0.16), 'm' => ch_accent(pal, if m.map_big { 0.16 } else { 0.07 }), _ => ui.Color.clear() }), font, text_align: .Some(.Left), text_trim: .Cap, radius: 3.0 })
                     v.row_ix(n, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
                         if bt_foot_does(bit.kind) is .Some(act) {
                             v.on_click(BtMsg.File(pane, act))
-                            v.describe(0u8, "The next bookmark \u{b7} F2")
+                            v.describe(0u8, if bit.kind == 'm' { bt_tip("Show a large map of the file: a miniature of the part that is loaded, and black where the rest of the file is. Click or drag it to move around fast.") } else { bt_tip("${bit.text.replace("\u{25c6} ", "")} bookmark${if bit.text.ends_with(" 1") { "" } else { "s" }} \u{2014} click or F2 for the next one, Shift+F2 for the previous.\nCtrl+F2 or a click on a line number adds / removes one.") })
+                        } else if bit.kind == 'r' {
+                            v.describe(0u8, bt_tip("This file is too big to open whole, so you see one part of it at a time. You can edit that part and save: only it is rewritten. Scroll past the top/bottom, use the map on the right edge, or Start / Earlier / Later / End to move (save first). Find searches the whole file. Follow at the end to watch it grow."))
+                        } else if bit.kind == 'O' {
+                            let where_: str = match bt_doc(m.panes[pi]) { .Some(d) => d.path.clone(), .None => "" }
+                            if far { v.on_click(BtMsg.File(pane, .Server)) }
+                            v.describe(0u8, bt_tip(if far { "$where_\nClick to go to this session's terminal" } else { where_ }))
                         }
                         v.text_box("text", text, .Fill, .Hug, st)
                     }
@@ -186,13 +239,21 @@ priv fn bt_draw_doc_foot(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: 
                 if i > 0u64 { v.spacer("gap$i", .Fixed { pt: 2.0 }, .Fill) }
                 if does is .Some(act) {
                     v.button_box("end$i", bit.text, .Fixed { pt: wide }, .Fixed { pt: 20.0 }, st, BtMsg.File(pane, act))
-                    v.describe(0u8, match bit.kind { 'W' => "Wrap long lines", 'E' => "Encoding: reopen the file with another one \u{b7} F3", _ => "Open the list in a tab of its own \u{b7} Ctrl+T" })
+                    let named: str = match bt_doc(m.panes[pi]) { .Some(d) => bt_rule_key(bt_last_part(d.path)), .None => "" }
+                    v.describe(0u8, match bit.kind { 'W' => "Applies to all .$named files", 'E' => "Encoding \u{2014} reopen or save the file with another one", 'G' => bt_foot_small(foot, room), 'I' => "Indentation", _ => "Open the list in a tab of its own \u{b7} Ctrl+T" })
                 } else {
                     v.text_box("end$i", bit.text, .Fixed { pt: wide }, .Hug, st)
                 }
             }
         }
     }
+}
+
+/// The size and the line ending when there is no room for them, for the hint of the language.
+priv fn bt_foot_small(foot: BtFoot, room: f32) -> str {
+    let (size, end): (str, str) = ("", "")
+    for one in foot.right { if one.kind == 'Z' { size = one.text.clone() } else if one.kind == 'C' { end = one.text.clone() } }
+    if bt_foot_fits('C', room) || size.is_empty() { "Language" } else { "$size  \u{b7}  $end" }
 }
 
 /// Whether what the editor says is that something went wrong.
@@ -238,6 +299,16 @@ priv fn bt_draw_ask(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, mut v: ui.Vi
     v.col("ask", ui.Box { w: .Fill, h: .Fixed { pt: BT_ASK_PT } }) { mut v =>
         v.row("in", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), clip_children: true }), w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
             let room: f32 = w - 20.0
+            if bt_foot_says(foot, 'Q') is .Some(why) {
+                let name: str = match bt_doc(m.panes[pi]) { .Some(d) => d.name.clone(), .None => "" }
+                let font: ui.Font = ui.Font.sized(12.5, ui.FACE_REGULAR)
+                let used: f32 = bt_ask_chip_width("Overwrite", mut v) + bt_ask_chip_width("Reload (discard mine)", mut v) + bt_ask_chip_width("Dismiss", mut v) + 24.0
+                v.text("why", bt_elided("$name: $why", font, std.f32.max(40.0, room - used), false, mut v), v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(pal.warn, 1.0)), font, text_trim: .Cap }))
+                bt_draw_ask_chip(pane, "over", "Overwrite", "Save your changes over it", true, .Overwrite, pal, mut v)
+                bt_draw_ask_chip(pane, "reload", "Reload (discard mine)", "Read it again", false, .Reload, pal, mut v)
+                bt_draw_ask_chip(pane, "leave", "Dismiss", "Decide later", false, .Dismiss, pal, mut v)
+                return
+            }
             if bt_foot_is_bytes(foot) {
                 let typed: str = match ask { .Some(a) => a.typed.clone(), .None => "" }
                 v.text("label", "Go to offset", quiet)

@@ -82,6 +82,40 @@ priv enum BtFileDo {
     Smaller,
     Fits,
     Bigger,
+    /// The menus at the foot, and what they do: see editor_rules.blood.
+    Languages,
+    Indents,
+    Encodings,
+    Rule(BtEditorChange),
+    ReopenAs(u8),
+    SaveAs(u8),
+    AsText,
+    /// The file changed outside: which of the two stays.
+    Reload,
+    Overwrite,
+    Dismiss,
+    /// Of a big file: the part before and after, one around a byte, a line at the top and its map.
+    Earlier,
+    Later,
+    Seek(u64),
+    Top(u64),
+    Map,
+}
+
+/// The part of a big file that is on hand, in bytes of the file and in lines of the part.
+@derive(Copy)
+priv struct BtPart { start: u64, end: u64, total: u64, top: u64, rows: u64, lines: u64 }
+
+/// What an editor says of it.
+priv fn bt_part_of(foot: str) -> Option<BtPart> {
+    let bits: BtFoot = bt_foot_read(foot)
+    for one in bits.left {
+        if one.kind != 'V' { continue }
+        let n: Vec<u64> = []
+        for word in one.text.split(" ") { n.push((bt_number(word) ?? 0i64).to_u64()) }
+        if n.len() == 6u64 { return .Some(BtPart { start: n[0u64], end: n[1u64], total: n[2u64], top: n[3u64], rows: n[4u64], lines: n[5u64] }) }
+    }
+    .None
 }
 
 /// A file open in an editor, as its tab says it.
@@ -98,6 +132,12 @@ priv struct BtDoc {
     view: bool = false,
     /// The colour of its session, when it is of a server that has one.
     ink: Option<u32> = .None,
+    /// Only a part of it is on hand, as it is big.
+    part: Option<BtPart> = .None,
+    /// It is in the editor at the side.
+    side: bool = false,
+    /// What is shown are its bytes.
+    bytes: bool = false,
 }
 
 /// Whether what a pane runs is the editor.
@@ -144,6 +184,8 @@ priv fn bt_doc(p: BtPaneEntry) -> Option<BtDoc> {
         dirty: p.running && p.title.starts_with("\u{25cf} "),
         live: p.running && p.title.starts_with("\u{25b6} "),
         view: fixed,
+        part: bt_part_of(p.foot),
+        bytes: bt_foot_is_bytes(p.foot),
         ink: match bt_shell_option(shell, "--origin-color=") { .Some(c) => bt_hex_ink(c), .None => .None },
     })
 }
@@ -161,9 +203,16 @@ priv fn bt_doc_place_of(origin: str, path: str) -> str {
 priv fn bt_docs(m: BtWinModel, pane: PaneId) -> Vec<BtDoc> {
     let out: Vec<BtDoc> = []
     for one in ly_pile_of(m.ws, pane) {
-        if bt_find_pane_idx(m.panes.view_of(), one) is .Some(i) { if bt_doc(m.panes[i]) is .Some(d) { out.push(d.clone()) } }
+        if bt_find_pane_idx(m.panes.view_of(), one) is .Some(i) { if bt_doc_in(m, i) is .Some(d) { out.push(d.clone()) } }
     }
     out
+}
+
+/// The file of pane `pi`, with the editor it is in.
+priv fn bt_doc_in(m: BtWinModel, pi: u64) -> Option<BtDoc> {
+    let .Some(d) = bt_doc(m.panes[pi]) else { return .None }
+    d.side = ly_pile_at(m.ws, d.pane) == .Some(1u64)
+    .Some(d)
 }
 
 /// Whether there is another editor besides the one of `pane`.
@@ -221,78 +270,97 @@ priv fn bt_docs_menu(docs: [BtDoc], front: PaneId) -> Vec<BtMenuRow> {
     out
 }
 
-/// What the menus of a file need to know. `other` is whether there is another editor in the tab.
+/// What the menus of a file need to know.
 @derive(Copy)
 priv struct BtDocPlace {
     files: u64,
-    last: bool,
+    /// There are terminals in the window, and the editor is over all of them.
+    tiles: bool,
+    whole: bool = false,
+    /// There is another editor.
     other: bool,
-    beside: bool,
     server: bool,
     /// The editors move together by time.
     synced: bool = false,
-    /// Its Markdown is drawn.
+    /// Its Markdown is drawn, or its table.
     looks: bool = false,
+    table: bool = false,
 }
 
 /// The menu of a tab.
 priv fn bt_doc_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
     let one: PaneId = d.pane
+    let many: bool = at.files > 1u64
     let out: Vec<BtMenuRow> = [BtMenuRow { keys: "Ctrl+W", ..bt_menu_row("Close", .File(one, .Close)) }]
-    if at.files > 1u64 { out.push(bt_menu_row("Close others", .File(one, .CloseRest))) }
-    if !at.last { out.push(bt_menu_row("Close to the right", .File(one, .CloseAfter))) }
+    if many {
+        out.push(bt_menu_row("Close others", .File(one, .CloseRest)))
+        out.push(bt_menu_row("Close to the right", .File(one, .CloseAfter)))
+    }
     let apart: bool = true
-    if at.other || at.files > 1u64 {
-        out.push(BtMenuRow { apart, keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) })
+    if d.side || many {
+        out.push(BtMenuRow { apart, keys: "F9", ..bt_menu_row(if d.side { "Move to main editor" } else { "Open to the side" }, .File(one, .Side)) })
         apart = false
     }
-    if !d.view && !bt_is_shown(d.path) { out.push(BtMenuRow { apart, ..bt_menu_row("Show in the other editor too", .File(one, .Twin)) }) }
+    if !d.view && !bt_is_picture(d.path) { out.push(BtMenuRow { apart, ..bt_menu_row("Show in the other editor too", .File(one, .Twin)) }) }
     out.push(BtMenuRow { apart: true, ..bt_menu_row("Copy path", .File(one, .Path)) })
     if at.server { out.push(bt_menu_row("Go to its terminal", .File(one, .Server))) }
     out
 }
 
+priv fn bt_is_table(path: str) -> bool { path.ascii_lower_str().ends_with(".csv") || path.ascii_lower_str().ends_with(".tsv") }
+
 /// The menu of the three dots.
 priv fn bt_more_menu(d: BtDoc, at: BtDocPlace) -> Vec<BtMenuRow> {
     let one: PaneId = d.pane
-    let low: str = d.path.ascii_lower_str()
     let out: Vec<BtMenuRow> = []
-    if !bt_is_shown(d.path) {
+    if d.bytes {
+        out.push(bt_menu_row("Open as text", .File(one, .AsText)))
+    } else if !bt_is_shown(d.path) {
+        let low: str = d.path.ascii_lower_str()
+        // The end of the file, or one byte before.
+        let (first, last): (bool, bool) = match d.part { .Some(p) => (p.start == 0u64, p.end + 1u64 >= p.total), .None => (true, true) }
+        out.push(BtMenuRow { off: !d.dirty || d.view, keys: "Ctrl+S", ..bt_menu_row("Save", .File(one, .Save)) })
+        if d.part.is_none() { out.push(BtMenuRow { off: d.dirty, ..bt_menu_row("Reload from disk", .File(one, .Reload)) }) }
+        out.push(BtMenuRow { ticked: d.live, off: !d.live && (if d.part.is_some() { !last } else { d.dirty }), ..bt_menu_row("Follow live changes", .File(one, .Live)) })
+        if (low.ends_with(".json") || low.ends_with(".jsonc") || low.ends_with(".geojson") || low.ends_with(".webmanifest")) && !d.view && d.part.is_none() { out.push(bt_menu_row("Format JSON", .File(one, .Json))) }
         if bt_is_markdown(d.path) {
-            out.push(BtMenuRow { keys: "Ctrl+Shift+V", ticked: at.looks, ..bt_menu_row("Show Markdown rendered", .File(one, .Look)) })
-            if !d.view { out.push(bt_menu_row("Rendered view to the side", .File(one, .Twin))) }
+            out.push(BtMenuRow { ticked: at.looks, ..bt_menu_row("Show Markdown rendered", .File(one, .Look)) })
+            if !d.view && at.tiles { out.push(bt_menu_row("Rendered view to the side", .File(one, .Twin))) }
         }
-        if d.dirty { out.push(BtMenuRow { keys: "Ctrl+S", ..bt_menu_row("Save", .File(one, .Save)) }) }
-        if !d.view { out.push(BtMenuRow { keys: "Ctrl+T", ticked: d.live, ..bt_menu_row("Follow live changes", .File(one, .Live)) }) }
-        if low.ends_with(".json") && !d.view { out.push(BtMenuRow { keys: "F5", ..bt_menu_row("Format JSON", .File(one, .Json)) }) }
-        if low.ends_with(".csv") || low.ends_with(".tsv") { out.push(BtMenuRow { keys: "F4", ..bt_menu_row("Table view", .File(one, .Table)) }) }
-        out.push(bt_menu_row("Wrap long lines", .File(one, .Wrap)))
-        out.push(BtMenuRow { apart: true, keys: "Ctrl+Home", ..bt_menu_row("Jump to start of file", .File(one, .Start)) })
-        out.push(BtMenuRow { keys: "Ctrl+End", ..bt_menu_row("Jump to end of file", .File(one, .End)) })
-        if !d.view {
-            if !d.dirty { out.push(BtMenuRow { apart: true, keys: "F3", ..bt_menu_row("Reopen with encoding", .File(one, .Encoding)) }) }
-            out.push(BtMenuRow { apart: d.dirty, keys: "Shift+F3", ..bt_menu_row("Save with encoding", .File(one, .SaveEncoding)) })
-            if !d.dirty { out.push(bt_menu_row("Show bytes (hex)", .File(one, .Bytes))) }
+        if bt_is_table(d.path) { out.push(BtMenuRow { ticked: at.table, ..bt_menu_row("Table view", .File(one, .Table)) }) }
+        if d.part.is_none() {
+            out.push(BtMenuRow { off: d.dirty, ..bt_menu_row("Show bytes (hex)", .File(one, .Bytes)) })
+        } else {
+            out.push(BtMenuRow { apart: true, off: first || d.dirty, ..bt_menu_row("Jump to start of file", .File(one, .Start)) })
+            out.push(BtMenuRow { off: last || d.dirty, ..bt_menu_row("Jump to end of file", .File(one, .End)) })
         }
     }
-    if at.beside { out.push(BtMenuRow { apart: !out.is_empty(), ..bt_menu_row("Full width", .File(one, .Whole)) }) }
-    if at.other || at.files > 1u64 { out.push(BtMenuRow { keys: "F9", ..bt_menu_row(if at.other { "Move to the other editor" } else { "Open to the side" }, .File(one, .Side)) }) }
-    if !d.view && !bt_is_shown(d.path) && !bt_is_markdown(d.path) { out.push(bt_menu_row("Show in both editors", .File(one, .Twin))) }
-    if !bt_is_shown(d.path) { out.push(BtMenuRow { ticked: at.synced, ..bt_menu_row("Sync editors by time", .File(one, .Sync)) }) }
+    let apart: bool = !out.is_empty()
+    if at.tiles {
+        out.push(BtMenuRow { apart, keys: "F7", ..bt_menu_row(if at.whole { "Tile with terminal" } else { "Full width" }, .File(one, .Whole)) })
+        apart = false
+    }
+    if d.side || at.files > 1u64 {
+        out.push(BtMenuRow { apart, keys: "F9", ..bt_menu_row(if d.side { "Move to main editor" } else { "Open to the side" }, .File(one, .Side)) })
+        apart = false
+    }
+    if !d.view && !bt_is_shown(d.path) && !d.bytes && at.tiles {
+        out.push(BtMenuRow { apart, ..bt_menu_row("Show in both editors", .File(one, .Twin)) })
+        apart = false
+    }
+    if at.other { out.push(BtMenuRow { apart, ticked: at.synced, ..bt_menu_row("Sync editors by time", .File(one, .Sync)) }) }
     out
 }
 
 /// What a file and its place are like, for the menus.
 priv fn bt_doc_place(m: BtWinModel, pane: PaneId, server: bool) -> BtDocPlace {
-    let files: Vec<PaneId> = ly_pile_of(m.ws, pane)
-    let split: bool = bt_several(m)
-    BtDocPlace { files: files.len(), last: files[files.len() - 1u64] == pane, other: bt_other_editor(m, pane), beside: split, server }
+    BtDocPlace { files: ly_pile_of(m.ws, pane).len(), tiles: !m.ws.tabs.is_empty(), whole: ly_editor_whole(m.ws), other: bt_other_editor(m, pane), server }
 }
 
 priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, front: bool, several: bool, mut v: ui.View<BtMsg>) {
     let pane: PaneId = m.panes[pi].id
     let docs: Vec<BtDoc> = bt_docs(m, pane)
-    let .Some(here) = bt_doc(m.panes[pi]) else { return }
+    let .Some(here) = bt_doc_in(m, pi) else { return }
     let at: u64 = 0u64
     for i in 0u64..docs.len() { if docs[i].pane == pane { at = i } }
     let text: bool = !bt_is_shown(here.path)
@@ -306,6 +374,10 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
                 for i in bt_docs_first(m, docs.view_of(), at, room)..docs.len() { bt_draw_doc(m, pal, docs[i], i == at, front, mut v) }
             }
             if docs.len() > 1u64 { bt_draw_docs_pill(m, pane, docs.len(), pal, mut v) }
+            if here.part is .Some(p) {
+                bt_draw_part_step(pal, false, p.start > 0u64 && !here.dirty, pane, mut v)
+                bt_draw_part_step(pal, true, p.end + 1u64 < p.total && !here.dirty, pane, mut v)
+            }
             if here.dirty { bt_draw_head_pill("save", "Save", "Save \u{b7} Ctrl+S", pal.accent, BT_SAVE_PT, .File(pane, .Save), pal, mut v) }
             if here.live { bt_draw_head_pill("live", "\u{25cf} Live", "Stop following \u{b7} Ctrl+T", pal.ok, BT_LIVE_PT, .File(pane, .Live), pal, mut v) }
             if bt_has_look(here, w) {
@@ -325,10 +397,31 @@ priv fn bt_draw_editor_head(m: BtWinModel, pal: ChPalette, pi: u64, w: f32, fron
                 v.describe(0u8, "Editor options")
                 bt_draw_dots(pal, front, mut v)
             }
-            if docs.len() > 1u64 { bt_draw_head_icon(m, pal, "side", .SplitRight, "Open this file to the side \u{b7} F9", .File(pane, .Side), mut v) }
-            bt_draw_head_icon(m, pal, "back", .Console, "Back to the terminal \u{b7} F6", .File(pane, .Hide), mut v)
+            if docs.len() > 1u64 || here.side { bt_draw_head_icon(m, pal, "side", .SplitRight, if here.side { "Move this file back to the main editor \u{b7} F9" } else { "Open this file in a second editor to the side \u{b7} F9" }, .File(pane, .Side), mut v) }
+            bt_draw_head_icon(m, pal, "back", .Console, "Back to terminal \u{b7} Esc", .File(pane, .Hide), mut v)
         }
         ch_hairline_h(mut v, "under", pal, 0.08)
+    }
+}
+
+/// What the buttons for the parts before and after of a big file take.
+priv const BT_STEP_PT: f32 = 24.0
+
+priv fn bt_draw_part_step(pal: ChPalette, later: bool, on: bool, pane: PaneId, mut v: ui.View<BtMsg>) {
+    let key: str = if later { "later" } else { "earlier" }
+    let lit: bool = on && v.is_hovered(v.id_at(key, 0u64))
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(ch_fg(pal, 0.045)), hover_bg: .Some(ch_fg(pal, if on { 0.10 } else { 0.045 })), radius: 7.0 })
+    let ink: ui.Color = bt_ink(pal, if !on { 0.23 } else if lit { 1.0 } else { 0.6 })
+    v.row_at(key, 0u64, ui.Box { style: st, w: .Fixed { pt: BT_STEP_PT }, h: .Fixed { pt: BT_DOC_H_PT }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(if on { BtMsg.File(pane, if later { .Later } else { .Earlier }) } else { BtMsg.Noop })
+        v.describe(0u8, if later { "Later chunk" } else { "Earlier chunk" })
+        v.canvas_static("sign", ui.Size { w: 8.0, h: 12.0 }, { (mut c: ui.canvas.Ctx) -> () =>
+            let pen: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.5, ink }
+            let (from, to): (f32, f32) = if later { (2.0, 6.0) } else { (6.0, 2.0) }
+            c.line(ui.canvas.Pt.new(from, 2.0), ui.canvas.Pt.new(to, 6.0), pen)
+            c.line(ui.canvas.Pt.new(to, 6.0), ui.canvas.Pt.new(from, 10.0), pen)
+        })
+        v.decorative()
     }
 }
 

@@ -31,6 +31,56 @@ priv fn bt_doc_send(mut app: BtApp, win_id: u64, pane: PaneId, keys: str, mux: v
     bt_send_pty_bytes(mut app, mux_id, move bytes, mux)
 }
 
+/// What is asked of an editor that has no key for it.
+priv fn bt_doc_order(act: BtFileDo) -> str {
+    match act {
+        .ReopenAs(n) => if n.to_u64() < BT_ENCODINGS.len { bt_order("open=${BT_ENCODINGS[n.to_u64()].0}") } else { "" },
+        .SaveAs(n) => if n.to_u64() < BT_ENCODINGS.len { bt_order("save=${BT_ENCODINGS[n.to_u64()].0}") } else { "" },
+        .AsText => bt_order("text"),
+        .Reload => bt_order("reload"),
+        .Overwrite => bt_order("overwrite"),
+        .Dismiss => bt_order("dismiss"),
+        .Earlier => bt_order("earlier"),
+        .Later => bt_order("later"),
+        .Seek(at) => bt_order("at=$at"),
+        .Top(line) => bt_order("top=$line"),
+        _ => "",
+    }
+}
+
+/// The keys of the Rust editor that are not of the text: Escape leaves it when nothing is asked, and
+/// Ctrl+Tab and Ctrl+PageUp and PageDown go through its files.
+priv fn bt_doc_key(mut app: BtApp, win_id: u64, wi: u64, ev: ui.engine.HostEvent, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if ev.kind != ui.engine.EV_KEY || !(app.wins[wi].model.overlay is .None) || !(app.wins[wi].model.typing is .Nowhere) { return false }
+    let .Some(pane) = ly_active_pane(app.wins[wi].model.ws) else { return false }
+    if !bt_is_editor(app.wins[wi].model, pane) { return false }
+    let .Some(k) = km_event_chord(ev, app.platform) else { return false }
+    if k.alt || k.super_key { return false }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return false }
+    let foot: str = app.wins[wi].model.panes[pi].foot.clone()
+    if k.key == ui.engine.HOST_KEY_ESCAPE && !k.ctrl && !k.shift {
+        // A list over its text is left first.
+        for one in bt_foot_read(foot).right { if one.kind == 'K' { return false } }
+        if bt_foot_asks(foot) { return false }
+        bt_editor_hide(mut app, win_id, mux, now_ns)
+        return true
+    }
+    if k.key == ui.engine.HOST_KEY_ENTER && k.shift && !k.ctrl && bt_foot_read(foot).ask is .Some(a) && a.kind == 'F' {
+        bt_doc_send(mut app, win_id, pane, "\x1b[A", mux)
+        return true
+    }
+    let step: i64 = if !k.ctrl { 0i64 } else if k.key == ui.engine.HOST_KEY_TAB { if k.shift { -1i64 } else { 1i64 } } else if k.shift { 0i64 } else if k.key == ui.engine.HOST_KEY_PAGE_DOWN { 1i64 } else if k.key == ui.engine.HOST_KEY_PAGE_UP { -1i64 } else { 0i64 }
+    if step == 0i64 { return false }
+    let files: Vec<PaneId> = ly_pile_of(app.wins[wi].model.ws, pane)
+    for n in 0u64..files.len() {
+        if files[n] != pane { continue }
+        let to: PaneId = files[if step > 0i64 { (n + 1u64) % files.len() } else { (n + files.len() - 1u64) % files.len() }]
+        if to != pane { bt_doc_show(mut app, win_id, to, mux, now_ns) }
+        break
+    }
+    true
+}
+
 /// Opens `shell`, an editor, after the file in front of the editor `group`, or of the one used last.
 priv fn bt_pile_with(mut app: BtApp, win_id: u64, group: Option<u64>, shell: u64, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
@@ -216,7 +266,16 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
         }
         .Twin => bt_doc_twin(mut app, win_id, pane, mux, now_ns),
         .Server => bt_doc_server(mut app, win_id, pane, mux, now_ns),
-        .Whole => bt_exec_action(mut app, win_id, .ToggleZoom, mux, now_ns),
+        .Whole => bt_exec_action(mut app, win_id, .EditBeside, mux, now_ns),
+        .Languages | .Indents | .Encodings => bt_foot_menu(mut app, win_id, pane, act),
+        .Rule(change) => {
+            if !bt_rule_change(mut app, bt_rule_key(bt_last_part(doc.path)), change, mux) { bt_set_toast(mut app, win_id, "That could not be kept in ${bt_editor_file()}", now_ns) }
+        }
+        .Map => {
+            app.wins[w].model.map_big = !app.wins[w].model.map_big
+            app.wins[w].model.dirty = true
+            app.wins[w].lay_again = true
+        }
         .Hide => bt_editor_hide(mut app, win_id, mux, now_ns),
         .Smaller | .Fits | .Bigger => if bt_picture_of(app.wins[w].model, pane) is .Some(n) {
             let at: LyRect = bt_pane_rect_for(app.wins[w].model, pane)
@@ -233,6 +292,11 @@ priv fn bt_doc_do(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo, mux:
             let foot: str = app.wins[w].model.panes[i].foot.clone()
             let ask: Option<BtAsk> = bt_foot_read(foot).ask
             // The same button shows the bar and takes it away; whatever else is asked is left first.
+            let order: str = bt_doc_order(act)
+            if !order.is_empty() {
+                bt_doc_send(mut app, win_id, pane, order, mux)
+                return
+            }
             let keys: str = if act == .Find && ask is .Some(a) { if a.kind == 'F' { "\x1b" } else { "\x1b\x06" } } else { bt_doc_keys(act) }
             if keys.is_empty() { keys = bt_ask_keys(act, foot) } else if act != .Find && ask.is_some() { keys = "\x1b$keys" }
             if !keys.is_empty() { bt_doc_send(mut app, win_id, pane, keys, mux) }

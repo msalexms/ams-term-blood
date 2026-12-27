@@ -475,6 +475,8 @@ priv struct BtWinModel {
     menu: Option<BtMenu> = .None,
     /// Its row chosen with the keyboard.
     menu_at: Option<u64> = .None,
+    /// The map of the big files is the large one.
+    map_big: bool = false,
     /// What says the thing that the pointer rests on.
     hint: Option<BtHint> = .None,
     key_message: str = "",

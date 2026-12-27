@@ -25,23 +25,28 @@ test "the tab in front is always drawn" {
 }
 
 test "the menus of a file have what can be done with it" {
-    let alone: BtDocPlace = BtDocPlace { files: 1u64, last: true, other: false, beside: false, server: false }
+    let alone: BtDocPlace = BtDocPlace { files: 1u64, tiles: false, other: false, server: false }
     let tab: Vec<BtMenuRow> = bt_doc_menu(ept_doc(1u64, "a.json"), alone)
     assert !ept_has(tab.view_of(), "Close others") && !ept_has(tab.view_of(), "Open to the side") && ept_has(tab.view_of(), "Copy path")
     let more: Vec<BtMenuRow> = bt_more_menu(ept_doc(1u64, "a.json"), alone)
-    assert ept_has(more.view_of(), "Format JSON") && !ept_has(more.view_of(), "Table view") && !ept_has(more.view_of(), "Save")
-    assert ept_has(more.view_of(), "Reopen with encoding") && ept_has(more.view_of(), "Save with encoding") && ept_has(more.view_of(), "Show bytes (hex)")
-    let place: BtDocPlace = BtDocPlace { files: 2u64, last: false, other: true, beside: true, server: true }
-    let doc: BtDoc = BtDoc { dirty: true, ..ept_doc(1u64, "a.csv") }
+    assert ept_has(more.view_of(), "Format JSON") && !ept_has(more.view_of(), "Table view") && ept_has(more.view_of(), "Show bytes (hex)") && !ept_has(more.view_of(), "Full width")
+    // Nothing to save yet.
+    assert more[0u64].text == "Save" && more[0u64].off && !more[1u64].off
+    let place: BtDocPlace = BtDocPlace { files: 2u64, tiles: true, other: true, server: true }
+    let doc: BtDoc = BtDoc { dirty: true, side: true, ..ept_doc(1u64, "a.csv") }
     let both: Vec<BtMenuRow> = bt_doc_menu(doc, place)
-    assert ept_has(both.view_of(), "Close others") && ept_has(both.view_of(), "Close to the right") && ept_has(both.view_of(), "Move to the other editor") && ept_has(both.view_of(), "Go to its terminal")
-    assert ept_has(bt_more_menu(doc, place).view_of(), "Save") && ept_has(bt_more_menu(doc, place).view_of(), "Table view")
-    // Not with changes to save, which would be lost.
-    assert !ept_has(bt_more_menu(doc, place).view_of(), "Reopen with encoding") && !ept_has(bt_more_menu(doc, place).view_of(), "Show bytes (hex)")
+    assert ept_has(both.view_of(), "Close others") && ept_has(both.view_of(), "Close to the right") && ept_has(both.view_of(), "Move to main editor") && ept_has(both.view_of(), "Go to its terminal")
+    let changed: Vec<BtMenuRow> = bt_more_menu(doc, place)
+    assert !changed[0u64].off && changed[1u64].text == "Reload from disk" && changed[1u64].off && ept_has(changed.view_of(), "Table view") && ept_has(changed.view_of(), "Full width")
     for r in bt_more_menu(doc, BtDocPlace { synced: true, ..place }) { assert r.ticked == (r.text == "Sync editors by time") }
     // A picture has nothing to write or to look for.
     let picture: Vec<BtMenuRow> = bt_more_menu(ept_doc(1u64, "a.png"), place)
-    assert !ept_has(picture.view_of(), "Wrap long lines") && ept_has(picture.view_of(), "Full width")
+    assert !ept_has(picture.view_of(), "Save") && ept_has(picture.view_of(), "Full width")
+    // Of a big file, its ends; of the bytes, the way back.
+    let big: Vec<BtMenuRow> = bt_more_menu(BtDoc { part: .Some(BtPart { start: 0u64, end: 10u64, total: 100u64, top: 0u64, rows: 5u64, lines: 9u64 }), ..ept_doc(1u64, "a.log") }, alone)
+    assert ept_has(big.view_of(), "Jump to start of file") && !ept_has(big.view_of(), "Reload from disk") && !ept_has(big.view_of(), "Show bytes (hex)")
+    for r in big { if r.text.starts_with("Jump") { assert r.off == (r.text == "Jump to start of file") } }
+    assert bt_more_menu(BtDoc { bytes: true, ..ept_doc(1u64, "a.bin") }, alone)[0u64].text == "Open as text"
 }
 
 test "the colour of a session is read back" {

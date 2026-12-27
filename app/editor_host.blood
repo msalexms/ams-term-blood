@@ -26,14 +26,78 @@ priv fn bt_editor_load(mut app: BtApp, wi: u64) needs { std.sys.Env, std.sys.Fs 
     app.wins[wi].model.dirty = true
 }
 
-priv fn bt_editor_set(mut app: BtApp, win_id: u64, change: BtEditorChange) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+/// The page of Settings changes the rule of the files without one of their own.
+priv fn bt_editor_set(mut app: BtApp, win_id: u64, change: BtEditorChange, mux: view BtMux) needs { pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let kept: bool = bt_rule_change(mut app, "*", change, mux)
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.editor.problem = if kept { "" } else { "That could not be kept in ${bt_editor_file()}" } }
+}
+
+/// Changes the rule of the files `ext` where it is kept, and tells the open editors.
+priv fn bt_rule_change(mut app: BtApp, ext: str, change: BtEditorChange, mux: view BtMux) -> bool needs { pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let file: str = bt_editor_file()
     // The file is read again: the Rust program may have written it meanwhile.
-    let kept: bool = match bt_editor_text(file) {
-        .Some(text) => match bt_editor_changed(text, "*", change) { .Some(made) => bt_keep_private(file, made), .None => false },
-        .None => false,
+    let .Some(text) = bt_editor_text(file) else { return false }
+    let .Some(made) = bt_editor_changed(text, ext, change) else { return false }
+    if !bt_keep_private(file, made) { return false }
+    for wi in 0u64..app.wins.len() { bt_editor_load(mut app, wi) }
+    let (was, now): (settings.Settings, settings.Settings) = (settings.parse(text), settings.parse(made))
+    let told: Vec<(u64, PaneId, str)> = []
+    for w in app.wins {
+        let tint: str = bt_line_color(app, w.model.win_id)
+        for p in w.model.panes {
+            let .Some(d) = bt_doc(p) else { continue }
+            if !p.running || bt_is_shown(d.path) { continue }
+            let name: str = bt_last_part(d.path)
+            let (old_one, new_one): (str, str) = ("${bt_rule_orders(was.editor_rule_for(name))}${bt_look_orders(was, tint)}", "${bt_rule_orders(now.editor_rule_for(name))}${bt_look_orders(now, tint)}")
+            if old_one != new_one { told.push((w.model.win_id, p.id, new_one)) }
+        }
     }
-    app.wins[wi].model.editor.problem = if kept { "" } else { "That could not be kept in $file" }
-    bt_editor_load(mut app, wi)
+    for one in told { bt_doc_send(mut app, one.0, one.1, one.2, mux) }
+    true
+}
+
+/// What the page of Settings says for every editor.
+priv fn bt_look_orders(s: settings.Settings, tint: str) -> str {
+    "${bt_order("numbers=${if s.editor_line_numbers { "1" } else { "0" }}")}${bt_order("map=${if s.editor_show_minimap { "1" } else { "0" }}")}${bt_order("tint=${if s.editor_highlight_current_line { tint } else { "" }}")}"
+}
+
+/// The rule that the file in `pane` has.
+priv fn bt_doc_rule(app: BtApp, win_id: u64, pane: PaneId) -> Option<(str, settings.EditorRule)> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .None }
+    let .Some(path) = bt_doc_file(app.wins[wi].model, pane) else { return .None }
+    let name: str = bt_last_part(path)
+    .Some((name, settings.parse(bt_editor_text(bt_editor_file()) ?? "").editor_rule_for(name)))
+}
+
+priv fn bt_indent_of(app: BtApp, win_id: u64, pane: PaneId) -> Option<Vec<BtMenuRow>> needs { std.sys.Env, std.sys.Fs } {
+    let .Some((name, rule)) = bt_doc_rule(app, win_id, pane) else { return .None }
+    .Some(bt_indent_menu(pane, name, rule))
+}
+
+/// Opens one of the menus at the foot.
+priv fn bt_foot_menu(mut app: BtApp, win_id: u64, pane: PaneId, act: BtFileDo) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let (x, y) = (app.wins[wi].pointer_x, app.wins[wi].pointer_y)
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
+    let .Some(doc) = bt_doc(app.wins[wi].model.panes[pi]) else { return }
+    if act == .Encodings {
+        let now: str = ""
+        for one in bt_foot_read(app.wins[wi].model.panes[pi].foot).right { if one.kind == 'E' { now = one.text.clone() } }
+        let (rows, subs): (Vec<BtMenuRow>, Vec<(u64, Vec<BtMenuRow>)>) = bt_encoding_menu(doc, now)
+        bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+        bt_menu_hang(mut app.wins[wi].model, move subs)
+        return
+    }
+    let .Some((name, rule)) = bt_doc_rule(app, win_id, pane) else { return }
+    if act == .Indents {
+        bt_menu_show(mut app.wins[wi].model, x, y, bt_indent_menu(pane, name, rule))
+        return
+    }
+    let wide: f32 = 0.0
+    for one in bt_cards(app.wins[wi].model).panes { if one.pane == pane { wide = one.rect.w - 24.0 } }
+    let rows: Vec<BtMenuRow> = bt_language_menu(pane, name, rule, wide)
+    let subs: Vec<(u64, Vec<BtMenuRow>)> = []
+    for n in 0u64..rows.len() { if rows[n].more { subs.push((n, bt_indent_menu(pane, name, rule))) } }
+    bt_menu_show(mut app.wins[wi].model, x, y, move rows)
+    bt_menu_hang(mut app.wins[wi].model, move subs)
 }

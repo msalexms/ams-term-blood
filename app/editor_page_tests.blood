@@ -41,5 +41,20 @@ test "every change of the editor page" {
 
 test "settings that are not understood are left alone" {
     assert bt_editor_changed("theme = ", "*", .Wrap).is_none()
-    assert bt_editor_changed("[[editor_rules]]\next = \"rs\"\n", "py", .Wrap).is_none()
+}
+
+test "a kind of file without a rule gets one of its own" {
+    let text: str = "[[editor_rules]]\next = \"*\"\ntab_width = 3"
+    let .Some(made) = bt_editor_changed(text, "zz", .Syntax(3u8)) else { assert false; return }
+    assert settings.parse(made).editor_rule_for("a.zz").syntax == "json" && settings.parse(made).editor_rule_for("a.zz").tab_width == 3u8
+    assert settings.parse(made).editor_rule_for("a.yy").syntax == "auto" && made.starts_with(text)
+    let .Some(back) = bt_editor_changed(made, "zz", .Syntax(23u8)) else { assert false; return }
+    let .Some(tabs) = bt_editor_changed(back, "zz", .IndentTo(false, 8u8)) else { assert false; return }
+    let r: settings.EditorRule = settings.parse(tabs).editor_rule_for("a.zz")
+    assert r.syntax == "auto" && !r.use_spaces && r.tab_width == 8u8 && settings.parse(tabs).editor_rules.len() == 2u64
+    assert bt_rule_orders(r).starts_with("\x1b[24;6~tabs=8\r")
+}
+
+test "the rule of a file is that of its extension or of its name" {
+    assert bt_rule_key("Main.RS") == "rs" && bt_rule_key("Makefile") == "makefile" && bt_rule_key(".bashrc") == "bashrc" && bt_rule_key("a.tar.GZ") == "gz"
 }

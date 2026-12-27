@@ -3093,6 +3093,8 @@ priv fn bt_dispatch_pane_actions(
                     raw_title = name.clone()
                     if foot != app.wins[wi].model.panes[pi].foot {
                         let was: f32 = bt_ask_height(app.wins[wi].model.panes[pi])
+                        let said: Option<str> = bt_foot_says(foot, 'T')
+                        if said is .Some(what) && said != bt_foot_says(app.wins[wi].model.panes[pi].foot, 'T') { bt_set_toast(mut app, app.wins[wi].model.win_id, what, now_ns) }
                         app.wins[wi].model.panes[pi].foot = move foot
                         app.wins[wi].model.dirty = true
                         // The text makes room for what is asked.
@@ -5138,7 +5140,7 @@ priv fn bt_handle_msg(
                 bt_settings_page(mut app, wi, tab)
             }
         }
-        .EditorSet(change) => bt_editor_set(mut app, win_id, change),
+        .EditorSet(change) => bt_editor_set(mut app, win_id, change, mux),
         .PickTheme(idx) => {
             if idx < BT_THEME_NAMES.len() {
                 let name: str = BT_THEME_NAMES[idx].clone()
@@ -6174,7 +6176,7 @@ priv fn bt_handle_host_event(
         bt_handle_overlay_event(mut app, win_id, ev, ime_text, mux, now_ns)
         return true
     }
-    if bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
+    if bt_doc_key(mut app, win_id, wi, ev, mux, now_ns) || bt_viewer_event(mut app.wins[wi], ev, app.platform) { return true }
     if bt_picture_wheel(mut app.wins[wi], ev, app.platform) || bt_size_wheel(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_md_key(mut app, win_id, wi, ev, mux) || bt_md_pointer(mut app, win_id, wi, ev, mux, now_ns) { return true }
     if bt_picture_event(mut app.wins[wi], ev) { return true }
@@ -8379,7 +8381,8 @@ priv fn bt_editor_rule_args(s: settings.Settings, line_color: str, path: str, li
     let out: Vec<str> = []
     if line > 0u64 { out.push("+$line") }
     let width: u64 = rule.tab_width.to_u64()
-    out.push(if !rule.use_spaces { "--tabs" } else if width >= 1u64 && width <= 16u64 { "--spaces=$width" } else { "--spaces=4" })
+    out.push(if !rule.use_spaces { if width >= 1u64 && width <= 16u64 { "--tabs=$width" } else { "--tabs" } } else if width >= 1u64 && width <= 16u64 { "--spaces=$width" } else { "--spaces=4" })
+    if rule.syntax != "auto" && !rule.syntax.is_empty() { out.push("--syntax=${rule.syntax}") }
     if !rule.auto_indent { out.push("--no-indent") }
     if rule.word_wrap { out.push("--wrap") }
     if rule.trim_trailing_ws { out.push("--trim") }

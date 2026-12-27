@@ -3,7 +3,7 @@
 namespace amsterm
 
 @derive(Copy, Eq, Show)
-priv enum BtEditorChange { Numbers, Highlight, Map, Markdown, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults }
+priv enum BtEditorChange { Numbers, Highlight, Map, Markdown, Width(i32), Spaces, Indent, Wrap, Trim, FinalNewline, Defaults, IndentTo(bool, u8), Syntax(u8) }
 
 /// What the page shows.
 priv struct BtEditorPage {
@@ -27,6 +27,11 @@ priv fn bt_rule_place(text: str, ext: str) -> Option<u64> {
     .None
 }
 
+/// Rule `r` as the file has it, for the files `ext`.
+priv fn bt_rule_text(r: settings.EditorRule, ext: str) -> str {
+    "\n[[editor_rules]]\next = \"$ext\"\ntab_width = ${r.tab_width}\nuse_spaces = ${r.use_spaces}\nword_wrap = ${r.word_wrap}\nsyntax = \"${r.syntax}\"\ntrim_trailing_ws = ${r.trim_trailing_ws}\nfinal_newline = ${r.final_newline}\nauto_indent = ${r.auto_indent}\n"
+}
+
 /// The settings with every rule written, so that one can be changed: nothing in the file means the
 /// ones that come with the program.
 priv fn bt_rules_written(text: str) -> str {
@@ -34,7 +39,7 @@ priv fn bt_rules_written(text: str) -> str {
     out.push_str(text)
     if !text.is_empty() && !text.ends_with("\n") { out.push_str("\n") }
     for r in settings.default_editor_rules() {
-        out.push_str("\n[[editor_rules]]\next = \"${r.ext}\"\ntab_width = ${r.tab_width}\nuse_spaces = ${r.use_spaces}\nword_wrap = ${r.word_wrap}\nsyntax = \"${r.syntax}\"\ntrim_trailing_ws = ${r.trim_trailing_ws}\nfinal_newline = ${r.final_newline}\nauto_indent = ${r.auto_indent}\n")
+        out.push_str(bt_rule_text(r, r.ext))
     }
     out.into_str_lossy()
 }
@@ -55,14 +60,21 @@ priv fn bt_editor_changed(text: str, ext: str, change: BtEditorChange) -> Option
         if switch is .Some(one) { return .Some(toml.set_value_with(text, one.0, "${one.1}", .V1_0)?) }
         if change == .Defaults { return .Some(if doc.get("editor_rules").is_some() { toml.delete_path_with(text, "editor_rules", true, .V1_0)? } else { text.clone() }) }
         let full: str = if doc.get("editor_rules").is_some() { text.clone() } else { bt_rules_written(text) }
-        let .Some(at) = bt_rule_place(full, ext) else { return .None }
         let rule: settings.EditorRule = settings.parse(full).editor_rule_for(if ext == "*" { "" } else { ext })
+        // A kind of file without one gets the one it was using.
+        if bt_rule_place(full, ext).is_none() { full = "$full${if full.ends_with("\n") || full.is_empty() { "" } else { "\n" }}${bt_rule_text(rule, ext)}" }
+        let .Some(at) = bt_rule_place(full, ext) else { return .None }
+        if change is .IndentTo(spaces, wide) {
+            let half: str = toml.set_value_with(full, "editor_rules[$at].use_spaces", "$spaces", .V1_0)?
+            return .Some(toml.set_value_with(half, "editor_rules[$at].tab_width", "$wide", .V1_0)?)
+        }
         let one: (str, str) = match change {
             .Width(to) => ("tab_width", "${std.num.max(1i32, std.num.min(16i32, to))}"),
             .Spaces => ("use_spaces", "${!rule.use_spaces}"),
             .Indent => ("auto_indent", "${!rule.auto_indent}"),
             .Wrap => ("word_wrap", "${!rule.word_wrap}"),
             .Trim => ("trim_trailing_ws", "${!rule.trim_trailing_ws}"),
+            .Syntax(n) => ("syntax", "\"${if n.to_u64() < BT_LANGUAGES.len { BT_LANGUAGES[n.to_u64()].0 } else { "auto" }}\""),
             _ => ("final_newline", "${!rule.final_newline}"),
         }
         .Some(toml.set_value_with(full, "editor_rules[$at].${one.0}", one.1, .V1_0)?)

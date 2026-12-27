@@ -49,6 +49,8 @@ priv struct BtMenuRow {
     ticked: bool = false,
     /// Only says what the next ones are.
     quiet: bool = false,
+    /// It can't be done now.
+    off: bool = false,
     /// The colour it is about.
     dot: Option<i64> = .None,
     /// A second line, under the text.
@@ -189,7 +191,7 @@ priv fn bt_menu_next(rows: [BtMenuRow], at: Option<u64>, down: bool) -> Option<u
     let to: Option<u64> = at
     for _ in 0u64..rows.len() {
         to = bt_menu_step(rows.len(), to, down)
-        if to is .Some(n) && !rows[n].quiet { return to }
+        if to is .Some(n) && !rows[n].quiet && !rows[n].off { return to }
     }
     .None
 }
@@ -268,14 +270,21 @@ priv fn bt_draw_menu(m: BtWinModel, menu: BtMenu, pal: ChPalette, mut v: ui.View
             let own: ui.Id = v.id_at("beside", one.0).child("card").index(0u64)
             if !v.hover_within(row) && !v.hover_within(own) { continue }
             let w: f32 = std.f32.max(182.0, bt_menu_width(one.1.view_of(), mut v))
-            let h: f32 = bt_menu_height(one.1.view_of())
+            let high: f32 = bt_menu_height(one.1.view_of())
+            let h: f32 = std.f32.min(high, m.win_h - 8.0)
             let x: f32 = if left + wide - 2.0 + w <= m.win_w - 4.0 { left + wide - 2.0 } else { std.f32.max(4.0, left + 2.0 - w) }
             let y: f32 = std.f32.max(4.0, std.f32.min(top + bt_menu_row_top(menu.rows.view_of(), one.0) - BT_MENU_PAD_PT, m.win_h - 4.0 - h))
             let at_st: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
             let card_st: ui.StyleId = bt_menu_card(pal, mut v)
             v.col_at("beside", one.0, ui.Box { style: at_st, w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
                 v.col_at("card", 0u64, ui.Box { style: card_st, w: .Fixed { pt: w }, h: .Hug }) { mut v =>
-                    for k in 0u64..one.1.len() { bt_draw_menu_row(one.1[k], k, false, BtMsg.MenuSub(one.0, k), m, pal, mut v) }
+                    if h == high {
+                        for k in 0u64..one.1.len() { bt_draw_menu_row(one.1[k], k, false, BtMsg.MenuSub(one.0, k), m, pal, mut v) }
+                    } else {
+                        v.scroll("rows", ui.Box { w: .Fill, h: .Fixed { pt: h - BT_MENU_PAD_PT * 2.0 }, gap: 0.0 }) { mut v =>
+                            for k in 0u64..one.1.len() { bt_draw_menu_row(one.1[k], k, false, BtMsg.MenuSub(one.0, k), m, pal, mut v) }
+                        }
+                    }
                 }
             }
         } }
@@ -317,14 +326,14 @@ priv fn bt_draw_menu_row(row: BtMenuRow, n: u64, chosen: bool, msg: BtMsg, m: Bt
             v.rect("line", ui.Box { style: line_st, w: .Fill, h: .Fixed { pt: 1.0 } })
         }
     }
-    let ink: ui.Color = if row.danger { ch_danger(pal, 1.0) } else if row.quiet { muted } else { ui.terminal.srgb_to_ui(pal.fg, 1.0) }
+    let ink: ui.Color = if row.danger { ch_danger(pal, 1.0) } else if row.quiet { muted } else { ui.terminal.srgb_to_ui(pal.fg, if row.off { 0.4 } else { 1.0 }) }
     let lit: ui.Color = if row.danger { ui.Color.over_srgb(ground, ink, 0.14) } else { ui.terminal.srgb_to_ui(pal.hover, 1.0) }
     let clear: ui.Color = ui.Color.clear()
     let led: bool = row.icon.is_some() || row.dot.is_some()
     let row_st: ui.StyleId = v.style(ui.Style {
         bg: .Some(if chosen { lit } else { clear }),
-        hover_bg: .Some(if row.quiet { clear } else { lit }),
-        pressed_bg: .Some(if row.quiet { clear } else { lit }),
+        hover_bg: .Some(if row.quiet || row.off { clear } else { lit }),
+        pressed_bg: .Some(if row.quiet || row.off { clear } else { lit }),
         radius: 6.0,
         pad: ui.Insets { left: if led { 9.0 } else { BT_MENU_BARE_PT }, top: 0.0, right: if row.star.is_some() { 4.0 } else { 10.0 }, bottom: 0.0 },
     })

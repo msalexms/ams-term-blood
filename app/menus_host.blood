@@ -95,7 +95,7 @@ priv fn bt_menu_hang(mut m: BtWinModel, move subs: Vec<(u64, Vec<BtMenuRow>)>) {
 /// What row `n` of the menu beside row `k` does.
 priv fn bt_menu_sub(menu: Option<BtMenu>, k: u64, n: u64) -> Option<BtMsg> {
     let .Some(open) = menu else { return .None }
-    for one in open.subs { if one.0 == k && n < one.1.len() && !one.1[n].quiet { return .Some(one.1[n].msg) } }
+    for one in open.subs { if one.0 == k && n < one.1.len() && !one.1[n].quiet && !one.1[n].off { return .Some(one.1[n].msg) } }
     .None
 }
 
@@ -339,7 +339,7 @@ priv fn bt_view_again(mut app: BtApp, win_id: u64, x: f32, y: f32) needs { ui.Wi
 priv fn bt_menu_pick(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, sftp.WinPipeSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let (msg, x, y) = match app.wins[wi].model.menu {
-        .Some(menu) => if n < menu.rows.len() && !menu.rows[n].quiet { (menu.rows[n].msg, menu.x, menu.y) } else { return },
+        .Some(menu) => if n < menu.rows.len() && !menu.rows[n].quiet && !menu.rows[n].off { (menu.rows[n].msg, menu.x, menu.y) } else { return },
         .None => return,
     }
     bt_menu_hide(mut app.wins[wi].model)
@@ -349,6 +349,14 @@ priv fn bt_menu_pick(mut app: BtApp, win_id: u64, n: u64, mux: view BtMux, now_n
         .Saved(i, .Folders) => {
             let now: str = if i < app.sessions.len() { app.sessions[i].folder.trim().clone() } else { "" }
             bt_menu_show(mut app.wins[wi].model, x, y, bt_folder_menu(i, now, bt_known_folders(app).view_of()))
+        }
+        .File(pane, .Indents) => {
+            if bt_indent_of(app, win_id, pane) is .Some(rows) { bt_menu_show(mut app.wins[wi].model, x, y, rows.clone()) }
+        }
+        // These stay to change more than one.
+        .File(pane, .Rule(.Trim)) | .File(pane, .Rule(.FinalNewline)) | .File(pane, .Rule(.Indent)) => {
+            bt_handle_msg(mut app, win_id, msg, mux, now_ns)
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(w) && bt_indent_of(app, win_id, pane) is .Some(rows) { bt_menu_show(mut app.wins[w].model, x, y, rows.clone()) }
         }
         // What is on or off is seen to change.
         .ToggleFilesRoomy | .ToggleFilesMono | .Files(.Follow) | .Files(.Hidden) => {
