@@ -33,7 +33,7 @@ try {
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
     if ($Shots) { Shot 'start' }
-    Keys '{ESC}'
+    Keys '^t'; Start-Sleep 2
     if ($offer) {
         Palette 'Check for Updates'
         if ($Shots) { Shot 'offer' }

@@ -21,7 +21,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    Focus; Keys '{ESC}'
+    Focus; Keys '^t'; Start-Sleep 2
     Add-Type 'using System;using System.Runtime.InteropServices;public static class Mv{[DllImport("user32.dll")]public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int t,bool r);}'
     function Picture([string]$name) {
         $h = $app.MainWindowHandle; $r = New-Object Win+RECT; [void][Win]::GetWindowRect($h, [ref]$r)

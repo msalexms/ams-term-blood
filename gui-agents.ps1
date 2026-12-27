@@ -31,7 +31,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    Focus; Keys '{ESC}'
+    Focus; Keys '^t'; Start-Sleep 2
     Palette 'New Tab: Command'; Start-Sleep 1
     Keys '^+a'; Shot 'quiet'
     Check 'agents may do everything until the user says otherwise' { (Ask 'list_sessions') -match '"isError":false' }

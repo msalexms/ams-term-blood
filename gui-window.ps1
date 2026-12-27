@@ -40,7 +40,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    Focus; Keys '{ESC}'
+    Focus; Keys '^t'; Start-Sleep 2
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     $c = New-Object Win+RECT
     Check 'the window has no title bar of the system' { [void][Win]::GetClientRect($app.MainWindowHandle, [ref]$c); $r = Place; $c.B -eq $r.B - $r.T -and $c.R -eq $r.R - $r.L }

@@ -16,7 +16,7 @@ priv fn bt_files_hide(mut m: BtWinModel) {
     m.dirty = true
 }
 
-priv fn bt_browser_idle(b: BtBrowser) -> bool { b.edits.is_empty() && b.jobs.is_empty() && !bt_watch_busy(b) && b.sending.is_empty() && b.search.is_empty() }
+priv fn bt_browser_idle(b: BtBrowser) -> bool { b.edits.is_empty() && b.jobs.is_empty() && !bt_watch_busy(b) && !bt_far_busy(b) && b.sending.is_empty() && b.search.is_empty() }
 
 /// Whether some terminal that is running has the files `session`.
 priv fn bt_files_lived(app: BtApp, session: str) -> bool {

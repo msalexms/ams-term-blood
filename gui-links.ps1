@@ -27,7 +27,7 @@ try {
     [IO.File]::WriteAllText("$root\home\notes.txt", "one`ntwo`nthree`nfour`n")
     [IO.File]::WriteAllBytes("$root\home\data.bin", [byte[]](1, 0, 2, 0))
     Open-App
-    Keys '{ESC}'; Keys '{ESC}'
+    Keys '^t'; Start-Sleep 2
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     # Clicks the first line of the terminal with Ctrl held.
     function Follow { Focus; [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); try { Click (370 * $s) (97 * $s) } finally { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }; Start-Sleep -Seconds 1 }

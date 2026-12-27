@@ -25,7 +25,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    Keys '{ESC}'
+    Keys '^t'; Start-Sleep 2
     foreach ($name in $open) { Palette 'Edit Beside'; Answer-Dialog "$kinds\$name"; Start-Sleep -Milliseconds 700 }
     Check 'four files are open' { (Editors) -eq 4 }
 

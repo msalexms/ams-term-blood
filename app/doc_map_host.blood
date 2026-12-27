@@ -88,7 +88,8 @@ priv fn bt_maps_turn(mut app: BtApp) needs { std.sys.Fs } {
                     if app.wins[wi].model.map_minis[n].start == one.2.start && app.wins[wi].model.map_minis[n].end == one.2.end && app.wins[wi].model.map_minis[n].rows == rows { fresh = true } else { let _ = app.wins[wi].model.map_minis.try_remove(n) }
                 }
                 if fresh { continue }
-                let bytes: Vec<u8> = bt_file_piece(one.1, one.2.start, one.2.end - one.2.start)
+                let bytes: Vec<u8> = bt_far_read(one.1, one.2.start, one.2.end - one.2.start) ?? bt_file_piece(one.1, one.2.start, one.2.end - one.2.start)
+                if bytes.is_empty() && one.2.end > one.2.start { continue }
                 app.wins[wi].model.map_minis.push(BtMapMini { pane: one.0, start: one.2.start, end: one.2.end, rows, marks: bt_mini_marks(bytes.view_of(), rows) })
                 app.wins[wi].model.dirty = true
             }

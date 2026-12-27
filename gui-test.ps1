@@ -34,8 +34,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    # PowerShell 7 when it is on PATH, else Windows PowerShell.
-    Check 'the window opens with a shell' { -not $app.HasExited -and ((Child 'pwsh.exe') -or (Child 'powershell.exe')) }
+    Check 'the window opens without a terminal' { -not $app.HasExited -and -not (Child 'pwsh.exe') -and -not (Child 'powershell.exe') }
 
     # A new user is shown the tour until it is accepted: Escape goes to its end, and Enter to Home.
     Keys '{ESC}'; Keys '{ENTER}'
@@ -55,8 +54,8 @@ try {
     Check 'the API refuses a call without the token' { (Status { Invoke-RestMethod "$api/api/v1/sessions" -TimeoutSec 5 }) -eq 401 }
     $list = Invoke-RestMethod "$api/api/v1/sessions" -Headers $auth -TimeoutSec 5
     $sessions = @($list | ForEach-Object { $_ })
-    Check 'an agent sees the open terminals and their shells' { $sessions.Count -eq 2 -and $sessions[1].shell_type -eq 'cmd' }
-    $id = $sessions[1].id
+    Check 'an agent sees the open terminals and their shells' { $sessions.Count -eq 1 -and $sessions[0].shell_type -eq 'cmd' }
+    $id = $sessions[0].id
     $body = @{ text = 'echo from-agent> agent.txt'; keys = @() } | ConvertTo-Json -Compress
     Invoke-RestMethod "$api/api/v1/sessions/$id/input" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 5 | Out-Null
     Invoke-RestMethod "$api/api/v1/sessions/$id/input" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"keys":["enter"]}' -TimeoutSec 5 | Out-Null

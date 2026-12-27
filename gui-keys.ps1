@@ -33,7 +33,7 @@ try {
     [IO.File]::WriteAllText("$rust\settings.toml", "theme = `"gruvbox_retro`"`nfont_size = 15.0`nbackdrop_style = `"ember`"`ndock_mode = `"top`"`nexplorer_density = `"comfortable`"`n[keybindings]`n`"tab.duplicate`" = `"F4`"`n`"tab.9`" = `"`"`n")
     [IO.File]::WriteAllText("$root\home\notes.txt", "one`n")
     Open-App
-    Keys '{ESC}'; Keys '{ESC}'
+    Keys '^t'; Start-Sleep 2
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     if ($Shots) { Shot 'keys-look' }
     Keys '^k'; Keys 'New Tab: Command'; Keys '{ENTER}'

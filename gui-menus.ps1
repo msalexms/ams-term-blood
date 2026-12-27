@@ -34,7 +34,7 @@ function Tab-Menu([int]$n) { Menu (240, 440)[$n - 1] 19 }
 # The field of the sidebar leaves only that session, always in the same place.
 function Side-Menu {
     Click ([int](130 * $s)) ([int](104 * $s) + $top); Keys '{ESC}'
-    Click ([int](130 * $s)) ([int](104 * $s) + $top); Keys 'demo db'
+    Click ([int](130 * $s)) ([int](104 * $s) + $top); Keys '^a'; Keys 'demo db'
     # Under the terminals that are open, which the search leaves there, and its folder.
     $open = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" | Where-Object Name -in 'cmd.exe', 'powershell.exe', 'pwsh.exe').Count
     Menu 140 (215 + 31 * $open)
@@ -55,6 +55,7 @@ try {
     $w = New-Object Win+RECT; [void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$w)
     $side = [int](($w.R - $w.L - $c.R) / 2); $top = ($w.B - $w.T) - $c.B - $side
     if ($Shots) { Shot 'menus-home'; "scale $s top $top side $side client $($c.R)x$($c.B)" }
+    Keys '^t'; Start-Sleep 2
     Keys '{ESC}'; Keys '{ESC}'
     Palette 'New Tab: Command'; Start-Sleep -Seconds 1
     $mid = [double]($c.R / $s * 0.6); $low = [double]($c.B / $s * 0.5)

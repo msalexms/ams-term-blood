@@ -40,7 +40,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    Focus; Keys '{ESC}'
+    Focus; Keys '^t'; Start-Sleep 2
     # A shell more or less in this computer moves the rows by 31.
     $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96; $top = 223 + 31 * $(if (Test-Path "$env:ProgramFiles\Git\bin\bash.exe") { 4 } else { 3 })
     if ($Shots) { Shot 'folders' }

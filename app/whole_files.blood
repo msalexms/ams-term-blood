@@ -38,7 +38,7 @@ priv fn bt_marks(path: str, first: u64, mut marks: Vec<u64>) needs { std.sys.Fs 
 priv fn bt_whole_fetch(mut b: BtBrowser, remote: str, folder: str, line: u64) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
     let name: str = bt_last_part(remote)
     if !sftp.is_safe_name(name) || name.contains(":") { return "Not opened: unsafe file name" }
-    if bt_edit_of(b, remote) is .Some(n) { return if b.edits[n].part { "Close its end first" } else { "It is already open" } }
+    if bt_edit_of(b, remote) is .Some(n) { return if b.edits[n].far { "Close it first" } else { "It is already open" } }
     if bt_job_brings(b, remote) { return "" }
     try {
         let proc = b.proc
@@ -58,7 +58,7 @@ priv fn bt_whole_fetch(mut b: BtBrowser, remote: str, folder: str, line: u64) ->
 /// Whether a save of `remote` is under way.
 priv fn bt_is_sending(b: BtBrowser, remote: str) -> bool {
     for s in b.sending { if s.remote == remote { return true } }
-    false
+    bt_far_saving(b, remote)
 }
 
 /// Begins to send edit `n`. What to tell the user.

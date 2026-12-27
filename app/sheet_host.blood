@@ -57,8 +57,11 @@ priv fn bt_sheets_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Fs } {
             }
             if d.part is .Some(p) {
                 if app.wins[wi].model.sheets[n].part == (p.start, p.end) { continue }
+                // Of a big one of a server, what is not here yet is asked for.
+                let some: Vec<u8> = bt_far_read(d.path, p.start, p.end - p.start) ?? bt_file_piece(d.path, p.start, p.end - p.start)
+                if some.is_empty() && p.end > p.start { continue }
                 app.wins[wi].model.sheets[n].part = (p.start, p.end)
-                bt_sheet_put(mut app.wins[wi].model.sheets[n], std.text.from_utf8_lossy(bt_file_piece(d.path, p.start, p.end - p.start).view_of()))
+                bt_sheet_put(mut app.wins[wi].model.sheets[n], std.text.from_utf8_lossy(some.view_of()))
                 app.wins[wi].model.dirty = true
                 continue
             }
@@ -81,17 +84,6 @@ priv fn bt_sheets_turn(mut app: BtApp, now_ns: u64) needs { std.sys.Fs } {
 priv fn bt_sheet_reads(app: BtApp, file: str) -> bool {
     for w in app.wins { for d in w.model.sheets { if d.mirror == file { return true } } }
     false
-}
-
-/// `len` bytes of a file from `at`, or as many as there are.
-priv fn bt_file_piece(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    try {
-        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
-        let _ = try { std.sys.Fs.read_at(fd, at, len, mut out)? } catch { _ => 0u64 }
-        std.sys.Fs.close(move fd)?
-    } catch { _ => {} }
-    out.into_vec()
 }
 
 /// Whether `ev` was for a table: the wheel, its bars, a cell to copy, and what would be typed in the text.

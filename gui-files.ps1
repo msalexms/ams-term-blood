@@ -21,7 +21,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    Focus; Keys '{ESC}'
+    Focus; Keys '^t'; Start-Sleep 2
     New-Item -ItemType Directory -Force "$home_\one\two", "$home_\far away" | Out-Null
     [IO.File]::WriteAllText("$home_\one\note.txt", "first`nsecond needle`n")
     [IO.File]::WriteAllBytes("$home_\one\data.bin", [byte[]](0..255))

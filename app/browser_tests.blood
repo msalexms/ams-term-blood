@@ -49,6 +49,37 @@ priv fn bt_watch_until(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
     assert !bt_watch_busy(b) && b.watch.next_ns < BT_WATCH_LATE_NS
 }
 
+/// The turns of the files that come in pieces, until nothing moves.
+priv fn bt_far_until(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
+    bt_far_turn(mut b)
+    let turns: u64 = 0u64
+    while bt_far_busy(b) && turns < 5000000u64 {
+        bt_far_turn(mut b)
+        turns += 1u64
+    }
+    assert !bt_far_busy(b)
+}
+
+/// Saves as the editor does: `new` bytes in the place of the `old` ones at `start` of `now`, which is
+/// what the server has. Gives what it has afterwards.
+priv fn bt_far_try(mut b: BtBrowser, now: [u8], start: u64, old: u64, new: u64) -> std.bytes.Bytes needs { sftp.WinPipeSys, std.sys.Fs } fails { sftp.SftpError, std.sys.IoError } {
+    let data = std.bytes.Bytes.new()
+    while data.len() < new { data.push_str("X") }
+    let dir: str = b.far[0u64].dir.clone()
+    std.sys.Fs.write("$dir/old", std.slice.to_vec(now[start..start + old]))?
+    std.sys.Fs.write("$dir/data", std.slice.to_vec(data.view_of()))?
+    std.sys.Fs.write("$dir/save", std.bytes.of_str("$start\n"))?
+    bt_far_until(mut b)
+    let want = std.bytes.Bytes.new()
+    want.push_bytes(now[0u64..start])
+    want.push_bytes(data.view_of())
+    want.push_bytes(now[start + old..now.len])
+    assert (std.sys.Fs.read_text("$dir/saved") ?? "") == "ok ${want.len()}\n" && b.edits[0u64].size == want.len()
+    let proc = b.proc
+    provide { sftp.Stream.Process(proc) } { assert std.bytes.eq(b.client.read_file(b.edits[0u64].remote, 9000000u64)?, want.view_of()) }
+    want
+}
+
 /// All the turns of the save under way: what it says at the end.
 priv fn bt_send_all(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sys.Fs } {
     while !b.sending.is_empty() { if bt_sending_turn(mut b) is .Some(said) { return said.clone() } }
@@ -56,12 +87,9 @@ priv fn bt_send_all(mut b: BtBrowser) -> str needs { sftp.WinPipeSys, std.sys.Fs
 }
 
 test "what to bring of a file that changed" {
-    assert bt_watch_plan(false, false, 0u64, 0u64, 10u64) == .Some((0u64, false)) && bt_watch_plan(false, false, 0u64, 0u64, 5000000u64) is .None
-    assert bt_watch_plan(true, false, 100u64, 900u64, 950u64) == .Some((900u64, true))
-    assert bt_watch_plan(true, false, 100u64, 900u64, 900u64) == .Some((100u64, false))
-    assert bt_watch_plan(false, true, 0u64, 900000u64, 900100u64) == .Some((900000u64 - BT_OVERLAP_BYTES, true))
-    assert bt_watch_plan(false, true, 0u64, 900u64, 900u64) is .None && bt_watch_plan(false, true, 0u64, 900u64, 800u64) is .None
-    assert bt_watch_plan(true, false, 5000000u64, 6000000u64, 2000000u64) == .Some((2000000u64 - BT_EDIT_NOW_BYTES, false))
+    assert bt_watch_plan(false, 0u64, 10u64) == .Some((0u64, false)) && bt_watch_plan(false, 0u64, 5000000u64) is .None
+    assert bt_watch_plan(true, 900000u64, 900100u64) == .Some((900000u64 - BT_OVERLAP_BYTES, true))
+    assert bt_watch_plan(true, 900u64, 900u64) is .None && bt_watch_plan(true, 900u64, 800u64) is .None
 }
 
 priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) needs { sftp.WinPipeSys, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { sftp.SftpError, std.sys.IoError } {
@@ -225,44 +253,50 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     assert bt_browser_wait(mut b) == ""
     assert b.edits.len() == 1u64 && b.edits[0u64].line == 7u64 && std.sys.Fs.stat(b.edits[0u64].local)?.len == much.len()
     bt_edit_drop(mut b, 0u64)
-    // Of one that is too big to edit whole there is the end, and only that is changed.
-    while much.len() <= BT_EDIT_MAX_BYTES { much.push_str("one line of a log\n") }
+    // Of one that is too big for that come the pieces that the editor asks for.
+    while much.len() <= BT_EDIT_MAX_BYTES + 700000u64 { much.push_str("line ${much.len()} of a log\n") }
     provide { sftp.Stream.Process(proc) } { b.client.write_file(far, much.view_of())? }
-    assert bt_edit_fetch_path(mut b, far, "${local}/big", 0u64, false).starts_with("Its last")
-    assert b.edits[0u64].part && (std.sys.Fs.read_text(b.edits[0u64].local) ?? "").starts_with("one line of a log\n")
-    let from: u64 = b.edits[0u64].from
-    assert from > much.len() - BT_EDIT_NOW_BYTES && b.edits[0u64].end == much.len() && !b.edits[0u64].fixed
-    let want = std.bytes.Bytes.new()
-    want.push_bytes(much.view_of()[0u64..from])
-    want.push_str("shorter\n")
-    std.sys.Fs.write(b.edits[0u64].local, std.bytes.of_str("shorter\n"))?
-    b.edits[0u64].sent_ns = 0i64
-    assert (bt_edit_sync(mut b, true) ?? "").starts_with("Saved")
-    provide { sftp.Stream.Process(proc) } { assert std.bytes.eq(b.client.read_file(far, 9000000u64)?, want.view_of()) }
-    // The log goes on: the first save says so, and the second one keeps the new lines at the end.
-    let grown = std.bytes.Bytes.new()
-    grown.push_bytes(want.view_of())
-    grown.push_str("new line\n")
-    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, grown.view_of())? }
-    std.sys.Fs.write(b.edits[0u64].local, std.bytes.of_str("now it is longer\n"))?
-    b.edits[0u64].sent_ns = 0i64
-    assert (bt_edit_sync(mut b, true) ?? "").contains("changed on the server")
-    b.edits[0u64].sent_ns = 0i64
-    assert (bt_edit_sync(mut b, true) ?? "").starts_with("Saved")
-    provide { sftp.Stream.Process(proc) } {
-        let there: Vec<u8> = b.client.read_file(far, 9000000u64)?
-        assert std.text.from_utf8_lossy(there.view_of()[from..there.len()]) == "now it is longer\nnew line\n"
-        // Cut meanwhile: there is nowhere to put it.
-        b.client.write_file(far, std.bytes.of_str("cut\n"))?
-    }
-    b.edits[0u64].sent_ns = 0i64
-    let _ = bt_edit_sync(mut b, true)
-    b.edits[0u64].sent_ns = 0i64
-    assert (bt_edit_sync(mut b, true) ?? "").contains("shorter on the server")
-    b.edits[0u64].failed = false
-    bt_edit_drop(mut b, 0u64)
-    assert bt_all_text(std.bytes.of_str("a\u{F1}o")) && !bt_all_text([97u8, 255u8])
+    assert bt_edit_fetch_path(mut b, far, "${local}/big", 0u64, false) == "" && b.edits[0u64].far
+    let stand: str = b.edits[0u64].local.clone()
+    let dir: str = "$stand.far"
+    b.edits[0u64].mux_id = 9u64
+    assert (std.sys.Fs.read_text("$dir/size") ?? "") == "${much.len()} ${b.edits[0u64].modified}\n"
+    let at: u64 = BT_FAR_PIECE * 2u64 + 100u64
+    assert (bt_far_read(stand, at, BT_FAR_PIECE) ?? [1u8]).is_empty() && (std.sys.Fs.read_text("$dir/want") ?? "") == "2 2\n"
+    bt_far_until(mut b)
+    assert std.bytes.eq((bt_far_read(stand, at, BT_FAR_PIECE) ?? []).view_of(), much.view_of()[at..at + BT_FAR_PIECE])
+    assert b.far[0u64].kept.len() == 2u64 && !std.sys.Fs.exists("$dir/bad")?
+    // Its end, that is not a whole piece.
+    let _ = bt_far_read(stand, much.len() - 10u64, 10u64)
+    bt_far_until(mut b)
+    assert std.bytes.eq((bt_far_read(stand, much.len() - 10u64, 10u64) ?? []).view_of(), much.view_of()[much.len() - 10u64..much.len()])
+    // A change that makes it longer moves what follows; then a shorter one, and one that is the same.
+    let now: std.bytes.Bytes = bt_far_try(mut b, much.view_of(), 300000u64, 5000u64, 70000u64)?
+    now = bt_far_try(mut b, now.view_of(), 1000u64, 400000u64, 3u64)?
+    now = bt_far_try(mut b, now.view_of(), 2000000u64, 50u64, 50u64)?
+    now = bt_far_try(mut b, now.view_of(), now.len() - 7u64, 7u64, 0u64)?
+    now = bt_far_try(mut b, now.view_of(), 0u64, 0u64, 9u64)?
+    // Somebody changed that place: nothing is written.
+    std.sys.Fs.write("$dir/old", std.bytes.of_str("not what there is"))?
+    std.sys.Fs.write("$dir/data", std.bytes.of_str("mine"))?
+    std.sys.Fs.write("$dir/save", std.bytes.of_str("500\n"))?
+    bt_far_until(mut b)
+    assert (std.sys.Fs.read_text("$dir/saved") ?? "").contains("changed on the server")
+    provide { sftp.Stream.Process(proc) } { assert std.bytes.eq(b.client.read_file(far, 9000000u64)?, now.view_of()) }
+    // It grows, and what was here is not used any more.
+    now.push_str("more\n")
+    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, now.view_of())? }
+    bt_watch_until(mut b)
+    assert b.edits[0u64].size == now.len() && b.far[0u64].kept.is_empty() && (std.sys.Fs.read_text("$dir/size") ?? "").starts_with("${now.len()} ")
+    assert bt_edit_sync(mut b, true).is_none()
+    // It is no longer there: the editor is told that it can't be.
     provide { sftp.Stream.Process(proc) } { b.client.remove_file(far)? }
+    let _ = bt_far_read(stand, 0u64, 10u64)
+    bt_far_until(mut b)
+    assert std.sys.Fs.exists("$dir/bad")?
+    bt_edit_drop(mut b, 0u64)
+    bt_far_turn(mut b)
+    assert b.far.is_empty() && !std.sys.Fs.exists("${local}/big")?
 
     // Or all of it is brought, and saving sends only the pieces that changed.
     provide { sftp.Stream.Process(proc) } { b.client.write_file(far, much.view_of())? }
@@ -326,14 +360,6 @@ priv fn bt_browser_exercise(program: str, args: [str], remote: str, local: str) 
     provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("one\ntwo\n"))? }
     bt_watch_until(mut b)
     assert (std.sys.Fs.read_text(copy_of) ?? "") == "one\ntwo\n" && bt_edit_sync(mut b, true).is_none()
-    // Of a part, only what was added.
-    b.edits[0u64].part = true
-    b.edits[0u64].from = 4u64
-    std.sys.Fs.write(copy_of, std.bytes.of_str("two\n"))?
-    b.edits[0u64].sent_ns = std.sys.Fs.stat(copy_of)?.modified.ns
-    provide { sftp.Stream.Process(proc) } { b.client.write_file(far, std.bytes.of_str("one\ntwo\nthree\n"))? }
-    bt_watch_until(mut b)
-    assert (std.sys.Fs.read_text(copy_of) ?? "") == "two\nthree\n" && b.edits[0u64].from == 4u64 && b.edits[0u64].end == 14u64
     // What was saved here and did not go yet is not lost.
     std.sys.Fs.write(copy_of, std.bytes.of_str("mine\n"))?
     // Two writings of the same moment have the same time, and nobody saves that soon.

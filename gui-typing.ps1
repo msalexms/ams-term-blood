@@ -22,7 +22,7 @@ try {
     finally { foreach ($k in $old.Keys) { Set-Item "env:$k" $old[$k] } }
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
-    Focus; Keys '{ESC}'
+    Focus; Keys '^t'; Start-Sleep 2
     Palette 'New Tab: Command Prompt'; Start-Sleep -Seconds 2
     Keys 'echo one> one.txt{ENTER}'
     Check 'a command that is entered runs' { There 'one.txt' }

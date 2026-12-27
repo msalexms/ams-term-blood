@@ -1,0 +1,367 @@
+/// Files of a server that are too big to bring: the editor sees all of them and changes any part,
+/// and only the pieces it looks at come. Both talk through the folder `<copy>.far`, as `far.blood` of
+/// blood-edit tells. Everything goes in the turns of the panel, without waiting for the server.
+namespace amsterm
+
+/// The bytes of a piece, as in the editor.
+priv const BT_FAR_PIECE: u64 = 262144u64
+/// How many stay here at most, and how many come for one request.
+priv const BT_FAR_KEPT: u64 = 256u64
+priv const BT_FAR_RUN: u64 = 64u64
+/// How much of what follows a change moves at once.
+priv const BT_FAR_BLOCK: u64 = 1048576u64
+/// How often a request of the editor is looked for.
+priv const BT_FAR_WAIT_MS: u64 = 50u64
+
+@derive(std.Eq, Copy)
+priv enum BtFarStep {
+    /// Whether the server still has what was changed.
+    Look,
+    /// What comes after goes to its new place.
+    Move,
+    /// What was written goes.
+    Put,
+}
+
+/// A save under way.
+priv struct BtFarSave {
+    start: u64
+    old: Vec<u8>
+    data: Vec<u8>
+    /// The bytes of the file when it began, and how many of those after the change moved.
+    total: u64
+    moved: u64 = 0u64
+    step: BtFarStep = .Look
+    coming: Vec<sftp.Download> = []
+    got: std.bytes.Bytes = std.bytes.Bytes.new()
+    going: Vec<sftp.Upload> = []
+    /// How much of what goes was handed over.
+    sent: u64 = 0u64
+}
+
+priv struct BtFar {
+    remote: str
+    dir: str
+    /// The pieces that are here, the oldest first.
+    kept: Vec<u64> = []
+    /// What is coming: its next piece and how many are left.
+    next: u64 = 0u64
+    left: u64 = 0u64
+    coming: Vec<sftp.Download> = []
+    got: std.bytes.Bytes = std.bytes.Bytes.new()
+    saves: Vec<BtFarSave> = []
+}
+
+/// Leaves a file for the editor, that never sees half of it.
+priv fn bt_far_leave(dir: str, name: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$dir/new", std.slice.to_vec(data))?
+    std.sys.Fs.rename("$dir/new", "$dir/$name")?
+}
+
+/// Two numbers of a line that is whole.
+priv fn bt_far_numbers(text: str) -> Option<(u64, u64)> {
+    if !text.ends_with("\n") { return .None }
+    let words = text.trim().split(" ")
+    try { .Some((std.num.parse_u64(words[0u64])?, if words.len() > 1u64 { std.num.parse_u64(words[1u64])? } else { 0u64 })) } catch { _ => .None }
+}
+
+/// What the editor left in `name`, taken away.
+priv fn bt_far_take(dir: str, name: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists("$dir/$name")? { return .None }
+        let .Some(two) = bt_far_numbers(std.sys.Fs.read_text("$dir/$name")?) else { return .None }
+        std.sys.Fs.remove("$dir/$name")?
+        .Some(two)
+    } catch { _ => .None }
+}
+
+/// Opens `remote` that way: a file that stands for it, and the folder where its pieces will be.
+priv fn bt_far_open(mut b: BtBrowser, move edit: BtRemoteEdit) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = "${edit.local}.far"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write(edit.local, [])?
+    bt_far_leave(dir, "size", std.bytes.of_str("${edit.size} ${edit.modified}\n"))?
+    b.far.push(BtFar { remote: edit.remote.clone(), dir })
+    b.edits.push(move edit)
+}
+
+/// Whether something moves, so that the window looks often.
+priv fn bt_far_busy(b: BtBrowser) -> bool {
+    for f in b.far { if !f.coming.is_empty() || !f.saves.is_empty() { return true } }
+    false
+}
+
+priv fn bt_far_saving(b: BtBrowser, remote: str) -> bool {
+    for f in b.far { if f.remote == remote && !f.saves.is_empty() { return true } }
+    false
+}
+
+priv fn bt_far_turn(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs } {
+    if b.far.is_empty() { return }
+    let proc = b.proc
+    provide { sftp.Stream.Process(proc) } {
+        let i: u64 = b.far.len()
+        while i > 0u64 {
+            i -= 1u64
+            let .Some(n) = bt_edit_of(b, b.far[i].remote) else {
+                bt_far_stop(mut b, i)
+                let _ = b.far.try_remove(i)
+                continue
+            }
+            bt_far_one(mut b, i, n)
+        }
+    }
+}
+
+/// Ends what was coming.
+priv fn bt_far_stop(mut b: BtBrowser, i: u64) needs { sftp.Stream } {
+    while !b.far[i].coming.is_empty() {
+        try { b.far[i].coming[0u64].finish(mut b.client)? } catch { _ => {} }
+        b.far[i].coming.truncate(0u64)
+    }
+    b.far[i].got = std.bytes.Bytes.new()
+    b.far[i].left = 0u64
+}
+
+priv fn bt_far_one(mut b: BtBrowser, i: u64, n: u64) needs { sftp.Stream, std.sys.Fs } {
+    let dir: str = b.far[i].dir.clone()
+    if !b.far[i].saves.is_empty() {
+        let step: BtFarStep = b.far[i].saves[0u64].step
+        let same: bool = b.far[i].saves[0u64].old.len() == b.far[i].saves[0u64].data.len()
+        let said: Option<str> = try { bt_far_save_step(mut b, i, n)? } catch {
+            std.sys.IoError { .. } => .Some("Not saved: the disk of this PC can't be used"),
+            e => .Some("Not saved: ${bt_browser_error(e)}${if step == .Look || same { "" } else { ". It was half done: look at the file" }}"),
+        }
+        let .Some(answer) = said else { return }
+        bt_far_save_end(mut b, i)
+        try { bt_far_leave(dir, "saved", std.bytes.of_str("$answer\n"))? } catch { _ => {} }
+        return
+    }
+    if bt_far_take(dir, "save") is .Some(asked) {
+        bt_far_stop(mut b, i)
+        try {
+            b.far[i].saves.push(BtFarSave { start: asked.0, old: std.sys.Fs.read("$dir/old")?, data: std.sys.Fs.read("$dir/data")?, total: 0u64 })
+        } catch { _ => { try { bt_far_leave(dir, "saved", std.bytes.of_str("Not saved: the disk of this PC can't be used\n"))? } catch { _ => {} } } }
+        return
+    }
+    let bad: bool = try { bt_far_bring(mut b, i, n)?; false } catch { _ => true }
+    if bad {
+        bt_far_stop(mut b, i)
+        try { std.sys.Fs.write("$dir/bad", [])? } catch { _ => {} }
+    }
+}
+
+/// Which pieces to bring of those that are wanted: those from the first one to one that is here.
+priv fn bt_far_run(kept: [u64], first: u64, count: u64, size: u64) -> u64 {
+    if first >= (size + BT_FAR_PIECE - 1u64) / BT_FAR_PIECE { return 0u64 }
+    let most: u64 = std.num.min(std.num.min(count, BT_FAR_RUN), (size + BT_FAR_PIECE - 1u64) / BT_FAR_PIECE - first)
+    for k in kept { if k >= first && k - first < most { most = k - first } }
+    most
+}
+
+/// Asks for what the editor wants, and leaves what came.
+priv fn bt_far_bring(mut b: BtBrowser, i: u64, n: u64) needs { sftp.Stream, std.sys.Fs } fails { sftp.SftpError, std.sys.IoError } {
+    let dir: str = b.far[i].dir.clone()
+    let size: u64 = b.edits[n].size
+    if bt_far_take(dir, "want") is .Some(want) {
+        if std.sys.Fs.exists("$dir/bad")? { std.sys.Fs.remove("$dir/bad")? }
+        // What comes next does already for it, unless it would take long to arrive there.
+        let soon: bool = b.far[i].left > 0u64 && want.0 >= b.far[i].next && want.0 < b.far[i].next + std.num.min(b.far[i].left, 4u64)
+        let run: u64 = bt_far_run(b.far[i].kept.view_of(), want.0, want.1, size)
+        if !soon && run > 0u64 {
+            bt_far_stop(mut b, i)
+            b.far[i].next = want.0
+            b.far[i].left = run
+            b.far[i].coming.push(b.client.download_range(b.far[i].remote, want.0 * BT_FAR_PIECE, std.num.min(run * BT_FAR_PIECE, size - want.0 * BT_FAR_PIECE))?)
+        }
+    }
+    if b.far[i].coming.is_empty() { return }
+    let some: std.bytes.Bytes = b.far[i].coming[0u64].poll(mut b.client)?
+    b.far[i].got.push_bytes(some.view_of())
+    while b.far[i].left > 0u64 {
+        let piece: u64 = b.far[i].next
+        let len: u64 = std.num.min(BT_FAR_PIECE, size - piece * BT_FAR_PIECE)
+        if b.far[i].got.len() < len { break }
+        bt_far_leave(dir, "$piece", b.far[i].got.view_of()[0u64..len])?
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(b.far[i].got.view_of()[len..b.far[i].got.len()])
+        b.far[i].got = move rest
+        b.far[i].next += 1u64
+        b.far[i].left -= 1u64
+        b.far[i].kept.push(piece)
+        if b.far[i].kept.len() > BT_FAR_KEPT {
+            let old: u64 = b.far[i].kept[0u64]
+            let _ = b.far[i].kept.try_remove(0u64)
+            std.sys.Fs.remove("$dir/$old")?
+        }
+    }
+    if !b.far[i].coming[0u64].is_done() { return }
+    // It ended before what it should have: it is shorter now, and the next look will tell.
+    if b.far[i].left > 0u64 { std.sys.Fs.write("$dir/bad", [])? }
+    bt_far_stop(mut b, i)
+}
+
+/// Forgets the pieces from `first` on and says how the file is now.
+priv fn bt_far_now(mut b: BtBrowser, i: u64, n: u64, first: u64, size: u64, modified: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = b.far[i].dir.clone()
+    let kept: Vec<u64> = []
+    for k in b.far[i].kept { if k < first { kept.push(k) } else { std.sys.Fs.remove("$dir/$k")? } }
+    b.far[i].kept = move kept
+    b.edits[n].size = size
+    b.edits[n].modified = modified
+    bt_far_leave(dir, "size", std.bytes.of_str("$size $modified\n"))?
+}
+
+/// The server's file is not as it was. Another program may have written all of it, so nothing stays.
+priv fn bt_far_changed(mut b: BtBrowser, n: u64, size: u64, modified: u32) needs { sftp.Stream, std.sys.Fs } {
+    for i in 0u64..b.far.len() {
+        if b.far[i].remote != b.edits[n].remote || !b.far[i].saves.is_empty() { continue }
+        bt_far_stop(mut b, i)
+        try { bt_far_now(mut b, i, n, 0u64, size, modified)? } catch { _ => {} }
+    }
+}
+
+/// Closes what a save has open.
+priv fn bt_far_save_end(mut b: BtBrowser, i: u64) needs { sftp.Stream } {
+    for d in b.far[i].saves[0u64].coming { try { d.finish(mut b.client)? } catch { _ => {} } }
+    while !b.far[i].saves[0u64].going.is_empty() {
+        try { b.far[i].saves[0u64].going[0u64].finish(mut b.client)? } catch { _ => {} }
+        b.far[i].saves[0u64].going.truncate(0u64)
+    }
+    b.far[i].saves.truncate(0u64)
+}
+
+/// Hands over more of `data`. Whether the server has all of it.
+priv fn bt_far_send(mut u: sftp.Upload, mut c: sftp.Client, data: [u8], mut sent: u64) -> bool needs { sftp.Stream } fails { sftp.SftpError } {
+    u.poll(mut c)?
+    while sent < data.len && u.wants_data() {
+        let to: u64 = std.num.min(sent + sftp.UPLOAD_PIECE, data.len)
+        u.send(mut c, data[sent..to])?
+        sent = to
+    }
+    sent == data.len && u.is_idle()
+}
+
+/// Where the next block of what follows a change is, and how long. When the file grows it goes from
+/// the end back, so that nothing is written over before it was read.
+priv fn bt_far_block(after: u64, total: u64, moved: u64, grows: bool) -> (u64, u64) {
+    let len: u64 = std.num.min(BT_FAR_BLOCK, total - after - moved)
+    (if grows { total - moved - len } else { after + moved }, len)
+}
+
+/// Goes on with a save. What to answer to the editor when it ends.
+priv fn bt_far_save_step(mut b: BtBrowser, i: u64, n: u64) -> Option<str> needs { sftp.Stream, std.sys.Fs } fails { sftp.SftpError, std.sys.IoError } {
+    let remote: str = b.far[i].remote.clone()
+    let start: u64 = b.far[i].saves[0u64].start
+    let old: u64 = b.far[i].saves[0u64].old.len()
+    let new: u64 = b.far[i].saves[0u64].data.len()
+    let after: u64 = start + old
+    let changed: str = "This part of the file changed on the server: not saved"
+    if !b.far[i].saves[0u64].coming.is_empty() {
+        let some: std.bytes.Bytes = b.far[i].saves[0u64].coming[0u64].poll(mut b.client)?
+        b.far[i].saves[0u64].got.push_bytes(some.view_of())
+        if !b.far[i].saves[0u64].coming[0u64].is_done() { return .None }
+        b.far[i].saves[0u64].coming[0u64].finish(mut b.client)?
+        b.far[i].saves[0u64].coming.truncate(0u64)
+        if b.far[i].saves[0u64].step == .Look {
+            if !std.bytes.eq(b.far[i].saves[0u64].got.view_of(), b.far[i].saves[0u64].old.view_of()) { return .Some(changed) }
+            b.far[i].saves[0u64].step = if old == new { .Put } else { .Move }
+            return .None
+        }
+        let (from, len): (u64, u64) = bt_far_block(after, b.far[i].saves[0u64].total, b.far[i].saves[0u64].moved, new > old)
+        if b.far[i].saves[0u64].got.len() != len { return .Some("Not saved: the file got shorter meanwhile. Look at it") }
+        b.far[i].saves[0u64].sent = 0u64
+        b.far[i].saves[0u64].going.push(b.client.upload_at(remote, from - old + new)?)
+        return .None
+    }
+    match b.far[i].saves[0u64].step {
+        .Look => {
+            let total: u64 = b.client.stat(remote)?.size ?? 0u64
+            if total < after { return .Some(changed) }
+            b.far[i].saves[0u64].total = total
+            if old == 0u64 {
+                b.far[i].saves[0u64].step = if new == 0u64 { .Put } else { .Move }
+                return .None
+            }
+            b.far[i].saves[0u64].got = std.bytes.Bytes.new()
+            b.far[i].saves[0u64].coming.push(b.client.download_range(remote, start, old)?)
+            .None
+        }
+        .Move => {
+            if !b.far[i].saves[0u64].going.is_empty() {
+                let len: u64 = b.far[i].saves[0u64].got.len()
+                if !bt_far_send(mut b.far[i].saves[0u64].going[0u64], mut b.client, b.far[i].saves[0u64].got.view_of(), mut b.far[i].saves[0u64].sent)? { return .None }
+                b.far[i].saves[0u64].going[0u64].finish(mut b.client)?
+                b.far[i].saves[0u64].going.truncate(0u64)
+                b.far[i].saves[0u64].moved += len
+                return .None
+            }
+            let (from, len): (u64, u64) = bt_far_block(after, b.far[i].saves[0u64].total, b.far[i].saves[0u64].moved, new > old)
+            if len == 0u64 {
+                b.far[i].saves[0u64].step = .Put
+                return .None
+            }
+            b.far[i].saves[0u64].got = std.bytes.Bytes.new()
+            b.far[i].saves[0u64].coming.push(b.client.download_range(remote, from, len)?)
+            .None
+        }
+        .Put => {
+            if b.far[i].saves[0u64].going.is_empty() {
+                b.far[i].saves[0u64].sent = 0u64
+                b.far[i].saves[0u64].going.push(b.client.upload_at(remote, start)?)
+                return .None
+            }
+            if !bt_far_send(mut b.far[i].saves[0u64].going[0u64], mut b.client, b.far[i].saves[0u64].data.view_of(), mut b.far[i].saves[0u64].sent)? { return .None }
+            b.far[i].saves[0u64].going[0u64].finish(mut b.client)?
+            b.far[i].saves[0u64].going.truncate(0u64)
+            let total: u64 = b.far[i].saves[0u64].total
+            if new < old { b.client.set_attrs(remote, sftp.Attrs { size: .Some(total - old + new) })? }
+            let there: sftp.Attrs = b.client.stat(remote)?
+            let size: u64 = there.size ?? 0u64
+            bt_far_now(mut b, i, n, start / BT_FAR_PIECE, size, there.modified ?? 0u32)?
+            // The listing shows the new size.
+            for k in 0u64..b.entries.len() { if sftp.join(b.dir, b.entries[k].name) == remote { b.entries[k].attrs.size = there.size } }
+            .Some("ok $size")
+        }
+    }
+}
+
+/// The connection ends: an editor that is still open has what came, and is told that there is no more.
+priv fn bt_far_gone(b: BtBrowser) needs { std.sys.Fs } {
+    for f in b.far { try { std.sys.Fs.write("${f.dir}/gone", [])? } catch { _ => {} } }
+}
+
+/// `len` bytes from `at` of the file that `path` stands for, when it is one of these. Those that are
+/// not here are asked for, and then it is empty.
+priv fn bt_far_read(path: str, at: u64, len: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let dir: str = "$path.far"
+    let .Some(now) = (try { bt_far_numbers(std.sys.Fs.read_text("$dir/size")?) } catch { _ => .None }) else { return .None }
+    let end: u64 = std.num.min(at + len, now.0)
+    let out = std.bytes.Bytes.new()
+    let from: u64 = at
+    while from < end {
+        let piece: u64 = from / BT_FAR_PIECE
+        let to: u64 = std.num.min(end, (piece + 1u64) * BT_FAR_PIECE)
+        let some: Vec<u8> = bt_file_piece("$dir/$piece", from - piece * BT_FAR_PIECE, to - from)
+        if some.len() < to - from {
+            try {
+                if !std.sys.Fs.exists("$dir/want")? { std.sys.Fs.write("$dir/want", std.bytes.of_str("$piece ${(end - 1u64) / BT_FAR_PIECE - piece + 1u64}\n"))? }
+            } catch { _ => {} }
+            return .Some([])
+        }
+        out.push_bytes(some.view_of())
+        from = to
+    }
+    .Some(out.into_vec())
+}
+
+/// `len` bytes of a file from `at`, or as many as there are.
+priv fn bt_file_piece(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        let _ = try { std.sys.Fs.read_at(fd, at, len, mut out)? } catch { _ => 0u64 }
+        std.sys.Fs.close(move fd)?
+    } catch { _ => {} }
+    out.into_vec()
+}

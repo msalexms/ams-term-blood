@@ -25,7 +25,7 @@ function Tabs { if (Test-Path "$config\tabs.txt") { [IO.File]::ReadAllText("$con
 
 try {
     Open-App
-    Keys '{ESC}'; Keys '{ESC}'
+    Keys '^t'; Start-Sleep 2
     if ((Title) -notmatch 'PowerShell|pwsh') { Write-Host "      started as: $(Title)" }
     Palette 'New Tab: Command'
     Palette 'Split Right'

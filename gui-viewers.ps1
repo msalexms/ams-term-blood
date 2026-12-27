@@ -19,7 +19,7 @@ try {
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 3
     if ($Shots) { Shot 'start' }
-    Keys '{ESC}'
+    Keys '^t'; Start-Sleep 2
     Palette 'New Tab: Command'; Start-Sleep -Seconds 1
     $s = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
     function Editors { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='ams-term-edit.exe'").Count }

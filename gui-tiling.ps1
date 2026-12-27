@@ -33,7 +33,7 @@ try {
     for ($i = 0; $i -lt 100; $i++) { Start-Sleep -Milliseconds 200; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
     Start-Sleep -Seconds 2
     $k = [Win]::GetDpiForWindow($app.MainWindowHandle) / 96
-    Keys '{ESC}'; Keys '{ESC}'
+    Keys '^t'; Start-Sleep 2
     Palette 'New Tab: Command'
     Palette 'Toggle Sidebar'
     Palette 'Split Right'

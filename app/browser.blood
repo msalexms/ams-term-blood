@@ -61,6 +61,8 @@ priv struct BtBrowser {
     watch: BtWatch
     /// The saves of big files under way.
     sending: Vec<BtSending>
+    /// The files that come in pieces.
+    far: Vec<BtFar>
     /// The search under way, at most one, and what the last one found.
     search: Vec<BtSearch>
     found: Vec<BtHit>
@@ -353,6 +355,7 @@ priv fn bt_browser_start(move d: BtDial) -> BtBrowser needs { sftp.WinPipeSys, s
         edits: [],
         watch: BtWatch {},
         sending: [],
+        far: [],
         search: Vec.new<BtSearch>(),
         found: Vec.new<BtHit>(),
         found_in: "",
@@ -623,6 +626,14 @@ priv fn bt_browser_close(mut b: BtBrowser) needs { sftp.WinPipeSys, std.sys.Fs }
     bt_search_stop(mut b)
     let _ = bt_edit_sync(mut b, true)
     while !b.sending.is_empty() { let _ = bt_sending_turn(mut b) }
+    // What is half done has to end; one whose connection fails ends too.
+    loop {
+        let going: bool = false
+        for f in b.far { if !f.saves.is_empty() { going = true } }
+        if !going { break }
+        bt_far_turn(mut b)
+    }
+    bt_far_gone(b)
     let proc = b.proc
     proc.close()
 }
