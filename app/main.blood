@@ -7428,6 +7428,12 @@ priv fn bt_compute_wait_ms(app: BtApp, now_ns: u64) -> u64 {
     wait
 }
 
+/// Whether it is of the right or the middle button. Those come from `clicks`, with what they do here: the
+/// scene would take them as one more click of the left one, and close a menu before it is used.
+priv fn bt_other_button(ev: ui.engine.HostEvent) -> bool {
+    (ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP) && (ev.mods & ui.engine.BUTTON_MASK) != 0u32
+}
+
 priv fn bt_poll_one_win(
     mut win: BtWin,
     mut ev_buf: buf<ui.engine.HostEvent>,
@@ -7445,7 +7451,7 @@ priv fn bt_poll_one_win(
     while i < count {
         let ev: ui.engine.HostEvent = ev_buf.get(i)
         let ime_text: str = dm_read_ime(win.sh, ev.kind, mut win.ime_scratch)
-        out.push((ev, move ime_text))
+        if !bt_other_button(ev) { out.push((ev, move ime_text)) }
         i += 1u64
     }
 }

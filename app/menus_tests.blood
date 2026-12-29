@@ -70,3 +70,12 @@ test "a folder of the menu says its name and where it is" {
     assert bt_menu_height(rows.view_of()) == BT_MENU_PAD_PT * 2.0 + BT_MENU_TALL_PT + BT_MENU_ROW_PT
     assert bt_cd_line("/srv/it's") == " cd '/srv/it'\\''s'"
 }
+
+test "the right and middle buttons don't reach the scene" {
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        let left = ui.engine.HostEvent { kind, mods: 1u32, a: 16i32, b: 16i32, t_ns: 0u64 }
+        assert !bt_other_button(left)
+        for button in [1u32, 2u32] { assert bt_other_button(ui.engine.HostEvent { mods: 1u32 | (button << ui.engine.BUTTON_SHIFT), ..left }) }
+    }
+    assert !bt_other_button(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 1u32 << ui.engine.BUTTON_SHIFT, a: 16i32, b: 16i32, t_ns: 0u64 })
+}
