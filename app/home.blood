@@ -332,7 +332,7 @@ priv fn bt_draw_home_foot(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
     let muted: ui.Color = ui.terminal.srgb_to_ui(pal.muted, 1.0)
     let clip: ui.StyleId = v.style(ui.Style { clip_children: true })
     v.row("foot", ui.Box { style: clip, w: .Fixed { pt: width }, h: .Fixed { pt: 20.0 }, gap: 14.0, align: .Center }) { mut v =>
-        let state: (str, ui.terminal.Srgb) = if m.agent_mode == 2u8 { ("Full access", pal.ok) } else if m.agent_mode == 1u8 { ("Read only", pal.warn) } else { ("Paused", pal.danger) }
+        let state: (str, vt.Rgb) = if m.agent_mode == 2u8 { ("Full access", pal.ok) } else if m.agent_mode == 1u8 { ("Read only", pal.warn) } else { ("Paused", pal.danger) }
         let apart: ui.StyleId = v.style(ui.Style { pad: ui.Insets { left: 1.0, top: 0.0, right: 7.0, bottom: 0.0 } })
         v.row("agents", ui.Box { style: apart, w: .Hug, h: .Fill, gap: 11.0, align: .Center }) { mut v =>
             v.on_click(BtMsg.Act(.AiHub))

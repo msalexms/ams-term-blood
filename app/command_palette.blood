@@ -132,7 +132,7 @@ priv fn bt_palette_icon(m: BtWinModel, e: BtPaletteEntry) -> icons.Icon {
     }
 }
 
-priv fn bt_pal_text(size: f32, ink: ui.terminal.Srgb, mut v: ui.View<BtMsg>) -> ui.StyleId {
+priv fn bt_pal_text(size: f32, ink: vt.Rgb, mut v: ui.View<BtMsg>) -> ui.StyleId {
     v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), font: ui.Font.sized(size, ui.FACE_REGULAR), text_trim: .Cap })
 }
 

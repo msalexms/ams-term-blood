@@ -230,7 +230,6 @@ priv fn dm_format_fetch_error(move err: http.FetchError) -> str {
     let sanitized: http.FetchError = match move err {
         http.FetchError.BadUrl { url } => http.FetchError.BadUrl { url: dm_redact_url(url) },
         http.FetchError.Insecure { url } => http.FetchError.Insecure { url: dm_redact_url(url) },
-        http.FetchError.Downgrade { url } => http.FetchError.Downgrade { url: dm_redact_url(url) },
         http.FetchError.BadRedirect { .. } => http.FetchError.BadRedirect { why: "<redacted>" },
         other => other,
     }

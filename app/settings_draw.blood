@@ -13,7 +13,7 @@ priv fn st_edge(x: f32, y: f32, w: f32, h: f32, ink: ui.Color, wide: f32, radius
 /// How long each line of text of a small panel is.
 priv const BT_MINI_LINES: [f32; 9] = [0.7, 0.45, 0.85, 0.3, 0.6, 0.5, 0.75, 0.4, 0.65]
 
-priv fn st_island(x: f32, y: f32, w: f32, h: f32, fill: ui.terminal.Srgb, radius: f32, lit: bool, dim: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
+priv fn st_island(x: f32, y: f32, w: f32, h: f32, fill: vt.Rgb, radius: f32, lit: bool, dim: f32, pal: ChPalette, mut v: ui.View<BtMsg>) {
     st_paint(x, y + 2.0, w, h, ui.Color.srgb(0u8, 0u8, 0u8, 0.2), radius, mut v)
     st_paint(x, y, w, h, st_ink(fill), radius, mut v)
     if lit { st_edge(x, y, w, h, ch_accent(pal, 0.55), 1.0, radius, mut v) }
@@ -191,7 +191,7 @@ priv fn st_draw_cursor(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 }
 
 /// Three dots with the colours of theme `i`: of its window, of its terminals and its accent.
-priv fn bt_theme_dots(i: u64) -> [ui.terminal.Srgb; 3] {
+priv fn bt_theme_dots(i: u64) -> [vt.Rgb; 3] {
     if i >= BT_FIRST_AMS_THEME {
         let t: settings.Theme = settings.theme(bt_ams_theme_name(i))
         return [bt_ams_rgb(t.bg_ribbon), bt_ams_rgb(t.bg_terminal), bt_ams_rgb(t.accent)]
@@ -218,7 +218,7 @@ priv fn st_draw_theme(m: BtWinModel, i: u64, pal: ChPalette, mut v: ui.View<BtMs
         v.on_click(BtMsg.PickTheme(i))
         v.describe(if on { ui.CHECKED } else { 0u8 }, name)
         if on { st_stripe(pal, 38.0, mut v) }
-        let dots: [ui.terminal.Srgb; 3] = bt_theme_dots(i)
+        let dots: [vt.Rgb; 3] = bt_theme_dots(i)
         for k in 0u64..3u64 {
             let dot: ui.StyleId = v.style(ui.Style { bg: .Some(st_ink(dots[k])), border: .Some(st_ink(pal.line)), border_w: 1.0, radius: 5.0 })
             v.row_ix(k, ui.Box { style: dot, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } }) { mut v => v.decorative() }

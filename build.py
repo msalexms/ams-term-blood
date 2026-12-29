@@ -7,7 +7,7 @@
     python build.py --out DIR       somewhere else
     python build.py -- VERB ...     anything else for `blood`, in the same workspace
 
-It needs a checkout of Blood 0.0.23 with its `blood` program (BLOOD_PORT_ROOT/blood, by default
+It needs the source of Blood 0.0.26 with its `blood` program (BLOOD_PORT_ROOT/blood, by default
 ~/blood-port/blood) and the library repositories (BLOOD_LIBS, by default ../../blood-libs).
 
 The app is built in a small workspace, BLOOD_PORT_ROOT/mini (or BLOOD_MINI), with copies of the app, its libraries
@@ -53,7 +53,8 @@ def version():
 
 def manifest(folder):
     with open(os.path.join(folder, "package.blood"), encoding="utf8") as f:
-        return f.read()
+        # Not its comments, that may name other packages.
+        return re.sub(r"(?m)^\s*//.*$", "", f.read())
 
 
 def dependencies(text):
@@ -93,7 +94,7 @@ def packages():
 
 
 # What the app needs of Blood's terminal and it doesn't offer: a line of the view for each row, to leave
-# space around commands. Each text is there once in Blood 0.0.23; the build stops if it isn't.
+# space around commands. Each text is there once in Blood 0.0.26; the build stops if it isn't.
 SLOTS = """        v.col("term_grid", ui.Box {
             style: v.style(ui.Style {
                 pad: ui.Insets.xy(pad_x, pad_y),
@@ -283,8 +284,16 @@ PATCHES = {
         ("                    let sel: vt.Selection = vt.Selection { anchor, focus: anchor, kind }\n", """                    let ends: (vt.AbsPoint, vt.AbsPoint) = if (kind is .Word) && !held { se_word_ends(state, anchor) } else { (anchor, anchor) }
                     let sel: vt.Selection = vt.Selection { anchor: ends.0, focus: ends.1, kind }
 """),
-        ("    let .Some(found) = detect_link_at(line, state.snap_cwd, hit_byte) else { return .None }", """    let known: Option<DetectedLink> = detect_link_at(line, state.snap_cwd, hit_byte)
-    let .Some(found) = if known is .None { plain_path_at(line, hit_byte) } else { known } else { return .None }"""),
+        ("""    let .Some(found) = detect_link_at(
+        line[seg_start..seg_end],
+        state.snap_cwd,
+        hit_byte - seg_start,
+    ) else {
+        return .None
+    }
+""", """    let known: Option<DetectedLink> = detect_link_at(line[seg_start..seg_end], state.snap_cwd, hit_byte - seg_start)
+    let .Some(found) = if known is .None { plain_path_at(line[seg_start..seg_end], hit_byte - seg_start) } else { known } else { return .None }
+"""),
         # Links show with Ctrl held, also over a program that has the mouse.
         ("let next_hover: Option<HoverLink> = if in_scrollbar {", "let next_hover: Option<HoverLink> = if in_scrollbar || !(mods.ctrl || mods.super_key) {"),
         ("(mods.super_key || (mods.ctrl && (modes.mouse_tracking is vt.MouseTracking.None)))", "(mods.super_key || mods.ctrl)"),
@@ -330,7 +339,10 @@ PATCHES = {
 """, """        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_REGULAR,
         DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_BOLD
 """),
-        ('init_default_slot(t, UI_FACE_LIGHT, L"Segoe UI", L"Arial", DWRITE_FONT_WEIGHT_LIGHT);', 'init_default_slot(t, UI_FACE_LIGHT, L"Bahnschrift", L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR);'),
+        # Segoe UI as always, and not its variable version, that Blood prefers since 0.0.26.
+        ('    if (resolve_family_in_collection(t, t->sys_col, L"Segoe UI Variable Text", weight, true, &t->slots[slot])) {',
+         '    if (slot == UI_FACE_LIGHT) return init_default_slot(t, slot, L"Bahnschrift", L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR);\n'
+         '    if (false && resolve_family_in_collection(t, t->sys_col, L"Segoe UI Variable Text", weight, true, &t->slots[slot])) {'),
         ("    init_default_slot(t, UI_FACE_ICON,", """    // OpenMono comes beside the program.
     WCHAR own[MAX_PATH + 32];
     DWORD own_n = GetModuleFileNameW(NULL, own, MAX_PATH);
@@ -349,58 +361,66 @@ PATCHES = {
     }
     init_default_slot(t, UI_FACE_ICON,"""),
         ("""                   ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
-""", """                   ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u) | ((uint64_t)(subbin >> 2) << 48);
+""", """                   ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u) | ((uint64_t)(subbin >> 2) << 51);
 """),
-        ("""        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, t->scratch + (size_t)r * gw, gw);
-""", """        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, t->scratch + (size_t)r * gw, gw);
-""" + BOLDER),
-        ("raster_glyph(t, face, face_id, em_q4, gid, subbin);", "raster_glyph(t, face, face_id, em_q4, gid, subbin | em->on_dark);"),
-        ("    float       shift_x, shift_y, loose, zoom, zoom_y;\n} EmitCtx;", "    float       shift_x, shift_y, loose, zoom, zoom_y;\n    uint32_t    on_dark;\n} EmitCtx;"),
+        ("            memcpy(dst_g + dx_g, t->scratch + (size_t)(r - dy_g) * gw, gw);\n        }\n",
+         "            memcpy(dst_g + dx_g, t->scratch + (size_t)(r - dy_g) * gw, gw);\n        }\n" + BOLDER.replace("c < gw", "c < uw")),
+        ("raster_glyph(t, face, face_id, em_q4, gid, subbin, is_icon);", "raster_glyph(t, face, face_id, em_q4, gid, subbin | em->on_dark, is_icon);"),
+        ("    float       shift_x, shift_y, loose, zoom, zoom_y;\n    bool        is_icon;\n} EmitCtx;", "    float       shift_x, shift_y, loose, zoom, zoom_y;\n    bool        is_icon;\n    uint32_t    on_dark;\n} EmitCtx;"),
         (POLARITY, POLARITY + ON_DARK),
     ],
     # Only what changes is drawn: tools/damage_win.c.
     ("pkg/ui/win", "d3d12_win.c"): [
-        ("struct UiGpu {\n", "struct UiSeen;\nstatic void seen_forget(struct UiSeen *s);\nstatic void seen_free(struct UiSeen *s);\n\nstruct UiGpu {\n    struct UiSeen              *seen;\n"),
+        ("struct UiGpu {\n", "struct UiSeen;\nstatic void seen_forget(struct UiSeen *s);\nstatic void seen_free(struct UiSeen *s);\n\nstruct UiGpu {\n    struct UiSeen              *seen;\n    bool                        in_part;  // Only what is inside of part is drawn.\n    D3D12_RECT                  part;\n"),
         ("void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {", DAMAGE + "void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {"),
         ("scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;", "scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;"),
         ("    for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) {\n        HRESULT hr = IDXGISwapChain3_GetBuffer(", "    seen_forget(g->seen);\n    for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) {\n        HRESULT hr = IDXGISwapChain3_GetBuffer("),
-        ("    COM_RELEASE(g->images[slot - 1u].tex);\n", "    seen_forget(g->seen);\n    COM_RELEASE(g->images[slot - 1u].tex);\n"),
-        ("    COM_RELEASE(g->images[image - 1u].tex);\n", "    seen_forget(g->seen);\n    COM_RELEASE(g->images[image - 1u].tex);\n"),
-        ("    // upload_rgba_to_tex already synchronized the queue before returning.\n    COM_RELEASE(g->externals[slot - 1u].tex);\n", "    seen_forget(g->seen);\n    COM_RELEASE(g->externals[slot - 1u].tex);\n"),
-        ("    wait_gpu_idle(g);\n    COM_RELEASE(g->externals[slot - 1u].tex);\n", "    wait_gpu_idle(g);\n    seen_forget(g->seen);\n    COM_RELEASE(g->externals[slot - 1u].tex);\n"),
+        # Another image in the same place, or none.
+        ("static void invalidate_last_frame_for_image(UiGpu *g, uint32_t img) {\n", "static void invalidate_last_frame_for_image(UiGpu *g, uint32_t img) {\n    seen_forget(g->seen);\n"),
+        # With a transparent window everything is drawn first in a texture, that keeps it as the buffers do.
+        ("    g->target_theme_light = want_light;\n", "    g->target_theme_light = want_light;\n    seen_forget(g->seen);\n"),
+        # The letters are always grey at their edges, as those of the Rust app.
+        ("    bool ct_allowed = !g->surf.is_overlay && ct_env != 0 && shader_allows_ct\n", "    bool ct_allowed = false && !g->surf.is_overlay && ct_env != 0 && shader_allows_ct\n"),
         ("    free(g->clips);\n", "    free(g->clips);\n    if (g->seen) seen_free(g->seen);\n    free(g->seen);\n"),
         ("    D3D12_RECT scissor = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };\n", ""),
-        ("    ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 0u, NULL);\n", """
+        ("    ID3D12GraphicsCommandList_ClearRenderTargetView(cmd, rtv, clear_rgba, 0u, NULL);\n", """
     D3D12_RECT scissor = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
-    D3D12_RECT changed = scissor;
+    if (g->in_part) scissor = g->part;
+    if (scissor.right > scissor.left) ID3D12GraphicsCommandList_ClearRenderTargetView(cmd, rtv, clear_rgba, 1u, &scissor);
+"""),
+        ("    encode_scene_pass(g, g->cmd, scene_rtv, lf, &psos);\n", """
+    D3D12_RECT changed = { 0, 0, (LONG)g->px_w, (LONG)g->px_h };
     if (!g->seen) {
         g->seen = calloc(1u, sizeof(UiSeen));
         seen_forget(g->seen);
     }
     if (g->seen && !use_offscreen) {
         // Letters that were thrown out of the atlas leave their place to others.
-        if (atlas_dirty && dy0 == 0u) g->seen->ready = false;
-        if (base_g_band_n == 0u) base_g_bands[base_g_band_n++] = (UiGlyphBand){ 0u, 0u, base_g };
-        if (ov_g_band_n == 0u) ov_g_bands[ov_g_band_n++] = (UiGlyphBand){ 0u, base_g, ov_g };
-        if (base_ig_band_n == 0u) base_ig_bands[base_ig_band_n++] = (UiGlyphBand){ 0u, base_g + ov_g, base_ig };
-        if (ov_ig_band_n == 0u) ov_ig_bands[ov_ig_band_n++] = (UiGlyphBand){ 0u, base_g + ov_g + base_ig, ov_ig };
+        if (need_r8 && dy0 == 0u) g->seen->ready = false;
+        if (lf->base_g_band_n == 0u) lf->base_g_bands[lf->base_g_band_n++] = (UiGlyphBand){ 0u, 0u, base_g };
+        if (lf->ov_g_band_n == 0u) lf->ov_g_bands[lf->ov_g_band_n++] = (UiGlyphBand){ 0u, base_g, ov_g };
+        if (lf->base_ig_band_n == 0u) lf->base_ig_bands[lf->base_ig_band_n++] = (UiGlyphBand){ 0u, base_g + ov_g, base_ig };
+        if (lf->ov_ig_band_n == 0u) lf->ov_ig_bands[lf->ov_ig_band_n++] = (UiGlyphBand){ 0u, base_g + ov_g + base_ig, ov_ig };
         const void *const from[5] = { g->quads, g->tris, g->imgs, s_src, g->glyphs };
         const uint32_t count[5] = { qn, tn, in_n, sn, gn };
         const uint32_t under[4] = { base_q, base_t, base_i, base_s };
-        const UiGlyphBand *const bands[4] = { base_g_bands, ov_g_bands, base_ig_bands, ov_ig_bands };
-        const uint32_t band_n[4] = { base_g_band_n, ov_g_band_n, base_ig_band_n, ov_ig_band_n };
+        const UiGlyphBand *const bands[4] = { lf->base_g_bands, lf->ov_g_bands, lf->base_ig_bands, lf->ov_ig_bands };
+        const uint32_t band_n[4] = { lf->base_g_band_n, lf->ov_g_band_n, lf->base_ig_band_n, lf->ov_ig_band_n };
         UiDamage d = seen_change(g->seen, from, count, under, g->clips, cn, bands, band_n, g->scale);
         for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) damage_add(&g->seen->due[i], d);
         UINT here = IDXGISwapChain3_GetCurrentBackBufferIndex(g->swapchain);
         changed = damage_px(d, g->scale, g->px_w, g->px_h);
-        scissor = damage_px(g->seen->due[here], g->scale, g->px_w, g->px_h);
+        // What this buffer lacks has in it what the texture of a transparent window does.
+        g->part = damage_px(g->seen->due[here], g->scale, g->px_w, g->px_h);
+        g->in_part = true;
         g->seen->due[here] = (UiDamage){ 0.0f, 0.0f, 0.0f, 0.0f };
     } else {
         seen_forget(g->seen);
     }
-    if (scissor.right > scissor.left) ID3D12GraphicsCommandList_ClearRenderTargetView(g->cmd, rtv, clear_rgba, 1u, &scissor);
+    encode_scene_pass(g, g->cmd, scene_rtv, lf, &psos);
+    g->in_part = false;
 """),
-        ("        if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);\n        return 0uLL;", "        if (atlas_dirty && dy1 > dy0) ui_text_mark_dirty_range(g->text, dy0, dy1);\n        seen_forget(g->seen);\n        return 0uLL;"),
+        ("        pso_set_release(&psos);\n        return 0uLL;", "        pso_set_release(&psos);\n        seen_forget(g->seen);\n        return 0uLL;"),
         ("        HRESULT phr = IDXGISwapChain3_Present(g->swapchain, 1u, 0u);\n", """        // What hasn't changed is not put together again either, nor sent to who looks from another computer.
         DXGI_PRESENT_PARAMETERS part = { .DirtyRectsCount = 1u, .pDirtyRects = &changed };
         bool some = changed.right > changed.left && (changed.right - changed.left < (LONG)g->px_w || changed.bottom - changed.top < (LONG)g->px_h);
@@ -409,13 +429,13 @@ PATCHES = {
     ],
     ("pkg/ui/win", "shell_win.c"): [
         # A step of the wheel is 40 points for the terminal of Blood, and so it was in the Rust app; here it came as 24.
-        ("double dy = ((double)delta / (double)WHEEL_DELTA) * 24.0;", "double dy = ((double)delta / (double)WHEEL_DELTA) * 40.0;"),
-        ("double dx = -((double)delta / (double)WHEEL_DELTA) * 24.0;", "double dx = -((double)delta / (double)WHEEL_DELTA) * 40.0;"),
+        ("clamp_fp16(ui_win_wheel_delta_pt((int32_t)delta, lines, s->h_pt));", "clamp_fp16(((double)delta / (double)WHEEL_DELTA) * 40.0);\n            (void)lines;"),
+        ("clamp_fp16(-ui_win_wheel_delta_pt((int32_t)delta, chars, s->w_pt));", "clamp_fp16(-((double)delta / (double)WHEEL_DELTA) * 40.0);\n            (void)chars;"),
     ],
     ("pkg/ui/linux", "text_linux.c"): [
         ("#include <strings.h>\n", "#include <strings.h>\n#include <unistd.h>\n"),
-        ("fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w), false, &t->faces[w]);", "fc_find(FC_FAMILY, \"sans-serif\", fc_weight(w == 3 ? 3 : 0), false, &t->faces[w]);"),
-        ("    if (!fc_find(FC_FAMILY, \"DejaVu Sans\"", """    // OpenMono comes beside the program.
+        ("fc_find_family(\"sans-serif\", fc_weight(w), false, &t->faces[w]);", "fc_find_family(\"sans-serif\", fc_weight(w == 3 ? 3 : 0), false, &t->faces[w]);"),
+        ("    if (!fc_find_family(\"DejaVu Sans\"", """    // OpenMono comes beside the program.
     char own[PATH_CAP];
     ssize_t own_n = readlink("/proc/self/exe", own, sizeof(own) - 32u);
     while (own_n > 0 && own[own_n - 1] != '/') own_n--;
@@ -430,7 +450,7 @@ PATCHES = {
             t->faces[UI_FACE_TABULAR_MONO] = found;
         }
     }
-    if (!fc_find(FC_FAMILY, \"DejaVu Sans\""""),
+    if (!fc_find_family(\"DejaVu Sans\""""),
         ("((uint64_t)(gid & 0xFFFFFFu) << 2) | (uint64_t)(subbin & 3u);", "((uint64_t)(gid & 0xFFFFFFu) << 2) | (uint64_t)(subbin & 3u) | ((uint64_t)(subbin >> 2) << 60);"),
         ("    FT_Vector delta = { (FT_Pos)(subbin * 16u), 0 };", "    FT_Vector delta = { (FT_Pos)((subbin & 3u) * 16u), 0 };"),
         ("""        memcpy(t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax, bm->buffer + row, gw);
@@ -449,7 +469,7 @@ def patched(place, name, data):
     text = data.decode("utf8").replace("\r\n", "\n")
     for old, new in PATCHES[place, name]:
         if text.count(old) != 1:
-            sys.exit(f"{place}/{name} isn't that of Blood 0.0.23: {text.count(old)} times {old[:90]!r}")
+            sys.exit(f"{place}/{name} isn't that of Blood 0.0.26: {text.count(old)} times {old[:90]!r}")
         text = text.replace(old, new)
     return text.encode("utf8")
 

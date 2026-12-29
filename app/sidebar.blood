@@ -167,7 +167,7 @@ priv fn bt_recent_saved(saved: [BtSaved]) -> Vec<u64> {
 }
 
 priv fn bt_rgb(n: u32) -> ui.Color {
-    ui.terminal.srgb_to_ui(ui.terminal.Srgb { r: (n >> 16u32).to_u8(), g: ((n >> 8u32) & 255u32).to_u8(), b: (n & 255u32).to_u8() }, 1.0)
+    ui.terminal.srgb_to_ui(vt.Rgb { r: (n >> 16u32).to_u8(), g: ((n >> 8u32) & 255u32).to_u8(), b: (n & 255u32).to_u8() }, 1.0)
 }
 
 /// The colour that a session is marked with, the same ones as in the Rust ams-term.

@@ -492,7 +492,7 @@ priv fn bt_draw_find_icon(m: BtWinModel, pal: ChPalette, on: bool, label: str, m
     }
 }
 
-priv fn bt_draw_head_pill(key: str, text: str, label: str, ink: ui.terminal.Srgb, w: f32, move msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_head_pill(key: str, text: str, label: str, ink: vt.Rgb, w: f32, move msg: BtMsg, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let quiet: bool = ink == pal.fg
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.045 } else { 0.18 })), hover_bg: .Some(ui.terminal.srgb_to_ui(ink, if quiet { 0.10 } else { 0.30 })), radius: 7.0 })
     let text_st: ui.StyleId = v.style(ui.Style { color: .Some(ui.terminal.srgb_to_ui(ink, 1.0)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), text_trim: .Cap })

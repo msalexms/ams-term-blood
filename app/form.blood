@@ -402,10 +402,10 @@ priv fn bt_form_room(f: BtForm, win_h: f32) -> f32 {
 }
 
 /// The colours of what is behind a form, of the panels in it and of its lines.
-priv fn bt_form_ink(c: ui.terminal.Srgb) -> ui.Color { ui.terminal.srgb_to_ui(c, 1.0) }
+priv fn bt_form_ink(c: vt.Rgb) -> ui.Color { ui.terminal.srgb_to_ui(c, 1.0) }
 
 /// The accent, or another colour, over what is behind a form.
-priv fn bt_form_tint(pal: ChPalette, c: ui.terminal.Srgb, t: f32) -> ui.Color { ui.Color.over_srgb(bt_form_ink(pal.surface), bt_form_ink(c), t) }
+priv fn bt_form_tint(pal: ChPalette, c: vt.Rgb, t: f32) -> ui.Color { ui.Color.over_srgb(bt_form_ink(pal.surface), bt_form_ink(c), t) }
 
 priv fn bt_form_text(size: f32, ink: ui.Color, mut v: ui.View<BtMsg>) -> ui.StyleId {
     v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, ui.FACE_REGULAR) })
@@ -472,7 +472,7 @@ priv fn bt_draw_form_error(text: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
 }
 
 priv fn bt_draw_form_head(m: BtWinModel, f: BtForm, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
-    let loud: ui.terminal.Srgb = if f.danger { pal.danger } else { pal.accent }
+    let loud: vt.Rgb = if f.danger { pal.danger } else { pal.accent }
     v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: if f.under.is_empty() { 52.0 } else { 62.0 } }, gap: 12.0, align: .Center, pad: ui.Insets { left: BT_FORM_SIDE, top: 0.0, right: 16.0, bottom: 0.0 } }) { mut v =>
         if f.icon is .Some(icon) { bt_draw_icon(m, mut v, "icon", icon, 22.0, bt_form_ink(loud)) }
         let room: f32 = width - 38.0 - 80.0

@@ -272,7 +272,7 @@ priv fn bt_draw_tour(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 
 /// The card with the shortcut to try.
 priv fn bt_draw_try(ink: BtInks, x: f32, y: f32, w: f32, combo: str, does: str, tried: Option<f32>, enter: f32, clock: f32, mut v: ui.View<BtMsg>) {
-    let c: ui.terminal.Srgb = if tried.is_some() { ink.ok } else { ink.accent }
+    let c: vt.Rgb = if tried.is_some() { ink.ok } else { ink.accent }
     let edge: f32 = if tried.is_some() { 0.6 } else { 0.35 + 0.25 * std.f32.sin(clock * 3.0) }
     let soft: ui.StyleId = v.style(ui.Style { opacity: enter })
     v.stack("try", ui.Box { style: soft, w: .Fill, h: .Fill }) { mut v =>
@@ -371,7 +371,7 @@ priv fn bt_draw_news(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
         let n: f32 = i.to_f32()
         let a: f32 = bt_ease(t, 0.05 + n * 0.07, 0.4 + n * 0.07)
         let s: BtStage = BtStage { x: pad + (i % 2u64).to_f32() * (cell_w + gap), y: head_h + 20.0 + (i / 2u64).to_f32() * (cell_h + gap) + (1.0 - a) * 14.0, k: 1.0, t, ink }
-        let c: ui.terminal.Srgb = ink.ansi[colours[i]]
+        let c: vt.Rgb = ink.ansi[colours[i]]
         let seen: ui.StyleId = v.style(ui.Style { opacity: a })
         v.stack_at("news", i, ui.Box { style: seen, w: .Fill, h: .Fill }) { mut v =>
             s.card(0.0, 0.0, cell_w, cell_h, 12.0, bt_soft(ink.panel, 1.0), bt_soft(ink.line, 1.0), 1.0, mut v)

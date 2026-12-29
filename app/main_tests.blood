@@ -625,7 +625,7 @@ test "dm_report_ws and dm_report_client redact credentials and queries in std.Lo
             )
             dm_report_ws(
                 "failed to connect WebSocket",
-                http.WsConnError.Transport(http.FetchError.Downgrade { url: "http://u2d:pw2d@ex.com/d?token=tok2d" }),
+                http.WsConnError.Transport(http.FetchError.Insecure { url: "http://u2d:pw2d@ex.com/d?token=tok2d" }),
             )
             dm_report_ws(
                 "failed to connect WebSocket",

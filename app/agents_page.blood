@@ -135,7 +135,7 @@ priv fn bt_code_parts(text: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
     if lines > 0u64 { v.row_ix(n, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("part", part, .Fill, .Hug, code) } }
 }
 
-priv fn bt_tone(pal: ChPalette, tone: u8) -> ui.terminal.Srgb {
+priv fn bt_tone(pal: ChPalette, tone: u8) -> vt.Rgb {
     if tone == BT_TONE_OK { pal.ok } else if tone == BT_TONE_WARN { pal.warn } else if tone == BT_TONE_BAD { pal.danger } else { pal.accent }
 }
 
@@ -149,7 +149,7 @@ priv fn bt_draw_agent_detail(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg
     let buttons: Vec<(str, BtDialogLook, BtMsg)> = [("Close", .Main, BtMsg.CloseOverlay)]
     if m.hub.open.running { buttons.push(("Stop", .Plain, BtMsg.Side(.StopOpen))) }
     bt_draw_dialog(m, m.hub.open.title, m.hub.open.meta, wide, buttons.view_of(), BtMsg.CloseOverlay, pal, mut v) { mut v =>
-        let tone: ui.terminal.Srgb = bt_tone(pal, m.hub.open.tone)
+        let tone: vt.Rgb = bt_tone(pal, m.hub.open.tone)
         v.row("state", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             let badge: ui.StyleId = v.style(ui.Style { bg: .Some(bt_form_tint(pal, tone, 0.16)), radius: 6.0, pad: ui.Insets.xy(7.0, 0.0) })
             let word: ui.StyleId = v.style(ui.Style { color: .Some(bt_form_ink(tone)), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap })

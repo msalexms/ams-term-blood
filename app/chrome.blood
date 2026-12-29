@@ -44,9 +44,9 @@ priv const CH_MAX_SPLIT_DEPTH: u64 = 64u64
 priv const CH_SPLIT_KEY_OFFSET: u64 = 1_000_000u64
 priv const CH_ICON_BTN_PT: f32 = 24.0
 priv const CH_BAR_PAD_PT: f32 = 10.0
-priv const CH_ACCENT: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 58u8, b: 68u8 }
-priv const CH_AMBER: ui.terminal.Srgb = ui.terminal.Srgb { r: 232u8, g: 168u8, b: 56u8 }
-priv const CH_GREEN: ui.terminal.Srgb = ui.terminal.Srgb { r: 76u8, g: 195u8, b: 118u8 }
+priv const CH_ACCENT: vt.Rgb = vt.Rgb { r: 232u8, g: 58u8, b: 68u8 }
+priv const CH_AMBER: vt.Rgb = vt.Rgb { r: 232u8, g: 168u8, b: 56u8 }
+priv const CH_GREEN: vt.Rgb = vt.Rgb { r: 76u8, g: 195u8, b: 118u8 }
 
 priv const CH_SETTINGS_TABS: [BtSettingsTab; 7] = [.Appearance, .Terminal, .Editor, .Shortcuts, .Sessions, .Agents, .About]
 
@@ -340,7 +340,7 @@ priv struct BtPaneEntry {
 
 priv struct BtWinModel {
     /// The colours of code: see bt_code_inks.
-    code_inks: Vec<ui.terminal.Srgb> = [],
+    code_inks: Vec<vt.Rgb> = [],
     /// The language that each rule of the editor asks for.
     code_rules: Vec<(str, str)> = [],
     /// The pane being dragged, and where it would land.
@@ -539,24 +539,24 @@ priv struct BtWinModel {
 @derive(Copy)
 priv struct ChPalette {
     /// Of the panels and what opens over the window, and of the text on them.
-    bg: ui.terminal.Srgb,
-    fg: ui.terminal.Srgb,
+    bg: vt.Rgb,
+    fg: vt.Rgb,
     /// Behind everything, without a backdrop.
-    back: ui.terminal.Srgb,
+    back: vt.Rgb,
     /// Of the terminals, and of Home.
-    screen: ui.terminal.Srgb,
+    screen: vt.Rgb,
     /// The edge of a card.
-    line: ui.terminal.Srgb,
-    accent: ui.terminal.Srgb,
+    line: vt.Rgb,
+    accent: vt.Rgb,
     /// Text over the accent.
-    on_accent: ui.terminal.Srgb,
-    ok: ui.terminal.Srgb,
-    warn: ui.terminal.Srgb,
-    danger: ui.terminal.Srgb,
+    on_accent: vt.Rgb,
+    ok: vt.Rgb,
+    warn: vt.Rgb,
+    danger: vt.Rgb,
     /// What opens over the panels, a row under the pointer in it, and the text that says less.
-    surface: ui.terminal.Srgb,
-    hover: ui.terminal.Srgb,
-    muted: ui.terminal.Srgb,
+    surface: vt.Rgb,
+    hover: vt.Rgb,
+    muted: vt.Rgb,
     is_dark: bool,
     focused: bool,
     /// The setting that was looked for; see `bt_is_marked`.
@@ -664,7 +664,7 @@ priv fn ch_bg(pal: ChPalette, a: f32) -> ui.Color {
 
 /// `color` let through as much as `a`. A faint one is a fill or a line, and there it looks as it would
 /// mixed by eye: the toolkit mixes light, which makes them glare on a dark panel.
-priv fn ch_tint(pal: ChPalette, color: ui.terminal.Srgb, a: f32) -> ui.Color {
+priv fn ch_tint(pal: ChPalette, color: vt.Rgb, a: f32) -> ui.Color {
     if a <= 0.0 || a > BT_FAINT { return ui.terminal.srgb_to_ui(color, a) }
     let from: ui.Color = ui.terminal.srgb_to_ui(pal.bg, 1.0)
     let to: ui.Color = ui.terminal.srgb_to_ui(color, 1.0)
@@ -942,7 +942,7 @@ priv fn ch_draw_settings_status_pill(m: BtWinModel, pal: ChPalette, mut v: ui.Vi
     let has_err: bool = m.config_error.len() > 0u64
     let has_warn: bool = !has_err && m.config_warn_count > 0u64
     let is_default: bool = !has_err && !has_warn && m.config_is_default
-    let tone: ui.terminal.Srgb = if has_err {
+    let tone: vt.Rgb = if has_err {
         pal.danger
     } else if has_warn {
         pal.warn

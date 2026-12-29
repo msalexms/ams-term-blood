@@ -55,11 +55,11 @@ priv fn bt_plain_palette(theme: ui.terminal.Theme, is_dark: bool) -> ChPalette {
     ChPalette {
         bg: theme.bg,
         fg: theme.fg,
-        back: bt_blend(theme.bg, ui.terminal.Srgb { r: 0u8, g: 0u8, b: 0u8 }, if is_dark { 0.4 } else { 0.07 }),
+        back: bt_blend(theme.bg, vt.Rgb { r: 0u8, g: 0u8, b: 0u8 }, if is_dark { 0.4 } else { 0.07 }),
         screen: theme.bg,
         line: bt_blend(theme.bg, theme.fg, if is_dark { 0.12 } else { 0.16 }),
         accent: CH_ACCENT,
-        on_accent: ui.terminal.Srgb { r: 255u8, g: 255u8, b: 255u8 },
+        on_accent: vt.Rgb { r: 255u8, g: 255u8, b: 255u8 },
         ok: CH_GREEN,
         warn: CH_AMBER,
         danger: CH_ACCENT,
@@ -72,8 +72,8 @@ priv fn bt_plain_palette(theme: ui.terminal.Theme, is_dark: bool) -> ChPalette {
 }
 
 /// `a` moved a part `t` of the way to `b`.
-priv fn bt_blend(a: ui.terminal.Srgb, b: ui.terminal.Srgb, t: f32) -> ui.terminal.Srgb {
-    ui.terminal.Srgb { r: bt_blend_part(a.r, b.r, t), g: bt_blend_part(a.g, b.g, t), b: bt_blend_part(a.b, b.b, t) }
+priv fn bt_blend(a: vt.Rgb, b: vt.Rgb, t: f32) -> vt.Rgb {
+    vt.Rgb { r: bt_blend_part(a.r, b.r, t), g: bt_blend_part(a.g, b.g, t), b: bt_blend_part(a.b, b.b, t) }
 }
 
 priv fn bt_blend_part(a: u8, b: u8, t: f32) -> u8 { (a.to_f32() + (b.to_f32() - a.to_f32()) * t + 0.5).to_u32().to_u8() }
@@ -189,7 +189,7 @@ priv fn bt_head_buttons(m: BtWinModel) -> Vec<BtHeadButton> {
 }
 
 /// How a card looks: it stays solid whatever the window lets through.
-priv fn ch_card_style(mut v: ui.View<BtMsg>, pal: ChPalette, bg: ui.terminal.Srgb, edge: ui.Color, edge_w: f32, pad: ui.Insets) -> ui.StyleId {
+priv fn ch_card_style(mut v: ui.View<BtMsg>, pal: ChPalette, bg: vt.Rgb, edge: ui.Color, edge_w: f32, pad: ui.Insets) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(ui.terminal.srgb_to_ui(bg, 1.0)),
         border: .Some(edge),
@@ -316,13 +316,13 @@ priv fn bt_head_title(m: BtWinModel, pi: u64) -> str {
 }
 
 /// The colour of the light of a terminal.
-priv fn bt_lamp_ink(pal: ChPalette, p: BtPaneEntry) -> ui.terminal.Srgb {
+priv fn bt_lamp_ink(pal: ChPalette, p: BtPaneEntry) -> vt.Rgb {
     if !((p.running && !p.exited_banner) || bt_is_agent_view(p.launch)) { return pal.danger }
     if p.wait_ns > 0u64 { pal.warn } else { pal.ok }
 }
 
 /// The light of a terminal, with a soft one around in its header.
-priv fn bt_draw_lamp(pal: ChPalette, color: ui.terminal.Srgb, soft: bool, mut v: ui.View<BtMsg>) {
+priv fn bt_draw_lamp(pal: ChPalette, color: vt.Rgb, soft: bool, mut v: ui.View<BtMsg>) {
     let halo: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(color, if soft { 0.18 } else { 0.0 })), radius: 5.0 })
     v.row("lamp", ui.Box { style: halo, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, align: .Center, justify: .Center }) { mut v =>
         let light: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(color, 1.0)), radius: 3.0 })
@@ -339,7 +339,7 @@ priv fn bt_draw_dots(pal: ChPalette, front: bool, mut v: ui.View<BtMsg>) {
 
 /// What is going on in the pane. While typing goes to all of them, a click leaves it out or back in.
 priv fn bt_draw_mark(m: BtWinModel, pal: ChPalette, mark: str, pane: PaneId, skips: bool, switches: bool, mut v: ui.View<BtMsg>) {
-    let ink: ui.terminal.Srgb = if skips { pal.muted } else { pal.warn }
+    let ink: vt.Rgb = if skips { pal.muted } else { pal.warn }
     let pill: ui.StyleId = v.style(ui.Style {
         bg: .Some(ui.terminal.srgb_to_ui(ink, 0.18)),
         hover_bg: .Some(ui.terminal.srgb_to_ui(ink, if switches { 0.28 } else { 0.18 })),

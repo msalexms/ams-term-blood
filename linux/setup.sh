@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gets what building on Ubuntu 24.04 or later needs: packages, clang, wgpu-native, Blood 0.0.23 and the
+# Gets what building on Ubuntu 24.04 or later needs: packages, clang, wgpu-native, Blood 0.0.26 and the
 # library repositories. They go in $BLOOD_PORT_ROOT (by default ~/blood-port).
 #   linux/setup.sh && BLOOD_LIBS=~/blood-port/libs python3 build.py
 set -euo pipefail
@@ -29,9 +29,9 @@ if [ ! -e /usr/local/lib/libwgpu_native.so ]; then
 fi
 
 if [ ! -x "$root/blood/blood" ]; then
-  git clone -q --depth 1 --branch v0.0.23 https://github.com/anomalyco/blood "$root/blood"
-  get https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz \
-    22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a "$tmp/blood.tar.gz"
+  git clone -q --depth 1 --branch v0.0.26 https://github.com/anomalyco/blood "$root/blood"
+  get https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz \
+    48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 "$tmp/blood.tar.gz"
   # The program and, beside it, its standard library.
   tar -xzf "$tmp/blood.tar.gz" -C "$root/blood" blood std-store
 fi

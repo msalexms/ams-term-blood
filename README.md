@@ -2,7 +2,7 @@
 
 # ams-term (Blood)
 
-[![linux](https://github.com/msalexms/ams-term-blood/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/msalexms/ams-term-blood/actions/workflows/linux.yml) [![Release](https://img.shields.io/github/v/release/msalexms/ams-term-blood?color=d3202f)](https://github.com/msalexms/ams-term-blood/releases/latest) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platforms: Windows, Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
+[![linux](https://github.com/msalexms/ams-term-blood/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/msalexms/ams-term-blood/actions/workflows/linux.yml) [![Release](https://img.shields.io/github/v/release/msalexms/ams-term-blood?color=d3202f)](https://github.com/msalexms/ams-term-blood/releases/latest) ![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-d3202f) ![Platforms: Windows, Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)
 
 **One window for your terminals, SSH servers, files and code.** It is the same app as
 [ams-term](https://github.com/msalexms/ams-term), which is made in Rust, written again in
@@ -107,13 +107,13 @@ When it starts it asks GitHub whether there is a newer version, and sends nothin
 On Ubuntu 24.04 or later:
 
 ```sh
-linux/setup.sh                                          # packages, clang, wgpu-native, Blood 0.0.23 and the libraries
+linux/setup.sh                                          # packages, clang, wgpu-native, Blood 0.0.26 and the libraries
 export BLOOD_CC=clang-19 BLOOD_LIBS=~/blood-port/libs
 python3 build.py                                        # the four programs, in this folder
 linux/install.sh                                        # for your user, with an entry in the menu
 ```
 
-On Windows you need a copy of Blood 0.0.23, already built, in `%USERPROFILE%\blood-port\blood` (or under
+On Windows you need a copy of Blood 0.0.26, already built, in `%USERPROFILE%\blood-port\blood` (or under
 `BLOOD_PORT_ROOT`), an `env.ps1` beside it that puts LLVM and the Visual Studio tools in `PATH`, and the
 [libraries](https://github.com/msalexms/blood-libs) in one folder, that `BLOOD_LIBS` names:
 

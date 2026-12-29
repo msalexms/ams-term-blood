@@ -18,7 +18,7 @@ priv fn bt_draw_scene(s: BtStage, m: BtWinModel, page: u64, mut v: ui.View<BtMsg
 
 priv fn bt_scene_welcome(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
     let hello: f32 = bt_ease(s.t, 0.1, 0.9)
-    let accent: ui.terminal.Srgb = s.ink.accent
+    let accent: vt.Rgb = s.ink.accent
     v.canvas_static("rings", ui.Size { w: s.x + BT_SCENE_W * s.k, h: s.y + BT_SCENE_H * s.k }, { (mut c: ui.canvas.Ctx) -> () =>
         for i in 0u64..3u64 {
             let k: f32 = bt_past_point(s.t * 0.28 + i.to_f32() / 3.0)
@@ -26,7 +26,7 @@ priv fn bt_scene_welcome(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
         }
     })
     v.decorative()
-    let around: [(icons.Icon, ui.terminal.Srgb); 8] = [
+    let around: [(icons.Icon, vt.Rgb); 8] = [
         (icons.Icon.PowerShell, s.ink.ansi[4]), (icons.Icon.Server, s.ink.ansi[2]), (icons.Icon.FolderOpen, s.ink.ansi[3]), (icons.Icon.Edit, s.ink.ansi[6]),
         (icons.Icon.Robot, s.ink.ansi[5]), (icons.Icon.Snippets, s.ink.ansi[1]), (icons.Icon.Wsl, s.ink.ansi[3]), (icons.Icon.Tunnel, s.ink.ansi[4]),
     ]
@@ -93,9 +93,9 @@ priv fn bt_scene_panes(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
 priv fn bt_scene_servers(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
     let ink: BtInks = s.ink
     s.pane(m, 90.0, 36.0, 210.0, 228.0, .Server, "Sessions", false, false, mut v)
-    let red: ui.terminal.Srgb = bt_hex(bt_session_rgb(1i64) ?? 0xE54B4Bu32)
-    let green: ui.terminal.Srgb = bt_hex(bt_session_rgb(4i64) ?? 0x4CB85Cu32)
-    let rows: [(str, ui.terminal.Srgb, bool); 6] = [("Production", ink.muted, true), ("web-01", red, false), ("web-02", red, false), ("db-main", red, false), ("Lab", ink.muted, true), ("raspberry", green, false)]
+    let red: vt.Rgb = bt_hex(bt_session_rgb(1i64) ?? 0xE54B4Bu32)
+    let green: vt.Rgb = bt_hex(bt_session_rgb(4i64) ?? 0x4CB85Cu32)
+    let rows: [(str, vt.Rgb, bool); 6] = [("Production", ink.muted, true), ("web-01", red, false), ("web-02", red, false), ("db-main", red, false), ("Lab", ink.muted, true), ("raspberry", green, false)]
     for i in 0u64..rows.len() {
         let y: f32 = 80.0 + i.to_f32() * 30.0
         let a: f32 = bt_ease(s.t, i.to_f32() * 0.06, 0.3 + i.to_f32() * 0.06)
@@ -180,7 +180,7 @@ priv fn bt_scene_files(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
     if s.t > 1.9 {
         let up: f32 = ch_clamp_f32((s.t - 2.0) / 1.3, 0.0, 1.0)
         let a: f32 = bt_ease(s.t, 1.9, 2.1)
-        let c: ui.terminal.Srgb = if up < 1.0 { ink.accent } else { ink.ok }
+        let c: vt.Rgb = if up < 1.0 { ink.accent } else { ink.ok }
         s.fill(310.0, 262.0, 200.0, 7.0, 3.0, bt_soft(ink.line, a), mut v)
         s.fill(310.0, 262.0, 200.0 * up, 7.0, 3.0, bt_soft(c, a), mut v)
         s.pill(410.0, 243.0, if up < 1.0 { "Uploading deploy.sh" } else { "\u{2713} Uploaded" }, c, a, mut v)
@@ -203,9 +203,9 @@ priv fn bt_scene_editor(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
     }
     if log < 1.0 {
         let c: BtRoom = s.enter(140.0, 52.0, 540.0, 224.0, 1.0 - log, mut v)
-        let (kw, txt, name, tx): (ui.terminal.Srgb, ui.terminal.Srgb, ui.terminal.Srgb, ui.terminal.Srgb) = (ink.ansi[5], ink.ansi[2], ink.ansi[4], ink.term_fg)
+        let (kw, txt, name, tx): (vt.Rgb, vt.Rgb, vt.Rgb, vt.Rgb) = (ink.ansi[5], ink.ansi[2], ink.ansi[4], ink.term_fg)
         // Each piece of the code, and the line it is in.
-        let code: [(u64, str, ui.terminal.Srgb); 14] = [
+        let code: [(u64, str, vt.Rgb); 14] = [
             (0u64, "from ", kw), (0u64, "shop ", tx), (0u64, "import ", kw), (0u64, "db, mail", tx),
             (2u64, "def ", kw), (2u64, "ship", name), (2u64, "(order):", tx),
             (3u64, "    \"\"\"Send it and tell the customer.\"\"\"", txt),
@@ -244,7 +244,7 @@ priv fn bt_scene_editor(s: BtStage, m: BtWinModel, mut v: ui.View<BtMsg>) {
             if bad { kept += 1.0 }
             let a: f32 = bt_ease(s.t, 4.9 + n * 0.12, 5.1 + n * 0.12) * (if bad { 1.0 } else { 1.0 - bt_ease(s.t, 6.5, 6.8) })
             if a <= 0.0 { continue }
-            let level: ui.terminal.Srgb = if bad { ink.err } else if rows[i].0 == "WARN " { ink.warn } else { ink.ok }
+            let level: vt.Rgb = if bad { ink.err } else if rows[i].0 == "WARN " { ink.warn } else { ink.ok }
             let second: u64 = i * 7u64 + 3u64
             let x: f32 = l.stage.mono(156.0, y, "09:41:${if second < 10u64 { "0" } else { "" }}$second ", bt_soft(ink.term_muted, a), mut v)
             x = l.stage.mono(x, y, rows[i].0, bt_soft(level, a), mut v)

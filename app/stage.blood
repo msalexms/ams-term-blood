@@ -10,22 +10,22 @@ priv const BT_TAU: f32 = 6.2831853
 /// The colours of the user's theme that the scenes need.
 @derive(Copy)
 pub struct BtInks {
-    rail: ui.terminal.Srgb,
-    panel: ui.terminal.Srgb,
-    surface: ui.terminal.Srgb,
-    hover: ui.terminal.Srgb,
-    screen: ui.terminal.Srgb,
-    line: ui.terminal.Srgb,
-    fg: ui.terminal.Srgb,
-    muted: ui.terminal.Srgb,
-    term_fg: ui.terminal.Srgb,
-    term_muted: ui.terminal.Srgb,
-    accent: ui.terminal.Srgb,
-    second: ui.terminal.Srgb,
-    ok: ui.terminal.Srgb,
-    warn: ui.terminal.Srgb,
-    err: ui.terminal.Srgb,
-    ansi: [ui.terminal.Srgb; 16],
+    rail: vt.Rgb,
+    panel: vt.Rgb,
+    surface: vt.Rgb,
+    hover: vt.Rgb,
+    screen: vt.Rgb,
+    line: vt.Rgb,
+    fg: vt.Rgb,
+    muted: vt.Rgb,
+    term_fg: vt.Rgb,
+    term_muted: vt.Rgb,
+    accent: vt.Rgb,
+    second: vt.Rgb,
+    ok: vt.Rgb,
+    warn: vt.Rgb,
+    err: vt.Rgb,
+    ansi: [vt.Rgb; 16],
     dark: bool,
 }
 
@@ -48,7 +48,7 @@ priv fn bt_guide_inks(m: BtWinModel, pal: ChPalette) -> BtInks {
 }
 
 /// `c`, seen only in part.
-priv fn bt_soft(c: ui.terminal.Srgb, a: f32) -> ui.Color { ui.terminal.srgb_to_ui(c, ch_clamp_f32(a, 0.0, 1.0)) }
+priv fn bt_soft(c: vt.Rgb, a: f32) -> ui.Color { ui.terminal.srgb_to_ui(c, ch_clamp_f32(a, 0.0, 1.0)) }
 
 /// 0 to 1 between `from` and `to` seconds, slowing down at the end.
 priv fn bt_ease(t: f32, from: f32, to: f32) -> f32 {
@@ -166,7 +166,7 @@ pub fn BtStage.prompt(s: BtStage, x: f32, y: f32, prompt: str, cmd: str, from: f
 }
 
 /// Lines that appear one after another from `from`.
-pub fn BtStage.output(s: BtStage, x: f32, y: f32, from: f32, lines: [(str, ui.terminal.Srgb)], mut v: ui.View<BtMsg>) {
+pub fn BtStage.output(s: BtStage, x: f32, y: f32, from: f32, lines: [(str, vt.Rgb)], mut v: ui.View<BtMsg>) {
     for i in 0u64..lines.len() {
         let n: f32 = i.to_f32()
         let a: f32 = bt_ease(s.t, from + n * 0.16, from + n * 0.16 + 0.15)
@@ -175,7 +175,7 @@ pub fn BtStage.output(s: BtStage, x: f32, y: f32, from: f32, lines: [(str, ui.te
 }
 
 /// `icon` with its middle at `x`, `y`.
-pub fn BtStage.icon(s: BtStage, m: BtWinModel, icon: icons.Icon, x: f32, y: f32, size: f32, ink: ui.terminal.Srgb, a: f32, mut v: ui.View<BtMsg>) {
+pub fn BtStage.icon(s: BtStage, m: BtWinModel, icon: icons.Icon, x: f32, y: f32, size: f32, ink: vt.Rgb, a: f32, mut v: ui.View<BtMsg>) {
     if size * s.k < 1.0 || a <= 0.0 { return }
     // Its lines cross each other: they fade together.
     let st: ui.StyleId = v.style(ui.Style { opacity: a })
@@ -212,7 +212,7 @@ priv fn bt_leave(move room: BtRoom, mut v: ui.View<BtMsg>) {
 
 /// A pane or a panel with its header.
 pub fn BtStage.pane(s: BtStage, m: BtWinModel, x: f32, y: f32, w: f32, h: f32, icon: icons.Icon, title: str, terminal: bool, lit: bool, mut v: ui.View<BtMsg>) {
-    let edge: ui.terminal.Srgb = if lit { s.ink.accent } else { s.ink.line }
+    let edge: vt.Rgb = if lit { s.ink.accent } else { s.ink.line }
     bt_plate(s.x + x * s.k, s.y + y * s.k, w * s.k, h * s.k, 9.0 * s.k, bt_soft(if terminal { s.ink.screen } else { s.ink.panel }, 1.0), bt_soft(edge, 1.0), if lit { 1.5 } else { 1.0 }, 18.0, mut v)
     if w < 40.0 || h < 24.0 { return }
     let room: BtRoom = s.enter(x, y, w, h, 1.0, mut v)
@@ -226,7 +226,7 @@ pub fn BtStage.pointer(s: BtStage, x: f32, y: f32, click_at: f32, mut v: ui.View
     let since: f32 = s.t - click_at
     let half: f32 = 34.0
     let k: f32 = s.k
-    let accent: ui.terminal.Srgb = s.ink.accent
+    let accent: vt.Rgb = s.ink.accent
     let size: f32 = if since > -0.08 && since < 0.12 { 0.85 * k } else { k }
     let n: u64 = v.node_count()
     v.col_ix(n, bt_spot(s.x + (x - half) * k, s.y + (y - half) * k)) { mut v =>
@@ -253,7 +253,7 @@ pub fn BtStage.pointer(s: BtStage, x: f32, y: f32, click_at: f32, mut v: ui.View
 }
 
 /// A small label with a rounded background, its middle at `x`, `y`.
-pub fn BtStage.pill(s: BtStage, x: f32, y: f32, text: str, ink: ui.terminal.Srgb, a: f32, mut v: ui.View<BtMsg>) {
+pub fn BtStage.pill(s: BtStage, x: f32, y: f32, text: str, ink: vt.Rgb, a: f32, mut v: ui.View<BtMsg>) {
     if a <= 0.0 { return }
     let font: ui.Font = ui.Font.sized(11.5 * s.k, ui.FACE_REGULAR)
     let w: f32 = v.measure_text(text, font) / s.k + 20.0
@@ -267,14 +267,14 @@ pub fn BtStage.pill(s: BtStage, x: f32, y: f32, text: str, ink: ui.terminal.Srgb
 priv fn bt_draw_stage(ink: BtInks, w: f32, h: f32, t: f32, light: Option<(f32, f32, f32, f32)>, mut v: ui.View<BtMsg>) {
     let base: backdrop.Rgb = backdrop.Rgb { r: ink.rail.r, g: ink.rail.g, b: ink.rail.b }
     let glows: Vec<backdrop.Glow> = []
-    let colours: [ui.terminal.Srgb; 4] = [ink.accent, ink.second, ink.ansi[4], ink.ansi[5]]
+    let colours: [vt.Rgb; 4] = [ink.accent, ink.second, ink.ansi[4], ink.ansi[5]]
     for i in 0u64..4u64 {
         let f: f32 = i.to_f32()
-        let c: ui.terminal.Srgb = bt_blend(ink.rail, colours[i], if ink.dark { 0.16 } else { 0.2 })
+        let c: vt.Rgb = bt_blend(ink.rail, colours[i], if ink.dark { 0.16 } else { 0.2 })
         glows.push(backdrop.Glow { color: backdrop.Rgb { r: c.r, g: c.g, b: c.b }, x: 0.5 + 0.42 * std.f32.sin(t * 0.11 + f * 1.9), y: 0.5 + 0.5 * std.f32.cos(t * 0.09 + f * 2.7), size: 0.75 })
     }
     if light is .Some(at) {
-        let c: ui.terminal.Srgb = bt_blend(ink.rail, ink.accent, ch_clamp_f32(at.3, 0.0, 1.0))
+        let c: vt.Rgb = bt_blend(ink.rail, ink.accent, ch_clamp_f32(at.3, 0.0, 1.0))
         glows.push(backdrop.Glow { color: backdrop.Rgb { r: c.r, g: c.g, b: c.b }, x: at.0, y: at.1, size: at.2 * 2.4 / std.f32.max(w, h) })
     }
     let inks: Vec<ui.Color> = []
@@ -299,7 +299,7 @@ priv fn bt_draw_stage(ink: BtInks, w: f32, h: f32, t: f32, light: Option<(f32, f
 /// Sparks from `x`, `y`, `t` seconds after they started.
 priv fn bt_burst(mut c: ui.canvas.Ctx, x: f32, y: f32, t: f32, size: f32, ink: BtInks) {
     if t < 0.0 || t >= 1.4 { return }
-    let colours: [ui.terminal.Srgb; 5] = [ink.accent, ink.ok, ink.warn, ink.ansi[4], ink.ansi[5]]
+    let colours: [vt.Rgb; 5] = [ink.accent, ink.ok, ink.warn, ink.ansi[4], ink.ansi[5]]
     for i in 0u64..34u64 {
         let f: f32 = i.to_f32()
         let far: f32 = (70.0 + (i * 37u64 % 90u64).to_f32()) * bt_ease(t, 0.0, 1.1)
@@ -310,7 +310,7 @@ priv fn bt_burst(mut c: ui.canvas.Ctx, x: f32, y: f32, t: f32, size: f32, ink: B
 }
 
 /// A keyboard shortcut as keys, its middle at `x`, `y` in points of the window. `down` presses them.
-priv fn bt_key_caps(x: f32, y: f32, combo: str, size: f32, down: f32, ink: ui.terminal.Srgb, inks: BtInks, mut v: ui.View<BtMsg>) {
+priv fn bt_key_caps(x: f32, y: f32, combo: str, size: f32, down: f32, ink: vt.Rgb, inks: BtInks, mut v: ui.View<BtMsg>) {
     let caps: Vec<str> = []
     for part in combo.split("+") { caps.push(if part.is_empty() { "+" } else { part.clone() }) }
     // "Ctrl++" is the key of the plus.

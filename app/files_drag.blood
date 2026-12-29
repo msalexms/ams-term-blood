@@ -152,7 +152,7 @@ priv fn bt_files_landed(mut app: BtApp, win_id: u64, wi: u64, entry: u64, x: f32
 /// The place that what is held would take, and what would be done with it by the pointer.
 priv fn bt_draw_files_held(held: BtFileHeld, pal: ChPalette, mut v: ui.View<BtMsg>) {
     if held.to is .Some(r) {
-        let tone: ui.terminal.Srgb = if held.bad { pal.danger } else { pal.accent }
+        let tone: vt.Rgb = if held.bad { pal.danger } else { pal.accent }
         let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.terminal.srgb_to_ui(tone, 0.10)), border: .Some(ui.terminal.srgb_to_ui(tone, 0.85)), border_w: 2.0, radius: BT_CARD_RADIUS })
         bt_draw_at(v.style(ui.Style { pad: ui.Insets { left: r.x + 1.0, top: r.y + 1.0, right: 0.0, bottom: 0.0 } }), "bt_file_to", st, r.w - 2.0, r.h - 2.0, mut v)
     }

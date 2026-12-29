@@ -12,8 +12,8 @@ test "every theme of the Rust ams-term dresses the window" {
 test "the colours of the window for a theme of a terminal" {
     let dark: ChPalette = bt_plain_palette(btt_must_theme("Nord"), true)
     assert dark.bg == dark.screen && dark.back != dark.bg && dark.line != dark.bg && dark.accent == CH_ACCENT
-    let ink = ui.terminal.Srgb { r: 0u8, g: 100u8, b: 255u8 }
-    assert bt_blend(ink, ui.terminal.Srgb { r: 100u8, g: 0u8, b: 255u8 }, 0.25) == ui.terminal.Srgb { r: 25u8, g: 75u8, b: 255u8 }
+    let ink = vt.Rgb { r: 0u8, g: 100u8, b: 255u8 }
+    assert bt_blend(ink, vt.Rgb { r: 100u8, g: 0u8, b: 255u8 }, 0.25) == vt.Rgb { r: 25u8, g: 75u8, b: 255u8 }
     assert bt_blend(ink, ink, 0.5) == ink
 }
 

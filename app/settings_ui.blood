@@ -55,7 +55,7 @@ priv fn bt_set_thumb_to(view: f32, most: f32, y: f32) -> f32 {
 
 priv fn bt_round_two(v: f32) -> f32 { (v * 100.0 + 0.5).to_u32().to_f32() / 100.0 }
 
-priv fn st_ink(c: ui.terminal.Srgb) -> ui.Color { ui.terminal.srgb_to_ui(c, 1.0) }
+priv fn st_ink(c: vt.Rgb) -> ui.Color { ui.terminal.srgb_to_ui(c, 1.0) }
 
 /// The colours of a button, as `button_colors` of the Rust program: how much of the text goes in it.
 priv fn st_mix(pal: ChPalette, part: f32) -> ui.Color { st_ink(bt_blend(pal.surface, pal.fg, part)) }

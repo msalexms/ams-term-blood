@@ -141,7 +141,7 @@ def publish(out):
     with io.open(text, "w", encoding="utf8", newline="\n") as f:
         f.write(notes(wanted))
     # `gh` refuses a version that is already published.
-    subprocess.run(["gh", "release", "create", f"v{wanted}", "-R", REPOSITORY, "--title", f"ams-term (Blood) {wanted}, made with Blood 0.0.23",
+    subprocess.run(["gh", "release", "create", f"v{wanted}", "-R", REPOSITORY, "--title", f"ams-term (Blood) {wanted}, made with Blood 0.0.26",
                     "--notes-file", text, *files, sums], check=True)
 
 

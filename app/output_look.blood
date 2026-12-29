@@ -4,17 +4,17 @@ namespace amsterm
 
 /// The colours of code, for every place that shows it: those of the terminal, and of the theme when it has
 /// colours of its own.
-priv fn bt_code_inks(m: BtWinModel, pal: ChPalette) -> Vec<ui.terminal.Srgb> {
+priv fn bt_code_inks(m: BtWinModel, pal: ChPalette) -> Vec<vt.Rgb> {
     let t: BtInks = bt_guide_inks(m, pal)
     // Over a light background the bright ones can't be read.
     let row: u64 = if t.dark { 8u64 } else { 0u64 }
-    let words: ui.terminal.Srgb = if bt_is_vivid(t.accent) { t.accent } else { t.ansi[row + 5u64] }
-    let types: ui.terminal.Srgb = if bt_is_vivid(t.second) { t.second } else { t.ansi[row + 6u64] }
-    let (string, number, name): (ui.terminal.Srgb, ui.terminal.Srgb, ui.terminal.Srgb) = (t.ansi[row + 2u64], t.ansi[row + 3u64], t.ansi[row + 4u64])
+    let words: vt.Rgb = if bt_is_vivid(t.accent) { t.accent } else { t.ansi[row + 5u64] }
+    let types: vt.Rgb = if bt_is_vivid(t.second) { t.second } else { t.ansi[row + 6u64] }
+    let (string, number, name): (vt.Rgb, vt.Rgb, vt.Rgb) = (t.ansi[row + 2u64], t.ansi[row + 3u64], t.ansi[row + 4u64])
     [bt_blend(t.term_muted, t.screen, 0.15), string, number, words, name, types, name, bt_blend(t.term_fg, t.term_muted, 0.55), number, t.err, t.warn, t.ok]
 }
 
-priv fn bt_is_vivid(c: ui.terminal.Srgb) -> bool {
+priv fn bt_is_vivid(c: vt.Rgb) -> bool {
     let most: f32 = std.num.max(std.num.max(c.r, c.g), c.b).to_f32()
     let least: f32 = std.num.min(std.num.min(c.r, c.g), c.b).to_f32()
     most > 0.0 && (most - least) / most > 0.35
@@ -33,12 +33,12 @@ priv fn bt_theme_orders(m: BtWinModel, pal: ChPalette) -> str {
 }
 
 /// The line between the numbers and the text of an editor, and what is behind its selection.
-priv fn bt_edge_ink(m: BtWinModel) -> ui.terminal.Srgb { bt_blend(m.theme.bg, m.theme.fg, 0.14) }
+priv fn bt_edge_ink(m: BtWinModel) -> vt.Rgb { bt_blend(m.theme.bg, m.theme.fg, 0.14) }
 
-priv fn bt_mark_ink(m: BtWinModel, pal: ChPalette) -> ui.terminal.Srgb { bt_blend(m.theme.bg, pal.accent, 0.3) }
+priv fn bt_mark_ink(m: BtWinModel, pal: ChPalette) -> vt.Rgb { bt_blend(m.theme.bg, pal.accent, 0.3) }
 
 /// `RRGGBB`.
-priv fn bt_six(c: ui.terminal.Srgb) -> str { settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone() }
+priv fn bt_six(c: vt.Rgb) -> str { settings.Rgb { r: c.r, g: c.g, b: c.b }.hex()[1u64..7u64].clone() }
 
 /// What was worked out for a terminal, and for which screen.
 priv struct BtLook {
@@ -70,7 +70,7 @@ priv fn bt_row_shown(row: vt.RowSnapshot) -> str {
 
 /// Brings the look of a terminal up to what it shows now.
 /// `inks` are the colours of code and `rules` the languages that the user wants for some files.
-priv fn bt_look_tick(mut p: BtPaneEntry, cfg: BtConfig, inks: [ui.terminal.Srgb], rules: [(str, str)]) {
+priv fn bt_look_tick(mut p: BtPaneEntry, cfg: BtConfig, inks: [vt.Rgb], rules: [(str, str)]) {
     let plain: bool = bt_is_plain_screen(p.state)
     let wish: u64 = if plain { 1u64 + (match cfg.command_spacing { .Off => 0u64, .BetweenCommands => 1u64, .AroundCommands => 2u64 }) * 2u64 + (if cfg.highlight_output { 8u64 } else { 0u64 }) } else { 0u64 }
     let seen: (u64, u64, u64, u64) = (p.state.snap.generation, p.state.snap.scroll.viewport_offset, p.state.snap.size.cols * 65536u64 + p.state.snap.rows.len(), wish)
@@ -112,7 +112,7 @@ priv fn bt_row_places(s: ui.terminal.PaneState, texts: [str], spacing: cmdblocks
 }
 
 /// The rows of the screen that get colours.
-priv fn bt_colour_rows(s: ui.terminal.PaneState, texts: [str], inks: [ui.terminal.Srgb], rules: [(str, str)], mut painter: cmdblocks.Painter) -> Vec<(u64, Vec<vt.CellRun>)> {
+priv fn bt_colour_rows(s: ui.terminal.PaneState, texts: [str], inks: [vt.Rgb], rules: [(str, str)], mut painter: cmdblocks.Painter) -> Vec<(u64, Vec<vt.CellRun>)> {
     // A line for each group of rows that it wraps on.
     let lines: Vec<str> = []
     let first: Vec<u64> = []
@@ -146,18 +146,18 @@ priv fn bt_colour_rows(s: ui.terminal.PaneState, texts: [str], inks: [ui.termina
     out
 }
 
-priv fn bt_tint_ink(t: cmdblocks.Tint, inks: [ui.terminal.Srgb]) -> vt.PackedColor {
+priv fn bt_tint_ink(t: cmdblocks.Tint, inks: [vt.Rgb]) -> ui.tokens.PackedColor {
     let at: u64 = match t.code { .Some(k) => bt_code_place(k), .None => 0u64 }
     if at > 0u64 && at <= inks.len {
-        let c: ui.terminal.Srgb = inks[at - 1u64]
-        return vt.PackedColor.rgb(c.r, c.g, c.b)
+        let c: vt.Rgb = inks[at - 1u64]
+        return ui.tokens.PackedColor.rgb(c.r, c.g, c.b)
     }
-    if t.colour > 15u8 { vt.PackedColor.default() } else { vt.PackedColor.indexed(t.colour) }
+    if t.colour > 15u8 { ui.tokens.PackedColor.default() } else { ui.tokens.PackedColor.indexed(t.colour) }
 }
 
 /// The text of a row in the colours of its line, which has it from byte `from`. What a program coloured
 /// itself stays as it is.
-priv fn bt_tinted(row: vt.RowSnapshot, tints: [cmdblocks.Tint], from: u64, inks: [ui.terminal.Srgb], widths: ui.tokens.WidthMethod) -> Vec<vt.CellRun> {
+priv fn bt_tinted(row: vt.RowSnapshot, tints: [cmdblocks.Tint], from: u64, inks: [vt.Rgb], widths: ui.tokens.WidthMethod) -> Vec<vt.CellRun> {
     let out: Vec<vt.CellRun> = []
     let at: u64 = from
     let done: u64 = 0u64

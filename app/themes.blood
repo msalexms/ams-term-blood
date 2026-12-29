@@ -68,8 +68,8 @@ priv const BT_THEME_IS_DARK: [bool; 16] = [
 ]
 
 /// Extracts 8-bit RGB channels from a packed `0xRRGGBB` value.
-priv fn bt_hex(v: u32) -> ui.terminal.Srgb {
-    ui.terminal.Srgb {
+priv fn bt_hex(v: u32) -> vt.Rgb {
+    vt.Rgb {
         r: ((v >> 16u32) & 0xFFu32).to_u8(),
         g: ((v >> 8u32) & 0xFFu32).to_u8(),
         b: (v & 0xFFu32).to_u8(),
@@ -78,7 +78,7 @@ priv fn bt_hex(v: u32) -> ui.terminal.Srgb {
 
 /// Parses an `#RRGGBB` or `RRGGBB` colour string after trimming surrounding ASCII whitespace.
 /// Returns `.None` unless exactly 6 ASCII hexadecimal digits remain after the optional `#`.
-priv fn bt_parse_hex_color(raw: str) -> Option<ui.terminal.Srgb> {
+priv fn bt_parse_hex_color(raw: str) -> Option<vt.Rgb> {
     let trimmed: str = raw.trim()
     let n: u64 = trimmed.len()
     let off: u64 = if n > 0u64 && trimmed.byte(0u64) == '#' { 1u64 } else { 0u64 }
@@ -94,7 +94,7 @@ priv fn bt_parse_hex_color(raw: str) -> Option<ui.terminal.Srgb> {
     if (d0 | d1 | d2 | d3 | d4 | d5) >= 16u8 {
         return .None
     }
-    .Some(ui.terminal.Srgb {
+    .Some(vt.Rgb {
         r: (d0 << 4u8) | d1,
         g: (d2 << 4u8) | d3,
         b: (d4 << 4u8) | d5,
@@ -408,15 +408,15 @@ priv fn bt_ams_theme_name(idx: u64) -> settings.ThemeName {
     names[idx - BT_FIRST_AMS_THEME]
 }
 
-priv fn bt_ams_rgb(c: settings.Rgb) -> ui.terminal.Srgb {
-    ui.terminal.Srgb { r: c.r, g: c.g, b: c.b }
+priv fn bt_ams_rgb(c: settings.Rgb) -> vt.Rgb {
+    vt.Rgb { r: c.r, g: c.g, b: c.b }
 }
 
 /// A terminal theme from the colours of a Rust ams-term theme.
 priv fn bt_ams_theme(name: settings.ThemeName) -> ui.terminal.Theme {
     let t: settings.Theme = settings.theme(name)
     let base: ui.terminal.Theme = if t.is_dark_term { ui.terminal.Theme.dark() } else { ui.terminal.Theme.light() }
-    let ansi: [ui.terminal.Srgb; 16] = base.ansi
+    let ansi: [vt.Rgb; 16] = base.ansi
     for i in 0u64..16u64 {
         ansi[i] = bt_ams_rgb(t.ansi[i])
     }
@@ -425,7 +425,7 @@ priv fn bt_ams_theme(name: settings.ThemeName) -> ui.terminal.Theme {
         bg: bt_ams_rgb(t.bg_terminal),
         cursor: bt_ams_rgb(t.cursor_bg),
         cursor_text: bt_ams_rgb(t.bg_terminal),
-        selection_bg: ui.terminal.Srgb { r: t.selection_bg.r, g: t.selection_bg.g, b: t.selection_bg.b },
+        selection_bg: vt.Rgb { r: t.selection_bg.r, g: t.selection_bg.g, b: t.selection_bg.b },
         selection_alpha: t.selection_bg.a.to_f32() / 255.0,
         match_bg: base.match_bg,
         active_match_bg: base.active_match_bg,

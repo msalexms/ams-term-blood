@@ -745,7 +745,7 @@ priv fn bt_draw_seek(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                 let font: ui.Font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
                 let wide: f32 = v.measure_text(name, font) + 14.0
                 used += wide + 6.0
-                let ink: ui.terminal.Srgb = if on { pal.on_accent } else { pal.fg }
+                let ink: vt.Rgb = if on { pal.on_accent } else { pal.fg }
                 v.button_box(name, name, .Fixed { pt: wide }, .Fixed { pt: 24.0 }, v.style(ui.Style {
                     bg: .Some(if on { bt_form_ink(pal.accent) } else { ui.Color.clear() }), hover_bg: .Some(if on { bt_form_ink(pal.accent) } else { bt_form_ink(pal.hover) }), radius: 7.0,
                     color: .Some(bt_form_ink(ink)), font, text_align: .Some(.Center), text_trim: .Cap,
@@ -806,7 +806,7 @@ priv fn bt_draw_files_bar(m: BtWinModel, bar: BtFilesBar, n: u64, pal: ChPalette
 }
 
 priv fn bt_bar_style(pal: ChPalette, warn: bool, mut v: ui.View<BtMsg>) -> ui.StyleId {
-    let tone: ui.terminal.Srgb = if warn { pal.warn } else { pal.accent }
+    let tone: vt.Rgb = if warn { pal.warn } else { pal.accent }
     v.style(ui.Style { bg: .Some(bt_form_tint(pal, tone, 0.078)), border: .Some(bt_form_tint(pal, tone, 0.275)), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(8.0, 6.0), clip_children: true })
 }
 

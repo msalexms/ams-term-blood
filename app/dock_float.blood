@@ -210,7 +210,7 @@ priv fn bt_draw_foot(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
             }
         }
         v.spacer("room", .Fill, .Fixed { pt: 1.0 })
-        let agents: (str, ui.terminal.Srgb) = if m.hub.port == 0u16 { ("MCP off", m.theme.ansi[1u64]) } else if m.agent_mode == 2u8 { ("MCP", pal.ok) } else if m.agent_mode == 1u8 { ("MCP \u{00B7} Read only", pal.warn) } else { ("MCP \u{00B7} Paused", m.theme.ansi[1u64]) }
+        let agents: (str, vt.Rgb) = if m.hub.port == 0u16 { ("MCP off", m.theme.ansi[1u64]) } else if m.agent_mode == 2u8 { ("MCP", pal.ok) } else if m.agent_mode == 1u8 { ("MCP \u{00B7} Read only", pal.warn) } else { ("MCP \u{00B7} Paused", m.theme.ansi[1u64]) }
         bt_foot_button(m, pal, "agents", .Some(.Robot), agents.0, "What AI agents may do", .Some(agents.1), BtMsg.AgentMenu, mut v)
         bt_foot_line(mut v, "l4", pal)
         bt_foot_button(m, pal, "size", .None, "${(m.cfg.font_size + 0.5).to_u32()} pt", "Text size", .None, BtMsg.SizeMenu, mut v)
@@ -225,7 +225,7 @@ priv fn bt_foot_line(mut v: ui.View<BtMsg>, key: str, pal: ChPalette) {
     v.decorative()
 }
 
-priv fn bt_foot_button(m: BtWinModel, pal: ChPalette, key: str, icon: Option<icons.Icon>, text: str, label: str, dot: Option<ui.terminal.Srgb>, move msg: BtMsg, mut v: ui.View<BtMsg>) {
+priv fn bt_foot_button(m: BtWinModel, pal: ChPalette, key: str, icon: Option<icons.Icon>, text: str, label: str, dot: Option<vt.Rgb>, move msg: BtMsg, mut v: ui.View<BtMsg>) {
     let st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ch_fg(pal, 0.08)), pressed_bg: .Some(ch_fg(pal, 0.14)), radius: 7.0, pad: ui.Insets.xy(7.0, 0.0) })
     v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 24.0 }, gap: 5.0, align: .Center }) { mut v =>
         v.on_click(msg)

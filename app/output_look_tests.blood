@@ -65,14 +65,14 @@ test "a line that wraps is coloured as one" {
 test "a file that is shown has the colours of the editor, in the language it has there" {
     let s: ui.terminal.PaneState = look_screen("$$ cat a.py\r\nreturn f(42)")
     let painter: cmdblocks.Painter = cmdblocks.Painter.new()
-    let inks: Vec<ui.terminal.Srgb> = []
-    for n in 1u64..13u64 { inks.push(ui.terminal.Srgb { r: n.to_u8(), g: 0u8, b: 0u8 }) }
+    let inks: Vec<vt.Rgb> = []
+    for n in 1u64..13u64 { inks.push(vt.Rgb { r: n.to_u8(), g: 0u8, b: 0u8 }) }
     let found: Vec<(u64, Vec<vt.CellRun>)> = bt_colour_rows(s, look_texts(s).view_of(), inks.view_of(), [], mut painter)
     assert found.len() == 1u64 && found[0u64].1[0u64].style.fg() == vt.Color.Rgb { r: 4u8, g: 0u8, b: 0u8 }
     assert bt_colour_rows(s, look_texts(s).view_of(), inks.view_of(), [("py", "plain")], mut painter).is_empty()
 }
 
 test "a theme with a colour of its own gives it to the words of a language" {
-    assert bt_is_vivid(ui.terminal.Srgb { r: 200u8, g: 40u8, b: 40u8 })
-    assert !bt_is_vivid(ui.terminal.Srgb { r: 200u8, g: 210u8, b: 220u8 }) && !bt_is_vivid(ui.terminal.Srgb { r: 0u8, g: 0u8, b: 0u8 })
+    assert bt_is_vivid(vt.Rgb { r: 200u8, g: 40u8, b: 40u8 })
+    assert !bt_is_vivid(vt.Rgb { r: 200u8, g: 210u8, b: 220u8 }) && !bt_is_vivid(vt.Rgb { r: 0u8, g: 0u8, b: 0u8 })
 }
