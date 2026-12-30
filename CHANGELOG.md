@@ -3,6 +3,7 @@
 ## 0.7.7
 
 - Made with Blood 0.0.26 and the versions of the libraries for it; 0.7.6 was made with Blood 0.0.23. Nothing changes in how it is used.
+- It starts, opens tabs and prints in the same time as 0.7.6. It takes from 3 to 6 MB more memory and, only without a graphics card, from 14 to 45% more processor time to print a lot of text.
 
 ## 0.7.6
 
