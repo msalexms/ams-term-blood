@@ -15,3 +15,10 @@ test "the drawings leave time for the programs that print" {
     // Not where they are always slow.
     assert bt_drift_ns(200_000_000u64, 100_000_000u64, 3u64) == 10_000_000_000u64
 }
+
+test "a computer that draws slowly is not taken for a quick one by a single drawing near the limit" {
+    assert bt_slow_ns(0u64, 24_000_000u64) == 0u64
+    assert bt_slow_ns(0u64, 26_000_000u64) == 26_000_000u64
+    assert bt_slow_ns(26_000_000u64, 24_000_000u64) == 24_000_000u64
+    assert bt_slow_ns(24_000_000u64, 11_000_000u64) == 0u64
+}

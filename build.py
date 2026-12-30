@@ -371,12 +371,28 @@ PATCHES = {
     ],
     # Only what changes is drawn: tools/damage_win.c.
     ("pkg/ui/win", "d3d12_win.c"): [
-        ("struct UiGpu {\n", "struct UiSeen;\nstatic void seen_forget(struct UiSeen *s);\nstatic void seen_free(struct UiSeen *s);\n\nstruct UiGpu {\n    struct UiSeen              *seen;\n    bool                        in_part;  // Only what is inside of part is drawn.\n    D3D12_RECT                  part;\n"),
+        ("struct UiGpu {\n", "struct UiSeen;\nstatic void seen_forget(struct UiSeen *s);\nstatic void seen_free(struct UiSeen *s);\n\nstruct UiGpu {\n    struct UiSeen              *seen;\n    bool                        in_part;  // Only what is inside of part is drawn.\n    bool                        straight; // The last frame was drawn without the texture.\n    D3D12_RECT                  part;\n"),
         ("void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {", DAMAGE + "void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {"),
         ("scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;", "scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;"),
         ("    for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) {\n        HRESULT hr = IDXGISwapChain3_GetBuffer(", "    seen_forget(g->seen);\n    for (uint32_t i = 0u; i < SWAPCHAIN_BUFFERS; i++) {\n        HRESULT hr = IDXGISwapChain3_GetBuffer("),
         # Another image in the same place, or none.
         ("static void invalidate_last_frame_for_image(UiGpu *g, uint32_t img) {\n", "static void invalidate_last_frame_for_image(UiGpu *g, uint32_t img) {\n    seen_forget(g->seen);\n"),
+        # Blood draws every window that can be transparent in a texture, and copies it to the buffer of the screen putting
+        # its see-through colours right. With a solid one below everything there are none, so it goes straight to the buffer.
+        ("        ID3D12Device_CreateRenderTargetView(dev, g->sc_bufs[i], &rtvd, rtv_cpu(g, i));\n", """        ID3D12Device_CreateRenderTargetView(dev, g->sc_bufs[i], &rtvd, rtv_cpu(g, i));
+        D3D12_RENDER_TARGET_VIEW_DESC straight = rtvd;
+        straight.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        _Static_assert(RTV_SLOT_HEADLESS + SWAPCHAIN_BUFFERS < RTV_HEAP_CAP, "no room for the views");
+        ID3D12Device_CreateRenderTargetView(dev, g->sc_bufs[i], &straight, rtv_cpu(g, RTV_SLOT_HEADLESS + 1u + i));
+"""),
+        ("(!is_dcomp || g->target_tex != NULL)", "true"),
+        ("    if (is_dcomp && !ensure_offscreen_target(g, pw, ph, g->theme_light)) {\n        drop_swapchain_bufs(g);\n        return false;\n    }\n", ""),
+        ("    bool render_to_target = use_offscreen || is_dcomp;\n", """    bool straight = is_dcomp && !use_offscreen && frame_is_solid(g, qn);
+    if (straight && g->target_tex && wait_gpu_idle(g)) drop_offscreen_target(g);
+    bool render_to_target = use_offscreen || (is_dcomp && !straight);
+"""),
+        ("        sc_rtv = rtv_cpu(g, bb);\n", "        sc_rtv = rtv_cpu(g, straight ? RTV_SLOT_HEADLESS + 1u + bb : bb);\n"),
+        ("        if (is_dcomp) {\n            // Convert", "        if (is_dcomp && !straight) {\n            // Convert"),
         # With a transparent window everything is drawn first in a texture, that keeps it as the buffers do.
         ("    g->target_theme_light = want_light;\n", "    g->target_theme_light = want_light;\n    seen_forget(g->seen);\n"),
         # The letters are always grey at their edges, as those of the Rust app.
@@ -394,6 +410,9 @@ PATCHES = {
         g->seen = calloc(1u, sizeof(UiSeen));
         seen_forget(g->seen);
     }
+    // The texture doesn't have what was drawn without it.
+    if (!use_offscreen && straight != g->straight) seen_forget(g->seen);
+    if (!use_offscreen) g->straight = straight;
     if (g->seen && !use_offscreen) {
         // Letters that were thrown out of the atlas leave their place to others.
         if (need_r8 && dy0 == 0u) g->seen->ready = false;

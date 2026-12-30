@@ -4,6 +4,8 @@ namespace amsterm
 
 /// A drawing that takes longer than this is one that is waited for.
 priv const BT_SLOW_DRAW_NS: u64 = 25_000_000u64
+/// Where they were slow, one has to take less than this to stop waiting for them.
+priv const BT_QUICK_DRAW_NS: u64 = 12_000_000u64
 
 /// The time from the start of one drawing to the next one when each takes `draw_ns` and there were
 /// `poured` bytes to show since the one before.
@@ -17,6 +19,11 @@ priv fn bt_drift_ns(pace_ns: u64, slow_ns: u64, run: u64) -> u64 {
     if run > 2u64 { 10_000_000_000u64 } else if slow_ns > 0u64 { std.num.max(BT_GLOW_FRAME_NS, slow_ns * 10u64) } else { std.num.max(BT_GLOW_FRAME_NS, pace_ns * 2u64) }
 }
 
+/// What a drawing that took `took` leaves as the time of the slow ones, none if they are quick.
+priv fn bt_slow_ns(slow_ns: u64, took: u64) -> u64 {
+    if took > (if slow_ns > 0u64 { BT_QUICK_DRAW_NS } else { BT_SLOW_DRAW_NS }) { took } else { 0u64 }
+}
+
 /// Sees whether the last drawing of a window is on the screen, and how long it took.
 priv fn bt_draw_seen(mut win: BtWin, now_ns: u64) needs { ui.WindowHost } {
     if !win.drawing { return }
@@ -26,7 +33,7 @@ priv fn bt_draw_seen(mut win: BtWin, now_ns: u64) needs { ui.WindowHost } {
         return
     }
     win.drawing = false
-    win.slow_ns = if took > BT_SLOW_DRAW_NS { took } else { 0u64 }
+    win.slow_ns = bt_slow_ns(win.slow_ns, took)
     win.slow_run = if win.slow_ns > 0u64 { win.slow_run + 1u64 } else { 0u64 }
     if win.slow_ns > 0u64 { win.pace_ns = std.num.max(win.pace_ns, bt_pace_ns(took, win.drawn_poured)) }
 }

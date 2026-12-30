@@ -181,3 +181,23 @@ static D3D12_RECT damage_px(UiDamage d, float scale, uint32_t w, uint32_t h) {
     return r;
 }
 
+// Whether a solid colour covers the window, so that nothing of what is behind it is seen: what is drawn
+// over it leaves it solid, except the holes for the glass of the system (kind 1).
+static bool frame_is_solid(const UiGpu *g, uint32_t qn) {
+    bool solid = false;
+    for (uint32_t i = 0u; i < qn; i++) {
+        const QuadInst *q = &g->quads[i];
+        if (q->kind == 1u) return false;
+        if (solid || q->kind != 0u || (q->flags & UI_FLAG_CLIP_INDEX) != 0u) continue;
+        if (q->clip[0] != 0.0f || q->clip[1] != 0.0f || q->clip[2] != 0.0f || q->clip[3] != 0.0f) continue;
+        float fill[4], radii[4], border[4];
+        unpack_f16x4_cpu(&q->fill, fill);
+        unpack_f16x4_cpu(&q->radii, radii);
+        unpack_f16x4_cpu(&q->border, border);
+        solid = q->rect[0] <= 0.0f && q->rect[1] <= 0.0f && q->rect[0] + q->rect[2] >= (float)g->width_pt
+             && q->rect[1] + q->rect[3] >= (float)g->height_pt && fill[3] >= 1.0f && border[0] <= 0.0f
+             && radii[0] <= 0.0f && radii[1] <= 0.0f && radii[2] <= 0.0f && radii[3] <= 0.0f;
+    }
+    return solid;
+}
+

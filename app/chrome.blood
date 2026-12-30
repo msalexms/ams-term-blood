@@ -1105,7 +1105,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
     let root_alpha: f32 = bt_effective_bg_alpha(m.cfg)
     let glows: Option<backdrop.Backdrop> = bt_backdrop(m.cfg.backdrop)
     let root_st: ui.StyleId = v.style(ui.Style {
-        bg: .Some(if glows.is_some() && m.glows.image.is_some() { ui.Color.clear() } else { ui.terminal.srgb_to_ui(if m.is_quick { pal.screen } else { pal.back }, root_alpha) }),
+        bg: .Some(if glows.is_some() && m.glows.image.is_some() && root_alpha < 1.0 { ui.Color.clear() } else { ui.terminal.srgb_to_ui(if m.is_quick { pal.screen } else { pal.back }, root_alpha) }),
         clip_children: true,
     })
     v.stack("bt_root", ui.Box { style: root_st, w: .Fill, h: .Fill }) { mut v =>
