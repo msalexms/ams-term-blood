@@ -1,5 +1,9 @@
 # Changes
 
+## 0.7.7
+
+- Made with Blood 0.0.26 and the versions of the libraries for it; 0.7.6 was made with Blood 0.0.23. Nothing changes in how it is used.
+
 ## 0.7.6
 
 - Minimized, it draws nothing. When all the windows were minimized at once just after typing, the cursor went on moving for some seconds.
